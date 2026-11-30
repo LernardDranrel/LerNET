@@ -16,6 +16,12 @@ def find(select, description, scroll=False):
         tree = ElementTree.fromstring(adb("exec-out","cat","/sdcard/lernet-ui.xml"))
         nodes = [row.attrib for row in tree.iter("node") if row.get("package") == sys.argv[2]]
         last = [row.get("text") or row.get("content-desc") for row in nodes]
+        if sys.argv[1] == "check" and "Прошлый сеанс LerNET оборвался" in last:
+            close = named("Закрыть")(nodes)
+            if close:
+                print("Acknowledged the interrupted-session dialog after the deliberate force-stop.")
+                tap(close)
+                continue
         match = select(nodes)
         if match:
             return match
