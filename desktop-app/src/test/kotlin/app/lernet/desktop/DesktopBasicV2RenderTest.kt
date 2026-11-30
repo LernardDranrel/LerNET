@@ -19,6 +19,9 @@ import org.junit.Test
 /** Mockup 03: rules, journal and settings open from the top; «Дополнительно» in settings is folded. */
 @OptIn(ExperimentalComposeUiApi::class)
 class DesktopBasicV2RenderTest {
+    private var frameTime = 0L
+    private fun nextFrame() = frameTime.also { frameTime += 100_000_000 }
+
     @Test
     fun `top buttons open settings and advanced knobs stay folded until asked`() {
         val controller = DesktopController(DesktopStore(Files.createTempDirectory("lernet-basic-v2")))
@@ -85,20 +88,17 @@ class DesktopBasicV2RenderTest {
             click(scene, "Правила")
             screenshot(scene, "vpn-branch-map")
             assertThat(nodes(scene).any { "Схема правил" in texts(it) }).isTrue()
-            val fold = nodes(scene).single { "Раскрыть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            val fold = awaitNode(scene, "Раскрыть · Рабочие сервисы") { "Раскрыть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             fold.config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "vpn-branch-expanded")
-            val search = nodes(scene).first { it.config.getOrNull(SemanticsActions.SetText) != null }
+            val search = awaitNode(scene, "Поле поиска") { it.config.getOrNull(SemanticsActions.SetText) != null }
             search.config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString("Единый вход"))
-            repeat(3) { scene.render(0).close() }
-            val hit = nodes(scene).single { "Вся схема › Рабочие сервисы" in texts(it) && "Единый вход" in texts(it) }
+            val hit = awaitNode(scene, "Результат поиска по ветке") { "Вся схема › Рабочие сервисы" in texts(it) && "Единый вход" in texts(it) }
             hit.config[SemanticsActions.OnClick].action!!.invoke()
-            repeat(3) { scene.render(0).close() }
             assertThat(store.load().rules).isEqualTo(rules)
             click(scene, "Редактировать")
-            val title = nodes(scene).first { it.config.getOrNull(SemanticsProperties.EditableText)?.text == source.title }
+            val title = awaitNode(scene, "Заголовок правила") { it.config.getOrNull(SemanticsProperties.EditableText)?.text == source.title }
             title.config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString("Вход в портал"))
-            repeat(3) { scene.render(0).close() }
             click(scene, "В черновик · Ctrl+Enter")
             assertThat(store.load().rules).isEqualTo(rules)
             click(scene, "Сохранить")
@@ -144,15 +144,24 @@ class DesktopBasicV2RenderTest {
             node.config.getOrNull(SemanticsActions.OnClick) != null -> node
             else -> owner(node.parent)
         }
-        val node = owner(nodes(scene).first { title in texts(it) })!!
+        val node = owner(awaitNode(scene, title) { title in texts(it) })!!
         node.config[SemanticsActions.OnClick].action!!.invoke()
-        scene.render(0).close()
+        scene.render(nextFrame()).close()
+    }
+
+    private fun awaitNode(scene: ImageComposeScene, description: String, matches: (SemanticsNode) -> Boolean): SemanticsNode {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        do {
+            scene.render(nextFrame()).close()
+            nodes(scene).firstOrNull(matches)?.let { return it }
+            Thread.sleep(10)
+        } while (System.nanoTime() < deadline)
+        throw AssertionError("Missing $description. Visible: ${nodes(scene).flatMap(::texts)}")
     }
 
     private fun screenshot(scene: ImageComposeScene, name: String) {
-        var t = 0L
-        repeat(4) { scene.render(t).close(); t += 500_000_000L }
-        scene.render(t).use { image ->
+        repeat(4) { scene.render(nextFrame()).close() }
+        scene.render(nextFrame()).use { image ->
             val bytes = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes }
             File("build/expert-ui-review").apply { mkdirs() }.resolve("$name.png").writeBytes(bytes)
         }

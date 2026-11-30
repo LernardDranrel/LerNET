@@ -4,6 +4,8 @@ import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.RunMode
 import app.lernet.engine.live.ChannelHealth
+import app.lernet.engine.policy.TunnelReachability
+import app.lernet.engine.policy.VpnStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,6 +29,15 @@ class ConnectionNotificationStateTest {
             RunMode.FULL_VPN,
         )
         assertTrue(state.needsAttention)
+    }
+
+    @Test
+    fun aFailedDirectHopOrOneSilentFlowCannotInvalidateAConfirmedTunnel() {
+        for (diagnostic in listOf(ChannelHealth.HOP_DOWN, ChannelHealth.HOP_LOST, ChannelHealth.PIPE_SILENT)) {
+            val snapshot = ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED,
+                channel = diagnostic, reachability = TunnelReachability.VERIFIED)
+            assertEquals(VpnStatus.ONLINE, notificationState(snapshot, RunMode.FULL_VPN).vpn)
+        }
     }
 
     @Test
