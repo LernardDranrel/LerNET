@@ -2,6 +2,8 @@ package app.lernet.desktop
 
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.parse.ImportedProfileDraft
+import java.nio.file.AccessDeniedException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -155,9 +157,22 @@ class DesktopStore(private val directory: Path = defaultDirectory()) {
         val temp = directory.resolve("state.json.tmp")
         Files.writeString(temp, json.encodeToString(state))
         if (Files.exists(file)) Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING)
+        // Windows cannot replace a file while another reader holds it without FILE_SHARE_DELETE.
+        for (attempt in 0..4) {
+            try {
+                replaceState(temp)
+                return
+            } catch (error: AccessDeniedException) {
+                if (attempt == 4) throw error
+                Thread.sleep(25L shl attempt)
+            }
+        }
+    }
+
+    private fun replaceState(temp: Path) {
         try {
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+        } catch (_: AtomicMoveNotSupportedException) {
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
         }
     }

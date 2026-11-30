@@ -11,13 +11,17 @@ import app.lernet.routing.RouteCompiler
 import app.lernet.routing.RuleMatch
 import app.lernet.routing.RuleNode
 import com.google.common.truth.Truth.assertThat
+import com.sun.nio.file.ExtendedOpenOption
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.net.ServerSocket
 import java.net.Socket
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -296,6 +300,27 @@ class WindowsConfigTest {
         assertThat(reopened.recoveredFromBackup).isTrue()
         assertThat(Files.readString(directory.resolve("state.json"))).contains("Семья")
         assertThat(Files.list(directory).use { stream -> stream.anyMatch { it.fileName.toString().startsWith("state.json.corrupt-") } }).isTrue()
+    }
+
+    @Test
+    fun savesDnsChoiceWhenWindowsReleasesTheSettingsFile() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+        val directory = Files.createTempDirectory("lernet-settings-lock")
+        val store = DesktopStore(directory)
+        val before = StoredState(defaultDnsPolicy = "TUNNEL")
+        store.save(before)
+        FileChannel.open(directory.resolve("state.json"), StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE).use { handle ->
+            val release = Executors.newSingleThreadScheduledExecutor()
+            try {
+                release.schedule({ handle.close() }, 150, TimeUnit.MILLISECONDS)
+                store.save(before.copy(defaultDnsPolicy = "UNDERLAY"))
+            } finally {
+                release.shutdownNow()
+            }
+        }
+        assertThat(DesktopStore(directory).load().defaultDnsPolicy).isEqualTo("UNDERLAY")
+        assertThat(Json.decodeFromString<StoredState>(
+            Files.readString(directory.resolve("state.json.bak")))).isEqualTo(before)
     }
 
     @Test
