@@ -658,6 +658,11 @@ class ConnectionController(
             PolicyEvent.EngineFailed(ConnectionCause.DialFailure(event.cause.detail))
         } else event
         val (next, commands) = machine.reduce(machineState, context, effective)
+        if (effective == PolicyEvent.TunnelVerified || effective == PolicyEvent.NetworkChanged) {
+            channel = ChannelHealth.UNKNOWN
+            shownPipeSilent = 0
+            shownPipeTunnel = 0
+        }
         machineState = next
         val hops = _snapshot.value
         _snapshot.value = next.snapshot.copy(
@@ -1133,6 +1138,7 @@ class ConnectionController(
                     return@launch
                 }
                 val reason = dueWithinBudget(schedule) ?: continue
+                val checkedNetwork = networkChangedAtMs
                 val result = try {
                     probe()
                 } catch (error: CancellationException) {
@@ -1140,29 +1146,34 @@ class ConnectionController(
                 } catch (error: Exception) {
                     Result.failure(error)
                 }
+                mutex.withLock {
                 val after = _snapshot.value
                 if (after.state != ConnectionState.CONNECTED ||
+                    probeSchedule !== schedule ||
                     after.activeProfileId != profileId ||
                     after.activeOutboundId != outboundId
                 ) {
                     return@launch
                 }
+                if (checkedNetwork != networkChangedAtMs) return@withLock
                 val verdict = synchronized(schedule) { schedule.onResult(healthClockMs, result.isSuccess) }
                 when (verdict) {
                     TunnelProbeSchedule.Verdict.HEALTHY -> {
                         LerNetLog.i(TAG, "tunnel check ok reason=$reason")
-                        dispatch(PolicyEvent.TunnelVerified)
+                        dispatchLocked(PolicyEvent.TunnelVerified)
                     }
                     TunnelProbeSchedule.Verdict.CONFIRM -> {
                         val detail = result.exceptionOrNull()?.message?.take(160) ?: "HTTPS probe failed"
                         LerNetLog.w(TAG, "tunnel check failed (1/2) reason=$reason: $detail")
+                        dispatchLocked(PolicyEvent.TunnelCheckMissed)
                     }
                     TunnelProbeSchedule.Verdict.FAILED -> {
                         val detail = result.exceptionOrNull()?.message?.take(160) ?: "HTTPS probe failed"
                         LerNetLog.w(TAG, "tunnel check failed (2/2) reason=$reason: $detail")
                         // The core keeps running: the machine looks for a checked replacement or holds.
-                        dispatch(PolicyEvent.EngineFailed(ConnectionCause.TunnelHealthFailed(detail)))
+                        dispatchLocked(PolicyEvent.EngineFailed(ConnectionCause.TunnelHealthFailed(detail)))
                     }
+                }
                 }
             }
         }

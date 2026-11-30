@@ -1,5 +1,7 @@
 package app.lernet.desktop
 
+import app.lernet.engine.policy.TunnelReachability
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -124,7 +126,7 @@ class DesktopStatesRenderTest {
     private val connecting = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STARTING, "Запускаем VPN"),
         { it.copy(busy = true, changingConnection = true, message = "Запускаем VPN", probes = goodProbes) })
     private val connected = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RUNNING, "Подключено"),
-        { it.copy(probes = goodProbes, healthMessage = "VPN отвечает · 142 мс", healthVerified = true, tunnelLatencyMs = 142) })
+        { it.copy(probes = goodProbes, healthMessage = "VPN отвечает · 142 мс", reachability = TunnelReachability.VERIFIED, tunnelLatencyMs = 142) })
     // The phone's failedWholeScroll: the server refused the connection; the raw line is behind «Подробнее».
     private val refused = "dial tcp 203.0.113.5:443: connect: connection refused"
     private val failed = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.FAILED, refused),
@@ -135,22 +137,22 @@ class DesktopStatesRenderTest {
             FailoverAttempt("Нидерланды", "сервер отвечает, но трафик через него не идёт", now - 60_000),
             FailoverAttempt("Германия", "нет ответа · время истекло", now - 30_000)), "30 с")
         return DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RECONNECTING),
-            { it.copy(tried = report, healthMessage = "Нет связи", healthFailures = 2, probes = heldProbes) })
+            { it.copy(tried = report, healthMessage = "Нет связи", reachability = TunnelReachability.NO_REPLY, probes = heldProbes) })
     }
 
     // While held, the live check through the VPN has no answer: no «работает · 128 мс» in these previews.
     private val heldProbes = goodProbes + ("nl" to ProbeResult(latencyMs = 38, tunnelMessage = "Нет ответа"))
     private val jammed = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RUNNING, "Подключено"), {
-        it.copy(probes = heldProbes, healthVerified = false, hold = app.lernet.engine.policy.LinkHold.JAMMED,
+        it.copy(probes = heldProbes, reachability = TunnelReachability.NO_REPLY, hold = app.lernet.engine.policy.LinkHold.JAMMED,
             healthMessage = app.lernet.engine.policy.LinkJudge.holdMessage(app.lernet.engine.policy.LinkHold.JAMMED))
     })
     private val silent = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RUNNING, "Подключено"), {
-        it.copy(probes = heldProbes, healthVerified = false, hold = app.lernet.engine.policy.LinkHold.ALL_SILENT,
+        it.copy(probes = heldProbes, reachability = TunnelReachability.NO_REPLY, hold = app.lernet.engine.policy.LinkHold.ALL_SILENT,
             healthMessage = app.lernet.engine.policy.LinkJudge.holdMessage(app.lernet.engine.policy.LinkHold.ALL_SILENT, app.lernet.engine.policy.RecheckJitter.label(94_000)))
     })
     private val budgetWait = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RUNNING, "Подключено"), {
         it.copy(probes = goodProbes + ("nl" to ProbeResult(latencyMs = 38, checking = true, budgetWaitMs = 42_000)),
-            healthMessage = "VPN отвечает · 142 мс", healthVerified = true, tunnelLatencyMs = 142)
+            healthMessage = "VPN отвечает · 142 мс", reachability = TunnelReachability.VERIFIED, tunnelLatencyMs = 142)
     })
     private val errorBar = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.FAILED, "VPN не запустился"), {
         it.copy(probes = goodProbes, message = "Сервер не принял подключение. Проверьте конфиг или выберите другой.",

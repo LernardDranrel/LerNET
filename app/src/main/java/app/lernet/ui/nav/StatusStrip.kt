@@ -26,10 +26,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.engine.ConnectionSnapshot
-import app.lernet.engine.ConnectionState
 import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.engine.policy.ExpertSessionPhase
-import app.lernet.engine.policy.LinkHold
+import app.lernet.engine.policy.ExpertTunnelHealth
+import app.lernet.engine.policy.tunnelHealth
+import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.VpnTone
 
 internal enum class StripTone { OK, WAIT, BAD, OFF }
 
@@ -43,6 +45,7 @@ internal data class StripStatus(val text: String, val tone: StripTone)
 internal fun stripStatus(snapshot: ConnectionSnapshot, profileName: String?, expert: ExpertRuntimeState?): StripStatus {
     when (expert?.phase) {
         ExpertSessionPhase.RUNNING -> {
+            if (expert.tunnelHealth == ExpertTunnelHealth.ERROR) return StripStatus("Своя схема · сбой выхода", StripTone.BAD)
             val count = expert.connections.count { it.active == true }
             return StripStatus(stringResource(R.string.status_expert_running,
                 pluralStringResource(R.plurals.connections_count, count, count)), StripTone.OK)
@@ -52,29 +55,14 @@ internal fun stripStatus(snapshot: ConnectionSnapshot, profileName: String?, exp
         ExpertSessionPhase.FAILED -> return StripStatus(stringResource(R.string.status_expert_failed), StripTone.BAD)
         else -> Unit
     }
-    // Same order as Windows: no config left, but the tunnel is held so nothing leaks.
-    if (snapshot.tried != null && snapshot.state != ConnectionState.DISCONNECTED) {
-        return StripStatus(stringResource(R.string.status_no_link_held), StripTone.WAIT)
-    }
-    return when (snapshot.state) {
-        ConnectionState.CONNECTED -> when (snapshot.hold) {
-            LinkHold.JAMMED -> StripStatus(stringResource(R.string.status_jammed), StripTone.WAIT)
-            LinkHold.ALL_SILENT -> StripStatus(stringResource(R.string.status_hold), StripTone.WAIT)
-            // Same as Windows: the VPN is up but its checks get no reply (the home shows the banner).
-            else -> if (snapshot.channel == app.lernet.engine.live.ChannelHealth.PIPE_SILENT ||
-                snapshot.channel == app.lernet.engine.live.ChannelHealth.TUNNEL_DEAD) {
-                StripStatus(stringResource(R.string.status_no_reply), StripTone.BAD)
-            } else {
-                // «Подключено · Нидерланды», word for word as Windows (shared StatusWords); Windows has no DNS signal to add.
-                StripStatus(profileName?.takeIf { it.isNotBlank() }
-                    ?.let { stringResource(R.string.status_connected_profile, it) } ?: stringResource(R.string.status_connected), StripTone.OK)
-            }
-        }
-        ConnectionState.CONNECTING -> StripStatus(stringResource(R.string.status_connecting), StripTone.WAIT)
-        ConnectionState.RECONNECTING -> StripStatus(stringResource(R.string.status_reconnecting), StripTone.WAIT)
-        ConnectionState.FAILED -> StripStatus(stringResource(R.string.status_failed), StripTone.BAD)
-        ConnectionState.DISCONNECTED -> StripStatus(stringResource(R.string.status_off), StripTone.OFF)
-    }
+    val vpn = snapshot.vpnStatus
+    val text = if (vpn == VpnStatus.ONLINE) app.lernet.engine.text.StatusWords.connected(profileName, snapshot.dnsOk) else vpn.text
+    return StripStatus(text, when (vpn.tone) {
+        VpnTone.WARNING, VpnTone.PROGRESS -> StripTone.WAIT
+        VpnTone.GOOD -> StripTone.OK
+        VpnTone.BAD -> StripTone.BAD
+        VpnTone.OFF -> StripTone.OFF
+    })
 }
 
 /** Draws under the system status bar; the screen below must not pad for the status bar again. */

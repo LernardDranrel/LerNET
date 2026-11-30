@@ -43,7 +43,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.lernet.R
-import app.lernet.engine.ConnectionState
+import app.lernet.engine.policy.VpnAction
+import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.VpnTone
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberCompactMetrics
 import app.lernet.ui.motion.motionTween
@@ -54,24 +56,25 @@ import app.lernet.ui.theme.LerNetHold
 /** The connection action stays in the first viewport, with one clear session status. */
 @Composable
 internal fun ConnectionHero(
-    connection: ConnectionState,
+    vpn: VpnStatus,
     status: String,
     enabled: Boolean,
     onToggle: () -> Unit,
-    holding: Boolean = false,
     // False when a card below already offers the same action («Выключить VPN», «Повторить»): one action, not two.
     showAction: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val compact = rememberCompactMetrics().compact
     val reduceMotion = rememberReduceMotion()
-    val connecting = connection == ConnectionState.CONNECTING || connection == ConnectionState.RECONNECTING
-    val active = connecting || connection == ConnectionState.CONNECTED
+    val connecting = vpn == VpnStatus.STARTING || vpn == VpnStatus.RECONNECTING
+    val active = vpn.action == VpnAction.DISCONNECT
     val accent by animateColorAsState(
-        if (holding) LerNetHold else when (connection) {
-            ConnectionState.CONNECTED -> LerNetOk
-            ConnectionState.FAILED -> scheme.error
-            ConnectionState.CONNECTING, ConnectionState.RECONNECTING, ConnectionState.DISCONNECTED -> scheme.primary
+        when (vpn.tone) {
+            VpnTone.OFF -> scheme.onSurfaceVariant
+            VpnTone.PROGRESS -> scheme.primary
+            VpnTone.WARNING -> LerNetHold
+            VpnTone.GOOD -> LerNetOk
+            VpnTone.BAD -> scheme.error
         },
         animationSpec = motionTween(reduceMotion, 240),
         label = "power-accent",
@@ -161,7 +164,7 @@ internal fun ConnectionHero(
         Text(
             status,
             style = MaterialTheme.typography.headlineMedium,
-            color = if (connection == ConnectionState.DISCONNECTED) scheme.onSurface else accent,
+            color = if (vpn == VpnStatus.OFF) scheme.onSurface else accent,
             textAlign = TextAlign.Center,
         )
         if (showAction || !enabled) Text(

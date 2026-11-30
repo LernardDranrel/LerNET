@@ -87,6 +87,9 @@ class ConnectionPolicyMachine {
     ): Pair<MachineState, List<PolicyCommand>> = when (event) {
         is PolicyEvent.EngineStatus -> onStatus(state, context, event)
         PolicyEvent.TunnelVerified -> verified(state, context)
+        PolicyEvent.TunnelCheckMissed -> if (state.snapshot.state == ConnectionState.CONNECTED) {
+            state.copy(snapshot = state.snapshot.copy(reachability = TunnelReachability.RETRYING)) to emptyList()
+        } else state to emptyList()
         is PolicyEvent.EngineFailed -> when (event.cause) {
             is ConnectionCause.TunnelHealthFailed -> onTunnelDead(state, context)
             is ConnectionCause.BlockingSuspected -> onHint(state)
@@ -105,7 +108,7 @@ class ConnectionPolicyMachine {
      */
     private fun onNetworkChanged(state: MachineState): Pair<MachineState, List<PolicyCommand>> {
         if (isTerminal(state)) return state to emptyList()
-        val snapshot = state.snapshot.copy(hold = null, nextCheckAtMs = null)
+        val snapshot = state.snapshot.copy(hold = null, nextCheckAtMs = null, reachability = TunnelReachability.UNCHECKED)
         return state.copy(snapshot = snapshot, silentRounds = 0, consecutiveFailures = 0) to emptyList()
     }
 
@@ -137,6 +140,7 @@ class ConnectionPolicyMachine {
         event: PolicyEvent.StartRequested,
     ): Pair<MachineState, List<PolicyCommand>> {
         val snapshot = state.snapshot.copy(
+            reachability = TunnelReachability.UNCHECKED,
             state = ConnectionState.CONNECTING,
             cause = null,
             mode = event.mode,
@@ -208,20 +212,21 @@ class ConnectionPolicyMachine {
         val next = state.copy(proxiedReplies = proxied ?: state.proxiedReplies, snapshot = snapshot)
         if (!recovered) return next to emptyList()
         return if (state.snapshot.state == ConnectionState.CONNECTED) {
-            worked(next, context)
+            worked(next, context, verifiedPath = proxied != null)
         } else {
             next.copy(consecutiveFailures = 0) to emptyList()
         }
     }
 
     private fun verified(state: MachineState, context: MachineContext): Pair<MachineState, List<PolicyCommand>> =
-        if (isTerminal(state)) state to emptyList() else worked(state, context)
+        if (state.snapshot.state != ConnectionState.CONNECTED) state to emptyList() else worked(state, context)
 
     /** Replies came back through the config: it works, whatever was suspected before. */
-    private fun worked(state: MachineState, context: MachineContext): Pair<MachineState, List<PolicyCommand>> {
+    private fun worked(state: MachineState, context: MachineContext, verifiedPath: Boolean = true): Pair<MachineState, List<PolicyCommand>> {
         state.snapshot.activeOutboundId?.let(context.penalties::clear)
         val snapshot = if (state.snapshot.state == ConnectionState.CONNECTED) {
-            state.snapshot.copy(hold = null, nextCheckAtMs = null)
+            state.snapshot.copy(hold = null, nextCheckAtMs = null,
+                reachability = if (verifiedPath) TunnelReachability.VERIFIED else state.snapshot.reachability)
         } else {
             state.snapshot
         }
@@ -282,6 +287,7 @@ class ConnectionPolicyMachine {
     private fun connected(state: MachineState): Pair<MachineState, List<PolicyCommand>> {
         val snapshot = state.snapshot.copy(
             state = ConnectionState.CONNECTED,
+            reachability = TunnelReachability.UNCHECKED,
             cause = null,
             attempt = 0,
         )
@@ -306,6 +312,7 @@ class ConnectionPolicyMachine {
     ): Pair<MachineState, List<PolicyCommand>> {
         val snapshot = state.snapshot.copy(
             state = ConnectionState.DISCONNECTED,
+            reachability = TunnelReachability.UNCHECKED,
             cause = cause,
             attempt = 0,
             compiledJson = null,
@@ -333,11 +340,11 @@ class ConnectionPolicyMachine {
      * Two tunnel checks in a row failed while the core runs. The core and its live connections stay:
      * folder configs that do not rest are checked for real, and only one that answered replaces this one.
      */
-    private fun onTunnelDead(state: MachineState, context: MachineContext): Pair<MachineState, List<PolicyCommand>> {
+    private fun onTunnelDead(previous: MachineState, context: MachineContext): Pair<MachineState, List<PolicyCommand>> {
+        if (previous.snapshot.state != ConnectionState.CONNECTED) return previous to emptyList()
+        val state = previous.copy(snapshot = previous.snapshot.copy(reachability = TunnelReachability.NO_REPLY))
         val current = state.snapshot.activeOutboundId
-        if (state.snapshot.state != ConnectionState.CONNECTED || state.checking || current == null) {
-            return state to emptyList()
-        }
+        if (state.checking || current == null) return state to emptyList()
         val now = context.nowMs()
         val candidates = freeCandidates(context, current, now)
         val decision = LinkJudge.decide(

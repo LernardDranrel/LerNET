@@ -19,8 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
-enum class TunnelStatus { STOPPED, STARTING, RUNNING, RECONNECTING, FAILED }
-enum class TunnelFailure { TUN_PERMISSION }
+enum class TunnelStatus { STOPPED, STARTING, RUNNING, RECONNECTING, STOPPING, FAILED }
+enum class TunnelFailure { TUN_PERMISSION, STOP_UNCONFIRMED }
 
 data class TunnelSnapshot(
     val status: TunnelStatus = TunnelStatus.STOPPED,
@@ -135,7 +135,7 @@ class WindowsBoxProcess internal constructor(
                     synchronized(processLock) {
                         if (running.isAlive && desired && generation.get() == ticket && process === running) {
                             mutable.update {
-                                it.copy(status = TunnelStatus.RUNNING, message = "Подключено", reconnectAttempt = attempt)
+                                it.copy(status = TunnelStatus.RUNNING, message = "Ядро запущено", reconnectAttempt = attempt)
                             }
                             lifecycle?.let { listener -> runCatching { listener.coreRunning() } }
                         }
@@ -143,7 +143,12 @@ class WindowsBoxProcess internal constructor(
                     val code = running.waitFor()
                     logReader.join(1_000)
                     synchronized(processLock) {
+                        val lateStop = process === running && !desired && mutable.value.failure == TunnelFailure.STOP_UNCONFIRMED
                         clearProcess(running)
+                        if (lateStop) {
+                            mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", failure = null) }
+                            admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "cleanup", "code" to "ok", "stage" to "late_exit")
+                        }
                         if (!desired || generation.get() != ticket) return@thread
                         if (isTunPermissionFailure(lastFatal.get())) {
                             admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(), "session" to ticket.toString())
@@ -188,6 +193,9 @@ class WindowsBoxProcess internal constructor(
                 synchronized(processLock) {
                     if (generation.get() == ticket) {
                         desired = false
+                        logDiagnostic("Ошибка запуска ядра: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+                        admit(DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "failed", "stage" to "core",
+                            "session" to ticket.toString(), "code" to error.javaClass.simpleName)
                         mutable.update {
                             it.copy(
                                 status = TunnelStatus.FAILED,
@@ -205,7 +213,7 @@ class WindowsBoxProcess internal constructor(
     }
 
     /** UI switch, before the process is destroyed. Close and failures do not use this. */
-    fun noteUserStop() {
+    fun noteUserStop() = synchronized(processLock) {
         userStopPending = true
         admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "user_stop", "stage" to "ui")
     }
@@ -216,40 +224,43 @@ class WindowsBoxProcess internal constructor(
         val ticket = generation.incrementAndGet()
         val running = process
         if (running != null) {
-            running.destroy()
+            mutable.update { it.copy(status = TunnelStatus.STOPPING, message = "Отключаем…", failure = null, reconnectAttempt = 0) }
+            runCatching { running.destroy() }.onFailure { logDiagnostic("Остановка ядра: ${it.message}") }
             val finish = {
-                if (!running.waitFor(2, TimeUnit.SECONDS)) {
-                    running.destroyForcibly()
-                    running.waitFor(1, TimeUnit.SECONDS)
-                }
-                val stopped = !running.isAlive
-                if (userStopPending) noteCleanup(stopped)
+                runCatching {
+                    if (!running.waitFor(2, TimeUnit.SECONDS)) {
+                        running.destroyForcibly()
+                        running.waitFor(1, TimeUnit.SECONDS)
+                    }
+                }.onFailure { logDiagnostic("Проверка остановки ядра: ${it.message}") }
                 synchronized(processLock) {
+                    val stopped = !running.isAlive
                     if (stopped && process === running) {
                         process = null
                         runningLaunch = null
                     }
                     if (generation.get() == ticket) {
+                        if (userStopPending) noteCleanup(stopped)
                         mutable.update {
                             it.copy(
                                 status = if (stopped) TunnelStatus.STOPPED else TunnelStatus.FAILED,
+                                failure = if (stopped) null else TunnelFailure.STOP_UNCONFIRMED,
                                 message = if (stopped) "Отключено" else "Не удалось подтвердить, что VPN остановлен", reconnectAttempt = 0
                             )
                         }
                     }
+                    stopped
                 }
-                stopped
             }
             if (waitForExit) {
                 return@synchronized finish()
             } else {
                 thread(name = "lernet-windows-stop", isDaemon = true) { finish() }
-                mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключаем", reconnectAttempt = 0) }
                 return@synchronized false
             }
         }
         runningLaunch = null
-        mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", reconnectAttempt = 0) }
+        mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", failure = null, reconnectAttempt = 0) }
         if (userStopPending) noteCleanup(true)
         true
     }
@@ -305,7 +316,8 @@ class WindowsBoxProcess internal constructor(
     }
 
     private fun admit(event: DiagEvent, kind: DiagKind, vararg fields: Pair<String, String?>) {
-        appendJournal(DiagnosticJournal.wire(event, kind, *fields), keepAddress = false)
+        // A locked or full journal must never prevent cleanup or a terminal state.
+        runCatching { appendJournal(DiagnosticJournal.wire(event, kind, *fields), keepAddress = false) }
     }
 
     private fun appendJournal(line: String, keepAddress: Boolean = false) {

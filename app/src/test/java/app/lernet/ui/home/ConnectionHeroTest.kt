@@ -46,7 +46,7 @@ class ConnectionHeroTest {
             LerNetTheme {
                 Box(Modifier.width(320.dp)) {
                     ConnectionHero(
-                        connection = ConnectionState.CONNECTING,
+                        vpn = app.lernet.engine.policy.VpnStatus.STARTING,
                         status = "Подключение…",
                         enabled = true,
                         onToggle = { toggles++ },
@@ -64,7 +64,7 @@ class ConnectionHeroTest {
         rule.setContent {
             LerNetTheme {
                 ConnectionHero(
-                    connection = ConnectionState.DISCONNECTED,
+                    vpn = app.lernet.engine.policy.VpnStatus.OFF,
                     status = "Отключено",
                     enabled = false,
                     onToggle = { toggles++ },

@@ -44,6 +44,7 @@ import app.lernet.engine.policy.RecheckJitter
 import app.lernet.engine.policy.RestartLog
 import app.lernet.engine.policy.SilentNetworkBackoff
 import app.lernet.engine.policy.TunnelProbeSchedule
+import app.lernet.engine.policy.TunnelReachability
 import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionCodec
 import app.lernet.routing.ConditionKind
@@ -106,8 +107,8 @@ data class DesktopUiState(
     val networkWarning: String = "",
     val probes: Map<String, ProbeResult> = emptyMap(),
     val healthMessage: String = "",
-    val healthFailures: Int = 0,
-    val healthVerified: Boolean? = null,
+    val reachability: TunnelReachability = TunnelReachability.UNCHECKED,
+    val recoveryPending: Boolean = false,
     /** HTTP response time measured by sing-box through the selected outbound. */
     val tunnelLatencyMs: Long? = null,
     /** Shown only when the VPN-mode guard could not close Windows outside LerNET. */
@@ -267,9 +268,10 @@ class DesktopController(
                     // A started core is no proof the config works: failures reset only on a verified reply.
                     schedule = TunnelProbeSchedule().also { it.onStart(System.currentTimeMillis()) }
                     traffic.clear()
+                    lastReplies = 0L
                     synchronized(blockingDetector) { blockingDetector.reset() }
                     failedChecks = 0
-                    mutable.update { it.copy(message = "", healthMessage = "Проверяем соединение", healthFailures = 0, healthVerified = null, tunnelLatencyMs = null) }
+                    mutable.update { it.copy(message = "", healthMessage = "Проверяем соединение", reachability = TunnelReachability.UNCHECKED, tunnelLatencyMs = null) }
                 }
                 val now = System.currentTimeMillis()
                 traffic.observe(flows)
@@ -281,13 +283,14 @@ class DesktopController(
                 holdRequest.getAndSet(-1L).takeIf { it >= 0L }?.let { schedule.planHold(now, it) }
                 if (networkMoved) {
                     schedule.onNetworkChanged(now)
-                    mutable.update { it.copy(healthMessage = "Сеть изменилась · проверяем VPN", healthVerified = null) }
+                    mutable.update { it.copy(healthMessage = "Сеть изменилась · проверяем VPN", reachability = TunnelReachability.UNCHECKED, tunnelLatencyMs = null) }
                 }
                 // Replies through the VPN exit: the config works, whatever was suspected (same as Android).
                 if (traffic.replies > lastReplies) {
                     lastReplies = traffic.replies
-                    if (silentRounds.get() > 0 || state.value.hold != null) {
+                    if (state.value.reachability != TunnelReachability.VERIFIED || silentRounds.get() > 0 || state.value.hold != null) {
                         state.value.saved.selectedProfileId?.let(::onConfigWorks)
+                        mutable.update { it.copy(healthMessage = "Получен ответ через VPN", reachability = TunnelReachability.VERIFIED, tried = null) }
                     }
                 }
                 if (nextBackupAt == 0L) nextBackupAt = now + BackupRotation.nextDelayMs()
@@ -312,14 +315,15 @@ class DesktopController(
                             val verdict = health.updateSchedule(schedule, System.currentTimeMillis())
                             if (health.routeConflict) {
                                 failedChecks = 0
-                                mutable.update { it.copy(healthMessage = health.error, healthFailures = 2,
-                                    healthVerified = false, tunnelLatencyMs = null) }
+                                recordHealth(TunnelReachability.NO_REPLY, health.error)
                             } else if (health.latencyMs != null) {
                                 failedChecks = 0
                                 onConfigWorks(profile.id)
-                                mutable.update { it.copy(healthMessage = "VPN отвечает · ${health.latencyMs} мс", healthFailures = 0,
-                                    healthVerified = true, tunnelLatencyMs = health.latencyMs, tried = null) }
+                                recordHealth(TunnelReachability.VERIFIED, "VPN отвечает · ${health.latencyMs} мс", health.latencyMs)
+                                mutable.update { it.copy(tried = null) }
                             } else {
+                                val evidence = if (verdict == TunnelProbeSchedule.Verdict.FAILED) TunnelReachability.NO_REPLY else TunnelReachability.RETRYING
+                                recordHealth(evidence, health.error)
                                 // One more request through the node: it opens a connection, so it is budgeted too.
                                 val nodeAlive = if (takeActiveBudget()) {
                                     runCatching {
@@ -333,8 +337,7 @@ class DesktopController(
                                         false -> "Трафик через VPN не проходит"
                                         null -> "Нет ответа на проверку через VPN"
                                     }
-                                    mutable.update { it.copy(healthMessage = "$reason · ${health.error}",
-                                        healthFailures = failedChecks, healthVerified = false, tunnelLatencyMs = null) }
+                                    mutable.update { it.copy(healthMessage = "$reason · ${health.error}") }
                                     if (failedChecks >= 2 && desiredConnection && nodeAlive != null) {
                                         val failedId = profile.id
                                         val error = health.error
@@ -390,7 +393,7 @@ class DesktopController(
                 }
             }
             if (status == TunnelStatus.STOPPED && lastStatus != TunnelStatus.STOPPED) {
-                mutable.update { it.copy(healthMessage = "", healthFailures = 0, healthVerified = null, tunnelLatencyMs = null, tried = null) }
+                mutable.update { it.copy(healthMessage = "", reachability = TunnelReachability.UNCHECKED, tunnelLatencyMs = null, tried = null) }
             }
             lastStatus = status
             updateAppTraffic()
@@ -404,11 +407,20 @@ class DesktopController(
      * LerNET's own requests: through the running connection, refused while it is wanted but not
      * running (starting, recovering, waiting for a retry), direct only when it is off.
      */
+    private fun recordHealth(evidence: TunnelReachability, detail: String, latency: Long? = null) {
+        if (state.value.reachability != evidence) {
+            tunnel.logDiagnostic(DiagnosticJournal.wire(DiagEvent.PROBE_RESULT, DiagKind.EDGE,
+                "stage" to "tunnel", "outcome" to evidence.name.lowercase(), "session" to connectGeneration.get().toString()))
+        }
+        mutable.update { it.copy(reachability = evidence, healthMessage = detail, tunnelLatencyMs = latency) }
+    }
+
     private fun updateAppTraffic() {
         val access = activeAppProxy
         AppTraffic.set(when {
             access != null && tunnel.state.value.status == TunnelStatus.RUNNING -> AppTraffic.Route.Through(access)
-            desiredConnection -> AppTraffic.Route.Closed
+            desiredConnection || tunnel.state.value.status == TunnelStatus.STOPPING ||
+                tunnel.state.value.failure == TunnelFailure.STOP_UNCONFIRMED -> AppTraffic.Route.Closed
             else -> AppTraffic.Route.Direct
         })
     }
@@ -1221,7 +1233,8 @@ class DesktopController(
             return
         }
         if (!connectBusy.compareAndSet(false, true)) return
-        if (tunnel.state.value.status in setOf(TunnelStatus.STARTING, TunnelStatus.RUNNING, TunnelStatus.RECONNECTING)) {
+        if (tunnel.state.value.status in setOf(TunnelStatus.STARTING, TunnelStatus.RUNNING, TunnelStatus.RECONNECTING, TunnelStatus.STOPPING) ||
+            tunnel.state.value.failure == TunnelFailure.STOP_UNCONFIRMED) {
             connectBusy.set(false)
             return
         }
@@ -1242,7 +1255,8 @@ class DesktopController(
         updateAppTraffic()
         val savedAtStart = state.value.saved
         val profileAtStart = savedAtStart.profiles.firstOrNull { it.id == savedAtStart.selectedProfileId }
-        mutable.update { it.copy(busy = true, changingConnection = true, message = "Готовим подключение", connectionError = null) }
+        mutable.update { it.copy(busy = true, changingConnection = true, recoveryPending = false, message = "Готовим подключение",
+            reachability = TunnelReachability.UNCHECKED, healthMessage = "", tunnelLatencyMs = null, connectionError = null) }
         thread(name = "lernet-windows-connect", isDaemon = true) {
             var routeErrorOwner: String? = null
             try {
@@ -1294,7 +1308,9 @@ class DesktopController(
                         scheduleRecovery(reason)
                     } else {
                         desiredConnection = false
+                        activeAppProxy = null
                         releaseGuard()
+                        updateAppTraffic()
                         reportConnectionError(reason, routeErrorOwner)
                     }
                 }
@@ -1320,7 +1336,7 @@ class DesktopController(
             it.copy(
                 message = hold?.let { h -> LinkJudge.holdMessage(h, RecheckJitter.label(pause)) }
                     ?: SimpleRecovery.message(simpleGuard.isEngaged(), pause, reason),
-                hold = hold,
+                hold = hold, recoveryPending = true,
             )
         }
         val due = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis() + pause)
@@ -1374,7 +1390,7 @@ class DesktopController(
                 it
             } else {
                 it.copy(
-                    healthMessage = LinkJudge.holdMessage(LinkHold.JAMMED), healthVerified = false, hold = LinkHold.JAMMED,
+                    healthMessage = LinkJudge.holdMessage(LinkHold.JAMMED), hold = LinkHold.JAMMED,
                 )
             }
         }
@@ -1669,13 +1685,15 @@ class DesktopController(
         synchronized(connectLock) {
             desiredConnection = false
             connectGeneration.incrementAndGet()
+            pendingRecoveryDue?.set(0L)
             tunnel.stop()
             // Stop means normal connectivity right away, with nothing left blocked.
             releaseGuard()
             activeAppProxy = null
             updateAppTraffic()
         }
-        mutable.update { it.copy(message = "Отключено", tried = null) }
+        mutable.update { it.copy(message = "", tried = null, hold = null, connectionError = null, recoveryPending = false,
+            changingConnection = false, reachability = TunnelReachability.UNCHECKED, healthMessage = "", tunnelLatencyMs = null) }
     }
 
     /** Report only a running VPN whose profile/settings still match the applied launch. */

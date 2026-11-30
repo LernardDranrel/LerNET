@@ -44,6 +44,9 @@ sealed class PolicyEvent {
     /** An HTTPS request through the tunnel itself succeeded: the config really works. */
     data object TunnelVerified : PolicyEvent()
 
+    /** The first missed application-path request is visible while confirmation is pending. */
+    data object TunnelCheckMissed : PolicyEvent()
+
     data object UserDisconnect : PolicyEvent()
 
     /**

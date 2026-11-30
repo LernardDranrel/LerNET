@@ -79,7 +79,7 @@ import app.lernet.engine.live.ChannelHealth
 import app.lernet.engine.live.ChannelWatch
 import app.lernet.engine.live.SilenceReport
 import app.lernet.engine.net.OutboundEndpoint
-import app.lernet.engine.policy.LinkHold
+import app.lernet.engine.policy.VpnStatus
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import app.lernet.log.LogShare
@@ -196,21 +196,18 @@ private fun HomeBody(
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
         ConnectionHero(
-            connection = snapshot.state,
-            status = when {
-                snapshot.waitingForNetwork -> stringResource(R.string.state_waiting_network)
-                snapshot.hold == LinkHold.ALL_SILENT -> snapshot.nextCheckAtMs?.let { at ->
+            vpn = snapshot.vpnStatus,
+            status = when (snapshot.vpnStatus) {
+                VpnStatus.WAITING_NETWORK -> stringResource(R.string.state_waiting_network)
+                VpnStatus.ALL_SILENT -> snapshot.nextCheckAtMs?.let { at ->
                     val left = app.lernet.engine.policy.RecheckJitter.label((at - System.currentTimeMillis()).coerceAtLeast(0L))
                     // A no-break space keeps the time on one line, as on Windows (LinkJudge.holdMessage).
                     stringResource(R.string.state_hold_all_silent_next, left.replace(' ', '\u00A0'))
                 } ?: stringResource(R.string.state_hold_all_silent)
-                snapshot.hold == LinkHold.JAMMED -> stringResource(R.string.state_hold_jammed)
-                snapshot.tried != null -> stringResource(R.string.state_holding_no_config)
-                else -> phaseLabel(snapshot.state)
+                else -> snapshot.vpnStatus.text
             },
             enabled = state.activeProfile != null || isSessionActive(snapshot.state),
             onToggle = { onIntent(HomeIntent.ToggleConnect) },
-            holding = snapshot.waitingForNetwork || snapshot.hold != null || snapshot.tried != null,
             // Holding: «Выключить VPN» is right below; failed: the error card has «Повторить».
             showAction = snapshot.tried == null && snapshot.state != ConnectionState.FAILED,
         )
@@ -708,16 +705,6 @@ private fun KeepAwakeWhileConnecting(connecting: Boolean) {
         onDispose { view.keepScreenOn = false }
     }
 }
-
-@Composable
-private fun phaseLabel(state: ConnectionState): String =
-    when (state) {
-        ConnectionState.DISCONNECTED -> stringResource(R.string.state_disconnected)
-        ConnectionState.CONNECTING -> stringResource(R.string.state_connecting)
-        ConnectionState.CONNECTED -> stringResource(R.string.state_connected)
-        ConnectionState.RECONNECTING -> stringResource(R.string.state_reconnecting)
-        ConnectionState.FAILED -> stringResource(R.string.state_failed)
-    }
 
 @Composable
 private fun ExitSessionDialog(onStay: () -> Unit, onExit: () -> Unit) {

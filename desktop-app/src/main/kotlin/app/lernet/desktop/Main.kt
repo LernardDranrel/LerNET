@@ -2,6 +2,11 @@
 
 package app.lernet.desktop
 
+import app.lernet.engine.policy.TunnelReachability
+import app.lernet.engine.policy.VpnAction
+import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.VpnTone
+
 import app.lernet.ui.controls.ProfileSelector
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -238,8 +243,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     val chrome = trayChrome(
         expertUi?.phase,
         expertUi?.tunnelHealth == app.lernet.engine.policy.ExpertTunnelHealth.ERROR,
-        tunnel.status,
-        ui.healthFailures,
+        ui.vpnStatus(tunnel),
     )
     val icon = painterResource(chrome.icon)
     Tray(
@@ -251,8 +255,10 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
             Item("Анализ сети", onClick = { networkWindowOpen = true })
             // Audit G7: «Подключить» or «Отключить» by the state, like the phone's notification.
             val expertOn = expertUi?.phase in setOf(ExpertPhase.RUNNING, ExpertPhase.STARTING, ExpertPhase.APPLYING, ExpertPhase.FAILED)
-            val vpnOn = ui.changingConnection || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RUNNING, TunnelStatus.RECONNECTING)
-            Item(if (expertOn || vpnOn) "Отключить" else "Подключить", onClick = {
+            val action = ui.vpnStatus(tunnel).action
+            val vpnOn = action == VpnAction.DISCONNECT
+            Item(if (expertOn || vpnOn) "Отключить" else if (action == VpnAction.WAIT) VpnStatus.STOPPING.text else "Подключить",
+                enabled = expertOn || action != VpnAction.WAIT, onClick = {
                 when {
                     expertOn -> expert?.dispatch(ExpertIntent.Stop)
                     vpnOn -> controller.disconnect()
@@ -522,21 +528,15 @@ internal fun workspaceStatus(expertUi: ExpertUiState?, tunnel: TunnelSnapshot, u
         }
     }
     val profile = ui.saved.profiles.firstOrNull { it.id == ui.saved.selectedProfileId }?.name
-    val holding = ui.tried != null && tunnel.status != TunnelStatus.STOPPED
-    // The same words and order as the phone's strip (shared StatusWords).
-    return when {
-        holding -> WorkspaceStatus(app.lernet.engine.text.StatusWords.NO_LINK_HELD, StatusTone.HOLD)
-        tunnel.status == TunnelStatus.RUNNING && ui.hold == app.lernet.engine.policy.LinkHold.JAMMED ->
-            WorkspaceStatus(app.lernet.engine.text.StatusWords.JAMMED, StatusTone.HOLD)
-        tunnel.status == TunnelStatus.RUNNING && ui.hold == app.lernet.engine.policy.LinkHold.ALL_SILENT ->
-            WorkspaceStatus(app.lernet.engine.text.StatusWords.HOLD, StatusTone.HOLD)
-        tunnel.status == TunnelStatus.RUNNING && ui.healthFailures >= 2 -> WorkspaceStatus(app.lernet.engine.text.StatusWords.NO_REPLY, StatusTone.PROBLEM)
-        tunnel.status == TunnelStatus.RUNNING -> WorkspaceStatus(app.lernet.engine.text.StatusWords.connected(profile, dnsOk = false), StatusTone.OK)
-        ui.changingConnection || tunnel.status == TunnelStatus.STARTING -> WorkspaceStatus(app.lernet.engine.text.StatusWords.CONNECTING, StatusTone.PROGRESS)
-        tunnel.status == TunnelStatus.RECONNECTING -> WorkspaceStatus(app.lernet.engine.text.StatusWords.RECONNECTING, StatusTone.PROGRESS)
-        tunnel.status == TunnelStatus.FAILED || ui.connectionError != null -> WorkspaceStatus(app.lernet.engine.text.StatusWords.FAILED, StatusTone.PROBLEM)
-        else -> WorkspaceStatus(app.lernet.engine.text.StatusWords.OFF)
-    }
+    val vpn = ui.vpnStatus(tunnel)
+    val text = if (vpn == VpnStatus.ONLINE) app.lernet.engine.text.StatusWords.connected(profile, false) else vpn.text
+    return WorkspaceStatus(text, when (vpn.tone) {
+        VpnTone.OFF -> StatusTone.NEUTRAL
+        VpnTone.PROGRESS -> StatusTone.PROGRESS
+        VpnTone.WARNING -> StatusTone.HOLD
+        VpnTone.GOOD -> StatusTone.OK
+        VpnTone.BAD -> StatusTone.PROBLEM
+    })
 }
 
 internal fun connectionCount(n: Int): String {
@@ -687,9 +687,8 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 // Secondary pages: no page title — tight gap under the buttons (journal had a large empty band).
                 Spacer(Modifier.height(if (tab == Tab.PROFILES) 18.dp else 8.dp))
                 when (tab) {
-                    Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.changingConnection, ui.probes, ui.tunnelLatencyMs, trace, controller,
+                    Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.vpnStatus(tunnel), ui.probes, ui.tunnelLatencyMs, trace, controller,
                         detail = homeDetail(ui, tunnel, holding),
-                        linkHold = ui.hold.takeIf { tunnel.status == TunnelStatus.RUNNING && !holding },
                         onImport = { groupId -> importGroupId = groupId; importOpen = true },
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         tried = ui.tried.takeIf { holding }, diagnostics = diagnostics,
@@ -1028,11 +1027,11 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
 }
 
 @Composable
-internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, changingConnection: Boolean, probes: Map<String, ProbeResult>, tunnelLatencyMs: Long?, trace: TraceSnapshot,
+internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnStatus, probes: Map<String, ProbeResult>, tunnelLatencyMs: Long?, trace: TraceSnapshot,
     controller: DesktopController, onImport: (String?) -> Unit,
     localProxy: LocalProxyAccess?, tried: FailoverReport?, diagnostics: CoreDiagnostics,
     onOpenRules: (String) -> Unit, onOpenJournal: () -> Unit, detail: String? = null,
-    linkHold: app.lernet.engine.policy.LinkHold? = null, connectionError: ConnectionError? = null) {
+    connectionError: ConnectionError? = null) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     LaunchedEffect(selected?.id) { selected?.let { controller.probe(listOf(it.id)) } }
     if (selected == null) {
@@ -1054,20 +1053,13 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, changingCon
     val endpoint = remember(selected.selectedOutbound?.singBoxJson) {
         selected.selectedOutbound?.let { OutboundPatch.read(it.singBoxJson) }
     }
-    val active = changingConnection || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RUNNING, TunnelStatus.RECONNECTING)
+    val active = vpn.action != VpnAction.CONNECT
     val holding = tried != null
     val proxyMode = controller.effectiveMode(selected) == RunMode.PROXY
     val group = saved.groups.firstOrNull { it.id == selected.groupId }
-    val failed = connectionError != null || tunnel.status == TunnelStatus.FAILED
-    val (statusTitle, statusTone) = when {
-        holding -> HomeWords.HOLDING to hold
-        // The same headline as the phone while LerNET holds a running tunnel (resilience hold states).
-        linkHold != null -> (detail?.takeIf { it.isNotBlank() } ?: app.lernet.engine.policy.LinkJudge.holdMessage(linkHold)) to hold
-        tunnel.status == TunnelStatus.RUNNING -> "Подключено" to green
-        active -> "Подключаемся…" to blue
-        failed && !active -> HomeWords.FAILED to desktopColors.error
-        else -> "Отключено" to muted
-    }
+    val failed = vpn == VpnStatus.FAILED
+    val statusTitle = if (vpn == VpnStatus.JAMMED || vpn == VpnStatus.ALL_SILENT) detail?.ifBlank { null } ?: vpn.text else vpn.text
+    val statusTone = vpnColor(vpn.tone)
     // Audit H7: one attention zone, the most important note first and «Ещё N» for the rest.
     val attention = buildList<@Composable () -> Unit> {
         // Same order as the phone: the error card first, then the hold report with its buttons inside.
@@ -1083,14 +1075,17 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, changingCon
             Column(Modifier.fillMaxWidth().testTag("home_center"), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // Orange while LerNET holds the tunnel, also when replies are jammed or every server is silent (as the phone).
-                ConnectionPower(active = active, holding = holding || linkHold != null,
-                    connected = tunnel.status == TunnelStatus.RUNNING && !changingConnection, failed = failed, onClick = {
-                        if (active) controller.disconnect() else controller.connect()
-                    })
+                ConnectionPower(vpn, statusTitle) {
+                    when (vpn.action) {
+                        VpnAction.CONNECT -> controller.connect()
+                        VpnAction.DISCONNECT -> controller.disconnect()
+                        VpnAction.WAIT -> Unit
+                    }
+                }
                 Text(statusTitle, style = MaterialTheme.typography.titleLarge, color = statusTone, fontWeight = FontWeight.SemiBold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.testTag("home_state"))
                 // Holding: «Выключить VPN» is in the report; failed: the error card has «Повторить» (as the phone).
-                if (!holding && !(failed && !active)) Text(if (active) HomeWords.TAP_DISCONNECT else HomeWords.TAP_CONNECT, color = muted, fontSize = 13.sp)
+                if (!holding && !failed && vpn.action != VpnAction.WAIT) Text(if (active) HomeWords.TAP_DISCONNECT else HomeWords.TAP_CONNECT, color = muted, fontSize = 13.sp)
                 detail?.takeIf { it.isNotBlank() && it != statusTitle && !failed }?.let {
                     Text(it, color = muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -1379,18 +1374,10 @@ private fun homeDetail(ui: DesktopUiState, tunnel: TunnelSnapshot, holding: Bool
     tunnel.status == TunnelStatus.STARTING -> null
     ui.changingConnection || tunnel.status == TunnelStatus.RECONNECTING ->
         ui.message.takeIf { it.isNotBlank() && it !in plainStates } ?: tunnel.message.takeIf { it !in plainStates }
-    tunnel.status == TunnelStatus.RUNNING && (ui.healthVerified != true || ui.healthFailures > 0) -> ui.healthMessage
+    tunnel.status == TunnelStatus.RUNNING && ui.reachability != TunnelReachability.VERIFIED -> ui.healthMessage
     tunnel.status == TunnelStatus.FAILED -> tunnel.message
     else -> null
 }?.let { app.lernet.engine.text.UserText.clean(it, "") }?.takeIf { it.isNotBlank() }
-
-internal fun tunnelStatusText(status: TunnelStatus): String = when (status) {
-    TunnelStatus.STOPPED -> "Отключено"
-    TunnelStatus.STARTING -> "Подключаемся…"
-    TunnelStatus.RUNNING -> "Подключено"
-    TunnelStatus.RECONNECTING -> "Переподключаемся…"
-    TunnelStatus.FAILED -> "Не удалось подключиться"
-}
 
 internal fun configCount(n: Int): String = app.lernet.engine.text.ConfigListWords.configCount(n)
 
@@ -1493,9 +1480,8 @@ private fun SegmentedChoice(choices: List<Pair<String, String>>, selected: Strin
 }
 
 @Composable
-private fun ConnectionPower(active: Boolean, holding: Boolean = false, connected: Boolean = active, failed: Boolean = false, onClick: () -> Unit) {
-    // Green only once connected; connecting stays blue and a failure is red, like on the phone.
-    val accent by animateColorAsState(if (holding) hold else if (connected) green else if (failed && !active) desktopColors.error else blue, tween(250), label = "power-color")
+private fun ConnectionPower(vpn: VpnStatus, title: String, onClick: () -> Unit) {
+    val accent by animateColorAsState(vpnColor(vpn.tone), tween(250), label = "power-color")
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
     val pressed by interactions.collectIsPressedAsState()
@@ -1503,8 +1489,12 @@ private fun ConnectionPower(active: Boolean, holding: Boolean = false, connected
     val elevation by animateDpAsState(if (pressed) 0.dp else if (hovered) 2.dp else 9.dp, tween(160), label = "power-shadow")
     val glow by animateFloatAsState(if (pressed) .12f else if (hovered) .20f else .30f, tween(180), label = "power-glow")
     Column(Modifier.width(130.dp).hoverable(interactions)
-        .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = if (active) "Отключить VPN" else "Подключить VPN" },
+        .clickable(interactionSource = interactions, indication = null, enabled = vpn.action != VpnAction.WAIT, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = when (vpn.action) {
+            VpnAction.DISCONNECT -> "Отключить VPN"
+            VpnAction.CONNECT -> "Подключить VPN"
+            VpnAction.WAIT -> VpnStatus.STOPPING.text
+        }; stateDescription = title },
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(112.dp).graphicsLayer {
             scaleX = scale
@@ -2622,11 +2612,12 @@ private fun Panel(modifier: Modifier = Modifier, compact: Boolean = false, conte
     }
 }
 
-private fun statusColor(status: TunnelStatus): Color = when (status) {
-    TunnelStatus.RUNNING -> Color(0xFF76D7A0)
-    TunnelStatus.FAILED -> Color(0xFFFF8989)
-    TunnelStatus.STARTING, TunnelStatus.RECONNECTING -> Color(0xFFFFD77A)
-    TunnelStatus.STOPPED -> muted
+internal fun vpnColor(tone: VpnTone): Color = when (tone) {
+    VpnTone.OFF -> muted
+    VpnTone.PROGRESS -> blue
+    VpnTone.WARNING -> hold
+    VpnTone.GOOD -> green
+    VpnTone.BAD -> desktopColors.error
 }
 
 

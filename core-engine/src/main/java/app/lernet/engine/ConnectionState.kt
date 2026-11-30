@@ -1,6 +1,9 @@
 package app.lernet.engine
 
 import app.lernet.engine.live.ChannelHealth
+import app.lernet.engine.live.ChannelWatch
+import app.lernet.engine.policy.TunnelReachability
+import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.net.HopStop
 
 enum class ConnectionState {
@@ -49,7 +52,20 @@ data class ConnectionSnapshot(
     val hold: app.lernet.engine.policy.LinkHold? = null,
     /** Wall clock of the next planned look while [hold] is set; null when none is planned. */
     val nextCheckAtMs: Long? = null,
+    val reachability: TunnelReachability = TunnelReachability.UNCHECKED,
 ) {
+    val vpnStatus: VpnStatus get() = when (state) {
+        ConnectionState.DISCONNECTED -> VpnStatus.OFF
+        ConnectionState.CONNECTING -> VpnStatus.STARTING
+        ConnectionState.RECONNECTING -> VpnStatus.RECONNECTING
+        ConnectionState.FAILED -> VpnStatus.FAILED
+        ConnectionState.CONNECTED -> when {
+            reachability == TunnelReachability.RETRYING -> VpnStatus.RETRYING
+            ChannelWatch.isHonestlyUnhealthy(channel) -> VpnStatus.NO_REPLY
+            else -> VpnStatus.running(reachability)
+        }
+    }.withHold(hold, tried != null, waitingForNetwork)
+
     companion object {
         fun idle(mode: RunMode = RunMode.FULL_VPN): ConnectionSnapshot =
             ConnectionSnapshot(

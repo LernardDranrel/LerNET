@@ -18,7 +18,7 @@ import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.RunMode
 import app.lernet.engine.TrafficDisplay
-import app.lernet.engine.live.ChannelHealth
+import app.lernet.engine.policy.VpnTone
 import app.lernet.engine.redact.LerNetLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,7 +127,12 @@ internal class ConnectionNotification(
         )
         return NotificationCompat.Builder(service, channelId)
             .setSmallIcon(if (content.status.needsAttention) R.drawable.ic_status_l_alert else R.drawable.ic_status_l)
-            .setColor(if (content.status.needsAttention) ALERT_COLOR else NORMAL_COLOR)
+            .setColor(when (content.status.vpn.tone) {
+                VpnTone.BAD -> ALERT_COLOR
+                VpnTone.WARNING, VpnTone.PROGRESS -> Color.rgb(225, 158, 55)
+                VpnTone.OFF -> Color.GRAY
+                VpnTone.GOOD -> NORMAL_COLOR
+            })
             .setContentTitle(title)
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(details))
@@ -149,15 +154,7 @@ internal class ConnectionNotification(
         ConnectionState.CONNECTING -> service.getString(R.string.notification_connecting)
         ConnectionState.RECONNECTING -> service.getString(R.string.notification_reconnecting)
         ConnectionState.FAILED -> service.getString(R.string.state_failed)
-        ConnectionState.CONNECTED -> service.getString(
-            when (status.channel) {
-                ChannelHealth.HOP_DOWN -> R.string.channel_down
-                ChannelHealth.HOP_LOST -> R.string.channel_lost
-                ChannelHealth.DATA_STALLED, ChannelHealth.PIPE_SILENT -> R.string.channel_stalled
-                ChannelHealth.TUNNEL_DEAD -> R.string.channel_tunnel_dead
-                ChannelHealth.UNKNOWN, ChannelHealth.HOP_UP -> R.string.state_connected
-            },
-        )
+        ConnectionState.CONNECTED -> status.vpn.text
     }
 
     private data class NotificationContent(

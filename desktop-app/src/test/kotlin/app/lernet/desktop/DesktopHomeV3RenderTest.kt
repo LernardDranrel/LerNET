@@ -89,7 +89,7 @@ class DesktopHomeV3RenderTest {
             LiveConnection("2", "bank.example", "10.0.0.2:443", "msedge.exe", "rule", listOf("direct"), 0, 0, "", "tcp", lastSeenAt = now - 1000))
         val scene = ImageComposeScene(1124, 900, Density(1f), content = theme {
             Row(Modifier.fillMaxSize().padding(22.dp)) {
-                ProfileHome(controller.state.value.saved, TunnelSnapshot(TunnelStatus.RUNNING), false, emptyMap(), null, TraceSnapshot(),
+                ProfileHome(controller.state.value.saved, TunnelSnapshot(TunnelStatus.RUNNING), app.lernet.engine.policy.VpnStatus.NO_CONFIG, emptyMap(), null, TraceSnapshot(),
                     controller, {}, localProxy = null, tried = report, diagnostics = CoreDiagnostics(connections = history),
                     onOpenRules = {}, onOpenJournal = {})
             }

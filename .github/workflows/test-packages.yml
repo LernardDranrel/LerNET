@@ -1,0 +1,132 @@
+name: Verify release packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/connection-state-audit]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Windows and shared suites with the native core
+        shell: pwsh
+        run: |
+          $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle-local'
+          .\gradlew.bat :desktop-app:test :core-routing:test :core-config-shared:test :core-engine-shared:test :desktop-app:createDistributable '-PlernetNativeIntegration=true' --continue --configure-on-demand --max-workers=3 --console=plain
+          $result = $LASTEXITCODE
+          $total = 0
+          $skipped = 0
+          foreach ($file in Get-ChildItem '*/build/test-results/test/TEST-*.xml') {
+            [xml]$xml = Get-Content -Raw $file.FullName
+            $total += [int]$xml.testsuite.tests
+            $skipped += [int]$xml.testsuite.skipped
+            foreach ($bad in $xml.SelectNodes('//failure|//error')) { Write-Host ($bad.GetAttribute('message')) }
+          }
+          "$total tests, $skipped skipped." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
+          exit $result
+      - name: Build with the release compiler
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'inno.exe'
+          $dest = Join-Path $env:RUNNER_TEMP 'inno'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $src
+          if ((Get-FileHash $src).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732') { throw 'Compiler digest differs' }
+          $p = Start-Process $src -ArgumentList '/PORTABLE=1','/CURRENTUSER','/VERYSILENT','/NORESTART',"/DIR=`"$dest`"" -WindowStyle Hidden -PassThru -Wait
+          if ($p.ExitCode) { throw 'Inno Setup failed' }
+          $env:LERNET_ISCC = Join-Path $dest 'ISCC.exe'
+          if (-not (Test-Path "$env:ANDROID_HOME/platforms/android-36/android.jar")) {
+            & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'platforms;android-36'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          .\build-windows.ps1 -PackageOnly
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = Get-Item artifacts/LerNET-*-portable.zip
+          $version = ($zip.Name -replace '^LerNET-|\-portable\.zip$','')
+          .\smoke-test-windows.ps1 -Archive $zip.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Rename-Item -LiteralPath $zip.FullName -NewName "LerNET-$version-windows-portable.zip"
+      - name: Check the real TUN and a same-version reinstall on this disposable machine
+        shell: pwsh
+        run: |
+          $archive = Get-Item artifacts/LerNET-*-windows-portable.zip
+          $image = Join-Path $env:RUNNER_TEMP 'portable'
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $image
+          python packaging/windows/qa/verify-release-tun.py "$image/LerNET" "$env:JAVA_HOME"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $target = Join-Path $env:RUNNER_TEMP 'installed'
+          $setup = Get-Item artifacts/LerNET-*-install.exe
+          foreach ($attempt in 1..2) {
+            $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$target`"" -WindowStyle Hidden -Wait -PassThru
+            if ($p.ExitCode) { throw "Setup failed on pass $attempt" }
+          }
+          $jar = (Get-Item "$image/LerNET/app/desktop-app-*.jar").Name
+          foreach ($name in 'LerNET.exe','lernet-protection-service.exe',"app/$jar",'app/LerNET.cfg','runtime/bin/server/jvm.dll') {
+            if ((Get-FileHash "$image/LerNET/$name").Hash -ne (Get-FileHash "$target/$name").Hash) { throw "Installer mismatch for $name" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            artifacts/*-install.exe
+            artifacts/*-windows-portable.zip
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-ui-and-tests
+          path: |
+            desktop-app/build/reports/ui/
+            desktop-app/build/test-results/test/TEST-*.xml
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build the Android release
+        run: bash gradlew :app:assembleRelease --configure-on-demand --max-workers=3 --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          compression-level: 0
+          if-no-files-found: error
+      - name: Run the Android tests
+        run: bash gradlew :app:testDebugUnitTest :core-engine:testDebugUnitTest :core-config:testDebugUnitTest --continue --configure-on-demand --max-workers=3 --console=plain
+      - name: Summarize Android test results
+        if: always()
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          import os
+          suites = [ET.parse(path).getroot() for path in Path('.').glob('*/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          counts = {k: sum(int(s.get(k, 0)) for s in suites) for k in ('tests','failures','errors','skipped')}
+          for suite in suites:
+              for test in suite.findall('testcase'):
+                  for failure in test.findall('failure') + test.findall('error'):
+                      print(test.get('classname'), test.get('name'), failure.get('message','')[:1200])
+          print(counts)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out: print(counts,file=out)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-ui-and-tests
+          path: |
+            app/build/reports/ui/
+            */build/test-results/testDebugUnitTest/TEST-*.xml

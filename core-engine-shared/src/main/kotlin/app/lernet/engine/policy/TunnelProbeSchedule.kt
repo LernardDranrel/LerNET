@@ -54,6 +54,9 @@ class TunnelProbeSchedule(
     /** The underlying network changed: check soon, ignoring the cooldown. */
     fun onNetworkChanged(nowMs: Long) {
         trafficSeen = false
+        inFlight = false
+        failures = 0
+        nextAt = null
         cooldownUntil = 0L
         plan(nowMs + firstMs(), Reason.NETWORK)
     }
