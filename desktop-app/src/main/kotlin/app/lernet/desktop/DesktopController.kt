@@ -168,6 +168,7 @@ class DesktopController(
         }
         process.lifecycle = object : TunnelLifecycle {
             override fun coreRunning() {
+                WindowsTunnelHealth.drop()
                 if (!simpleGuard.isEngaged()) return
                 thread(name = "lernet-windows-guard", isDaemon = true) { showGuard(simpleGuard.permitAdapter()) }
             }
@@ -308,7 +309,7 @@ class DesktopController(
                         val ticket = connectGeneration.get()
                         val health = WindowsTunnelHealth.check(saved.healthUrl, effectiveMode(profile), proxyAccess = state.value.localProxy)
                         if (ticket == connectGeneration.get() && tunnel.state.value.status == TunnelStatus.RUNNING) {
-                            val verdict = schedule.onResult(System.currentTimeMillis(), health.latencyMs != null && !health.routeConflict)
+                            val verdict = health.updateSchedule(schedule, System.currentTimeMillis())
                             if (health.routeConflict) {
                                 failedChecks = 0
                                 mutable.update { it.copy(healthMessage = health.error, healthFailures = 2,
@@ -320,17 +321,21 @@ class DesktopController(
                                     healthVerified = true, tunnelLatencyMs = health.latencyMs, tried = null) }
                             } else {
                                 // One more request through the node: it opens a connection, so it is budgeted too.
-                                val nodeAlive = takeActiveBudget() &&
+                                val nodeAlive = if (takeActiveBudget()) {
                                     runCatching {
                                         coreApi.delay(tag, saved.healthUrl, TunnelProbeSchedule.CHECK_TIMEOUT_MS.toInt())
                                     }.isSuccess
+                                } else null
                                 if (ticket == connectGeneration.get() && tunnel.state.value.status == TunnelStatus.RUNNING) {
                                     failedChecks = if (verdict == TunnelProbeSchedule.Verdict.FAILED) 2 else 1
-                                    val reason = if (nodeAlive) "Узел отвечает, но путь Windows через VPN не работает"
-                                        else "Трафик через VPN не проходит"
+                                    val reason = when (nodeAlive) {
+                                        true -> "Узел отвечает, но путь Windows через VPN не работает"
+                                        false -> "Трафик через VPN не проходит"
+                                        null -> "Нет ответа на проверку через VPN"
+                                    }
                                     mutable.update { it.copy(healthMessage = "$reason · ${health.error}",
                                         healthFailures = failedChecks, healthVerified = false, tunnelLatencyMs = null) }
-                                    if (failedChecks >= 2 && desiredConnection) {
+                                    if (failedChecks >= 2 && desiredConnection && nodeAlive != null) {
                                         val failedId = profile.id
                                         val error = health.error
                                         // A live node with a dead Windows path is not proof the config died.
@@ -1380,6 +1385,7 @@ class DesktopController(
      * on the old network are forgotten, and a retry that waits out a long pause starts in a second.
      */
     private fun onNetworkChanged(now: Long, running: Boolean) {
+        WindowsTunnelHealth.drop()
         networkChangedAt = now
         penalties.onNetworkChanged(now)
         backupHealth.clear()
@@ -1525,8 +1531,7 @@ class DesktopController(
                 if (!tryFailover(failedId) && desiredConnection) silentRound(failedId, "$detail · другой рабочий конфиг в папке не найден")
             }
             LinkDecision.RETRY_SAME ->
-                mutable.update { it.copy(healthMessage = if (hasAlternative) "$detail · ${LinkJudge.message(LinkDecision.RETRY_SAME)}"
-                    else "$detail · другого конфига в папке нет, пробуем этот же") }
+                mutable.update { it.copy(healthMessage = "$detail · повторим проверку соединения") }
         }
     }
 

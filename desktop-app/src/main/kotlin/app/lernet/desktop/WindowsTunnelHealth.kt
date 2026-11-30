@@ -9,6 +9,7 @@ import okhttp3.Request
 
 import app.lernet.engine.RunMode
 import app.lernet.engine.compile.ConfigAssembler
+import app.lernet.engine.policy.RecheckJitter
 import app.lernet.engine.policy.TunnelProbeSchedule
 import com.sun.jna.Memory
 import com.sun.jna.Native
@@ -21,6 +22,7 @@ import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.UnknownHostException
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Proxy
@@ -31,7 +33,17 @@ internal data class TunnelHealthResult(
     val latencyMs: Long? = null,
     val error: String = "",
     val routeConflict: Boolean = false,
-)
+) {
+    fun updateSchedule(schedule: TunnelProbeSchedule, now: Long): TunnelProbeSchedule.Verdict {
+        val verdict = schedule.onResult(now, latencyMs != null && !routeConflict)
+        if (verdict == TunnelProbeSchedule.Verdict.FAILED) {
+            // Even an idle Windows tunnel needs another check if the same core stays up.
+            // A network change or the controller's recovery plan can reschedule it.
+            schedule.planHold(now, RecheckJitter.nextMs())
+        }
+        return verdict
+    }
+}
 
 internal object WindowsRouteInspector {
     private interface IpHelper : StdCallLibrary {
@@ -99,12 +111,12 @@ internal object WindowsRouteInspector {
         return luid.value.also { check(it != 0L) { "Windows не передала LUID интерфейса $index" } }
     }
 
-    fun check(url: String): String? = runCatching {
+    fun check(url: String, resolve: (String) -> Array<InetAddress> = InetAddress::getAllByName): String? {
         val host = URI(url).host ?: error("У адреса проверки нет имени сервера")
-        val destinations = InetAddress.getAllByName(host)
+        val destinations = resolve(host)
         check(destinations.isNotEmpty()) { "Не удалось определить адрес сервера проверки" }
-        inspectRoutes(destinations.toList(), ::bestInterface, ::interfaceAlias)
-    }.getOrElse { app.lernet.engine.text.UserText.withReason("Не удалось подтвердить маршрут Windows через LerNET", it) }
+        return inspectRoutes(destinations.toList(), ::bestInterface, ::interfaceAlias)
+    }
 
     internal fun inspectRoutes(
         destinations: List<InetAddress>,
@@ -206,7 +218,18 @@ internal object WindowsTunnelHealth {
         proxyAccess: LocalProxyAccess? = null
     ): TunnelHealthResult {
         if (mode == RunMode.FULL_VPN) {
-            routeCheck(url)?.let { return TunnelHealthResult(error = it, routeConflict = true) }
+            val conflict = try {
+                routeCheck(url)
+            } catch (error: Exception) {
+                drop()
+                val stage = if (error is UnknownHostException) "Сбой DNS при проверке VPN"
+                    else "Не удалось проверить маршрут Windows через LerNET"
+                return TunnelHealthResult(error = app.lernet.engine.text.UserText.withReason(stage, error))
+            }
+            if (conflict != null) {
+                drop()
+                return TunnelHealthResult(error = conflict, routeConflict = true)
+            }
         }
         if (mode == RunMode.PROXY && proxyAccess == null) {
             // The local proxy requires a login and password; never fall back to a direct request.

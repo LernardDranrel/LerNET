@@ -4,6 +4,8 @@ import app.lernet.config.model.NormalizedOutbound
 import app.lernet.engine.RunMode
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.EnginePlatform
+import app.lernet.engine.policy.RecheckJitter
+import app.lernet.engine.policy.TunnelProbeSchedule
 import app.lernet.routing.RouteAction
 import app.lernet.routing.RouteCompiler
 import app.lernet.routing.RuleMatch
@@ -74,6 +76,69 @@ class WindowsConfigTest {
             server.stop(0)
         }
         assertThat(WindowsTunnelHealth.check(url, RunMode.FULL_VPN, 1_000, routeCheck = { null }).latencyMs).isNull()
+    }
+
+    @Test
+    fun aDnsFailureDoesNotSendHttpOrReportACompetingRouteAndCanRecover() {
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/health") { exchange ->
+            requests.incrementAndGet()
+            exchange.sendResponseHeaders(204, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/health"
+            val failed = WindowsTunnelHealth.check(url, RunMode.FULL_VPN, routeCheck = { target ->
+                WindowsRouteInspector.check(target) { throw java.net.UnknownHostException("probe.invalid") }
+            })
+            assertThat(failed.routeConflict).isFalse()
+            assertThat(failed.latencyMs).isNull()
+            assertThat(failed.error).contains("DNS")
+            assertThat(requests.get()).isEqualTo(0)
+            val recovered = WindowsTunnelHealth.check(url, RunMode.FULL_VPN, routeCheck = { null })
+            assertThat(recovered.latencyMs).isNotNull()
+            assertThat(requests.get()).isEqualTo(1)
+        } finally {
+            WindowsTunnelHealth.drop()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun aConfirmedReadTimeoutIsRecheckedEvenWhenTheTunnelIsIdle() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/health") { exchange ->
+            release.await(5, TimeUnit.SECONDS)
+            try { exchange.sendResponseHeaders(204, -1) } finally { exchange.close() }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/health"
+            val schedule = TunnelProbeSchedule(firstMs = { 0 }, confirmMs = { 1 })
+            schedule.onStart(0)
+            for (time in 0L..1L) {
+                assertThat(schedule.takeDue(time)).isNotNull()
+                val timedOut = WindowsTunnelHealth.check(url, RunMode.FULL_VPN, 200, routeCheck = { null })
+                assertThat(timedOut.latencyMs).isNull()
+                assertThat(timedOut.routeConflict).isFalse()
+                val verdict = timedOut.updateSchedule(schedule, time)
+                assertThat(verdict).isEqualTo(if (time == 0L) TunnelProbeSchedule.Verdict.CONFIRM else TunnelProbeSchedule.Verdict.FAILED)
+            }
+            release.countDown()
+            val retry = checkNotNull(schedule.nextCheckAt())
+            assertThat(retry - 1).isIn(com.google.common.collect.Range.closed(RecheckJitter.MIN_MS, RecheckJitter.MAX_MS))
+            assertThat(schedule.takeDue(retry)).isEqualTo(TunnelProbeSchedule.Reason.HOLD)
+            val recovered = WindowsTunnelHealth.check(url, RunMode.FULL_VPN, 2000, routeCheck = { null })
+            assertThat(recovered.updateSchedule(schedule, retry)).isEqualTo(TunnelProbeSchedule.Verdict.HEALTHY)
+            assertThat(schedule.nextCheckAt()).isNull()
+        } finally {
+            release.countDown()
+            WindowsTunnelHealth.drop()
+            server.stop(0)
+        }
     }
 
     @Test
