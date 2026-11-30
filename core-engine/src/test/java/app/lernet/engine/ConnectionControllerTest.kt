@@ -16,6 +16,7 @@ import app.lernet.engine.net.OutboundDialer
 import app.lernet.engine.net.OutboundEndpoint
 import app.lernet.engine.net.VpnGuard
 import app.lernet.engine.policy.TunnelProbeSchedule
+import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.ManualFailoverGroup
 import app.lernet.engine.policy.ReconnectSettings
 import com.google.common.truth.Truth.assertThat
@@ -618,6 +619,7 @@ class ConnectionControllerTest {
         controller.disconnect()
         runCurrent()
         assertThat(controller.snapshot.value.state).isEqualTo(ConnectionState.DISCONNECTED)
+        assertThat(controller.snapshot.value.vpnStatus).isEqualTo(VpnStatus.STOPPING)
         assertThat(engine.stopCount).isEqualTo(1)
         assertThat(engine.abortCount).isEqualTo(0)
 
@@ -625,6 +627,40 @@ class ConnectionControllerTest {
         runCurrent()
         assertThat(engine.abortCount).isEqualTo(1)
         assertThat(controller.snapshot.value.state).isEqualTo(ConnectionState.DISCONNECTED)
+        assertThat(controller.snapshot.value.vpnStatus).isEqualTo(VpnStatus.OFF)
+    }
+
+    @Test
+    fun newSessionWaitsUntilTheOldStopFinishes() = runTest(dispatcher) {
+        val engine = RecordingBoxEngine(hangStop = true)
+        val controller = controller(this, engine, hardStopTimeoutMs = 2_500)
+        reachConnected(this, controller, engine)
+        controller.disconnect()
+        controller.connect(sampleProfile(), catchAllNodes(), RunMode.FULL_VPN)
+        runCurrent()
+        assertThat(engine.startCount).isEqualTo(1)
+        assertThat(controller.snapshot.value.vpnStatus).isEqualTo(VpnStatus.STOPPING)
+        testScheduler.advanceTimeBy(2_500)
+        runCurrent()
+        assertThat(engine.abortCount).isEqualTo(1)
+        assertThat(engine.startCount).isEqualTo(2)
+        assertThat(controller.snapshot.value.cleanup).isEqualTo(EngineCleanup.NONE)
+    }
+
+    @Test
+    fun stopFailureAllowsAnotherStopAndNoOverlappingStart() = runTest(dispatcher) {
+        val engine = RecordingBoxEngine(hangStop = true).apply { failAbort = true }
+        val controller = controller(this, engine, hardStopTimeoutMs = 2_500)
+        reachConnected(this, controller, engine)
+        controller.disconnect()
+        testScheduler.advanceTimeBy(2_501)
+        assertThat(controller.snapshot.value.vpnStatus).isEqualTo(VpnStatus.STOP_FAILED)
+        engine.failAbort = false
+        controller.disconnect()
+        testScheduler.advanceTimeBy(2_501)
+        assertThat(engine.abortCount).isEqualTo(2)
+        assertThat(engine.startCount).isEqualTo(1)
+        assertThat(controller.snapshot.value.vpnStatus).isEqualTo(VpnStatus.OFF)
     }
 
     @Test
@@ -1547,8 +1583,10 @@ private class RecordingBoxEngine(
         }
     }
 
+    var failAbort = false
     override fun abort() {
         abortCount += 1
+        check(!failAbort) { "test host refused to stop" }
     }
 
     override suspend fun probeOutbound(tag: String, url: String, timeoutMs: Int): Result<Int> {

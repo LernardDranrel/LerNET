@@ -46,6 +46,7 @@ internal fun stripStatus(snapshot: ConnectionSnapshot, profileName: String?, exp
     when (expert?.phase) {
         ExpertSessionPhase.RUNNING -> {
             if (expert.tunnelHealth == ExpertTunnelHealth.ERROR) return StripStatus("Своя схема · сбой выхода", StripTone.BAD)
+            if (expert.tunnelHealth == ExpertTunnelHealth.PENDING) return StripStatus("Своя схема · проверяем выход", StripTone.WAIT)
             val count = expert.connections.count { it.active == true }
             return StripStatus(stringResource(R.string.status_expert_running,
                 pluralStringResource(R.plurals.connections_count, count, count)), StripTone.OK)

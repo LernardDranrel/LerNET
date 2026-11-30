@@ -658,6 +658,8 @@ class ConnectionController(
             PolicyEvent.EngineFailed(ConnectionCause.DialFailure(event.cause.detail))
         } else event
         val (next, commands) = machine.reduce(machineState, context, effective)
+        val repeatCleanup = effective == PolicyEvent.UserDisconnect &&
+            _snapshot.value.cleanup == EngineCleanup.UNCONFIRMED && commands.none { it is PolicyCommand.StopEngine }
         if (effective == PolicyEvent.TunnelVerified || effective == PolicyEvent.NetworkChanged) {
             channel = ChannelHealth.UNKNOWN
             shownPipeSilent = 0
@@ -666,6 +668,7 @@ class ConnectionController(
         machineState = next
         val hops = _snapshot.value
         _snapshot.value = next.snapshot.copy(
+            cleanup = if (commands.any { it is PolicyCommand.StopEngine } || repeatCleanup) EngineCleanup.STOPPING else hops.cleanup,
             waitingForNetwork = hops.waitingForNetwork && !underlayAvailable(),
             // Cleared only by real evidence that traffic flows again, or by the user's stop: an engine
             // restart on the same dead config is not a recovery.
@@ -692,8 +695,15 @@ class ConnectionController(
             pipeTunnelCount = shownPipeTunnel,
         )
         // LerNET's own requests follow the connection: through VPN, refused, or direct when off.
-        AppTraffic.set(AppTrafficRoute.of(next.snapshot.state, next.snapshot.compiledJson))
+        updateAppTraffic()
         commands.forEach { execute(it) }
+        if (repeatCleanup) execute(PolicyCommand.StopEngine(ConnectionCause.UserDisconnected))
+    }
+
+    private fun updateAppTraffic() {
+        val snapshot = _snapshot.value
+        AppTraffic.set(if (snapshot.cleanup == EngineCleanup.NONE) AppTrafficRoute.of(snapshot.state, snapshot.compiledJson)
+            else AppTraffic.Route.Closed)
     }
 
     private fun execute(command: PolicyCommand) {
@@ -734,16 +744,20 @@ class ConnectionController(
                 }
                 val json = stampedConfigJson()
                 val mode = machineState.snapshot.mode
-                armConnectTimeout()
                 // The path check sends packets past the VPN: it runs only by the user's button (refreshHop/previewHop).
                 CrashTrail.mark("controller StartEngine mode=$mode jsonBytes=${json.length}")
                 LerNetLog.i(TAG, RestartLog.line(command.reason, machineState.snapshot.attempt, 0L, "outbound=${command.outboundId}"))
                 val restoreGate = pendingRestoreGate
+                val previousStop = stopJob
+                val epoch = userIntentEpoch.get()
                 scope.launch {
-                    if (restoreGate != null && !restoreGate()) return@launch
+                    previousStop?.join()
+                    if (_snapshot.value.cleanup != EngineCleanup.NONE || userIntentEpoch.get() != epoch || restoreGate?.invoke() == false) return@launch
+                    if (_snapshot.value.state !in setOf(ConnectionState.CONNECTING, ConnectionState.RECONNECTING)) return@launch
+                    armConnectTimeout()
                     activeKey()?.let { handshakeBudget.record(it, clock()) }
                     runCatching { engine.start(json, mode) }
-                        .onFailure { error -> onStartFailed(error, json, "controller.engine.start") }
+                        .onFailure { error -> onStartFailed(error, json, "controller.engine.start", epoch) }
                 }
             }
             is PolicyCommand.StopEngine -> {
@@ -763,7 +777,14 @@ class ConnectionController(
                 if (stopJob?.isActive == true) {
                     return
                 }
-                stopJob = scope.launch { hardStopEngine() }
+                stopJob = scope.launch {
+                    val cleanup = hardStopEngine()
+                    mutex.withLock {
+                        stopJob = null
+                        _snapshot.value = _snapshot.value.copy(cleanup = cleanup)
+                        updateAppTraffic()
+                    }
+                }
             }
             is PolicyCommand.ScheduleRetry -> {
                 dropInFlightPath()
@@ -776,6 +797,7 @@ class ConnectionController(
                 groupProbeJob?.cancel()
                 failoverSwitchJob?.cancel()
                 val restoreGate = pendingRestoreGate
+                val epoch = userIntentEpoch.get()
                 pendingRecheck = command.takeIf { it.delayMs >= RecheckJitter.MIN_MS }
                 LerNetLog.i(TAG, RestartLog.line(command.reason, command.attempt, command.delayMs, "outbound=${command.outboundId}"))
                 if (pendingRecheck != null) {
@@ -786,7 +808,7 @@ class ConnectionController(
                     pendingRecheck = null
                     // An already scheduled retry must also respect a later network outage.
                     while (!underlayAvailable()) delay(1_000)
-                    if (restoreGate != null && !restoreGate()) return@launch
+                    if (_snapshot.value.cleanup != EngineCleanup.NONE || userIntentEpoch.get() != epoch || restoreGate?.invoke() == false) return@launch
                     armConnectTimeout()
                     loggedTunBytes = false
                     dnsOkInWindow = false
@@ -800,7 +822,7 @@ class ConnectionController(
                     CrashTrail.mark("controller ScheduleRetry mode=$mode jsonBytes=${json.length}")
                     activeKey()?.let { handshakeBudget.record(it, clock()) }
                     runCatching { engine.start(json, mode) }
-                        .onFailure { error -> onStartFailed(error, json, "controller.engine.retry") }
+                        .onFailure { error -> onStartFailed(error, json, "controller.engine.retry", epoch) }
                 }
             }
             PolicyCommand.RequestCheck -> probeSchedule?.let { schedule ->
@@ -867,20 +889,21 @@ class ConnectionController(
         }
     }
 
-    private suspend fun hardStopEngine() {
+    private suspend fun hardStopEngine(): EngineCleanup {
         val finished = withTimeoutOrNull(hardStopTimeoutMs) {
             runCatching { engine.stop() }
         }
-        when {
-            finished == null -> {
-                LerNetLog.e(TAG, "engine.stop timed out after ${hardStopTimeoutMs}ms, aborting")
-                engine.abort()
-            }
-            finished.isFailure -> {
-                val error = finished.exceptionOrNull()
-                LerNetLog.e(TAG, "engine.stop failed: ${error?.message}", error)
-                engine.abort()
-            }
+        if (finished?.isSuccess == true) return EngineCleanup.NONE
+        val error = finished?.exceptionOrNull()
+        LerNetLog.e(TAG, if (finished == null) "engine.stop timed out after ${hardStopTimeoutMs}ms, aborting"
+            else "engine.stop failed: ${error?.javaClass?.simpleName}", error)
+        return try {
+            engine.abort()
+            EngineCleanup.NONE
+        } catch (failure: Exception) {
+            LerNetLog.e(TAG, "engine.abort failed: ${failure.javaClass.simpleName}", failure)
+            CrashTrail.recordFailure("controller.engine.abort", failure)
+            EngineCleanup.UNCONFIRMED
         }
     }
 
@@ -931,8 +954,9 @@ class ConnectionController(
         else -> "сервер не отвечает"
     }
 
-    private suspend fun onStartFailed(error: Throwable, json: String, crumb: String) {
+    private suspend fun onStartFailed(error: Throwable, json: String, crumb: String, epoch: Long) = mutex.withLock {
         if (error is CancellationException) throw error
+        if (userIntentEpoch.get() != epoch) return@withLock
         LerNetLog.e(TAG, "engine.start failed: ${error.message}", error)
         CrashTrail.recordFailure(crumb, error)
         if (!standbyRefused && ConfigAssembler.hasStandby(json)) {
@@ -941,7 +965,7 @@ class ConnectionController(
             standbyTags = emptyMap()
             LerNetLog.w(TAG, "core refused the config with standby backups; next start without them")
         }
-        dispatch(PolicyEvent.EngineFailed(ConnectionCause.EngineStartFailed(error.message ?: "unknown")))
+        dispatchLocked(PolicyEvent.EngineFailed(ConnectionCause.EngineStartFailed(error.message ?: "unknown")))
     }
 
     private fun keyFromAssembled(json: String, tag: String): HandshakeKey? = runCatching {
@@ -1147,33 +1171,33 @@ class ConnectionController(
                     Result.failure(error)
                 }
                 mutex.withLock {
-                val after = _snapshot.value
-                if (after.state != ConnectionState.CONNECTED ||
-                    probeSchedule !== schedule ||
-                    after.activeProfileId != profileId ||
-                    after.activeOutboundId != outboundId
-                ) {
-                    return@launch
-                }
-                if (checkedNetwork != networkChangedAtMs) return@withLock
-                val verdict = synchronized(schedule) { schedule.onResult(healthClockMs, result.isSuccess) }
-                when (verdict) {
-                    TunnelProbeSchedule.Verdict.HEALTHY -> {
-                        LerNetLog.i(TAG, "tunnel check ok reason=$reason")
-                        dispatchLocked(PolicyEvent.TunnelVerified)
+                    val after = _snapshot.value
+                    if (after.state != ConnectionState.CONNECTED ||
+                        probeSchedule !== schedule ||
+                        after.activeProfileId != profileId ||
+                        after.activeOutboundId != outboundId
+                    ) {
+                        return@launch
                     }
-                    TunnelProbeSchedule.Verdict.CONFIRM -> {
-                        val detail = result.exceptionOrNull()?.message?.take(160) ?: "HTTPS probe failed"
-                        LerNetLog.w(TAG, "tunnel check failed (1/2) reason=$reason: $detail")
-                        dispatchLocked(PolicyEvent.TunnelCheckMissed)
+                    if (checkedNetwork != networkChangedAtMs) return@withLock
+                    val verdict = synchronized(schedule) { schedule.onResult(healthClockMs, result.isSuccess) }
+                    when (verdict) {
+                        TunnelProbeSchedule.Verdict.HEALTHY -> {
+                            LerNetLog.i(TAG, "tunnel check ok reason=$reason")
+                            dispatchLocked(PolicyEvent.TunnelVerified)
+                        }
+                        TunnelProbeSchedule.Verdict.CONFIRM -> {
+                            val detail = result.exceptionOrNull()?.message?.take(160) ?: "HTTPS probe failed"
+                            LerNetLog.w(TAG, "tunnel check failed (1/2) reason=$reason: $detail")
+                            dispatchLocked(PolicyEvent.TunnelCheckMissed)
+                        }
+                        TunnelProbeSchedule.Verdict.FAILED -> {
+                            val detail = result.exceptionOrNull()?.message?.take(160) ?: "HTTPS probe failed"
+                            LerNetLog.w(TAG, "tunnel check failed (2/2) reason=$reason: $detail")
+                            // The core keeps running: the machine looks for a checked replacement or holds.
+                            dispatchLocked(PolicyEvent.EngineFailed(ConnectionCause.TunnelHealthFailed(detail)))
+                        }
                     }
-                    TunnelProbeSchedule.Verdict.FAILED -> {
-                        val detail = result.exceptionOrNull()?.message?.take(160) ?: "HTTPS probe failed"
-                        LerNetLog.w(TAG, "tunnel check failed (2/2) reason=$reason: $detail")
-                        // The core keeps running: the machine looks for a checked replacement or holds.
-                        dispatchLocked(PolicyEvent.EngineFailed(ConnectionCause.TunnelHealthFailed(detail)))
-                    }
-                }
                 }
             }
         }

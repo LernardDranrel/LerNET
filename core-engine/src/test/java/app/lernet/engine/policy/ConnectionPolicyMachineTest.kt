@@ -12,6 +12,25 @@ class ConnectionPolicyMachineTest {
     private val reconnect = ReconnectSettings(maxAttempts = 3, initialBackoffMs = 1_000, backoffCapMs = 8_000)
 
     @Test
+    fun signalEvidenceAndUserStopDetermineTheDisplayedStatus() {
+        var state = connected()
+        fun step(event: PolicyEvent): VpnStatus {
+            state = machine.reduce(state, ctx(), event).first
+            return state.snapshot.vpnStatus
+        }
+        assertThat(state.snapshot.vpnStatus).isEqualTo(VpnStatus.CHECKING)
+        assertThat(step(PolicyEvent.DnsPathOk)).isEqualTo(VpnStatus.CHECKING)
+        assertThat(step(status(500, 0))).isEqualTo(VpnStatus.CHECKING)
+        assertThat(step(PolicyEvent.TunnelCheckMissed)).isEqualTo(VpnStatus.RETRYING)
+        assertThat(step(tunnelDead())).isEqualTo(VpnStatus.NO_REPLY)
+        assertThat(step(PolicyEvent.TunnelVerified)).isEqualTo(VpnStatus.ONLINE)
+        assertThat(step(PolicyEvent.NetworkChanged)).isEqualTo(VpnStatus.CHECKING)
+        assertThat(step(PolicyEvent.UserDisconnect)).isEqualTo(VpnStatus.OFF)
+        assertThat(step(PolicyEvent.TunnelVerified)).isEqualTo(VpnStatus.OFF)
+        assertThat(step(PolicyEvent.TunnelCheckMissed)).isEqualTo(VpnStatus.OFF)
+    }
+
+    @Test
     fun startThenConnected() {
         var state = MachineState.idle()
         val started = machine.reduce(state, ctx(), startEvent()).also { state = it.first }
@@ -169,6 +188,9 @@ class ConnectionPolicyMachineTest {
         var state = connected()
         state = machine.reduce(state, ctx(), PolicyEvent.EngineFailed(ConnectionCause.DialTimeout(5))).first
         assertThat(state.consecutiveFailures).isEqualTo(1)
+        state = machine.reduce(state, ctx(), PolicyEvent.TunnelVerified).first
+        assertThat(state.consecutiveFailures).isEqualTo(1)
+        state = machine.reduce(state, ctx(), PolicyEvent.OutboundReady).first
         state = machine.reduce(state, ctx(), PolicyEvent.TunnelVerified).first
         assertThat(state.consecutiveFailures).isEqualTo(0)
     }

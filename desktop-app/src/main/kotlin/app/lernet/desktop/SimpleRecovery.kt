@@ -20,10 +20,13 @@ internal object SimpleRecovery {
      */
     const val QUICK_ATTEMPTS = 4
 
-    /** True only for failures that a retry cannot fix; then the guard is released. */
-    fun isTerminal(failure: TunnelFailure?): Boolean = failure == TunnelFailure.TUN_PERMISSION
+    /** An unconfirmed stop still owns its process. Only an explicit stop may be retried. */
+    fun isTerminal(failure: TunnelFailure?): Boolean = when (failure) {
+        TunnelFailure.TUN_PERMISSION, TunnelFailure.STOP_UNCONFIRMED -> true
+        null -> false
+    }
 
-    fun releasesGuard(failure: TunnelFailure?): Boolean = isTerminal(failure)
+    fun releasesGuard(failure: TunnelFailure?): Boolean = failure == TunnelFailure.TUN_PERMISSION
 
     fun retries(desired: Boolean, failure: TunnelFailure?, swapped: Boolean): Boolean =
         desired && !swapped && !isTerminal(failure)

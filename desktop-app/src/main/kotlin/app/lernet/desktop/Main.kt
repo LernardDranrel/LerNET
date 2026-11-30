@@ -242,7 +242,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     }
     val chrome = trayChrome(
         expertUi?.phase,
-        expertUi?.tunnelHealth == app.lernet.engine.policy.ExpertTunnelHealth.ERROR,
+        expertUi?.tunnelHealth,
         ui.vpnStatus(tunnel),
     )
     val icon = painterResource(chrome.icon)
@@ -518,6 +518,8 @@ internal fun workspaceStatus(expertUi: ExpertUiState?, tunnel: TunnelSnapshot, u
             ExpertPhase.RUNNING, ExpertPhase.APPLYING ->
                 if (expertUi.tunnelHealth == app.lernet.engine.policy.ExpertTunnelHealth.ERROR) {
                     WorkspaceStatus("Своя схема · сбой выхода", StatusTone.PROBLEM)
+                } else if (expertUi.tunnelHealth == app.lernet.engine.policy.ExpertTunnelHealth.PENDING) {
+                    WorkspaceStatus("Своя схема · проверяем выход", StatusTone.HOLD)
                 } else {
                     WorkspaceStatus("Своя схема работает · ${connectionCount(active)}", StatusTone.OK)
                 }

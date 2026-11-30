@@ -28,6 +28,7 @@ enum class VpnStatus(val text: String, val tone: VpnTone, val action: VpnAction)
     fun withHold(hold: LinkHold?, tried: Boolean, waitingForNetwork: Boolean = false): VpnStatus = when {
         action != VpnAction.DISCONNECT || this == STOP_FAILED -> this
         waitingForNetwork -> WAITING_NETWORK
+        this == NO_REPLY -> NO_REPLY
         tried -> NO_CONFIG
         hold == LinkHold.ALL_SILENT -> ALL_SILENT
         hold == LinkHold.JAMMED -> JAMMED

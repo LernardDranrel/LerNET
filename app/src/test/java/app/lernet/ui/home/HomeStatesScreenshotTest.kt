@@ -281,11 +281,5 @@ class HomeStatesScreenshotTest {
         rule.onNodeWithText("Подписка · example.com").performClick()
         rule.mainClock.advanceTimeBy(500)
         save("phone-drawer-subscription")
-        File("/workspace/projects/LerNET-ui3/out/vpn-sidebar").mkdirs()
-        File("build/reports/ui/states/phone-drawer-subscription.png")
-            .copyTo(File("/workspace/projects/LerNET-ui3/out/vpn-sidebar/android-vpn-drawer-subscription.png"), overwrite = true)
-        File("build/reports/ui/states/phone-drawer.png")
-            .takeIf { it.exists() }
-            ?.copyTo(File("/workspace/projects/LerNET-ui3/out/vpn-sidebar/android-vpn-drawer-before.png"), overwrite = true)
     }
 }

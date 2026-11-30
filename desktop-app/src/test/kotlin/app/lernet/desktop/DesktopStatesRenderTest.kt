@@ -1,6 +1,7 @@
 package app.lernet.desktop
 
 import app.lernet.engine.policy.TunnelReachability
+import app.lernet.engine.policy.VpnStatus
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +15,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -74,6 +76,7 @@ class DesktopStatesRenderTest {
         height: Int,
         state: StoredState = sample(),
         preview: DesktopScreenPreview,
+        expectedPower: VpnStatus? = null,
         setup: (DesktopController) -> Unit = {},
     ) {
         // An administrator window: VPN mode, as on the phone (on Linux the token check says «not elevated»).
@@ -97,6 +100,19 @@ class DesktopStatesRenderTest {
             scene.render(t).use { image ->
                 val bytes = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes }
                 File("build/ux-states").apply { mkdirs() }.resolve("$name.png").writeBytes(bytes)
+                if (expectedPower != null) {
+                    val power = nodes(scene).single { it.config.getOrNull(SemanticsProperties.StateDescription) == expectedPower.text }
+                    val bounds = power.boundsInRoot
+                    val rendered = javax.imageio.ImageIO.read(bytes.inputStream())
+                    val accent = vpnColor(expectedPower.tone).toArgb()
+                    var matching = 0
+                    for (y in bounds.top.toInt() until bounds.bottom.toInt()) {
+                        for (x in bounds.left.toInt() until bounds.right.toInt()) {
+                            if (rendered.getRGB(x, y) == accent) matching++
+                        }
+                    }
+                    assertThat(matching).isGreaterThan(3)
+                }
             }
             val all = texts(scene)
             listOf("TCP", "Канал HTTP", "B/s", "хоп", "Required value", "Exception", "null.", "sing-box JSON", "VPN/TUN").forEach { word ->
@@ -116,11 +132,13 @@ class DesktopStatesRenderTest {
         } finally { scene.close(); controller.close(); WindowsElevation.overrideForTests = null }
     }
 
-    private fun texts(scene: ImageComposeScene): List<String> {
+    private fun nodes(scene: ImageComposeScene): List<SemanticsNode> {
         fun flatten(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::flatten)
         return scene.semanticsOwners.flatMap { flatten(it.rootSemanticsNode) }
-            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
     }
+
+    private fun texts(scene: ImageComposeScene): List<String> = nodes(scene)
+        .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
 
     private val off = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED), { it.copy(probes = goodProbes) })
     private val connecting = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STARTING, "Запускаем VPN"),
@@ -171,6 +189,13 @@ class DesktopStatesRenderTest {
     @Test fun off1100() = render("win-off-1100", 1100, 760, preview = off)
     @Test fun connectingWide() = render("win-connecting-wide", 1440, 900, preview = connecting)
     @Test fun connectedWide() = render("win-connected-wide", 1440, 900, preview = connected)
+
+    @Test fun checkingPowerIsAmber() = render("win-checking", 1024, 720,
+        preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RUNNING)), expectedPower = VpnStatus.CHECKING)
+
+    @Test fun timeoutPowerIsRed() = render("win-no-reply", 1024, 720, preview =
+        DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RUNNING), { it.copy(reachability = TunnelReachability.NO_REPLY) }),
+        expectedPower = VpnStatus.NO_REPLY)
     @Test fun connectedNarrow() = render("win-connected-1024", 1024, 720, preview = connected)
     // As the phone's holding fixture: one branch this platform skips («Ещё 1» under the report).
     private fun withSkipped() = sample().let { it.copy(rules = it.rules +

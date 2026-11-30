@@ -14,6 +14,8 @@ enum class ConnectionState {
     FAILED,
 }
 
+enum class EngineCleanup { NONE, STOPPING, UNCONFIRMED }
+
 data class FailoverBanner(
     val fromName: String,
     val toName: String,
@@ -53,8 +55,15 @@ data class ConnectionSnapshot(
     /** Wall clock of the next planned look while [hold] is set; null when none is planned. */
     val nextCheckAtMs: Long? = null,
     val reachability: TunnelReachability = TunnelReachability.UNCHECKED,
+    val cleanup: EngineCleanup = EngineCleanup.NONE,
 ) {
-    val vpnStatus: VpnStatus get() = when (state) {
+    val vpnStatus: VpnStatus get() = when (cleanup) {
+        EngineCleanup.STOPPING -> VpnStatus.STOPPING
+        EngineCleanup.UNCONFIRMED -> VpnStatus.STOP_FAILED
+        EngineCleanup.NONE -> sessionStatus()
+    }
+
+    private fun sessionStatus(): VpnStatus = when (state) {
         ConnectionState.DISCONNECTED -> VpnStatus.OFF
         ConnectionState.CONNECTING -> VpnStatus.STARTING
         ConnectionState.RECONNECTING -> VpnStatus.RECONNECTING

@@ -59,7 +59,7 @@ import org.robolectric.shadows.ShadowDialog
 class ExpertReviewShotsTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private val outDir = File("/workspace/projects/LerNET-ui3/out/android-expert-ui").also { it.mkdirs() }
+    private val outDir = File("build/reports/ui/android-expert").also { it.mkdirs() }
 
     private val subUrl = "https://example.com/sub"
 

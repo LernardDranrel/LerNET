@@ -24,6 +24,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.RunMode
+import app.lernet.engine.policy.VpnAction
 import app.lernet.engine.log.CrashTrail
 import app.lernet.engine.log.JournalCeiling
 import app.lernet.engine.net.OutboundEndpoint
@@ -711,7 +712,9 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun toggleConnect() {
         val current = state.value
-        if (isSessionActive(current.snapshot.state)) {
+        val action = current.snapshot.vpnStatus.action
+        if (action == VpnAction.WAIT) return
+        if (action == VpnAction.DISCONNECT) {
             LerNetLog.i(TAG, "ui disconnect state=${current.snapshot.state}")
             controller.disconnect()
             (appContext as LerNetApp).logStore.markClean()

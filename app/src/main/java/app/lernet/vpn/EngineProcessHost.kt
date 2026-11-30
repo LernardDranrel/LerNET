@@ -28,6 +28,7 @@ class AndroidEngineProcessHost @Inject constructor(
     private val vpnRunning = AtomicBoolean(false)
     private val proxyRunning = AtomicBoolean(false)
 
+    @Synchronized
     override fun start(mode: RunMode) {
         val commands = EngineHostPlanner.start(mode, vpnRunning.get(), proxyRunning.get())
         LerNetLog.i(TAG, "host.start $mode commands=$commands")
@@ -44,10 +45,20 @@ class AndroidEngineProcessHost @Inject constructor(
         }
     }
 
+    @Synchronized
     override fun stop() {
         val commands = EngineHostPlanner.stopAll(vpnRunning.get(), proxyRunning.get())
         LerNetLog.i(TAG, "host.stop commands=$commands")
-        commands.forEach(::execute)
+        var firstFailure: Exception? = null
+        for (command in commands) {
+            try {
+                execute(command)
+            } catch (failure: Exception) {
+                LerNetLog.e(TAG, "host.stop ${command.target}: ${failure.javaClass.simpleName}", failure)
+                if (firstFailure == null) firstFailure = failure
+            }
+        }
+        firstFailure?.let { throw it }
         vpnRunning.set(false)
         proxyRunning.set(false)
     }
@@ -57,15 +68,14 @@ class AndroidEngineProcessHost @Inject constructor(
         when (command.action) {
             HostAction.START_FOREGROUND -> {
                 CrashTrail.mark("host START_FOREGROUND ${command.target}")
-                runCatching { ContextCompat.startForegroundService(context, Intent(context, service).setAction(ACTION_SIMPLE_START)) }
-                    .onFailure { LerNetLog.e(TAG, "startForegroundService ${command.target} failed: ${it.message}", it) }
+                checkNotNull(ContextCompat.startForegroundService(context, Intent(context, service).setAction(ACTION_SIMPLE_START))) {
+                    "Foreground service could not be started: ${command.target}"
+                }
             }
             HostAction.SIGNAL_STOP ->
                 runCatching { context.startService(Intent(context, service).setAction(ACTION_HARD_STOP)) }
                     .onFailure { LerNetLog.w(TAG, "signal stop ${command.target} failed: ${it.message}", it) }
-            HostAction.STOP_SERVICE ->
-                runCatching { context.stopService(Intent(context, service)) }
-                    .onFailure { LerNetLog.w(TAG, "stopService ${command.target} failed: ${it.message}", it) }
+            HostAction.STOP_SERVICE -> context.stopService(Intent(context, service))
         }
     }
 

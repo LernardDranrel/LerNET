@@ -145,17 +145,10 @@ internal class ConnectionNotification(
             .build()
     }
 
-    private fun statusText(status: ConnectionNotificationState, starting: Boolean): String = when (status.state) {
-        ConnectionState.DISCONNECTED -> service.getString(
-            if (!starting) R.string.state_disconnected
-            else if (mode == RunMode.FULL_VPN) R.string.vpn_starting
-            else R.string.notification_proxy_starting,
-        )
-        ConnectionState.CONNECTING -> service.getString(R.string.notification_connecting)
-        ConnectionState.RECONNECTING -> service.getString(R.string.notification_reconnecting)
-        ConnectionState.FAILED -> service.getString(R.string.state_failed)
-        ConnectionState.CONNECTED -> status.vpn.text
-    }
+    private fun statusText(status: ConnectionNotificationState, starting: Boolean): String =
+        if (starting && status.vpn == app.lernet.engine.policy.VpnStatus.OFF) {
+            service.getString(if (mode == RunMode.FULL_VPN) R.string.vpn_starting else R.string.notification_proxy_starting)
+        } else status.vpn.text
 
     private data class NotificationContent(
         val status: ConnectionNotificationState,

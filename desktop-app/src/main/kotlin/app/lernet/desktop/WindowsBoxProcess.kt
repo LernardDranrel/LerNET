@@ -284,7 +284,7 @@ class WindowsBoxProcess internal constructor(
     }
 
     override fun close() {
-        stop()
+        stop(waitForExit = true)
     }
 
     private val sessionJournal = DiagnosticJournal()

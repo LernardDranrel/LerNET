@@ -79,7 +79,11 @@ internal fun ConnectionHero(
         animationSpec = motionTween(reduceMotion, 240),
         label = "power-accent",
     )
-    val action = stringResource(if (active) R.string.disconnect else R.string.connect)
+    val action = when (vpn.action) {
+        VpnAction.CONNECT -> stringResource(R.string.connect)
+        VpnAction.DISCONNECT -> stringResource(R.string.disconnect)
+        VpnAction.WAIT -> vpn.text
+    }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val hovered by interaction.collectIsHoveredAsState()

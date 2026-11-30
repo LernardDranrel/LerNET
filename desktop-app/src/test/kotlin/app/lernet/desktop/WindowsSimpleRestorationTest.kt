@@ -160,8 +160,12 @@ class WindowsSimpleRestorationTest {
             assertThat(tunnel.hasOwnedProcess()).isTrue()
             assertThat(tunnel.captureRunningLaunch()).isNull()
             assertThat(tunnel.state.value.status).isEqualTo(TunnelStatus.FAILED)
+            assertThat(tunnel.state.value.failure).isEqualTo(TunnelFailure.STOP_UNCONFIRMED)
             assertThat(runCatching { tunnel.start(Path.of("second.exe"), "second") }.exceptionOrNull()).isNotNull()
             assertThat(launches.get()).isEqualTo(1)
+            fake.exit()
+            withTimeout(10_000) { tunnel.state.first { it.status == TunnelStatus.STOPPED } }
+            assertThat(tunnel.hasOwnedProcess()).isFalse()
         } finally {
             fake.exit()
             assertThat(tunnel.stop(waitForExit = true)).isTrue()

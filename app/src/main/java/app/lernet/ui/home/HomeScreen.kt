@@ -80,6 +80,7 @@ import app.lernet.engine.live.ChannelWatch
 import app.lernet.engine.live.SilenceReport
 import app.lernet.engine.net.OutboundEndpoint
 import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.VpnAction
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import app.lernet.log.LogShare
@@ -169,7 +170,8 @@ private fun HomeBody(
 ) {
     val snapshot = state.snapshot
     // As on Windows: no configs — no power button and no link card, only what to add and the button that adds it.
-    if (state.profiles.isEmpty() && !isSessionActive(snapshot.state)) {
+    val vpn = snapshot.vpnStatus
+    if (state.profiles.isEmpty() && vpn.action == VpnAction.CONNECT) {
         NoConfigsHome(onAddConfig, modifier)
         return
     }
@@ -196,20 +198,20 @@ private fun HomeBody(
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
         ConnectionHero(
-            vpn = snapshot.vpnStatus,
-            status = when (snapshot.vpnStatus) {
+            vpn = vpn,
+            status = when (vpn) {
                 VpnStatus.WAITING_NETWORK -> stringResource(R.string.state_waiting_network)
                 VpnStatus.ALL_SILENT -> snapshot.nextCheckAtMs?.let { at ->
                     val left = app.lernet.engine.policy.RecheckJitter.label((at - System.currentTimeMillis()).coerceAtLeast(0L))
                     // A no-break space keeps the time on one line, as on Windows (LinkJudge.holdMessage).
                     stringResource(R.string.state_hold_all_silent_next, left.replace(' ', '\u00A0'))
                 } ?: stringResource(R.string.state_hold_all_silent)
-                else -> snapshot.vpnStatus.text
+                else -> vpn.text
             },
-            enabled = state.activeProfile != null || isSessionActive(snapshot.state),
+            enabled = vpn.action != VpnAction.WAIT && (state.activeProfile != null || vpn.action == VpnAction.DISCONNECT),
             onToggle = { onIntent(HomeIntent.ToggleConnect) },
             // Holding: «Выключить VPN» is right below; failed: the error card has «Повторить».
-            showAction = snapshot.tried == null && snapshot.state != ConnectionState.FAILED,
+            showAction = snapshot.tried == null && vpn != VpnStatus.FAILED && vpn != VpnStatus.STOPPING,
         )
         ProfileLine(
             name = state.activeProfile?.name,
@@ -221,7 +223,7 @@ private fun HomeBody(
         )
         // Audit H7: one zone, most important first; the rest fold behind «Ещё N».
         val attention = buildList<@Composable ColumnScope.() -> Unit> {
-            if (snapshot.state == ConnectionState.FAILED) add {
+            if (vpn == VpnStatus.FAILED) add {
                 FailedCard(
                     cause = snapshot.cause,
                     onRetry = { onIntent(HomeIntent.ToggleConnect) },

@@ -77,3 +77,11 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as server:
         finally:
             if proc.poll() is None: proc.terminate()
             proc.wait(10)
+        remaining = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             f"@(Get-NetRoute -DestinationPrefix '{target}/32' -ErrorAction SilentlyContinue | Where-Object InterfaceAlias -eq 'LerNET').Count"],
+            check=True, capture_output=True, text=True, timeout=20,
+        )
+        if remaining.stdout.strip() != "0":
+            raise RuntimeError("The LerNET test route remained after the core exited")
+        print("The controlled route was removed after shutdown.")

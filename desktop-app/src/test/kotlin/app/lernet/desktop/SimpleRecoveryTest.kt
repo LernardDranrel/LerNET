@@ -9,6 +9,8 @@ class SimpleRecoveryTest {
         assertThat(SimpleRecovery.releasesGuard(TunnelFailure.TUN_PERMISSION)).isTrue()
         // Preflight error, core check failure, failed failover start: network stays closed.
         assertThat(SimpleRecovery.releasesGuard(null)).isFalse()
+        assertThat(SimpleRecovery.releasesGuard(TunnelFailure.STOP_UNCONFIRMED)).isFalse()
+        assertThat(SimpleRecovery.retries(true, TunnelFailure.STOP_UNCONFIRMED, false)).isFalse()
     }
 
     @Test

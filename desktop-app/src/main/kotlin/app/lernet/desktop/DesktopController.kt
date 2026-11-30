@@ -109,6 +109,7 @@ data class DesktopUiState(
     val healthMessage: String = "",
     val reachability: TunnelReachability = TunnelReachability.UNCHECKED,
     val recoveryPending: Boolean = false,
+    val waitingForNetwork: Boolean = false,
     /** HTTP response time measured by sing-box through the selected outbound. */
     val tunnelLatencyMs: Long? = null,
     /** Shown only when the VPN-mode guard could not close Windows outside LerNET. */
@@ -268,7 +269,7 @@ class DesktopController(
                     // A started core is no proof the config works: failures reset only on a verified reply.
                     schedule = TunnelProbeSchedule().also { it.onStart(System.currentTimeMillis()) }
                     traffic.clear()
-                    lastReplies = 0L
+                    lastReplies = traffic.replies
                     synchronized(blockingDetector) { blockingDetector.reset() }
                     failedChecks = 0
                     mutable.update { it.copy(message = "", healthMessage = "Проверяем соединение", reachability = TunnelReachability.UNCHECKED, tunnelLatencyMs = null) }
@@ -282,8 +283,10 @@ class DesktopController(
                 if (hintRequest.getAndSet(false)) schedule.onHint(now)
                 holdRequest.getAndSet(-1L).takeIf { it >= 0L }?.let { schedule.planHold(now, it) }
                 if (networkMoved) {
+                    lastReplies = traffic.replies
                     schedule.onNetworkChanged(now)
-                    mutable.update { it.copy(healthMessage = "Сеть изменилась · проверяем VPN", reachability = TunnelReachability.UNCHECKED, tunnelLatencyMs = null) }
+                    mutable.update { it.copy(healthMessage = "Сеть изменилась · проверяем VPN", waitingForNetwork = false,
+                        reachability = TunnelReachability.UNCHECKED, tunnelLatencyMs = null) }
                 }
                 // Replies through the VPN exit: the config works, whatever was suspected (same as Android).
                 if (traffic.replies > lastReplies) {
@@ -345,7 +348,7 @@ class DesktopController(
                                         val failure = if (nodeAlive) LinkFailure.ENGINE_ERROR else LinkFailure.TUNNEL_DEAD
                                         // Off the loop: a silent neighbour can take up to a minute to probe.
                                         val failures = failedChecks
-                                        failoverRunner.launch { actOnLinkFailure(failedId, failure, failures, "$reason · $error") }
+                                        failoverRunner.launch { actOnLinkFailure(ticket, failedId, failure, failures, "$reason · $error") }
                                         failedChecks = 0
                                     }
                                 }
@@ -369,27 +372,30 @@ class DesktopController(
                 val failure = tunnel.state.value.failure
                 val failMessage = tunnel.state.value.message
                 val failedId = state.value.saved.selectedProfileId
-                val search = {
+                val ticket = connectGeneration.get()
+                val search = search@ {
+                    if (!wantsSession(ticket) || SimpleRecovery.isTerminal(failure)) return@search
                     // Same rule as Android: the core is started again after a pause; the second failure in a
                     // row (or the end of the quick tries) looks for a checked replacement in the folder.
                     val attempt = recoveryAttempt.get() + 1
-                    val switch = !permissionFailure && failedId != null && desiredConnection && coreFailureSwitches(failedId, attempt)
+                    val switch = failedId != null && coreFailureSwitches(failedId, attempt)
                     if (switch) {
                         penalties.fail(failedId!!, System.currentTimeMillis())
                     } else if (failedId != null && attempt > SimpleRecovery.QUICK_ATTEMPTS) {
                         penalties.fail(failedId, System.currentTimeMillis())
                         silentRounds.incrementAndGet()
                     }
-                    val swapped = switch && tryFailover(failedId!!)
+                    val swapped = switch && tryFailover(failedId!!, ticket)
+                    if (!wantsSession(ticket)) return@search
                     if (switch && !swapped) silentRounds.incrementAndGet()
                     // The old code waited for a "попытки исчерпаны" message nobody produced: a failed tunnel stayed off.
                     if (SimpleRecovery.retries(desiredConnection, failure, swapped)) {
-                        scheduleRecovery(failMessage)
+                        scheduleRecovery(failMessage, ticket)
                     }
                 }
                 // Off the loop; if a search is already running, it owns the outcome.
                 if (!failoverRunner.launch(search) && SimpleRecovery.retries(desiredConnection, failure, swapped = false)) {
-                    scheduleRecovery(failMessage)
+                    scheduleRecovery(failMessage, ticket)
                 }
             }
             if (status == TunnelStatus.STOPPED && lastStatus != TunnelStatus.STOPPED) {
@@ -1222,7 +1228,9 @@ class DesktopController(
         connectInternal(resetFailover = true)
     }
 
-    private fun connectInternal(resetFailover: Boolean, holdOnError: Boolean = false) {
+    private fun wantsSession(ticket: Long) = desiredConnection && !expertReserved.get() && connectGeneration.get() == ticket
+
+    private fun connectInternal(resetFailover: Boolean, holdOnError: Boolean = false, expectedGeneration: Long? = null) {
         simpleRestriction()?.let { reportConnectionError(it); return }
         if (expertReserved.get()) {
             reportConnectionError("Устройством управляет Эксперт. Остановите его перед включением обычного VPN.")
@@ -1244,6 +1252,10 @@ class DesktopController(
             silentRounds.set(0)
         }
         val ticket = synchronized(connectLock) {
+            if (expectedGeneration != null && !wantsSession(expectedGeneration)) {
+                connectBusy.set(false)
+                return
+            }
             if (expertReserved.get()) {
                 connectBusy.set(false)
                 reportConnectionError("Устройством управляет Эксперт. Остановите его перед включением обычного VPN.")
@@ -1255,7 +1267,7 @@ class DesktopController(
         updateAppTraffic()
         val savedAtStart = state.value.saved
         val profileAtStart = savedAtStart.profiles.firstOrNull { it.id == savedAtStart.selectedProfileId }
-        mutable.update { it.copy(busy = true, changingConnection = true, recoveryPending = false, message = "Готовим подключение",
+        mutable.update { it.copy(busy = true, changingConnection = true, recoveryPending = false, waitingForNetwork = false, message = "Готовим подключение",
             reachability = TunnelReachability.UNCHECKED, healthMessage = "", tunnelLatencyMs = null, connectionError = null) }
         thread(name = "lernet-windows-connect", isDaemon = true) {
             var routeErrorOwner: String? = null
@@ -1305,7 +1317,7 @@ class DesktopController(
                     if (holdOnError && desiredConnection && !expertReserved.get()) {
                         // A recovery/failover start failed while the VPN is wanted: keep Windows closed and retry.
                         tunnel.logDiagnostic("Повторный запуск не удался: $reason")
-                        scheduleRecovery(reason)
+                        scheduleRecovery(reason, ticket)
                     } else {
                         desiredConnection = false
                         activeAppProxy = null
@@ -1324,8 +1336,8 @@ class DesktopController(
     private val recoveryAttempt = java.util.concurrent.atomic.AtomicInteger()
 
     /** Retries the wanted connection after a growing random pause; the guard (if on) keeps the network closed meanwhile. */
-    private fun scheduleRecovery(reason: String) {
-        val ticket = connectGeneration.get()
+    private fun scheduleRecovery(reason: String, ticket: Long) {
+        if (!wantsSession(ticket)) return
         val attempt = recoveryAttempt.incrementAndGet()
         val rounds = silentRounds.get()
         val pause = SimpleRecovery.pauseMs(attempt, rounds, activeBudgetWait())
@@ -1353,7 +1365,7 @@ class DesktopController(
             if (pendingRecoveryDue === due) pendingRecoveryDue = null
             if (desiredConnection && !expertReserved.get() && connectGeneration.get() == ticket &&
                 tunnel.state.value.status in setOf(TunnelStatus.FAILED, TunnelStatus.STOPPED)) {
-                connectInternal(resetFailover = false, holdOnError = true)
+                connectInternal(resetFailover = false, holdOnError = true, expectedGeneration = ticket)
             }
         }
     }
@@ -1408,7 +1420,7 @@ class DesktopController(
         backupRotation.reset()
         synchronized(blockingDetector) { blockingDetector.reset() }
         silentRounds.set(0)
-        mutable.update { it.copy(hold = null) }
+        mutable.update { it.copy(hold = null, waitingForNetwork = false) }
         val due = pendingRecoveryDue ?: return
         if (running) return
         due.updateAndGet { minOf(it, now + NETWORK_RETURN_RETRY_MS) }
@@ -1494,7 +1506,8 @@ class DesktopController(
     }
 
     /** Nothing answered this round while the core runs: hold, count the round, look again later (same as Android). */
-    private fun silentRound(failedId: String, detail: String) {
+    private fun silentRound(failedId: String, detail: String, ticket: Long) {
+        if (!wantsSession(ticket)) return
         val rounds = silentRounds.incrementAndGet()
         val hold = if (rounds >= LinkJudge.ALL_SILENT_ROUNDS) LinkHold.ALL_SILENT else LinkHold.JAMMED
         val now = System.currentTimeMillis()
@@ -1502,12 +1515,12 @@ class DesktopController(
             // A core that kept a broken pool is started once more, at most every 10 min.
             tunnel.logDiagnostic(RestartLog.line("stale-core", rounds, 0L, "profile=$failedId"))
             mutable.update { it.copy(hold = hold, healthMessage = LinkJudge.holdMessage(hold)) }
-            synchronized(connectLock) {
-                if (!desiredConnection || expertReserved.get()) return
-                connectGeneration.incrementAndGet()
+            val next = synchronized(connectLock) {
+                if (!wantsSession(ticket)) return
                 if (!tunnel.stop(waitForExit = true)) return
+                connectGeneration.incrementAndGet()
             }
-            connectInternal(resetFailover = false, holdOnError = true)
+            connectInternal(resetFailover = false, holdOnError = true, expectedGeneration = next)
             return
         }
         val delay = SilentNetworkBackoff.delayMs(rounds)
@@ -1520,31 +1533,32 @@ class DesktopController(
      * Same rule as Android (shared LinkJudge): no network → keep the tunnel and wait;
      * live network and a dead config → switch at once; otherwise let the next check retry.
      */
-    private fun actOnLinkFailure(failedId: String, failure: LinkFailure, failures: Int, detail: String) {
-        if (!desiredConnection) return
+    private fun actOnLinkFailure(ticket: Long, failedId: String, failure: LinkFailure, failures: Int, detail: String) {
+        if (!wantsSession(ticket)) return
         val saved = state.value.saved
         val profile = saved.profiles.firstOrNull { it.id == failedId } ?: return
         val hasAlternative = freeCandidates(saved, profile.id).isNotEmpty()
         val networkUp = runCatching { WindowsPhysicalNetwork.select() }.isSuccess
+        if (!wantsSession(ticket)) return
         val since = msSinceNetworkChange()
         when (LinkJudge.decide(networkUp, failure, failures, since, hasAlternative)) {
             LinkDecision.WAIT_FOR_NETWORK ->
                 // A failed probe is not evidence that ingress is dead: keep the guard and routes.
-                mutable.update { it.copy(healthMessage = LinkJudge.message(LinkDecision.WAIT_FOR_NETWORK)) }
+                mutable.update { it.copy(healthMessage = LinkJudge.message(LinkDecision.WAIT_FOR_NETWORK), waitingForNetwork = true) }
             LinkDecision.HOLD -> if (since in 0 until LinkJudge.SETTLE_MS) {
                 // The network appeared a moment ago: nothing is blamed on the config yet.
                 holdJammed()
                 holdRequest.set(LinkJudge.SETTLE_RECHECK_MS)
             } else {
                 penalties.fail(failedId, System.currentTimeMillis())
-                silentRound(failedId, detail)
+                silentRound(failedId, detail, ticket)
             }
             LinkDecision.SWITCH_NOW -> {
                 // The core and its live connections stay until a checked replacement answered.
                 penalties.fail(failedId, System.currentTimeMillis())
                 holdJammed()
                 mutable.update { it.copy(healthMessage = LinkJudge.message(LinkDecision.SWITCH_NOW)) }
-                if (!tryFailover(failedId) && desiredConnection) silentRound(failedId, "$detail · другой рабочий конфиг в папке не найден")
+                if (!tryFailover(failedId, ticket)) silentRound(failedId, "$detail · другой рабочий конфиг в папке не найден", ticket)
             }
             LinkDecision.RETRY_SAME ->
                 mutable.update { it.copy(healthMessage = "$detail · повторим проверку соединения") }
@@ -1588,7 +1602,7 @@ class DesktopController(
      * time with a random gap and within each server's handshake budget. Resting configs are skipped; a candidate
      * that did not answer rests. The caller has already marked [failedProfileId] as failed.
      */
-    private fun tryFailover(failedProfileId: String): Boolean {
+    private fun tryFailover(failedProfileId: String, ticket: Long): Boolean {
         val saved = state.value.saved
         val failed = saved.profiles.firstOrNull { it.id == failedProfileId } ?: return false
         val group = saved.groups.firstOrNull { it.id == failed.groupId && it.autoSwap } ?: return false
@@ -1602,26 +1616,32 @@ class DesktopController(
         for ((index, candidate) in candidates.withIndex()) {
             // Sequential with a random pause, the same rule as on Android: no burst of handshakes.
             if (index > 0) runCatching { Thread.sleep(LinkJudge.candidateGapMs()) }
+            if (!wantsSession(ticket)) return false
             if (!takeCandidateBudget(candidate)) continue
             // One TLS handshake per budget slot, as on Android: a plain TCP connect (no SNI) to see the server,
             // then the one real handshake — a request through it by the second core.
             val tcp = EndpointProbe.check(candidate, timeoutMs = LinkCheck.TIMEOUT_MS, tlsHandshake = false)
+            if (!wantsSession(ticket)) return false
             val outbound = checkOutbound(candidate, saved)
+            if (!wantsSession(ticket)) return false
             val probe = tcp.copy(tunnelLatencyMs = outbound.latencyMs, tunnelMessage = outbound.message)
             mutable.update { it.copy(probes = it.probes + (candidate.id to probe)) }
             if (probe.tunnelLatencyMs != null) {
-                synchronized(connectLock) {
-                    if (!desiredConnection || expertReserved.get()) return false
-                    connectGeneration.incrementAndGet()
+                val next = synchronized(connectLock) {
+                    if (!wantsSession(ticket) || state.value.saved != saved) return false
                     if (!tunnel.stop(waitForExit = true)) return false
+                    if (!change { it.copy(selectedProfileId = candidate.id) }) {
+                        scheduleRecovery("Не удалось сохранить выбранный запасной конфиг", ticket)
+                        return false
+                    }
+                    connectGeneration.incrementAndGet()
                 }
                 tunnel.logDiagnostic(RestartLog.line("switch", 0, 0L, "from=${failed.id} to=${candidate.id}"))
                 silentRounds.set(0)
                 recoveryAttempt.set(0)
-                change { it.copy(selectedProfileId = candidate.id) }
                 mutable.update { it.copy(message = "Переключаемся на ${candidate.name} из папки «${group.name}»", hold = null) }
                 // The guard stays engaged across stop → start; a failed switch keeps it closed and retries.
-                connectInternal(resetFailover = false, holdOnError = true)
+                connectInternal(resetFailover = false, holdOnError = true, expectedGeneration = next)
                 return true
             }
             penalties.fail(candidate.id, System.currentTimeMillis())
@@ -1692,7 +1712,7 @@ class DesktopController(
             activeAppProxy = null
             updateAppTraffic()
         }
-        mutable.update { it.copy(message = "", tried = null, hold = null, connectionError = null, recoveryPending = false,
+        mutable.update { it.copy(message = "", tried = null, hold = null, connectionError = null, recoveryPending = false, waitingForNetwork = false,
             changingConnection = false, reachability = TunnelReachability.UNCHECKED, healthMessage = "", tunnelLatencyMs = null) }
     }
 
@@ -1793,13 +1813,14 @@ class DesktopController(
     }
 
     override fun close() {
-        synchronized(connectLock) {
+        val stopped = synchronized(connectLock) {
             desiredConnection = false
             connectGeneration.incrementAndGet()
-            tunnel.stop(waitForExit = true)
+            val confirmed = tunnel.stop(waitForExit = true)
             releaseGuard()
+            confirmed
         }
-        sessionMarks.closedCleanly()
+        if (stopped) sessionMarks.closedCleanly() else tunnel.logDiagnostic("Остановка ядра при выходе не подтверждена")
         monitorOpen = false
         monitorThread.interrupt()
         subscriptionSchedule?.interrupt()

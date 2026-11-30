@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,6 +25,7 @@ import app.lernet.config.model.Group
 import app.lernet.config.repo.RouteOwners
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
+import app.lernet.engine.policy.TunnelReachability
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -73,6 +77,19 @@ class ConnectionHeroTest {
         }
         rule.onNodeWithContentDescription("Подключить").assertIsNotEnabled()
         rule.runOnIdle { assertThat(toggles).isEqualTo(0) }
+    }
+
+    @Test
+    fun confirmedTimeoutNamesTheFaultAndKeepsTheStopAction() {
+        val snapshot = ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, reachability = TunnelReachability.NO_REPLY)
+        var stopped = false
+        rule.setContent { LerNetTheme {
+            ConnectionHero(vpn = snapshot.vpnStatus, status = snapshot.vpnStatus.text, enabled = true, onToggle = { stopped = true })
+        } }
+        rule.onNodeWithText("Нет ответа через VPN").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Отключить").assertIsEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Нет ответа через VPN")).performClick()
+        rule.runOnIdle { assertThat(stopped).isTrue() }
     }
 
     @Test
