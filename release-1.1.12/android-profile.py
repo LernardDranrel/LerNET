@@ -14,7 +14,7 @@ def find(select, description, scroll=False):
     for attempt in range(12):
         adb("shell","uiautomator","dump","/sdcard/lernet-ui.xml")
         tree = ElementTree.fromstring(adb("exec-out","cat","/sdcard/lernet-ui.xml"))
-        nodes = [row.attrib for row in tree.iter("node") if row.get("package") == "app.lernet"]
+        nodes = [row.attrib for row in tree.iter("node") if row.get("package") == sys.argv[2]]
         last = [row.get("text") or row.get("content-desc") for row in nodes]
         match = select(nodes)
         if match:

@@ -55,54 +55,7 @@ for attempt in $(seq 1 100); do
     sleep 4
 done
 if [[ "$booted" != true ]]; then echo 'Boot did not complete'; exit 1; fi
-adb shell input keyevent 82
-adb shell wm dismiss-keyguard
-adb shell settings put global device_provisioned 1
-adb shell settings put secure user_setup_complete 1
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null
-adb shell wm size 1080x2340
-adb shell wm density 340
 adb shell getprop ro.product.cpu.abilist
-package=app.lernet
-component=app.lernet/.MainActivity
-launch() {
-  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$component" | tee "$RUNNER_TEMP/app-launch"
-  grep -q 'Status: ok' "$RUNNER_TEMP/app-launch"
-  for attempt in $(seq 1 18); do
-    if [[ "$attempt" == 6 ]]; then adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$component"; fi
-    adb shell uiautomator dump /sdcard/lernet-ui.xml >/dev/null 2>&1 || true
-    if adb exec-out cat /sdcard/lernet-ui.xml | grep -F 'package="app.lernet"' > /dev/null; then
-      return 0
-    fi
-    sleep 1
-  done
-  adb logcat -b crash -d | tail -85
-  adb shell dumpsys activity exit-info "$package" | head -50 || true
-  adb logcat -d | grep -E 'app\.lernet|LerNet\.App|LibboxNative|SIG(SEGV|ILL|ABRT)|native.bridge|libndk_translation' | tail -80 || true
-  return 1
-}
-adb install "$old"
-previous_ui=false
-if launch && python3 release-1.1.12/android-profile.py import; then
-    adb shell am force-stop "$package"
-    if launch && python3 release-1.1.12/android-profile.py check; then previous_ui=true; fi
-fi
-adb shell dumpsys package "$package" > "$RUNNER_TEMP/before"
-uid_before=$(awk -F= '/^[[:space:]]*userId=/{print $2; exit}' "$RUNNER_TEMP/before" | tr -d '\r')
-first_before=$(awk -F= '/firstInstallTime=/{print $2; exit}' "$RUNNER_TEMP/before" | tr -d '\r')
-test -n "$uid_before" && test -n "$first_before"
-adb shell am force-stop "$package"
-adb logcat -c
-adb install -r packages/LerNET-1.1.12-android.apk
-adb shell dumpsys package "$package" > "$RUNNER_TEMP/after"
-grep -q 'versionName=1.1.12' "$RUNNER_TEMP/after"
-grep -q 'versionCode=131' "$RUNNER_TEMP/after"
-uid_after=$(awk -F= '/^[[:space:]]*userId=/{print $2; exit}' "$RUNNER_TEMP/after" | tr -d '\r')
-first_after=$(awk -F= '/firstInstallTime=/{print $2; exit}' "$RUNNER_TEMP/after" | tr -d '\r')
-test "$uid_before" = "$uid_after"
-test "$first_before" = "$first_after"
-echo "Signed Android update preserved the package UID and first installation time." | tee -a "$GITHUB_STEP_SUMMARY"
-launch
-"$previous_ui"
-python3 release-1.1.12/android-profile.py check
-echo "Android API $api preserved the selected VLESS profile across the signed upgrade." | tee -a "$GITHUB_STEP_SUMMARY"
+bash release-1.1.12/check-device.sh app.lernet "$old" packages/LerNET-1.1.12-android.apk install
+bash release-1.1.12/check-device.sh app.lernet.debug native-qa/previous.apk native-qa/current.apk ui

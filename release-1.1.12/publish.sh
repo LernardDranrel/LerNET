@@ -10,7 +10,15 @@ names=(LerNET-1.1.12-android.apk LerNET-1.1.12-install.exe LerNET-1.1.12-windows
 expected=$(jq -er .source "$root/release-1.1.12/release.json")
 test "$(gh api "repos/$repo/commits/$tag" --jq .sha)" = "$expected"
 sha256sum --strict --check "$manifest"
-notes="$root/release-1.1.12/notes.md"
+notes="$RUNNER_TEMP/lernet-1.1.12-notes.md"
+cp "$root/release-1.1.12/notes.md" "$notes"
+if [[ "$ARM_TEST_RESULT" == true ]]; then
+    echo >> "$notes"
+    echo "На отдельной машине ARM64 обе релизные версии открылись в Android. Тестовый профиль VLESS остался выбран после обновления." >> "$notes"
+else
+    echo >> "$notes"
+    echo "Установку релизных ARM64 APK поверх предыдущей версии проверил системный установщик Android. Сохранение выбранного профиля проверено на двух сборках из тех же тегов с нативным ядром x86 для эмулятора." >> "$notes"
+fi
 if gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft > "$RUNNER_TEMP/is-draft"; then
     draft=$(cat "$RUNNER_TEMP/is-draft")
 else
