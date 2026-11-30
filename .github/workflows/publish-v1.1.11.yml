@@ -4,9 +4,6 @@ on:
     branches: [codex/release-upload-v1.1.11]
 permissions:
   contents: read
-concurrency:
-  group: publish-lernet-v1.1.11
-  cancel-in-progress: false
 jobs:
   windows:
     if: github.repository == 'LernardDranrel/LerNET'
@@ -85,6 +82,20 @@ jobs:
           Expand-Archive -LiteralPath built/LerNET-1.1.11-windows-portable.zip -DestinationPath $work
           python delivery/.github/scripts/verify-release-tun.py "$work/LerNET" "$env:JAVA_HOME"
           exit $LASTEXITCODE
+      - name: Install 1.1.11 twice and compare its application with the ZIP
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path built/LerNET-1.1.11-install.exe).Path
+          $target = Join-Path $env:RUNNER_TEMP 'lernet-installed'
+          foreach ($attempt in 1..2) {
+            $setup = Start-Process $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$target`"" -WindowStyle Hidden -Wait -PassThru
+            if ($setup.ExitCode) { throw "Installer returned $($setup.ExitCode) on pass $attempt" }
+          }
+          $image = Join-Path $env:RUNNER_TEMP 'lernet-package/LerNET'
+          $jar = (Get-Item "$image/app/desktop-app-*.jar").Name
+          foreach ($file in 'LerNET.exe','lernet-protection-service.exe',"app/$jar",'app/LerNET.cfg','runtime/bin/server/jvm.dll') {
+            if ((Get-FileHash "$image/$file").Hash -ne (Get-FileHash "$target/$file").Hash) { throw "Installed file differs: $file" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
@@ -96,6 +107,9 @@ jobs:
     needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    concurrency:
+      group: publish-lernet-v1.1.11
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
