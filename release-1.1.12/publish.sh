@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=LernardDranrel/LerNET
+tag=v1.1.12
+test "$GITHUB_REPOSITORY" = "$repo"
+root=$PWD
+cd packages
+manifest=SHA256SUMS-1.1.12.txt
+names=(LerNET-1.1.12-android.apk LerNET-1.1.12-install.exe LerNET-1.1.12-windows-portable.zip "$manifest")
+expected=$(jq -er .source "$root/release-1.1.12/release.json")
+test "$(gh api "repos/$repo/commits/$tag" --jq .sha)" = "$expected"
+sha256sum --strict --check "$manifest"
+notes="$root/release-1.1.12/notes.md"
+if gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft > "$RUNNER_TEMP/is-draft"; then
+    draft=$(cat "$RUNNER_TEMP/is-draft")
+else
+    gh release create "$tag" --repo "$repo" --verify-tag --draft --title "LerNET 1.1.12" --notes-file "$notes"
+    draft=true
+fi
+check_assets() {
+    local metadata="$1" name bytes
+    jq -e '(.assets|length)==4' "$metadata" >/dev/null
+    for name in "${names[@]}"; do
+        bytes=$(sha256sum "$name" | awk '{print $1}')
+        jq -e --arg name "$name" --arg sum "sha256:$bytes" '.assets[] | select(.name==$name and .state=="uploaded" and .digest==$sum)' "$metadata" >/dev/null
+    done
+}
+if [[ "$draft" == "true" ]]; then
+    gh release upload "$tag" "${names[@]}" --repo "$repo" --clobber
+    release_id=$(gh release view "$tag" --repo "$repo" --json databaseId --jq .databaseId)
+    gh api "repos/$repo/releases/$release_id" > "$RUNNER_TEMP/draft.json"
+    check_assets "$RUNNER_TEMP/draft.json"
+    gh release edit "$tag" --repo "$repo" --draft=false --latest
+fi
+public="$RUNNER_TEMP/lernet-public"
+mkdir -p "$public"
+for attempt in $(seq 1 10); do
+    curl -fsSL --retry 3 "https://api.github.com/repos/$repo/releases/latest?check=$GITHUB_RUN_ID-$attempt" > "$public/latest.json"
+    if jq -e --arg tag "$tag" '.tag_name==$tag and .draft==false and .prerelease==false' "$public/latest.json" >/dev/null; then break; fi
+    sleep 4
+done
+jq -e --arg tag "$tag" '.tag_name==$tag and .draft==false and .prerelease==false' "$public/latest.json" >/dev/null
+check_assets "$public/latest.json"
+for name in "${names[@]}"; do
+    curl -fsSL --retry 3 "https://github.com/$repo/releases/download/$tag/$name?revision=$expected" -o "$public/$name"
+    cmp "$name" "$public/$name"
+done
+cd "$public"
+sha256sum --strict --check "$manifest"
+echo "Stable release $tag is publicly downloadable and matches all verified packages." | tee -a "$GITHUB_STEP_SUMMARY"
+cat "$manifest" >> "$GITHUB_STEP_SUMMARY"

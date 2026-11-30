@@ -1,0 +1,99 @@
+name: Release LerNET 1.1.12
+on:
+  push:
+    branches: [codex/release-upload-v1.1.12]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin the verified build and the release tag
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source=$(jq -er .source release-1.1.12/release.json)
+          run=$(jq -er .run_id release-1.1.12/release.json)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg source "$source" '.head_sha==$source and .conclusion=="success" and .path==".github/workflows/test-packages.yml"' >/dev/null
+          tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/v1.1.12" --jq .sha)
+          test "$tag_commit" = "$source"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: packages
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-unsigned
+          path: unsigned
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+      - name: Verify and assemble three release packages
+        run: |
+          set -euo pipefail
+          spec="$PWD/release-1.1.12/release.json"
+          delta="$PWD/release-1.1.12/android-signature.patch"
+          dest="$PWD/packages"
+          work=$(mktemp -d)
+          cp unsigned/app-release-unsigned.apk "$work/release.apk"
+          cd "$work"
+          echo "$(jq -r .unsigned_sha "$spec")  release.apk" | sha256sum --strict --check -
+          git init --quiet
+          git apply --binary -p2 "$delta"
+          echo "$(jq -r .signed_sha "$spec")  release.apk" | sha256sum --strict --check -
+          cp release.apk "$dest/LerNET-1.1.12-android.apk"
+          cd "$dest"
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs LerNET-1.1.12-android.apk | tee "$work/phone-cert"
+          cert=$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2}' "$work/phone-cert")
+          test "$cert" = "$(jq -r .certificate "$spec")"
+          "$bt/aapt" dump badging LerNET-1.1.12-android.apk > "$work/android-package"
+          sed -n '1p;/native-code:/p' "$work/android-package"
+          grep -Eq "^package: name='app.lernet' versionCode='131' versionName='1.1.12'" "$work/android-package"
+          unzip -tq LerNET-1.1.12-windows-portable.zip
+          test -s LerNET-1.1.12-install.exe
+          sha256sum LerNET-1.1.12-android.apk LerNET-1.1.12-install.exe LerNET-1.1.12-windows-portable.zip > SHA256SUMS-1.1.12.txt
+          cat SHA256SUMS-1.1.12.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-and-verified-1.1.12
+          path: packages/
+          compression-level: 0
+          if-no-files-found: error
+  android-upgrade:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-and-verified-1.1.12
+          path: packages
+      - name: Install 1.1.11 and upgrade in place to the signed 1.1.12
+        run: bash release-1.1.12/android-upgrade.sh
+  publish:
+    needs: android-upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-and-verified-1.1.12
+          path: packages
+      - name: Publish the tested packages and read them back from the public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash release-1.1.12/publish.sh

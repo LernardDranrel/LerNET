@@ -1,0 +1,53 @@
+"""Import a harmless local fixture via the installed release's UI or confirm it is still selected."""
+import re
+import subprocess
+import sys
+import time
+from xml.etree import ElementTree
+
+NAME = "LerNetUpgradeCheck"
+def adb(*args):
+    return subprocess.check_output(["adb", *args], timeout=20).decode(errors="replace")
+
+def find(select, description, scroll=False):
+    last = []
+    for attempt in range(12):
+        adb("shell","uiautomator","dump","/sdcard/lernet-ui.xml")
+        tree = ElementTree.fromstring(adb("exec-out","cat","/sdcard/lernet-ui.xml"))
+        nodes = [row.attrib for row in tree.iter("node") if row.get("package") == "app.lernet"]
+        last = [row.get("text") or row.get("content-desc") for row in nodes]
+        match = select(nodes)
+        if match:
+            return match
+        if scroll and attempt % 2 == 1:
+            adb("shell","input","swipe","520","1670","520","650","300")
+        time.sleep(.3)
+    raise RuntimeError(f"Could not find {description}. Visible app labels: {[s for s in last if s]}")
+
+def named(name):
+    return lambda nodes: next((row for row in nodes if name in (row.get("text"),row.get("content-desc"))), None)
+
+def tap(row):
+    x1,y1,x2,y2 = map(int,re.findall(r"\d+",row["bounds"]))
+    adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2))
+
+def field(index):
+    def pick(nodes):
+        fields = [r for r in nodes if r.get("class") == "android.widget.EditText"]
+        return fields[index] if len(fields) > index else None
+    return find(pick, f"import field {index + 1}")
+
+if sys.argv[1] == "import":
+    tap(find(named("+ Добавить конфиг"), "Add config"))
+    tap(field(0))
+    adb("shell","input","text",NAME)
+    tap(field(1))
+    adb("shell","input","text","vless://11111111-1111-4111-8111-111111111111@192.0.2.42:443")
+    adb("shell","input","keyevent","KEYCODE_BACK")
+    tap(find(named("Сохранить"), "Save config", scroll=True))
+    find(lambda rows: named("Добавлено")(rows) or named("К правилам")(rows) or
+         next((r for r in rows if "Сохранено конфигов" in r.get("text","")), None), "import confirmation")
+elif sys.argv[1] == "check":
+    find(named(NAME), "the persisted selected profile")
+else:
+    raise ValueError("Expected import or check")
