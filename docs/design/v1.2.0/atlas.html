@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; frame-src 'self' file:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Макеты LerNET 1.2.0</title><link rel="icon" href="lernet.png">
+  <link rel="stylesheet" href="atlas.css"><script defer src="map.js"></script><script defer src="atlas.js"></script>
+</head>
+<body>
+  <header><div class="brand"><img src="lernet.png" alt="" width="31" height="31"><strong>LerNET</strong><span>Макеты 1.2.0</span></div>
+    <div class="tools"><button id="toggle-map" aria-controls="outline" aria-expanded="true">Карта экранов</button>
+      <a id="open-full" href="index.html" target="_blank" rel="noopener">Открыть отдельно ↗</a></div>
+  </header>
+  <div class="layout">
+    <aside id="outline"><label for="find">Карта экранов</label><input id="find" type="search" placeholder="Найти экран или свойство"><div id="outline-list"></div></aside>
+    <main>
+      <div class="bar"><div class="platform" role="group" aria-label="Платформа"><button data-platform="windows" aria-pressed="true">Windows</button><button data-platform="android" aria-pressed="false">Android</button></div>
+        <label for="variant">Состояние <select id="variant"></select></label></div>
+      <div class="stage"><iframe id="preview" title="Интерактивный макет LerNET"></iframe></div>
+      <footer><span id="ancestry"></span><span id="panel-type"></span></footer>
+    </main>
+  </div>
+</body>
+</html>

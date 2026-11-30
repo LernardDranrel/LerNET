@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>LerNET 1.2.0 · Рабочая область</title>
+  <link rel="icon" href="lernet.png">
+  <link rel="stylesheet" href="workspace.css">
+  <script defer src="map.js"></script>
+  <script defer src="model.js"></script>
+  <script defer src="screen-content.js"></script>
+  <script defer src="screens-view.js"></script>
+  <script defer src="workspace.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <div class="brand"><img src="lernet.png" alt="" width="34" height="34"><span>LerNET</span></div>
+      <nav aria-label="Рабочая область">
+        <button data-nav="profile" type="button">Подключение</button>
+        <button data-nav="routes" type="button">Маршруты</button>
+        <button data-nav="traffic" type="button">Трафик</button>
+        <button data-nav="network" type="button">Сеть устройства</button>
+      </nav>
+      <div class="rail-foot"><a href="atlas.html" target="_top">Карта макетов ↗</a><br><span>Дизайн 1.2.0</span></div>
+    </aside>
+    <main>
+      <header class="topbar"><span class="session"><i aria-hidden="true"></i><span class="session-label"><small>Учебный сеанс</small><span id="session-state" role="status"></span></span></span><div class="tools top-tools"><span id="session-rev"></span><button type="button" class="top-settings" data-nav="settings" aria-label="Настройки">Настройки</button></div></header>
+      <div class="workspace">
+        <section class="primary" aria-labelledby="page-title" tabindex="-1">
+          <div id="breadcrumbs" class="breadcrumbs" aria-label="Путь к экрану"></div>
+          <div class="page-head"><h1 id="page-title"></h1><p id="page-description"></p></div>
+          <div id="variant" aria-live="polite"></div>
+          <div id="primary-content"></div>
+        </section>
+        <aside id="inspector" class="inspector" aria-label="Свойства выбранного объекта" tabindex="-1" hidden></aside>
+      </div>
+      <div id="changes" class="changes" hidden></div>
+      <div id="notice" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+  <dialog id="decision-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-heading"><div><p class="meta" id="dialog-owner"></p><h2 id="dialog-title"></h2></div>
+      <button class="minor" type="button" data-op="back" aria-label="Закрыть диалог">Закрыть</button></div>
+    <div id="dialog-message"></div><div id="dialog-body"></div><div id="dialog-actions" class="actions"></div>
+  </dialog>
+</body>
+</html>

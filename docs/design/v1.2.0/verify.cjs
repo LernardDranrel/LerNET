@@ -1,0 +1,218 @@
+// Run with Node and Playwright installed. A system Chromium can be supplied in LERNET_BROWSER.
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const { pathToFileURL } = require("node:url");
+let playwright;
+try { playwright = require("playwright"); } catch {
+  playwright = require(path.join(os.homedir(),".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright"));
+}
+const pages = vm.runInNewContext(fs.readFileSync(path.join(__dirname,"map.js"),"utf8")+";designMap.screens.map(s=>({id:s.id,variants:s.variants,type:s.type}))");
+const previousFile=path.resolve(__dirname,"../v1.1.0/assets/screens.js");
+const destinations={vpn:"profile",profiles:"library",profile:"profile-details",expert:"runtime",schema:"graph","routes-list":"routes",rule:"rule-editor","application-picker":"apps","target-picker":"targets","external-exit":"external","test-route":"simulate",connection:"flow",logs:"journal",dns:"dns-os",report:"export"};
+if(fs.existsSync(previousFile)){
+  const historic=vm.runInNewContext(fs.readFileSync(previousFile,"utf8")+";window.LERNET_SCREENS.map(s=>s.id)",{window:{}});
+  assert.equal(historic.length,42);
+  for(const id of historic)assert.ok(pages.some(s=>s.id===(destinations[id]||id)),"Missing destination for "+id);
+}
+const url = (platform, id, variant = "ready") => pathToFileURL(path.join(__dirname,"index.html")).href +
+  "?platform=" + platform + "#" + id + (variant === "ready" ? "" : "?state=" + variant);
+const shotDir = process.env.LERNET_DESIGN_PREVIEWS;
+const failures = [], consoleErrors = [], attemptedHttp = [];
+const shot = async (p,name) => {if(shotDir){fs.mkdirSync(shotDir,{recursive:true});await p.screenshot({path:path.join(shotDir,name+".png"),animations:"disabled"});}};
+async function load(p,platform,id,variant) {
+  await p.goto(url(platform,id,variant),{waitUntil:"load"});
+  await p.waitForFunction(([s,v])=>document.body.dataset.screen===s && document.body.dataset.variant===v,[id,variant||"ready"],{timeout:4500});
+}
+async function invariant(p,label) {
+  const issues=await p.evaluate(()=>{
+    const problems=[];
+    if(document.documentElement.scrollWidth>innerWidth+1)problems.push("horizontal document overflow");
+    for(const node of document.querySelectorAll(".primary,.inspector,dialog[open]")){
+      if(node.clientWidth && node.scrollWidth>node.clientWidth+2)problems.push("horizontal overflow "+node.className+" "+node.scrollWidth+"/"+node.clientWidth);
+    }
+    if([...document.images].some(i=>i.complete && !i.naturalWidth))problems.push("missing local image");
+    if(!document.getElementById("page-title").textContent?.trim())problems.push("empty title");
+    if(!document.querySelector("dialog[open]") && !document.getElementById("primary-content").textContent.trim())problems.push("empty content");
+    const ids=[...document.querySelectorAll("[id]")].map(e=>e.id);
+    if(new Set(ids).size!==ids.length)problems.push("duplicate control id");
+    if(document.body.innerText.includes("[object Object]"))problems.push("unrendered model");
+    return problems;
+  });
+  if(issues.length)failures.push(label+" — "+issues.join(", "));
+}
+async function routeJourney(p,platform) {
+  await load(p,platform,"traffic");
+  await p.locator("#flow-query").fill("wiki.office");
+  await p.locator('[data-op="select"][data-id="web"]').click();
+  await p.locator('[data-op="recorded-rule"]').click();
+  assert.match(await p.locator("#inspector").innerText(),/Решение в 09:42:16 · ревизия 12/);
+  await p.locator('[data-op="edit-rule"]').click();
+  await p.locator("#rule-target").selectOption("direct");
+  assert.match(await p.locator("#prediction").innerText(),/Записанный выход · Рабочий VPN[\s\S]*Расчёт черновика · Напрямую/);
+  await shot(p,platform+"-rule");
+  await p.locator('[data-op="save"]').click();
+  assert.match(await p.locator("#session-rev").innerText(),/12/);
+  await p.locator('[data-op="apply"]').click();
+  assert.match(await p.locator("#session-rev").innerText(),/13/);
+  await p.locator("#inspector [data-op='back']").click();
+  assert.match(await p.locator("#inspector").innerText(),/Решение в 09:42:16 · ревизия 12/);
+  await p.locator("#inspector [data-op='back']").click();
+  assert.match(await p.locator("#inspector").innerText(),/Внутренние сайты · ревизия 12/);
+  assert.equal(await p.locator("#flow-query").inputValue(),"wiki.office");
+  await p.locator('[data-op="flow-tab"][data-id="records"]').click();
+  assert.match(await p.locator("#inspector").innerText(),/IP-пакет[\s\S]*TCP · SYN/);
+  await shot(p,platform+"-packet");
+}
+async function applicationJourney(p,platform) {
+  await load(p,platform,"profile-edit");
+  await p.locator("#x-port").fill("8443");await p.locator('[data-op="save"]').click();
+  await p.locator('#changes [data-op="defer"]').click();
+  assert.match(await p.locator("#changes").innerText(),/Ожидает следующего подключения/);
+  assert.match(await p.locator("#session-rev").innerText(),/12/);
+  await p.locator('[data-op="review-restart"]').click();
+  assert.match(await p.locator("dialog").innerText(),/потоки через текущий выход могут оборваться/);
+  await p.keyboard.press("Escape");await p.locator("dialog").waitFor({state:"hidden"});
+  assert.match(await p.locator("#session-state").innerText(),/Трафик проходит/);
+  await p.locator('[data-op="review-restart"]').click();await p.locator('[data-op="restart"]').click();
+  await p.waitForFunction(()=>document.querySelector("#session-state").textContent==="Трафик проходит" && document.querySelector("#session-rev").textContent.endsWith("13"));
+  await load(p,platform,"apply","error");
+  assert.match(await p.locator("dialog").innerText(),/Активна\s+12\s+Сохранена\s+13/);
+  assert.equal(await p.locator('dialog [data-op="apply"]').count(),0);
+  await load(p,platform,"profile","timeout");
+  assert.equal(await p.locator('[data-op="power"]').getAttribute("data-tone"),"failed");
+  const path=p.locator(platform==="android"?".mobile-health":"#inspector");
+  assert.match(await path.innerText(),/Ответ получен · 24 мс[\s\S]*Нет ответа за 15 с/);
+  await load(p,platform,"profile","stopping");assert.equal(await p.locator('[data-op="power"]').isDisabled(),true);
+  await load(p,platform,"profile","disconnected");assert.equal(await p.locator('[data-op="power"]').innerText(),"Подключить");
+}
+async function editingJourney(p,platform) {
+  await load(p,platform,"conditions");
+  await p.locator("#x-kind").selectOption("IP-сеть");
+  await p.locator("#x-ip").fill("2001:db8::/129");
+  assert.equal(await p.locator("#x-ip").inputValue(),"2001:db8::");
+  assert.equal(await p.locator("#x-prefix").getAttribute("aria-invalid"),"true");
+  await p.locator("#x-ip").fill("192.0.2.0/24");
+  assert.equal(await p.locator("#x-prefix").inputValue(),"24");
+  await p.locator('#primary-content [data-id="simulate"]').click();
+  assert.match(await p.locator("#primary-content").innerText(),/Расчёт черновика\s+Рабочий VPN/);
+  await p.goBack();await p.locator("#x-ip").waitFor({state:"visible"});
+  assert.equal(await p.locator("#x-ip").inputValue(),"192.0.2.0");
+  await p.locator("#x-kind").selectOption("Страна");
+  await p.locator('#primary-content [data-id="simulate"]').click();
+  assert.match(await p.locator("#primary-content").innerText(),/Не хватает страны назначения/);
+  await load(p,platform,"graph");
+  await p.locator('[data-grip="updates"]').focus();await p.keyboard.press("Alt+ArrowUp");
+  assert.equal(await p.locator("[data-rule]").first().getAttribute("data-rule"),"updates");
+  await p.locator('[data-op="discard"]').click();
+  const grip=await p.locator('[data-grip="updates"]').boundingBox(), first=await p.locator('[data-rule="office"] .node').boundingBox();
+  await p.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await p.mouse.down();
+  await p.mouse.move(first.x+first.width/2,first.y+first.height/2,{steps:10});await p.mouse.up();
+  assert.equal(await p.locator("[data-rule]").first().getAttribute("data-rule"),"updates");
+  await load(p,platform,"export");
+  await p.locator("#x-routes").uncheck();await p.locator("#x-flows").check();
+  const downloading=p.waitForEvent("download");await p.locator('[data-op="export-demo"]').click();
+  const stream=await (await downloading).createReadStream(),parts=[];for await(const chunk of stream)parts.push(chunk);
+  const data=JSON.parse(Buffer.concat(parts));assert.ok(data.flows.length && data.findings.length);assert.equal(data.routes,undefined);
+  assert.equal(await p.evaluate(()=>getComputedStyle(document.querySelector("button")).transitionDuration),"0s");
+}
+async function sizes(p,platform) {
+  for(const width of (platform==="android"?[320,360,600]:[768,1024,1600])) {
+    await p.setViewportSize({width,height:800});
+    for(const id of ["profile","rule-editor","config-preview","graph","packets","stop","export"]){
+      await load(p,platform,id);await invariant(p,platform+"/"+width+"/"+id);
+    }
+  }
+}
+async function platformSettings(p,platform) {
+  await load(p,platform,"vpn-apps");
+  await p.locator("[data-app]").first().uncheck();
+  await p.locator('#primary-content [data-id="apps"]').click();
+  assert.equal(await p.locator("[data-app]:checked").count(),0);
+  await p.goBack();await p.locator("#apps-query").waitFor();
+  assert.equal(await p.locator("[data-app]:checked").count(),2);
+  await load(p,platform,"logging");
+  await p.locator("#x-limit").fill("101");
+  assert.equal(await p.locator("#x-limit").getAttribute("aria-invalid"),String(platform==="android"));
+  await load(p,platform,"recovery");
+  assert.equal(await p.locator("#x-attempts").count(),platform==="android"?1:0);
+  await load(p,platform,"extensions");
+  await p.locator("#x-value").fill("{");assert.equal(await p.locator('[data-op="save"]').isDisabled(),true);
+  await p.locator("#x-value").fill('{"vendor":{"unknown":[1,2]}}');await p.locator('[data-op="save"]').click();
+  await p.locator('#primary-content [data-id="config-preview"]').click();
+  assert.match(await p.locator("#primary-content").innerText(),/vendor_note[\s\S]*unknown[\s\S]*Поддержка не подтверждена/);
+  await load(p,platform,"proxy");
+  await p.locator("#x-credentials").selectOption("Задать свои");
+  await p.locator("#x-password").fill("bad:pair");assert.equal(await p.locator("#x-password").getAttribute("aria-invalid"),"true");
+  assert.equal(await p.locator("#x-password").getAttribute("type"),"password");
+  await p.locator('[data-op="reveal-password"]').click();assert.equal(await p.locator("#x-password").getAttribute("type"),"text");
+}
+async function run(platform,browser){
+  const mobile=platform==="android";
+  const ctx=await browser.newContext({ viewport:mobile?{width:390,height:844}:{width:1280,height:800},hasTouch:mobile,reducedMotion:"reduce",offline:true });
+  await ctx.route(/^https?:\/\//,route=>{attemptedHttp.push(route.request().url());return route.abort();});
+  const p=await ctx.newPage();p.setDefaultTimeout(4500);p.on("pageerror",e=>consoleErrors.push(platform+": "+e.message));
+  let count=0;
+  for(const s of pages)for(const variant of s.variants){
+    try {await load(p,platform,s.id,variant);await invariant(p,platform+"/"+s.id+"/"+variant);count++;}
+    catch(e){failures.push(platform+"/"+s.id+"/"+variant+" — "+e.message);if(failures.length>15)throw e;}
+  }
+  await load(p,platform,"profile");await shot(p,platform+"-home");
+  await routeJourney(p,platform);
+  await load(p,platform,"profile");
+  await p.locator('[data-op="select"][data-id="resolver-b"]').click();
+  await p.locator("#dns-inherit").selectOption("no");
+  await p.locator("#dns-port").fill("65536");
+  assert.equal(await p.locator('[data-op="save"]').isDisabled(),true);
+  await p.locator("#dns-port").fill("5353");assert.match(await p.locator("#prediction").innerText(),/5353/);
+  await p.locator('[data-op="discard"]').click();assert.equal(await p.locator("#dns-port").inputValue(),"53");
+  await load(p,platform,"graph");
+  await p.locator('[data-op="move-up"][data-id="updates"]').click();
+  assert.equal(await p.locator("[data-rule]").first().getAttribute("data-rule"),"updates");
+  await p.locator('[data-op="discard"]').click();assert.equal(await p.locator("[data-rule]").first().getAttribute("data-rule"),"office");
+  await shot(p,platform+"-routes");
+  await load(p,platform,"network");
+  await p.locator("#report-query").fill("192.0.2.54");
+  await p.locator('[data-op="select"][data-id="dns"]').click();
+  await p.locator('[data-op="source"]').click();
+  assert.match(await p.locator("#inspector").innerText(),/Таймаут через 2 с/);
+  await shot(p,platform+"-report");
+  await p.locator('[data-op="related-dns"]').click();assert.equal(await p.locator("#dns-host").inputValue(),"192.0.2.54");
+  await load(p,platform,"network");await p.locator("#report-query").fill("1400");
+  await p.locator('[data-op="snapshot-row"][data-id="adapters@1"]').click();
+  assert.match(await p.locator("#inspector").innerText(),/Выбранная строка[\s\S]*LerNET TUN[\s\S]*1400/);
+  await load(p,platform,"import");
+  await p.locator('[data-op="sample-import"]').click();await p.locator('[data-op="parse-import"]').click();
+  assert.match(await p.locator("#primary-content").innerText(),/Требуется перенос в схему/);
+  await load(p,platform,"stop");
+  assert.equal(await p.locator("dialog").isVisible(),true);await p.keyboard.press("Escape");assert.equal(await p.locator("dialog").isVisible(),false);
+  await load(p,platform,"simulate","partial");assert.match(await p.locator("#primary-content").innerText(),/Не хватает домена/);
+  await applicationJourney(p,platform);await editingJourney(p,platform);
+  if(mobile){
+    await load(p,platform,"traffic");await p.locator('[data-op="select"][data-id="web"]').tap();await p.locator('[data-op="recorded-rule"]').tap();
+    assert.match(await p.locator("#inspector").innerText(),/Решение в 09:42:16/);
+    await p.goBack();await p.locator('[data-op="recorded-rule"]').waitFor({state:"visible"});
+  }
+  await platformSettings(p,platform);await sizes(p,platform);
+  await ctx.close();return count;
+}
+(async()=>{
+  const exe=[process.env.LERNET_BROWSER,playwright.chromium.executablePath(),"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe","C:/Program Files/Google/Chrome/Application/chrome.exe"].find(p=>p && fs.existsSync(p));
+  const browser=await playwright.chromium.launch({executablePath:exe,headless:true,args:["--disable-background-networking","--disable-sync","--disable-component-update"]});
+  try{
+    const counts=await Promise.all([run("windows",browser),run("android",browser)]);
+    const p=await browser.newPage({viewport:{width:1380,height:900},offline:true});
+    await p.goto(pathToFileURL(path.join(__dirname,"atlas.html")).href);
+    assert.equal(await p.locator(".entry").count(),pages.length);
+    await p.locator('[data-platform="android"]').click();
+    await p.locator('.entry[data-screen="packets"]').click();
+    await p.frameLocator("iframe").locator('#inspector').getByText("IP-пакет",{exact:true}).waitFor();
+    await p.locator("#variant").selectOption("partial");
+    await p.frameLocator("iframe").locator("#inspector").getByRole("heading",{name:"Только счётчики"}).waitFor();
+    await p.close();
+    assert.deepEqual(consoleErrors,[]);assert.deepEqual(attemptedHttp,[]);assert.deepEqual(failures,[]);
+    console.log(JSON.stringify({screens:pages.length,windows:counts[0],android:counts[1],additionalLayoutChecks:42,httpRequests:attemptedHttp.length,errors:failures.length}));
+  }finally{await browser.close();}
+})().catch(error=>{console.error(error);if(failures.length)console.error(failures.slice(0,20));if(consoleErrors.length)console.error(consoleErrors.slice(0,4));process.exitCode=1;});
