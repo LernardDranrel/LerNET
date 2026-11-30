@@ -16,6 +16,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -224,7 +226,9 @@ class WindowsConfigTest {
     @Test
     fun preflightMeasuresHttpThroughOutboundBeforeTunStarts() {
         assumeNativeIntegration()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val adapter = NetworkInterface.getByIndex(WindowsPhysicalNetwork.select().index)
+        val address = adapter.inetAddresses.toList().filterIsInstance<Inet4Address>().first()
+        val server = HttpServer.create(InetSocketAddress(address, 0), 0)
         server.createContext("/generate_204") { exchange ->
             exchange.sendResponseHeaders(204, -1)
             exchange.close()
@@ -236,10 +240,10 @@ class WindowsConfigTest {
             val profile = StoredProfile(
                 id = "local", name = "Local direct", source = "test",
                 outbounds = listOf(StoredOutbound("out", "probe", "direct", """{"type":"direct","tag":"probe"}""")),
-                selectedOutboundId = "out",
+                selectedOutboundId = "out", dnsPolicy = "UNDERLAY",
             )
-            val saved = StoredState(healthUrl = "http://127.0.0.1:${server.address.port}/generate_204")
-            val result = OutboundProbe.check(profile, saved, binary, directory, timeoutMs = 5_000)
+            val saved = StoredState(healthUrl = "http://${address.hostAddress}:${server.address.port}/generate_204")
+            val result = OutboundProbe.check(profile, saved, binary, directory)
             assertThat(result.message).isEqualTo("HTTP через выбранный узел")
             assertThat(result.latencyMs).isNotNull()
             assertThat(Files.list(directory).use { stream -> stream.noneMatch { it.fileName.toString().startsWith("preflight-") } }).isTrue()
