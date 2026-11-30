@@ -5,13 +5,19 @@ avd="$sdk/cmdline-tools/latest/bin/avdmanager"
 sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
 emu="$sdk/emulator/emulator"
 export PATH="$sdk/platform-tools:$PATH"
+export ANDROID_USER_HOME="$RUNNER_TEMP/lernet-android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 old="$RUNNER_TEMP/previous.apk"
 curl --fail --silent --show-error --location --retry 3 "https://github.com/LernardDranrel/LerNET/releases/download/v1.1.11/LerNET-1.1.11-android.apk" --output "$old"
 echo "62800c6c955e8a6cf0b4fa31d749bda62ae5cf4baa50da837e1ccb117a655fb5  $old" | sha256sum --check -
 image="system-images;android-30;google_apis;x86_64"
 "$sdkmanager" --install "platform-tools" "emulator" "$image" > "$RUNNER_TEMP/sdk-install.log"
-avd_path="$RUNNER_TEMP/lernet-release.avd"
+avd_path="$ANDROID_AVD_HOME/lernet-release.avd"
 echo no | "$avd" create avd -n lernet-release -p "$avd_path" -k "$image" --device pixel_2
+test -s "$avd_path/config.ini"
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-30\n' "$avd_path" > "$ANDROID_AVD_HOME/lernet-release.ini"
+"$emu" -list-avds | grep -Fx lernet-release
 sed -i '/^disk.dataPartition.size=/d' "$avd_path/config.ini"
 echo 'disk.dataPartition.size=2048M' >> "$avd_path/config.ini"
 sudo chmod a+rw /dev/kvm
