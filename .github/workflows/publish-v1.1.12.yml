@@ -95,6 +95,12 @@ jobs:
             (cd "qa-$rev" && bash gradlew :app:assembleDebug -PemuAbis=true --configure-on-demand --max-workers=3 --console=plain)
             cp "qa-$rev/app/build/outputs/apk/debug/app-debug.apk" "native-qa/$rev.apk"
           done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-x86-ui-fixtures
+          path: native-qa/
+          compression-level: 0
+          if-no-files-found: error
       - uses: actions/download-artifact@v4
         with:
           name: signed-and-verified-1.1.12

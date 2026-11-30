@@ -23,7 +23,14 @@ launch() {
 }
 identity() {
     adb shell dumpsys package "$package" > "$RUNNER_TEMP/device-package-info"
-    awk -F= '/^[[:space:]]*userId=|firstInstallTime=/{gsub(/\r/,"",$2); print $2}' "$RUNNER_TEMP/device-package-info"
+    local uid first
+    uid=$(adb shell cmd package list packages -U --user 0 "$package" | tr -d '\r' | awk -v p="package:$package" '$1==p && $2~/^uid:/{sub(/^uid:/,"",$2); print $2; exit}')
+    first=$(awk -F= '/firstInstallTime=/{gsub(/\r/,"",$2);print $2;exit}' "$RUNNER_TEMP/device-package-info")
+    if [[ ! "$uid" =~ ^[0-9]+$ || -z "$first" ]]; then
+        echo "Could not read installation identity of $package: uid=$uid firstInstallTime=$first" >&2
+        return 1
+    fi
+    echo "$uid $first"
 }
 adb install "$old"
 if [[ "$exercise" == ui ]]; then
@@ -34,10 +41,11 @@ if [[ "$exercise" == ui ]]; then
     python3 release-1.1.12/android-profile.py check "$package"
 fi
 before=$(identity)
-test "$(echo "$before" | wc -l)" -ge 2
+echo "$package before upgrade: $before"
 adb shell am force-stop "$package"
 adb install -r "$new"
 after=$(identity)
+echo "$package after upgrade: $after"
 test "$before" = "$after"
 grep -Fq 'versionName=1.1.12' "$RUNNER_TEMP/device-package-info"
 grep -Fq 'versionCode=131' "$RUNNER_TEMP/device-package-info"
