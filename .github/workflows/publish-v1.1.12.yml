@@ -53,7 +53,7 @@ jobs:
           cd "$dest"
           bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$bt/apksigner" verify --print-certs LerNET-1.1.12-android.apk | tee "$work/phone-cert"
-          cert=$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2}' "$work/phone-cert")
+          cert=$(sed -nE 's/^.*certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p' "$work/phone-cert" | sort -u)
           test "$cert" = "$(jq -r .certificate "$spec")"
           "$bt/aapt" dump badging LerNET-1.1.12-android.apk > "$work/android-package"
           sed -n '1p;/native-code:/p' "$work/android-package"

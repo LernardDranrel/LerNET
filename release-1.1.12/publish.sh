@@ -14,7 +14,7 @@ notes="$root/release-1.1.12/notes.md"
 if gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft > "$RUNNER_TEMP/is-draft"; then
     draft=$(cat "$RUNNER_TEMP/is-draft")
 else
-    gh release create "$tag" --repo "$repo" --verify-tag --draft --title "LerNET 1.1.12" --notes-file "$notes"
+    gh release create "$tag" --repo "$repo" --verify-tag --target "$expected" --draft --title "LerNET 1.1.12" --notes-file "$notes"
     draft=true
 fi
 check_assets() {
