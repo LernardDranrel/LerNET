@@ -26,6 +26,7 @@ done
     unavailable 'Android container did not finish booting'
 }
 adb connect 127.0.0.1:5555
+export ANDROID_SERIAL=127.0.0.1:5555
 adb shell getprop ro.product.cpu.abi | grep -q arm64-v8a
 echo "ready=true" >> "$GITHUB_OUTPUT"
 old="$RUNNER_TEMP/previous.apk"

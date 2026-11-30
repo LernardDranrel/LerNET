@@ -74,33 +74,22 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: v1.1.11
-          path: qa-previous
-          lfs: true
-      - uses: actions/checkout@v4
-        with:
-          ref: v1.1.12
-          path: qa-current
-          lfs: true
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Build both revisions using the repository's native emulator ABI
+      - name: Locate the two tested native emulator fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir native-qa
-          for rev in previous current; do
-            (cd "qa-$rev" && bash gradlew :app:assembleDebug -PemuAbis=true --configure-on-demand --max-workers=3 --console=plain)
-            cp "qa-$rev/app/build/outputs/apk/debug/app-debug.apk" "native-qa/$rev.apk"
+          set -euo pipefail
+          for attempt in $(seq 1 48); do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/46452532949/artifacts" --jq '.artifacts[].name' | grep -Fxq native-x86-ui-fixtures; then exit 0; fi
+            sleep 10
           done
-      - uses: actions/upload-artifact@v4
+          exit 1
+      - uses: actions/download-artifact@v4
         with:
           name: native-x86-ui-fixtures
-          path: native-qa/
-          compression-level: 0
-          if-no-files-found: error
+          run-id: 46452532949
+          github-token: ${{ github.token }}
+          path: native-qa
       - uses: actions/download-artifact@v4
         with:
           name: signed-and-verified-1.1.12

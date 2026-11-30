@@ -49,6 +49,9 @@ for attempt in $(seq 1 10); do
 done
 jq -e --arg tag "$tag" '.tag_name==$tag and .draft==false and .prerelease==false' "$public/latest.json" >/dev/null
 check_assets "$public/latest.json"
+if [[ "$draft" == false && "$ARM_TEST_RESULT" == true ]] && ! jq -e '.body | contains("На отдельной машине ARM64")' "$public/latest.json" >/dev/null; then
+    gh release edit "$tag" --repo "$repo" --notes-file "$notes"
+fi
 for name in "${names[@]}"; do
     curl -fsSL --retry 3 "https://github.com/$repo/releases/download/$tag/$name?revision=$expected" -o "$public/$name"
     cmp "$name" "$public/$name"

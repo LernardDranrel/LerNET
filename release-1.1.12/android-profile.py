@@ -43,11 +43,14 @@ if sys.argv[1] == "import":
     adb("shell","input","text",NAME)
     tap(field(1))
     adb("shell","input","text","vless://11111111-1111-4111-8111-111111111111@192.0.2.42:443")
-    adb("shell","input","keyevent","KEYCODE_BACK")
+    keyboard = adb("shell","dumpsys","input_method")
+    if "mInputShown=true" in keyboard or "mIsInputViewShown=true" in keyboard:
+        adb("shell","input","keyevent","KEYCODE_BACK")
     tap(find(named("Сохранить"), "Save config", scroll=True))
     find(lambda rows: named("Добавлено")(rows) or named("К правилам")(rows) or
          next((r for r in rows if "Сохранено конфигов" in r.get("text","")), None), "import confirmation")
 elif sys.argv[1] == "check":
-    find(named(NAME), "the persisted selected profile")
+    find(lambda rows: next((r for r in rows if NAME in r.get("text","") or NAME in r.get("content-desc","")), None),
+         "the persisted selected profile")
 else:
     raise ValueError("Expected import or check")
