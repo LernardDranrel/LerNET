@@ -10,11 +10,33 @@ curl --fail --silent --show-error --location --retry 3 "https://github.com/Lerna
 echo "62800c6c955e8a6cf0b4fa31d749bda62ae5cf4baa50da837e1ccb117a655fb5  $old" | sha256sum --check -
 image="system-images;android-30;google_apis;x86_64"
 "$sdkmanager" --install "platform-tools" "emulator" "$image" > "$RUNNER_TEMP/sdk-install.log"
-echo no | "$avd" create avd -n lernet-release -k "$image" --device pixel_2
+avd_path="$RUNNER_TEMP/lernet-release.avd"
+echo no | "$avd" create avd -n lernet-release -p "$avd_path" -k "$image" --device pixel_2
+sed -i '/^disk.dataPartition.size=/d' "$avd_path/config.ini"
+echo 'disk.dataPartition.size=2048M' >> "$avd_path/config.ini"
 sudo chmod a+rw /dev/kvm
-"$emu" -avd lernet-release -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
-timeout 360 bash -c 'adb wait-for-device; until test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1; do sleep 3; done'
+"$emu" -accel-check
+df -h "$RUNNER_TEMP"
+adb start-server
+xvfb-run -a "$emu" -avd lernet-release -no-window -no-audio -no-boot-anim -no-snapshot -accel on -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+emulator_pid=$!
+cleanup() {
+    result=$?
+    if (( result != 0 )); then
+        tail -100 "$RUNNER_TEMP/emulator.log"
+        adb devices
+        timeout 5 adb logcat -d -s AndroidRuntime:E ActivityManager:E | tail -35 || true
+    fi
+    timeout 5 adb emu kill >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+booted=false
+for attempt in $(seq 1 100); do
+    if ! kill -0 "$emulator_pid" 2>/dev/null; then echo 'Emulator process exited before boot'; exit 1; fi
+    if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then booted=true; break; fi
+    sleep 4
+done
+if [[ "$booted" != true ]]; then echo 'Boot did not complete'; exit 1; fi
 adb shell input keyevent 82
 adb shell wm size 1080x2340
 adb shell wm density 340
