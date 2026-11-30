@@ -13,7 +13,18 @@ curl --fail --silent --show-error --location --retry 3 "https://github.com/Lerna
 echo "62800c6c955e8a6cf0b4fa31d749bda62ae5cf4baa50da837e1ccb117a655fb5  $old" | sha256sum --check -
 api=34
 image="system-images;android-$api;google_apis;x86_64"
-"$sdkmanager" --install "platform-tools" "emulator" "$image" > "$RUNNER_TEMP/sdk-install.log"
+install_sdk_part() {
+    local part="$1"
+    for attempt in 1 2 3; do
+        if "$sdkmanager" --install "$part" > "$RUNNER_TEMP/sdk-install.log"; then return 0; fi
+        tail -5 "$RUNNER_TEMP/sdk-install.log"
+        sleep 3
+    done
+    return 1
+}
+if [[ ! -x "$emu" ]]; then install_sdk_part emulator; fi
+if [[ ! -x "$sdk/platform-tools/adb" ]]; then install_sdk_part platform-tools; fi
+if [[ ! -s "$sdk/system-images/android-$api/google_apis/x86_64/system.img" ]]; then install_sdk_part "$image"; fi
 avd_path="$ANDROID_AVD_HOME/lernet-release.avd"
 echo no | "$avd" create avd -n lernet-release -p "$avd_path" -k "$image" --device pixel_2
 test -s "$avd_path/config.ini"
