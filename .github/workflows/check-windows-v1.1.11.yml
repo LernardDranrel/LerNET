@@ -1,0 +1,38 @@
+name: Check LerNET 1.1.11 on Windows
+on:
+  push:
+    branches: [codex/verify-1.1.11]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Windows and shared suites including the packaged native core
+        shell: pwsh
+        run: |
+          .\gradlew.bat :desktop-app:test :core-routing:test :core-config-shared:test :core-engine-shared:test '-PlernetNativeIntegration=true' --configure-on-demand --max-workers=3 --console=plain
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $total = 0
+          $skipped = 0
+          foreach ($m in 'desktop-app','core-routing','core-config-shared','core-engine-shared') {
+            foreach ($file in Get-ChildItem "$m/build/test-results/test" -Filter 'TEST-*.xml') {
+              [xml]$test = Get-Content -LiteralPath $file.FullName -Raw
+              $total += [int]$test.testsuite.tests
+              $skipped += [int]$test.testsuite.skipped
+            }
+          }
+          "Windows suites: $total tests, $skipped skipped" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-test-results
+          path: '*/build/test-results/test/TEST-*.xml'
