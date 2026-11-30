@@ -1,57 +1,121 @@
-name: Stage or publish LerNET v1.1.11
+name: Build, verify and replace LerNET 1.1.11
 on:
   push:
     branches: [codex/release-upload-v1.1.11]
-
 permissions:
-  contents: write
-
+  contents: read
 concurrency:
   group: publish-lernet-v1.1.11
   cancel-in-progress: false
-
 jobs:
-  release:
+  windows:
     if: github.repository == 'LernardDranrel/LerNET'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: windows-2022
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          path: delivery
           lfs: false
         env:
           GIT_LFS_SKIP_SMUDGE: '1'
-      - name: Materialize this version's packages
-        run: git lfs pull --include="uploads/v1.1.11/*" --exclude="" origin
-      - name: Upload, download and verify the draft packages
+      - name: Read the release source
+        id: source
+        shell: pwsh
+        run: |
+          $sha = (Get-Content delivery/release-commit.txt -Raw).Trim()
+          if ($sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid source commit' }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: src
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare Android SDK and Windows packager
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path "$env:ANDROID_HOME/platforms/android-36/android.jar")) {
+            & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'platforms;android-36'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          $compiler = Join-Path $env:RUNNER_TEMP 'inno-6.7.3'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $installer
+          if ((Get-FileHash $installer).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732') { throw 'Compiler checksum differs' }
+          $process = Start-Process -FilePath $installer -ArgumentList '/PORTABLE=1','/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$compiler`"" -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -or -not (Test-Path "$compiler/ISCC.exe")) { throw 'Inno Setup installation failed' }
+          "LERNET_ISCC=$compiler/ISCC.exe" >> $env:GITHUB_ENV
+      - name: Test the native core and build the application
+        shell: pwsh
+        working-directory: src
+        run: |
+          $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle-local'
+          .\gradlew.bat :desktop-app:test :core-routing:test :core-config-shared:test :core-engine-shared:test :desktop-app:createDistributable '-PlernetNativeIntegration=true' --continue --configure-on-demand --max-workers=3 --console=plain
+          $result = $LASTEXITCODE
+          $total = 0
+          $skipped = 0
+          foreach ($file in Get-ChildItem '*/build/test-results/test/TEST-*.xml') {
+            [xml]$xml = Get-Content -LiteralPath $file.FullName -Raw
+            $total += [int]$xml.testsuite.tests
+            $skipped += [int]$xml.testsuite.skipped
+            foreach ($failed in $xml.SelectNodes('//failure|//error')) { Write-Host ($failed.GetAttribute('message')) }
+          }
+          Write-Output "$total tests, $skipped skipped." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
+          exit $result
+      - name: Package the installer and portable ZIP
+        shell: pwsh
+        working-directory: src
+        run: |
+          .\build-windows.ps1 -PackageOnly
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\smoke-test-windows.ps1 -Archive "$PWD/artifacts/LerNET-1.1.11-portable.zip"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $built = New-Item -Type Directory "$env:GITHUB_WORKSPACE/built"
+          Copy-Item 'artifacts/LerNET-1.1.11-portable.zip' "$built/LerNET-1.1.11-windows-portable.zip"
+          Copy-Item 'artifacts/LerNET-1.1.11-install.exe' $built
+      - name: Route HTTP through the packaged Windows TUN
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'lernet-package'
+          Expand-Archive -LiteralPath built/LerNET-1.1.11-windows-portable.zip -DestinationPath $work
+          python delivery/.github/scripts/verify-release-tun.py "$work/LerNET" "$env:JAVA_HOME"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: built/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  release:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+        env:
+          GIT_LFS_SKIP_SMUDGE: '1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: uploads/v1.1.11
+      - name: Reuse the signed Android APK and hash the release
         env:
           GH_TOKEN: ${{ github.token }}
+        working-directory: uploads/v1.1.11
         run: |
-          printf 'draft\n' > release-phase.txt
-          bash .github/scripts/release-1.1.11.sh
-      - name: Publish the verified stable release
+          gh release download v1.1.11 --repo "$GITHUB_REPOSITORY" --pattern 'LerNET-1.1.11-android.apk' --clobber
+          sha256sum LerNET-1.1.11-android.apk LerNET-1.1.11-install.exe LerNET-1.1.11-windows-portable.zip > SHA256SUMS-1.1.11.txt
+      - name: Verify the downloads and replace the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          printf 'publish\n' > release-phase.txt
-          bash .github/scripts/release-1.1.11.sh
-      - name: Verify the stable release and its public asset digests
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          repo=LernardDranrel/LerNET
-          base="https://api.github.com/repos/$repo/releases"
-          expected=$(cat "$RUNNER_TEMP/lernet-release-id")
-          for attempt in {1..8}; do
-            curl -fsSL "$base/latest?run=$GITHUB_RUN_ID&check=$attempt" > "$RUNNER_TEMP/public-release.json"
-            if jq -e --argjson id "$expected" '.id == $id' "$RUNNER_TEMP/public-release.json" > /dev/null; then break; fi
-            sleep 2
-          done
-          jq -e --argjson id "$expected" '.id == $id and .tag_name == "v1.1.11" and (.draft == false) and (.prerelease == false) and (.assets | length == 4)' "$RUNNER_TEMP/public-release.json"
-          cd uploads/v1.1.11
-          for asset in LerNET-1.1.11-android.apk LerNET-1.1.11-install.exe LerNET-1.1.11-windows-portable.zip SHA256SUMS-1.1.11.txt; do
-            digest="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
-            jq -e --arg n "$asset" --arg h "$digest" 'any(.assets[]; .name == $n and .state == "uploaded" and .digest == $h)' "$RUNNER_TEMP/public-release.json"
-          done
+        run: bash .github/scripts/republish-v1.1.11.sh
