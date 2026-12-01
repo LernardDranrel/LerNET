@@ -91,7 +91,10 @@ class DesktopBasicV2RenderTest {
             val fold = awaitNode(scene, "Раскрыть · Рабочие сервисы") { "Раскрыть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             fold.config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "vpn-branch-expanded")
-            val search = awaitNode(scene, "Поле поиска") { it.config.getOrNull(SemanticsActions.SetText) != null }
+            val search = awaitNode(scene, "Найти правило") {
+                "Найти правило" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
+                    it.config.getOrNull(SemanticsActions.SetText) != null
+            }
             search.config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString("Единый вход"))
             val hit = awaitNode(scene, "Результат поиска по ветке") { "Вся схема › Рабочие сервисы" in texts(it) && "Единый вход" in texts(it) }
             hit.config[SemanticsActions.OnClick].action!!.invoke()

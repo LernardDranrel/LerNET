@@ -14,7 +14,7 @@ data class PolicyReconcileResult(val workspace: PolicyWorkspace, val notes: List
 object PolicyWorkspaceReconcile {
     fun reconcile(before: PolicyWorkspace, bundle: TransferBundle): PolicyReconcileResult {
         val canonical = bundle.copy(scope = "all")
-        if (before.legacy.copy(scope = "all", selectedProfileId = null) == canonical.copy(selectedProfileId = null)) {
+        if (before.legacy.copy(scope = "all").withSelection(null, null) == canonical.withSelection(null, null)) {
             return PolicyReconcileResult(before.copy(legacy = canonical), emptyList())
         }
         val oldMigration = PolicyMigration.migrate(before.legacy).saved

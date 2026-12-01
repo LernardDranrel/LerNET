@@ -104,12 +104,12 @@ class ConfigRepository(
         nodes.map { it.toRecord() }
     }
 
-    suspend fun exportTransfer(groupId: String? = null, selectedProfileId: String? = null): String {
-        return if (database != null) database.withTransaction { exportTransferSnapshot(groupId, selectedProfileId) }
-        else exportTransferSnapshot(groupId, selectedProfileId)
+    suspend fun exportTransfer(groupId: String? = null, selectedProfileId: String? = null, selectedFolderId: String? = null): String {
+        return if (database != null) database.withTransaction { exportTransferSnapshot(groupId, selectedProfileId, selectedFolderId) }
+        else exportTransferSnapshot(groupId, selectedProfileId, selectedFolderId)
     }
 
-    private suspend fun exportTransferSnapshot(groupId: String?, selectedProfileId: String?): String {
+    private suspend fun exportTransferSnapshot(groupId: String?, selectedProfileId: String?, selectedFolderId: String?): String {
         val allProfiles = profileDao.listProfiles().map { profile -> profile.toModel(outboundDao.listForProfile(profile.id)) }
         val allRules = ruleNodeDao.listAll().map { it.toRecord() }
         val allGroups = groupDao.listGroups().sortedWith(compareBy<GroupEntity> { it.sortIndex }.thenBy { it.name }).map { group ->
@@ -148,8 +148,7 @@ class ConfigRepository(
                 ipCidrs = rule.ipCidrs, geoip = rule.geoip, blocksJson = rule.blocksJson,
                 position = TransferCodec.pointInLayout(layouts[rule.profileId], rule.id),
             ) },
-            selectedProfileId = selectedProfileId?.takeIf(ids::contains),
-        ))
+        ).withSelection(selectedProfileId, selectedFolderId))
     }
 
     /** Commits one external exit atomically, retaining its stable references and rejecting stale editor data. */
@@ -238,12 +237,17 @@ class ConfigRepository(
     }
 
     /** Validates first, then imports a copy in one Room transaction. Existing data is untouched. */
-    suspend fun importTransfer(raw: String, defaultDnsPolicy: DnsPolicy = DnsPolicy.DEFAULT): TransferBundle {
+    suspend fun importTransfer(raw: String, defaultDnsPolicy: DnsPolicy = DnsPolicy.DEFAULT,
+        onInitialSelection: suspend (String, String?) -> Unit = { _, _ -> }): TransferBundle {
         val bundle = TransferCodec.decode(raw)
+        var initialSelection: Pair<String, String?>? = null
         val operation: suspend () -> Unit = {
             val previousOrder = profileDao.listProfiles().map { it.id }
             val groupIds = bundle.groups.associate { it.id to newId() }
             val profileIds = bundle.profiles.associate { it.id to newId() }
+            if (previousOrder.isEmpty()) bundle.selectedProfileId?.let {
+                initialSelection = profileIds.getValue(it) to bundle.selectedFolderId?.let(groupIds::getValue)
+            }
             val ruleIds = bundle.rules.associate { it.id to newId() }
             val ownerIds = TransferCodec.remapOwnerIds(profileIds, groupIds)
             bundle.profiles.forEach { item ->
@@ -292,6 +296,7 @@ class ConfigRepository(
             adoptAllSubscriptions()
         }
         if (database != null) database.withTransaction { operation() } else operation()
+        initialSelection?.let { (profile, folder) -> onInitialSelection(profile, folder) }
         return bundle
     }
 

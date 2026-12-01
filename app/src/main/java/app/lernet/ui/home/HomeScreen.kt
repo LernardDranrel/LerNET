@@ -109,6 +109,8 @@ fun HomeScreen(
     showCrashBanner: Boolean = true,
     modifier: Modifier = Modifier,
     onAddConfig: () -> Unit = onOpenDrawer,
+    onFirstImport: (String) -> Unit = { onAddConfig() },
+    onRestore: () -> Unit = onOpenDrawer,
 ) {
     val snapshot = state.snapshot
     var confirmExit by remember { mutableStateOf(false) }
@@ -152,6 +154,7 @@ fun HomeScreen(
             showCrashBanner = showCrashBanner,
             modifier = Modifier.padding(padding),
             onAddConfig = onAddConfig,
+            onFirstImport = onFirstImport, onRestore = onRestore,
         )
     }
 }
@@ -167,13 +170,16 @@ private fun HomeBody(
     showCrashBanner: Boolean,
     modifier: Modifier = Modifier,
     onAddConfig: () -> Unit = onOpenDrawer,
+    onFirstImport: (String) -> Unit = { onAddConfig() },
+    onRestore: () -> Unit = onOpenDrawer,
 ) {
     val snapshot = state.snapshot
     // As on Windows: no configs — no power button and no link card, only what to add and the button that adds it.
     val vpn = snapshot.vpnStatus
     val selectedFolder = state.groups.firstOrNull { it.id == state.settings.selectedFolderId }
     if (state.profiles.isEmpty() && vpn.action == VpnAction.CONNECT) {
-        NoConfigsHome(onAddConfig, modifier)
+        app.lernet.ui.controls.FirstProfilePanel(onFirstImport, { onIntent(HomeIntent.CreateGroup(it)) }, onRestore,
+            modifier, folderName = state.groups.singleOrNull { it.subscriptionUrl == null }?.name)
         return
     }
     val context = LocalContext.current
@@ -828,16 +834,3 @@ private fun ProxyModeNote() {
     }
 }
 
-@Composable
-private fun NoConfigsHome(onAddConfig: () -> Unit, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.layout.Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            app.lernet.ui.components.LerNetLogo(size = 72.dp)
-            Text(app.lernet.engine.text.HomeWords.NO_CONFIGS_TITLE, style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.testTag("home_no_configs"))
-            Text(app.lernet.engine.text.HomeWords.NO_CONFIGS_BODY, style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            androidx.compose.material3.Button(onClick = onAddConfig, modifier = Modifier.heightIn(min = 48.dp)) { Text(app.lernet.engine.text.HomeWords.ADD_CONFIG) }
-        }
-    }
-}

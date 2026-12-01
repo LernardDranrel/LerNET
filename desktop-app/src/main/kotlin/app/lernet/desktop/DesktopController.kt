@@ -857,7 +857,7 @@ class DesktopController(
                     connectGeneration.incrementAndGet()
                     check(tunnel.stop(waitForExit = true)) { "Не удалось остановить предыдущее подключение" }
                 }
-                change(update)
+                check(change(update)) { state.value.message.ifBlank { "Не удалось сохранить выбранный источник" } }
                 connectInternal(resetFailover = true)
             } catch (error: Exception) {
                 desiredConnection = false

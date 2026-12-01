@@ -202,7 +202,7 @@ private fun BranchCard(
 ) {
     val tone = when {
         inactive -> ExpertColors.muted
-        kind == BranchGlyph.BLOCK -> ExpertColors.amber
+        kind == BranchGlyph.BLOCK -> app.lernet.ui.controls.LightGuide.problem
         kind == BranchGlyph.EXIT -> ExpertColors.green
         else -> ExpertColors.blue
     }

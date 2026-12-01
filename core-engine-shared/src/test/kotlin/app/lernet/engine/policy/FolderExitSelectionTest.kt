@@ -37,6 +37,13 @@ class FolderExitSelectionTest {
         assertEquals(FolderExitDecision.Selected("nl"), FolderExitSelection.select(policy, members, failed, 1, "de", true))
     }
 
+    @Test fun latencyIsUsedAtAdmissionAndVerifiedCurrentStaysSelected() {
+        val order = policy.copy(selection = FolderSelection.LATENCY_AT_SELECTION)
+        val samples = listOf(ExitHealthSample("de", 0, 100), ExitHealthSample("nl", 0, 20))
+        assertEquals(FolderExitDecision.Selected("nl"), FolderExitSelection.select(order, members, samples, 1))
+        assertEquals(FolderExitDecision.Selected("de"), FolderExitSelection.select(order, members, samples, 1, "de"))
+    }
+
     @Test fun `disabled auto swap retries current without using neighbor`() {
         val samples = listOf(ExitHealthSample("de", 0, null), ExitHealthSample("nl", 0, 20))
         assertEquals(

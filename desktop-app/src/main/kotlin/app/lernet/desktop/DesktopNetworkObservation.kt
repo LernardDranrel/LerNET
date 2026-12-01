@@ -89,37 +89,6 @@ internal fun DesktopNetworkObservation(
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val compact = maxWidth < 850.dp
         Row(Modifier.fillMaxSize()) {
-            if (!compact) Column(Modifier.width(214.dp).fillMaxHeight().background(observationInk).padding(16.dp)) {
-                Text("LerNET", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Анализ сети", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
-                Spacer(Modifier.height(26.dp))
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                ObservationPage.entries.forEach { item ->
-                    val count = if (item == ObservationPage.CHANGES) changes.size else sources.count { sourceMatches(item, it.id) }
-                    val fill by animateColorAsState(if (page == item) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        tween(if (reducedMotion) 0 else 160))
-                    Surface(onClick = { page = item; query = "" }, color = fill, shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("network-nav-${item.name}")
-                            .semantics { selected = page == item }) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.mark, color = if (page == item) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 18.sp, modifier = Modifier.width(27.dp))
-                            Text(item.title, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                            if (count > 0 && item != ObservationPage.OVERVIEW) Text(count.toString(), fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Spacer(Modifier.height(3.dp))
-                }
-                }
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(app.lernet.engine.text.NetworkWords.LESS_MOTION, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    Switch(reducedMotion, { reducedMotion = it }, Modifier.padding(start = 4.dp).semantics { contentDescription = app.lernet.engine.text.NetworkWords.LESS_MOTION })
-                }
-                Text("Наблюдение не меняет настройки сети.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            }
             Column(Modifier.weight(1f).fillMaxHeight().padding(if (compact) 16.dp else 28.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -140,13 +109,13 @@ internal fun DesktopNetworkObservation(
                     Button(onRefresh, enabled = !busy) { Text(if (busy) "Читаем…" else if (snapshot == null) "Исследовать" else "Обновить") }
                 }
                 Spacer(Modifier.height(18.dp))
-                if (compact) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ObservationPage.entries.forEach { item -> FilterChip(page == item, { page = item; query = "" }, { Text(item.title) },
-                            modifier = Modifier.testTag("network-nav-${item.name}")) }
-                    }
+                app.lernet.ui.controls.ReportTabs(ObservationPage.entries, page, { it.title }, { page = it; query = "" },
+                    tag = { "network-nav-${it.name}" })
+                Spacer(Modifier.height(6.dp))
+                snapshot?.let { app.lernet.ui.controls.ReportSearch(it) }
+                run {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onExport, enabled = snapshot != null && !busy) { Text("Сохранить полный разбор") }
+                        if (compact) TextButton(onExport, enabled = snapshot != null && !busy) { Text("Сохранить полный разбор") }
                         Spacer(Modifier.weight(1f))
                         Text(app.lernet.engine.text.NetworkWords.LESS_MOTION, fontSize = 12.sp)
                         Switch(reducedMotion, { reducedMotion = it }, Modifier.semantics { contentDescription = app.lernet.engine.text.NetworkWords.LESS_MOTION })

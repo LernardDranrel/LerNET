@@ -284,6 +284,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                 Column(Modifier.fillMaxSize()) {
                     val reducedMotion = expertUi?.reducedMotion == true
                     val expertOwns = expertUi != null && expertUi.phase != ExpertPhase.STOPPED
+                    val workspaceHeader: @Composable () -> Unit = {
                     DesktopModeTabs(
                         expert = expertTab && expertUi != null,
                         onSelect = { expertTab = it },
@@ -296,6 +297,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                         showBrand = true,
                     )
                     HorizontalDivider(color = desktopColors.outlineVariant)
+                    }
                     Crossfade(expertTab, Modifier.weight(1f).fillMaxWidth(),
                         animationSpec = tween(if (reducedMotion) 0 else 160), label = "workspace") { showExpert ->
                         modeStates.SaveableStateProvider(showExpert) {
@@ -303,6 +305,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 val splash = rememberDesktopExpertSplash()
                                 Box(Modifier.fillMaxSize()) {
                                 DesktopExpert(expertUi, onTemplateChange = expert::changeTemplate,
+                                    topChrome = workspaceHeader,
                                     showSidebarBrand = false,
                                     overviewRequested = expertHomeRequested,
                                     onOverviewShown = { expertHomeRequested = false },
@@ -354,6 +357,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 if (splash.visible) DesktopExpertSplash()
                                 }
                             } else DesktopScreen(controller, homeRequest = homeRequest, onHomeShown = { basicHome = it },
+                                topChrome = workspaceHeader,
                                 reducedMotion = reducedMotion, showSidebarBrand = false,
                                 onOpenNetwork = { networkWindowOpen = true }, onRequestElevation = {
                                 WindowsElevation.relaunchAsAdministrator()
@@ -565,19 +569,26 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     LaunchedEffect(homeRequest) { if (homeRequest > 0) tab = Tab.PROFILES }
     LaunchedEffect(tab) { onHomeShown(tab == Tab.PROFILES) }
     var importOpen by remember { mutableStateOf(false) }
+    var importDraft by remember { mutableStateOf("") }
     var importGroupId by remember { mutableStateOf<String?>(null) }
     var newGroupOpen by remember { mutableStateOf(false) }
     var createMenu by remember { mutableStateOf(false) }
     var routeOwnerId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportRequest by remember { mutableStateOf<ExportSelection?>(null) }
+    var inspectorOpen by rememberSaveable { mutableStateOf(false) }
+    var dockBounds by remember { mutableStateOf<Rect?>(null) }
+    var dockTarget by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
     // Windows up to about 1100 px get a narrower config column with one-line rows.
     val compact = maxWidth < 1100.dp
+    val showInspector = ui.saved.profiles.isNotEmpty()
+    val dockInspector = showInspector && maxWidth >= 1180.dp && tab == Tab.PROFILES
     Row(Modifier.fillMaxSize().background(background)) {
         // Mockup 03: the sidebar is not a menu any more; rules, journal and settings open from the top-right buttons.
         // Mockup 03: folders and configs live in a permanent left column (the desktop twin of the phone drawer).
         DesktopWorkspaceSidebar(onOpenNetwork, width = if (compact) 248.dp else 316.dp, showBrand = showSidebarBrand) {
-            ConfigList(ui.saved, tunnel, ui.busy, ui.probes, controller, compact = compact,
+            ConfigList(ui.saved, tunnel, ui.busy, ui.probes, controller, compact = true,
+                dockBounds = dockBounds, onDockHover = { dockTarget = it },
                 onImport = { groupId -> importGroupId = groupId; importOpen = true },
                 onGroupRoutes = { groupId -> routeOwnerId = "grp_$groupId"; tab = Tab.ROUTES },
                 onExportGroup = { group -> exportRequest = ExportSelection(group.id, "LerNET-${group.name.take(30)}.lernet.json") },
@@ -604,7 +615,10 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
             }
         }
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            topChrome()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { topChrome() }
+                if (showInspector && !dockInspector) TextButton({ inspectorOpen = true }) { Text("Сведения") }
+            }
             Column(Modifier.weight(1f).fillMaxWidth().padding(22.dp)) {
                 val holding = ui.tried != null && tunnel.status != TunnelStatus.STOPPED
                 val statusLine = if (holding) "Нет связи · VPN держим" else (if (tunnel.status == TunnelStatus.RUNNING) ui.healthMessage else tunnel.message)
@@ -633,6 +647,10 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 Spacer(Modifier.height(if (tab == Tab.PROFILES) 18.dp else 8.dp))
                 when (tab) {
                     Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.vpnStatus(tunnel), ui.probes, ui.tunnelLatencyMs, trace, controller,
+                        dockTarget = dockTarget, onDockBounds = { dockBounds = it },
+                        onFirstImport = { raw -> importDraft = raw; importGroupId = ui.saved.groups.singleOrNull { it.subscriptionUrl == null }?.id; importOpen = true },
+                        onFirstFolder = { controller.addGroup(it) },
+                        onRestore = { chooseTransferFile(false)?.let(controller::importFrom) },
                         detail = homeDetail(ui, tunnel, holding),
                         onImport = { groupId -> importGroupId = groupId; importOpen = true },
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
@@ -649,12 +667,24 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
             app.lernet.ui.controls.InstrumentTabs(Tab.entries, tab, { it.label }, { tab = it },
                 tag = { "top_${it.name.lowercase()}" })
         }
+        if (showInspector) {
+            val vpn = ui.vpnStatus(tunnel)
+            val readings = buildList {
+                add(app.lernet.ui.controls.InspectorReading("Соединение", vpn.text, vpnColor(vpn.tone)))
+                val member = ui.saved.profiles.firstOrNull { it.id == ui.saved.selectedProfileId }
+                val measured = ui.probes[member?.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs
+                add(app.lernet.ui.controls.InspectorReading("Сервер", measured?.let { "$it мс · TCP" } ?: "Нет измерения"))
+                add(app.lernet.ui.controls.InspectorReading("Через VPN", ui.tunnelLatencyMs?.let { "$it мс" } ?: "Нет измерения"))
+                ui.connectionError?.let { add(app.lernet.ui.controls.InspectorReading("Причина", it.message, LightGuide.problem)) }
+            }
+            DesktopInspector("Проверка пути", readings, onOpenNetwork, inspectorOpen, { inspectorOpen = false }, dockInspector)
+        }
     }
     }
     if (importOpen) ImportDialog(
         groupName = ui.saved.groups.firstOrNull { it.id == importGroupId }?.name,
-        onDismiss = { importOpen = false },
-    ) { raw, name, mode -> controller.import(raw, importGroupId, name, mode); importOpen = false }
+        initial = importDraft, onDismiss = { importOpen = false; importDraft = "" },
+    ) { raw, name, mode -> controller.import(raw, importGroupId, name, mode); importOpen = false; importDraft = "" }
     if (newGroupOpen) NameDialog("Новая папка", "", { newGroupOpen = false }) {
         controller.addGroup(it); newGroupOpen = false
     }
@@ -712,7 +742,7 @@ private fun NavSymbol(tab: Tab, selected: Boolean) {
 internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolean, probes: Map<String, ProbeResult>,
     controller: DesktopController, compact: Boolean = false, onImport: (String?) -> Unit, onGroupRoutes: (String) -> Unit,
     onExportGroup: (StoredGroup) -> Unit, onSelect: (String) -> Unit, onProfileRoutes: (String) -> Unit = {},
-    addAction: @Composable () -> Unit) {
+    dockBounds: Rect? = null, onDockHover: (Boolean) -> Unit = {}, addAction: @Composable () -> Unit) {
     // Сознательная смена конфига всегда разрешена (решения 23.10 п.1): спрашиваем, не блокируем.
     val selectProfile = confirmedProfileSelection(saved, tunnel, onSelect)
     val selectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true)
@@ -756,13 +786,13 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     } else null
     val hoveredRoot = hoveredProfile == null && hoveredGroup == null && hoverPoint?.let { rootBounds?.contains(it) } == true
     val groupHoverPoint = if (draggingGroupId != null) groupDragStart + groupDragDelta else null
+    val overDock = (hoverPoint ?: groupHoverPoint)?.let { dockBounds?.contains(it) } == true
+    LaunchedEffect(overDock) { onDockHover(overDock) }
     val hoveredGroupOrder = groupHoverPoint?.let { point -> groupBounds.entries.firstOrNull { it.key != draggingGroupId && it.value.contains(point) }?.key }
     val beginDrag: (String, Offset) -> Unit = { id, windowPoint ->
-        if (!SubscriptionFolders.owned(saved.profiles.firstOrNull { it.id == id }?.subscriptionUrl)) {
-            draggingId = id
-            dragStart = windowPoint
-            dragDelta = Offset.Zero
-        }
+        draggingId = id
+        dragStart = windowPoint
+        dragDelta = Offset.Zero
     }
     val finishDrag: () -> Unit = {
         val id = draggingId
@@ -770,6 +800,8 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
             val point = dragStart + dragDelta
             val target = profileBounds.entries.firstOrNull { it.key != id && it.value.contains(point) }
             when {
+                dockBounds?.contains(point) == true -> selectProfile(id)
+                SubscriptionFolders.owned(saved.profiles.firstOrNull { it.id == id }?.subscriptionUrl) -> Unit
                 target != null -> {
                     val after = point.y > target.value.center.y
                     controller.dropProfile(id, target.key, null, after)
@@ -789,7 +821,9 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
         val source = draggingGroupId
         val point = groupDragStart + groupDragDelta
         val target = groupBounds.entries.firstOrNull { it.key != source && it.value.contains(point) }
-        if (source != null && target != null) controller.reorderGroup(source, target.key, point.y > target.value.center.y)
+        if (source != null && dockBounds?.contains(point) == true) {
+            if (!grouped[source].isNullOrEmpty()) selectFolder(source)
+        } else if (source != null && target != null) controller.reorderGroup(source, target.key, point.y > target.value.center.y)
         draggingGroupId = null
         groupDragDelta = Offset.Zero
     }
@@ -828,7 +862,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                         groupDragDelta = Offset.Zero
                                     },
                                     onDrag = { groupDragDelta += it },
-                                    onDragEnd = finishGroupDrag)
+                                    onDragEnd = finishGroupDrag, onDragCancel = { draggingGroupId = null; groupDragDelta = Offset.Zero })
                                 .focusRequester(groupFocus).focusable()
                                 .onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown && event.key in setOf(Key.Delete, Key.Backspace)) {
@@ -916,6 +950,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                             onBounds = { profileBounds[profile.id] = it },
                             onDragStart = { local -> beginDrag(profile.id, (profileBounds[profile.id]?.topLeft ?: Offset.Zero) + local) },
                             onDrag = { dragDelta += it }, onDragEnd = finishDrag,
+                            onDragCancel = { draggingId = null; dragDelta = Offset.Zero },
                             onDelete = { controller.delete(profile.id) }, compact = compact,
                             onEdit = { editProfile = profile }, onRules = { onGroupRoutes(group.id) }) {
                             selectProfile(profile.id)
@@ -934,6 +969,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                         onBounds = { profileBounds[profile.id] = it },
                         onDragStart = { local -> beginDrag(profile.id, (profileBounds[profile.id]?.topLeft ?: Offset.Zero) + local) },
                         onDrag = { dragDelta += it }, onDragEnd = finishDrag,
+                        onDragCancel = { draggingId = null; dragDelta = Offset.Zero },
                         onDelete = { controller.delete(profile.id) }, compact = compact,
                         onEdit = { editProfile = profile }, onRules = { onProfileRoutes(profile.id) }) {
                         selectProfile(profile.id)
@@ -995,23 +1031,16 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     controller: DesktopController, onImport: (String?) -> Unit,
     localProxy: LocalProxyAccess?, tried: FailoverReport?, diagnostics: CoreDiagnostics,
     onOpenRules: (String) -> Unit, onOpenJournal: () -> Unit, detail: String? = null,
-    connectionError: ConnectionError? = null, reducedMotion: Boolean = false) {
+    connectionError: ConnectionError? = null, reducedMotion: Boolean = false,
+    dockTarget: Boolean = false, onDockBounds: (Rect?) -> Unit = {},
+    onFirstImport: ((String) -> Unit)? = null, onFirstFolder: ((String) -> Unit)? = null, onRestore: (() -> Unit)? = null) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     LaunchedEffect(selected?.id) { selected?.let { controller.probe(listOf(it.id)) } }
     if (selected == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(max = 490.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Surface(color = Color.Black, shape = androidx.compose.foundation.shape.CircleShape) {
-                    Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) { Text("L", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold) }
-                }
-                Spacer(Modifier.height(20.dp))
-                Text(app.lernet.engine.text.HomeWords.NO_CONFIGS_TITLE, style = MaterialTheme.typography.headlineSmall, color = desktopColors.onBackground)
-                Spacer(Modifier.height(8.dp))
-                Text(app.lernet.engine.text.HomeWords.NO_CONFIGS_BODY, color = muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                Spacer(Modifier.height(20.dp))
-                Button(onClick = { onImport(null) }) { Text(app.lernet.engine.text.HomeWords.ADD_CONFIG) }
-            }
-        }
+        val folder = saved.groups.singleOrNull { it.subscriptionUrl == null }
+        app.lernet.ui.controls.FirstProfilePanel(onFirstImport ?: { onImport(folder?.id) },
+            onFirstFolder ?: { controller.addGroup(it) }, onRestore ?: { chooseTransferFile(false)?.let(controller::importFrom) },
+            folderName = folder?.name)
         return
     }
     val endpoint = remember(selected.selectedOutbound?.singBoxJson) {
@@ -1056,6 +1085,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 }
             }
             HomeProfileLine(saved, selected, group, proxyMode, confirmedProfileSelection(saved, tunnel, controller::select),
+                dockTarget = dockTarget, onDockBounds = onDockBounds,
                 onSelectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true),
                 latencyMs = probes[selected.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs,
                 activeExit = controller.runningProfileId()?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
@@ -1083,13 +1113,17 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
 
 @Composable
 private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: StoredGroup?, proxyMode: Boolean,
-    onSelect: (String) -> Unit, onSelectFolder: (String) -> Unit, latencyMs: Long?, activeExit: String?, verified: Boolean, reducedMotion: Boolean, onRules: () -> Unit) {
+    onSelect: (String) -> Unit, onSelectFolder: (String) -> Unit, latencyMs: Long?, activeExit: String?, verified: Boolean,
+    reducedMotion: Boolean, dockTarget: Boolean, onDockBounds: (Rect?) -> Unit, onRules: () -> Unit) {
     var change by remember { mutableStateOf(false) }
     val directory = group?.takeIf { it.id == saved.selectedFolderId }
+    DisposableEffect(Unit) { onDispose { onDockBounds(null) } }
     Box {
         ProfileSelector(
             name = directory?.name ?: selected.name,
-            subtitle = HomeWords.profileSubtitle(group?.name, group?.autoSwap == true, proxyMode),
+            subtitle = directory?.let { app.lernet.ui.controls.orderLabel(it.connection.order) }
+                ?: HomeWords.profileSubtitle(group?.name, group?.autoSwap == true, proxyMode),
+            modifier = Modifier.onGloballyPositioned { onDockBounds(it.boundsInWindow()) }, dropTarget = dockTarget,
             changeLabel = HomeWords.CHANGE, rulesLabel = HomeWords.RULES,
             onChoose = if (saved.profiles.size > 1 || group != null) ({ change = true }) else null,
             onRules = onRules,
@@ -1476,12 +1510,13 @@ private fun ConnectionPower(vpn: VpnStatus, title: String, reducedMotion: Boolea
 
 @Composable
 private fun Modifier.wholeCardDrag(key: String, onDragStart: (Offset) -> Unit, onDrag: (Offset) -> Unit,
-    onDragEnd: () -> Unit): Modifier {
+    onDragEnd: () -> Unit, onDragCancel: () -> Unit): Modifier {
     val start by rememberUpdatedState(onDragStart)
     val drag by rememberUpdatedState(onDrag)
     val end by rememberUpdatedState(onDragEnd)
+    val cancel by rememberUpdatedState(onDragCancel)
     return pointerInput(key) {
-        detectDragGestures(onDragStart = { start(it) }, onDragEnd = { end() }, onDragCancel = { end() }) { change, amount ->
+        detectDragGestures(onDragStart = { start(it) }, onDragEnd = { end() }, onDragCancel = { cancel() }) { change, amount ->
             change.consume()
             drag(amount)
         }
@@ -1582,6 +1617,7 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
     onMove: (Int) -> Unit, onDuplicate: () -> Unit, groups: List<StoredGroup>, onSetGroup: (String?) -> Unit,
     dragging: Boolean, dropTarget: Boolean, indent: Boolean, dragOffset: Offset,
     onBounds: (Rect) -> Unit, onDragStart: (Offset) -> Unit, onDrag: (Offset) -> Unit, onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
     onDelete: () -> Unit, compact: Boolean = false, onEdit: () -> Unit = {}, onRules: () -> Unit = {}, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var folderMenu by remember { mutableStateOf(false) }
@@ -1591,7 +1627,7 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
         .onGloballyPositioned { onBounds(it.boundsInWindow()) }
         .graphicsLayer { translationY = if (dragging) dragOffset.y else 0f; shadowElevation = if (dragging) 20f else 0f }
     Card(
-        modifier = (if (owned) rowModifier else rowModifier.wholeCardDrag(profile.id, onDragStart, onDrag, onDragEnd))
+        modifier = rowModifier.wholeCardDrag(profile.id, onDragStart, onDrag, onDragEnd, onDragCancel)
             .clip(RoundedCornerShape(13.dp)).focusRequester(focus).focusable()
             .onPreviewKeyEvent { event ->
                 if (owned) return@onPreviewKeyEvent false
@@ -1636,6 +1672,8 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                     }
                     // The same items and words as the config's ⋮ in the phone's drawer; delete can be undone (N14).
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                        if (compact) DropdownMenuItem(text = { Text("Проверить связь") }, enabled = probe?.checking != true,
+                            onClick = { menu = false; onProbe() })
                         if (owned) {
                             DropdownMenuItem(text = { Text("Скопировать себе") }, onClick = { onDuplicate(); menu = false })
                         } else {
@@ -2465,9 +2503,10 @@ private fun SettingAdvice(title: String, text: String) {
 private fun ImportDialog(
     groupName: String?,
     onDismiss: () -> Unit,
+    initial: String = "",
     onImport: (String, String?, app.lernet.config.parse.GuessedMode?) -> Unit,
 ) {
-    var value by remember { mutableStateOf("") }
+    var value by remember { mutableStateOf(initial) }
     var displayName by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var forced by remember { mutableStateOf<app.lernet.config.parse.GuessedMode?>(null) }

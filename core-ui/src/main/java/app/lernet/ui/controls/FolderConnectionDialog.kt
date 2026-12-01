@@ -17,6 +17,12 @@ import app.lernet.config.model.FolderConnection
 import app.lernet.config.model.MemberOrder
 import java.util.Locale
 
+fun orderLabel(order: MemberOrder): String = when (order) {
+    MemberOrder.IN_ORDER -> "По порядку"
+    MemberOrder.STABILITY -> "Стабильность"
+    MemberOrder.LATENCY -> "Задержка"
+}
+
 @Composable
 fun FolderConnectionDialog(
     name: String, members: List<Pair<String, String>>, initial: FolderConnection, autoSwap: Boolean,
@@ -46,11 +52,7 @@ fun FolderConnectionDialog(
     AlertDialog(onDismissRequest = close, title = { Text(name) }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("При выборе выхода", style = MaterialTheme.typography.labelLarge)
-            InstrumentTabs(MemberOrder.entries, draft.order, { when (it) {
-                MemberOrder.IN_ORDER -> "Порядок"
-                MemberOrder.STABILITY -> "Стабильность"
-                MemberOrder.LATENCY -> "Задержка"
-            } }, { draft = draft.copy(order = it) })
+            InstrumentTabs(MemberOrder.entries, draft.order, ::orderLabel, { draft = draft.copy(order = it) })
             Text(when (draft.order) {
                 MemberOrder.IN_ORDER -> "Сначала проверяется первый доступный конфиг в порядке папки."
                 MemberOrder.STABILITY -> "При выборе выше стоят выходы с серией успешных прикладных проверок."

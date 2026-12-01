@@ -250,8 +250,9 @@ fun LerNetAppRoot() {
                     pendingImportGroupId = null
                 },
                 showCrashBanner = homeState.offerLastLogs && !crashDialogOpen,
+                onRestore = { importFile.launch(arrayOf("*/*")) },
                 onAddConfig = {
-                    pendingImportGroupId = null
+                    pendingImportGroupId = homeState.groups.singleOrNull { it.subscriptionUrl == null }?.id
                     navController.navigate(Dest.Import.route)
                 },
             )
@@ -439,12 +440,14 @@ private fun AppNavHost(
     onImported: (List<String>) -> Unit,
     showCrashBanner: Boolean,
     onAddConfig: () -> Unit = {},
+    onRestore: () -> Unit,
     expertSection: ExpertSection,
     onExpertSection: (ExpertSection) -> Unit,
     isExpert: () -> Boolean = { false },
 ) {
     val reduceMotion = rememberReduceMotion()
     val expertViewModel: ExpertViewModel = hiltViewModel()
+    var pendingInput by remember { mutableStateOf("") }
     val expertState by expertViewModel.state.collectAsStateWithLifecycle()
     val enter = if (reduceMotion) {
         fadeIn(motionTween(true, 0))
@@ -486,6 +489,7 @@ private fun AppNavHost(
                 expertActive = expertActive,
                 showCrashBanner = showCrashBanner,
                 onAddConfig = onAddConfig,
+                onFirstImport = { pendingInput = it; onAddConfig() }, onRestore = onRestore,
             )
         }
         composable(Dest.Expert.route) {
@@ -498,7 +502,8 @@ private fun AppNavHost(
                 simpleActive = homeState.snapshot.state in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING, ConnectionState.RECONNECTING),
             )
         }
-        secondaryDestinations(navController, homeViewModel, onShareLogs, onImported, isExpert)
+        secondaryDestinations(navController, homeViewModel, onShareLogs, onImported, isExpert,
+            takeInput = { pendingInput.also { pendingInput = "" } })
     }
 }
 
@@ -508,9 +513,13 @@ private fun NavGraphBuilder.secondaryDestinations(
     onShareLogs: () -> Unit,
     onImported: (List<String>) -> Unit,
     isExpert: () -> Boolean,
+    takeInput: () -> String,
 ) {
     composable(Dest.Import.route) {
         val vm: ImportViewModel = hiltViewModel()
+        LaunchedEffect(vm) {
+            takeInput().takeIf(String::isNotBlank)?.let { vm.onIntent(app.lernet.ui.importcfg.ImportIntent.SetInput(it)) }
+        }
         val state by vm.state.collectAsStateWithLifecycle()
         ImportScreen(
             state = state,

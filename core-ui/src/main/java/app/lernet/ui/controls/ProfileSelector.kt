@@ -41,6 +41,7 @@ fun ProfileSelector(
     onChoose: (() -> Unit)?, onRules: (() -> Unit)?,
     sourceId: String = name, folder: Boolean = false, latencyMs: Long? = null,
     activeExit: String? = null, verified: Boolean = false, reducedMotion: Boolean = false,
+    modifier: Modifier = Modifier, dropTarget: Boolean = false,
 ) {
     val target = CassetteLabel(sourceId, if (folder) "Папка" else "Конфиг", name, subtitle)
     var seated by remember { mutableStateOf(target) }
@@ -60,8 +61,8 @@ fun ProfileSelector(
     val label = if (seated.id == target.id) target else seated
     val edge = RoundedCornerShape(8.dp)
     val seat = RoundedCornerShape(5.dp)
-    Column(Modifier.fillMaxWidth().testTag("home_profile_line").background(LightGuide.panel, edge)
-        .border(1.dp, LightGuide.rim, edge).padding(7.dp)) {
+    Column(modifier.fillMaxWidth().testTag("home_profile_line").background(LightGuide.panel, edge)
+        .border(2.dp, if (dropTarget) LightGuide.phosphor else LightGuide.rim, edge).padding(6.dp)) {
         Row(Modifier.fillMaxWidth().clip(seat).background(LightGuide.well).padding(4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             CassetteLatch(travel.value)

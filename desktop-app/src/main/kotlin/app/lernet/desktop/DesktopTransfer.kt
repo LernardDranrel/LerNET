@@ -47,6 +47,8 @@ object DesktopTransfer {
             }.toMap(),
             selectedProfileId = bundle.selectedProfileId ?: saved.selectedProfileId?.takeIf { id -> bundle.profiles.any { it.id == id } }
                 ?: bundle.profiles.firstOrNull()?.id,
+            selectedFolderId = bundle.selectedFolderId ?: saved.selectedFolderId?.takeIf { id ->
+                bundle.selectedProfileId == null && bundle.groups.any { it.id == id && saved.selectedProfileId in it.profileIds } },
         ).let(DesktopSubscriptions::adoptAll)
     }
 
@@ -83,6 +85,8 @@ object DesktopTransfer {
                     ?: TransferCodec.pointInLayout(layouts[rule.profileId], rule.id),
             ) },
             selectedProfileId = saved.selectedProfileId?.takeIf { it in profileIds },
+            selectedFolderId = groups.firstOrNull { it.id == saved.selectedFolderId &&
+                profiles.any { p -> p.id == saved.selectedProfileId && p.groupId == it.id } }?.id,
         ))
     }
 
@@ -137,6 +141,7 @@ object DesktopTransfer {
             rulePositions = saved.rulePositions + positions,
             selectedProfileId = saved.selectedProfileId ?: bundle.selectedProfileId?.let(profileIds::getValue)
                 ?: importedProfiles.firstOrNull()?.id,
+            selectedFolderId = if (saved.selectedProfileId == null) bundle.selectedFolderId?.let(groupIds::getValue) else saved.selectedFolderId,
         ).let(DesktopSubscriptions::adoptAll)
     }
 }

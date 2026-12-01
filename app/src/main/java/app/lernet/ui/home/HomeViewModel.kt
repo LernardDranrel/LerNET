@@ -207,8 +207,9 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val raw = if (groupId == null) expertCoordinator.exportArchiveRaw()
-                    else repository.exportTransfer(groupId, state.value.activeProfile?.id)
+                    val settings = settingsStore.settings.first()
+                    val raw = if (groupId == null) expertCoordinator.exportArchiveRaw(settings.activeProfileId, settings.selectedFolderId)
+                    else repository.exportTransfer(groupId, settings.activeProfileId, settings.selectedFolderId)
                     val stream = appContext.contentResolver.openOutputStream(uri, "wt") ?: error("Нет доступа к файлу")
                     stream.bufferedWriter(Charsets.UTF_8).use { it.write(raw) }
                 }
@@ -236,10 +237,14 @@ class HomeViewModel @Inject constructor(
                     val raw = bytes.toString(Charsets.UTF_8)
                     val format = runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get("format")?.jsonPrimitive?.content }.getOrNull()
                     if (format == PolicyWorkspace.FORMAT) {
-                        expertCoordinator.importArchive(raw)
+                        val empty = repository.profiles.first().isEmpty()
+                        val restored = expertCoordinator.importArchive(raw)
+                        if (empty) restored.selectedProfileId?.let { settingsStore.setActiveProfile(it, restored.selectedFolderId) }
                         null
                     } else {
-                        val bundle = repository.importTransfer(raw, settingsStore.settings.first().defaultDnsPolicy)
+                        val bundle = repository.importTransfer(raw, settingsStore.settings.first().defaultDnsPolicy) { id, folder ->
+                            settingsStore.setActiveProfile(id, folder)
+                        }
                         app.lernet.engine.redact.LerNetLog.i(
                             "import",
                             app.lernet.config.redact.DiagnosticJournal.wire(

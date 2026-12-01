@@ -527,15 +527,16 @@ class ExpertCoordinator @Inject constructor(
     }
 
     /** The common archive always includes the newest committed Room inventory, plus saved rules and draft metadata. */
-    suspend fun exportArchiveRaw(): String = withContext(Dispatchers.IO) {
+    suspend fun exportArchiveRaw(profile: String? = null, folder: String? = null): String = withContext(Dispatchers.IO) {
         awaitInitialized()
         mutex.withLock {
             refreshInventory()
             check(mutableState.value.storageError == null) { context.getString(R.string.expert_storage_error) }
-            check(workspace.snapshot().legacy == TransferCodec.decode(configurations.exportTransfer())) {
+            val saved = workspace.snapshot()
+            check(saved.legacy.withSelection(null, null) == TransferCodec.decode(configurations.exportTransfer())) {
                 context.getString(R.string.expert_export_busy)
             }
-            workspace.export()
+            app.lernet.config.policy.PolicyWorkspaceCodec.encode(saved.copy(legacy = saved.legacy.withSelection(profile, folder)))
         }
     }
 

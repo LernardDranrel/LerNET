@@ -21,7 +21,14 @@ data class TransferBundle(
     val profiles: List<TransferProfile>,
     val rules: List<TransferRule>,
     val selectedProfileId: String? = null,
+    val selectedFolderId: String? = null,
 ) {
+    fun withSelection(profile: String?, folder: String?): TransferBundle {
+        val selected = profile?.takeIf { id -> profiles.any { it.id == id } }
+        val directory = groups.firstOrNull { it.id == folder && selected in it.profileIds }
+        return copy(selectedProfileId = selected, selectedFolderId = directory?.id)
+    }
+
     companion object {
         const val FORMAT = "lernet-transfer"
         const val VERSION = 1
@@ -204,6 +211,9 @@ object TransferCodec {
             settled.addAll(chain)
         }
         require(bundle.selectedProfileId == null || bundle.selectedProfileId in profileIds) { "Выбранный конфиг отсутствует" }
+        require(bundle.selectedFolderId == null || bundle.groups.any {
+            it.id == bundle.selectedFolderId && bundle.selectedProfileId in it.profileIds
+        }) { "Выбранный выход должен принадлежать выбранной папке" }
         if (bundle.scope == "group") require(bundle.groups.size == 1 && bundle.profiles.size == bundle.groups.single().profileIds.size) {
             "Архив папки должен содержать одну папку и её конфиги"
         }

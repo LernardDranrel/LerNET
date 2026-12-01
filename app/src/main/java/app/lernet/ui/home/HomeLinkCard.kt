@@ -57,6 +57,7 @@ internal fun ProfileLine(
     verified: Boolean = false,
 ) {
     val subtitle = when {
+        folderSource && group != null -> app.lernet.ui.controls.orderLabel(group.connection.order)
         empty -> stringResource(R.string.empty_profiles_body)
         name == null -> stringResource(R.string.choose_profile)
         else -> listOfNotNull(

@@ -99,11 +99,11 @@ fun ConnectionPowerButton(
     }
 }
 
-private val SocketRecess = Color(0xFF080C18)
-private val SocketTop = Color(0xFF63739E)
-private val SocketMid = Color(0xFF293752)
-private val GuideCover = Color(0xFFCFDAFA)
-private val FaceShadow = Color(0xFF0C1123)
+private val SocketRecess = LightGuide.well
+private val SocketTop = LightGuide.bevel
+private val SocketMid = LightGuide.elevated
+private val GuideCover = LightGuide.ink
+private val FaceShadow = Color(0xFF0D1316)
 
 private fun DrawScope.drawLightGuidePower(signal: Color, lit: Float, depth: Float, pending: Boolean, sweep: Float) {
     val unit = size.minDimension / 180f
@@ -145,7 +145,7 @@ private fun DrawScope.drawLightGuidePower(signal: Color, lit: Float, depth: Floa
     val faceHighlight = faceCenter - Offset(13f * unit, 25f * unit)
     drawCircle(
         Brush.radialGradient(
-            0f to Color(0xFF485888), .37f to Color(0xFF273657), .75f to LightGuide.surface, 1f to SocketRecess,
+            0f to LightGuide.bevel, .37f to LightGuide.elevated, .75f to LightGuide.surface, 1f to SocketRecess,
             center = faceHighlight, radius = 86f * unit,
         ),
         face,

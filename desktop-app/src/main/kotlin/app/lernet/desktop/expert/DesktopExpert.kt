@@ -129,6 +129,7 @@ fun DesktopExpert(
             ExpertLibraryRail(state) { item -> inspectObject = item; openPage(ExpertPage.EXITS) }
         }
         Column(Modifier.weight(1f).fillMaxHeight()) {
+            topChrome()
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val smallHeader = maxWidth < 735.dp
                 Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp),
@@ -136,7 +137,7 @@ fun DesktopExpert(
                     ExpertSectionMenu(page, openPage, configLibrary != null, appSettings != null, smallHeader) {
                         onIntent(ExpertIntent.OpenNetworkObservation)
                     }
-                    Box(Modifier.weight(1f).clipToBounds()) { topChrome() }
+                    Spacer(Modifier.weight(1f))
                     if (state.workspaceReady) {
                         val choices = remember(state.templateChoices) { state.templateChoices.map { it.id to it.name } }
                         ExpertTemplatePicker(choices, state.selectedTemplateId, onChange = onTemplateChange, compact = true,

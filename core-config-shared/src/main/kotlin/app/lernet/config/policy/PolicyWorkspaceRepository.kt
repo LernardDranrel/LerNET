@@ -164,6 +164,8 @@ class PolicyWorkspaceRepository(
             groups = before.legacy.groups + copied.legacy.groups,
             profiles = before.legacy.profiles + copied.legacy.profiles,
             rules = before.legacy.rules + copied.legacy.rules,
+            selectedProfileId = before.legacy.selectedProfileId ?: copied.legacy.selectedProfileId.takeIf { before.legacy.profiles.isEmpty() },
+            selectedFolderId = before.legacy.selectedFolderId ?: copied.legacy.selectedFolderId.takeIf { before.legacy.profiles.isEmpty() },
         )
         val expanded = PolicyWorkspaceReconcile.reconcile(before, legacy).workspace
         if (copied.usesNamedTemplates) {
@@ -225,7 +227,7 @@ class PolicyWorkspaceRepository(
                     group.id
                 },
                 profiles = it.profiles.sortedBy { profile -> profile.id },
-                rules = it.rules.sortedBy { rule -> rule.id }, selectedProfileId = null
+                rules = it.rules.sortedBy { rule -> rule.id }, selectedProfileId = null, selectedFolderId = null
             )
         }
         return canonical(left) == canonical(right)
@@ -385,6 +387,7 @@ object PolicyWorkspaceImport {
             },
             rules = rules,
             selectedProfileId = workspace.legacy.selectedProfileId?.let(mapping.profiles::getValue),
+            selectedFolderId = workspace.legacy.selectedFolderId?.let(mapping.folders::getValue),
         )
         return workspace.copy(
             legacy = legacy, saved = mapping.apply(workspace.saved), draft = mapping.apply(workspace.draft),

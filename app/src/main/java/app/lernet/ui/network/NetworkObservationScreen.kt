@@ -135,12 +135,10 @@ internal fun NetworkObservationScreen(
                 }
             }
             stickyHeader {
-                SecondaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
-                    listOf("Таблица", "Данные", "Изменения").forEachIndexed { index, title ->
-                        Tab(selected = tab == index, onClick = { selectTab(index) }, text = { Text(title) })
-                    }
-                }
+                val labels = listOf("Таблица", "Данные", "Изменения")
+                app.lernet.ui.controls.ReportTabs(labels.indices.toList(), tab, { labels[it] }, ::selectTab)
             }
+            if (snapshot != null) item { app.lernet.ui.controls.ReportSearch(snapshot) }
             if (snapshot == null && !state.collecting) item {
                 Text("Снимок ещё не получен. Обновите данные, чтобы увидеть настройки сети.")
                 Button(onClick = onRefresh) { Text("Прочитать настройки") }
@@ -216,9 +214,8 @@ internal fun NetworkObservationScreen(
                 1 -> {
                     item {
                         Text("Настройки, которые раскрывает Android", style = MaterialTheme.typography.titleLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            sources.forEach { source -> FilterChip(selected = selectedSource == source.id, onClick = { selectedSource = source.id }, label = { Text(source.title) }) }
-                        }
+                        app.lernet.ui.controls.ReportTabs(sources.map { it.id }, selectedSource,
+                            { id -> sources.first { it.id == id }.title }, { selectedSource = it })
                         OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Найти в выбранном источнике") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     }
                     detail?.let { source -> item { SourcePanel(source, reduceMotion, query, snapshot, onAllowLocation) } }

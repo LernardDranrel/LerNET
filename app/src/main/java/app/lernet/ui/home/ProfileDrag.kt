@@ -27,6 +27,7 @@ internal data class ProfileDrag(
     val name: String,
     val pointer: Offset,
     val grabOffset: Offset,
+    val folder: Boolean = false,
 )
 
 /** Finds the nearest visible row and converts its upper/lower half to a stable insertion index. */

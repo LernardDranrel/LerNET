@@ -99,7 +99,7 @@ private data class RenameHooks(
 )
 
 private data class ProfileDragHooks(
-    val onStart: (Profile, Offset, Offset) -> Unit,
+    val onStart: (ProfileDrag) -> Unit,
     val onMove: (Offset) -> Unit,
     val onEnd: () -> Unit,
     val onCancel: () -> Unit,
@@ -129,6 +129,7 @@ fun ConfigDrawer(
     var deleteGroup by remember { mutableStateOf<Group?>(null) }
     var drag by remember { mutableStateOf<ProfileDrag?>(null) }
     var layerBounds by remember { mutableStateOf(Rect.Zero) }
+    var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var listBounds by remember { mutableStateOf(Rect.Zero) }
     val dropZones = remember { mutableStateMapOf<String, DrawerDropZone>() }
     val listState = rememberLazyListState()
@@ -137,24 +138,27 @@ fun ConfigDrawer(
     DisposableEffect(Unit) { onDispose { onDragActiveChange(false) } }
     val visibleKeys = listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet()
     val currentProfiles by rememberUpdatedState(profiles)
+    val currentGroups by rememberUpdatedState(groups)
+    val management by rememberUpdatedState(actions.managementOnly)
     val currentEditingId by rememberUpdatedState(editingId)
-    val drop = drag?.let {
+    val drop = drag?.takeUnless { it.folder || dockBounds.contains(it.pointer) }?.let {
         resolveDrawerDrop(
             it.pointer, dropZones.values, visibleKeys, groups, profiles.map(Profile::id), it.id,
             with(density) { 20.dp.toPx() },
         )
     }
     val dragHooks = ProfileDragHooks(
-        onStart = { profile, pointer, grabOffset ->
+        onStart = { item ->
             movingId = null
-            drag = ProfileDrag(profile.id, profile.name, pointer, grabOffset)
+            drag = item
             onDragActiveChange(true)
             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         },
         onMove = { delta -> drag = drag?.let { it.copy(pointer = it.pointer + delta) } },
         onEnd = {
             val source = drag
-            val target = source?.let {
+            val docked = source != null && !actions.managementOnly && dockBounds.contains(source.pointer)
+            val target = source?.takeUnless { docked || it.folder }?.let {
                 resolveDrawerDrop(
                     it.pointer,
                     dropZones.values,
@@ -165,7 +169,11 @@ fun ConfigDrawer(
                     with(density) { 20.dp.toPx() },
                 )
             }
-            if (source != null && target != null) {
+            if (source != null && docked) {
+                if (source.folder) actions.onSelectFolder(source.id) else actions.onSelect(source.id)
+            } else if (source != null && target != null && currentProfiles.any {
+                    it.id == source.id && !SubscriptionFolders.owned(it.subscriptionUrl)
+                }) {
                 val sourceGroup = groups.firstOrNull { source.id in it.profileIds }
                 val groupedIds = groups.flatMapTo(mutableSetOf()) { it.profileIds }
                 val currentIndex = sourceGroup?.profileIds?.indexOf(source.id)
@@ -284,11 +292,16 @@ fun ConfigDrawer(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.drawer_title) + " · " + profiles.size, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 }
-                Text(
-                    stringResource(if (actions.managementOnly) R.string.expert_profiles_hint else R.string.drawer_subtitle),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).onGloballyPositioned { dockBounds = it.boundsInRoot() },
+                    contentAlignment = Alignment.CenterStart) {
+                    if (drag != null && !actions.managementOnly) {
+                        val over = drag?.let { dockBounds.contains(it.pointer) } == true
+                        Text("Вставить в слот VPN", Modifier.fillMaxWidth().background(
+                            if (over) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            RoundedCornerShape(6.dp)).padding(8.dp), color = MaterialTheme.colorScheme.primary)
+                    } else Text(stringResource(if (actions.managementOnly) R.string.expert_profiles_hint else R.string.drawer_subtitle),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
                 // «Проверено 3 из 4 · отвечают: 2», as under «Проверить все» in the Windows column.
                 val known = profiles.mapNotNull { probes[it.id] }
                 if (known.isNotEmpty()) {
@@ -355,16 +368,20 @@ fun ConfigDrawer(
                                     onDragStart = { local ->
                                         val pointer = listBounds.topLeft + local
                                         val source = dropZones.values.firstOrNull { zone ->
-                                            zone.kind in listOf(DrawerZoneKind.MEMBER, DrawerZoneKind.PROFILE) &&
+                                            (zone.kind in listOf(DrawerZoneKind.MEMBER, DrawerZoneKind.PROFILE) ||
+                                                (!management && zone.kind == DrawerZoneKind.FOLDER)) &&
                                                 zone.bounds.contains(pointer) &&
                                                 pointer.x < zone.bounds.right - with(density) { 96.dp.toPx() } &&
                                                 zone.key in listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }
                                         }
                                         val profile = currentProfiles.firstOrNull { it.id == source?.profileId }
-                                        if (source != null && profile != null && profile.id != currentEditingId &&
-                                            !SubscriptionFolders.owned(profile.subscriptionUrl)
-                                        ) {
-                                            currentDragHooks.onStart(profile, pointer, pointer - source.bounds.topLeft)
+                                        if (source != null) {
+                                            val offset = pointer - source.bounds.topLeft
+                                            val folder = currentGroups.firstOrNull { it.id == source.groupId && source.kind == DrawerZoneKind.FOLDER }
+                                            if (folder != null && folder.profileIds.isNotEmpty())
+                                                currentDragHooks.onStart(ProfileDrag(folder.id, folder.name, pointer, offset, folder = true))
+                                            else if (profile != null && profile.id != currentEditingId && (!management || !SubscriptionFolders.owned(profile.subscriptionUrl)))
+                                                currentDragHooks.onStart(ProfileDrag(profile.id, profile.name, pointer, offset))
                                         }
                                     },
                                     onDrag = { change, delta ->
