@@ -1,0 +1,347 @@
+// Export the local prototype in its normal viewport, including the continuations of scrollable screens.
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const { pathToFileURL } = require("node:url");
+let playwright;
+try {
+  playwright = require("playwright");
+} catch {
+  playwright = require(path.join(os.homedir(),".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright"));
+}
+const map = vm.runInNewContext(fs.readFileSync(path.join(__dirname,"map.js"),"utf8")+";designMap");
+const content = vm.runInNewContext(fs.readFileSync(path.join(__dirname,"screen-content.js"),"utf8")+";screenContent");
+const entryPoint = pathToFileURL(path.join(__dirname,"index.html")).href;
+const output = path.resolve(process.argv[2] || path.join(__dirname,"renders","raw"));
+const actionsOnly=process.argv.includes("--actions-only");
+const dimensions = {windows:{width:1280,height:840},android:{width:390,height:844}};
+const platforms = Object.keys(dimensions);
+const failures = [], http = [];
+const shortcut = (platform,id,state="ready") => "index.html?platform="+platform+"#"+id+(state==="ready"?"":"?state="+state);
+const shot = (file) => path.join(output,file+".png");
+const filenames = new Set();
+
+async function open(page,platform,id,state="ready") {
+  await page.goto(entryPoint+shortcut(platform,id,state).slice("index.html".length));
+  await page.waitForFunction(([id,state])=>document.body.dataset.screen===id && document.body.dataset.variant===state,[id,state]);
+}
+async function still(page,name) {
+  assert.ok(!filenames.has(name),name);
+  filenames.add(name);
+  const file=shot(name);
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  await page.screenshot({path:file,animations:"disabled",caret:"hide"});
+  return "images/"+name+".webp";
+}
+async function settled(page) {
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+}
+async function controls(page) {
+  return page.evaluate(()=>{
+    const root=document.querySelector("dialog[open]") || document.querySelector(".workspace");
+    const nodes=[...root.querySelectorAll("button,input,select,textarea,summary")].filter(el=>el.getClientRects().length);
+    const read=el=>el.labels?.[0]?.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
+      el.getAttribute("placeholder") || el.innerText;
+    return [...new Set(nodes.map(read).map(x=>x?.trim().replace(/\s+/g," ")).filter(Boolean))].sort();
+  });
+}
+async function scrollPage(page,index) {
+  return page.evaluate((index)=>{
+    const dialog=document.querySelector("dialog[open]");
+    const scrollers=dialog?[dialog]:[...document.querySelectorAll(".primary,.inspector")].filter(el=>el.clientHeight);
+    let remaining=false, changed=false;
+    for(const node of scrollers){
+      const max=node.scrollHeight-node.clientHeight;
+      const step=Math.max(100,Math.floor(node.clientHeight*.78));
+      const before=node.scrollTop;
+      node.scrollTop=Math.min(index*step,max);
+      changed||=Math.abs(node.scrollTop-before)>8;
+      remaining||=max-node.scrollTop>8;
+    }
+    return {changed,remaining};
+  },index);
+}
+async function captureScroll(page,key,title="Экран") {
+  await scrollPage(page,0);await settled(page);
+  const list=[{image:await still(page,key),label:title}];
+  for(let i=1;i<15;i++){
+    const motion=await scrollPage(page,i);
+    if(motion.changed){
+      await settled(page);
+      list.push({image:await still(page,key+"-scroll-"+i),label:"Продолжение "+i});
+    }
+    if(!motion.remaining){
+      const tables=await page.locator(".table-scroll:visible").all();
+      for(const [index,table] of tables.entries()){
+        const range=await table.evaluate(el=>({width:el.clientWidth,max:el.scrollWidth-el.clientWidth}));
+        if(range.max<=8)continue;
+        await table.scrollIntoViewIfNeeded();
+        const pages=Math.ceil(range.max/(range.width*.8));
+        for(let segment=1;segment<=pages;segment++){
+          await table.evaluate((el,left)=>{el.scrollLeft=left;},Math.min(range.max,segment*range.width*.8));
+          await settled(page);
+          list.push({image:await still(page,key+"-table-"+index+"-"+segment),label:"Таблица · продолжение "+segment});
+        }
+      }
+      return list;
+    }
+  }
+  throw Error("Scroll capture did not reach the bottom of "+key);
+}
+async function focus(page,selector) {
+  const target=page.locator(selector).first();
+  await target.scrollIntoViewIfNeeded();
+  await page.keyboard.press("Tab");
+  await target.focus();
+}
+function catalogItem(platform,screen,{id,title,type,frames,controls,href,state}={}) {
+  return {id:id||screen.id,title:title||screen.title,group:map.groups[map.root(screen.id)],type:type||screen.type,
+    parent:map.byId[screen.parent]?.title||"", description:screen.purpose,platform,variants:frames,
+    controls:[...new Set(controls||[])].sort(),href:href||shortcut(platform,screen.id,state),source:"design"};
+}
+async function conditionalFields(page,platform,screen,frames,names) {
+  const fields=content[screen.id]?.fields||[];
+  const conditions=new Map();
+  for(const field of fields){
+    if(!field.when || field.platform && field.platform!==platform)continue;
+    const [driver,expected]=field.when;
+    const reference=fields.find(field=>field.id===driver);
+    for(const value of (Array.isArray(expected)?expected:[expected])){
+      if(reference && reference.value!==value)
+        conditions.set(driver+"="+value,{reference,value});
+    }
+  }
+  let alternate=0;
+  for(const {reference,value} of conditions.values()){
+    await open(page,platform,screen.id);
+    const source=page.locator("#x-"+reference.id);
+    if(!await source.isVisible())continue;
+    if(reference.type==="checkbox")await source.setChecked(value);
+    else {
+      if(!await source.locator("option").filter({hasText:value}).count())continue;
+      await source.selectOption({label:value});
+    }
+    const id="fields-"+(++alternate), key=platform+"/"+screen.id+"/"+id;
+    const label=reference.label+" · "+(typeof value==="boolean"?(value?"вкл.":"выкл."):value);
+    names.push(...await controls(page));
+    frames.push({id,label,frames:await captureScroll(page,key),href:shortcut(platform,screen.id)});
+  }
+}
+async function visualCases(page,platform) {
+  const items=[];
+  for(const screen of map.screens){
+    const frames=[], names=[];
+    for(const state of screen.variants){
+      await open(page,platform,screen.id,state);
+      names.push(...await controls(page));
+      const key=[platform,screen.id,state].join("/");
+      const captured=await captureScroll(page,key);
+      if(platform==="android" && state==="ready"){
+        const detail=page.locator('.compact-context [data-op="view-context"]');
+        if(await detail.isVisible()){
+          await detail.click();
+          names.push(...await controls(page));
+          captured.push(...await captureScroll(page,key+"-inspector","Панель сведений"));
+        }
+      }
+      frames.push({id:state,label:map.states[state],frames:captured,href:shortcut(platform,screen.id,state)});
+    }
+    await conditionalFields(page,platform,screen,frames,names);
+    items.push(catalogItem(platform,screen,{frames,controls:names}));
+  }
+  return items;
+}
+async function gesture(page,platform,source,destination,onHold) {
+  if(platform==="windows"){
+    await page.mouse.move(source.x,source.y);
+    await page.mouse.down();
+    await page.mouse.move(destination.x,destination.y,{steps:10});
+    await onHold();
+    await page.mouse.up();
+    return;
+  }
+  const touch=await page.context().newCDPSession(page);
+  const emit=(type,point)=>touch.send("Input.dispatchTouchEvent",{type,touchPoints:point?[{...point,id:1}]:[]});
+  try{
+    await emit("touchStart",source);
+    await page.waitForTimeout(360);
+    for(let i=1;i<=8;i++){
+      await emit("touchMove",{x:source.x+(destination.x-source.x)*i/8,y:source.y+(destination.y-source.y)*i/8});
+    }
+    await onHold();
+    await emit("touchEnd");
+  }finally{await touch.detach();}
+}
+async function point(page,selector) {
+  const node=page.locator(selector);
+  await node.scrollIntoViewIfNeeded();
+  const box=await node.boundingBox();
+  assert.ok(box,selector);
+  return {x:box.x+box.width/2,y:box.y+box.height/2};
+}
+async function track(page,platform,screen,id,title,steps,options={}) {
+  await open(page,platform,screen,options.state);
+  const frames=[], names=[];
+  const capture=async (label)=>{
+    names.push(...await controls(page));
+    frames.push({label,image:await still(page,platform+"/gestures/"+id+"-"+(frames.length+1))});
+  };
+  await steps(capture);
+  return catalogItem(platform,map.byId[screen],{
+    id,title,type:"Действие",frames:[{id:"steps",label:"По шагам",frames}],controls:names,state:options.state
+  });
+}
+async function interactions(page,platform) {
+  const frames=[];
+  async function add(screen,id,title,steps,options){frames.push(await track(page,platform,screen,id,title,steps,options));}
+  await add("library","move-profile","Перетащить конфиг в другую папку",async capture=>{
+    const source=await point(page,'[data-library-grip="profile/reserve"]');
+    const target=await point(page,'[data-library-drop="folder/personal"]');
+    await capture("Конфиг в папке «Работа»");
+    await gesture(page,platform,source,target,async ()=>{
+      await page.locator('[data-library-drop="folder/personal"].drop-target').waitFor();
+      await capture("Указана папка назначения");
+    });
+    const row=page.locator('[data-library-drop="profile/reserve"]');
+    assert.ok(await row.evaluate(el=>{
+      let prev=el.previousElementSibling;
+      while(prev && !prev.classList.contains("folder-row"))prev=prev.previousElementSibling;
+      return prev?.dataset.libraryDrop==="folder/personal";
+    }));
+    await capture("Конфиг в папке «Личное»");
+    await page.locator('[data-op="undo-library"]').click();
+    await capture("Отмена перемещения");
+  });
+  await add("library","move-folder","Изменить порядок папок",async capture=>{
+    const source=await point(page,'[data-library-grip="folder/personal"]');
+    const target=await point(page,'[data-library-drop="folder/work"]');
+    await capture("Порядок папок");
+    await gesture(page,platform,source,target,async ()=>{
+      await page.locator('[data-library-drop="folder/work"].drop-target').waitFor();
+      await capture("Выбрано место в списке");
+    });
+    assert.equal(await page.locator(".folder-row").first().getAttribute("data-library-drop"),"folder/personal");
+    await capture("Папка перемещена");
+  });
+  await add("folder","reserve-order","Изменить порядок конфигов в папке",async capture=>{
+    const source=await point(page,'[data-library-grip="profile/reserve"]');
+    const target=await point(page,'[data-library-drop="profile/main"]');
+    await capture("Рабочий VPN первый");
+    await gesture(page,platform,source,target,async ()=>{
+      await page.locator('[data-library-drop="profile/main"].drop-target').waitFor();
+      await capture("Позиция перед рабочим VPN");
+    });
+    assert.equal(await page.locator(".profile-row").first().getAttribute("data-library-drop"),"profile/reserve");
+    await capture("Резерв перенесён на первое место");
+  });
+  await add("folder-form","folder-create","Ввести название папки",async capture=>{
+    await focus(page,"#folder-name");await capture("Пустое поле в фокусе");
+    await page.locator("#folder-name").fill("Личное");await capture("Имя уже занято");
+    await page.locator("#folder-name").fill("Поездки");await capture("Новое имя готово");
+    await page.locator('[data-op="folder-save"]').click();
+    await page.getByText("Поездки",{exact:false}).first().waitFor();
+    await capture("Папка появилась в списке");
+  },{state:"new"});
+  await add("graph","rule-priority","Переставить правило в порядке проверки",async capture=>{
+    const source=await point(page,'[data-grip="updates"]');
+    const target=await point(page,'[data-rule="office"] .node');
+    await capture("Порядок схемы");
+    await gesture(page,platform,source,target,async ()=>{
+      await page.locator('[data-rule="office"].drop-target').waitFor();
+      await capture("Позиция подсвечена");
+    });
+    assert.equal(await page.locator("[data-rule]").first().getAttribute("data-rule"),"updates");
+    await capture("Новый порядок в черновике");
+    await page.locator('[data-op="discard"]').click();await capture("Возврат сохранённого порядка");
+  });
+  await add("graph-layout","layout-move","Перетащить узел схемы",async capture=>{
+    const node=page.locator('[data-canvas-node="updates"]');
+    const source=await point(page,'[data-canvas-node="updates"]');
+    const prior=await node.getAttribute("style");
+    await capture("Положение узла");
+    await gesture(page,platform,source,{x:source.x-18,y:source.y-93},async ()=>{
+      await page.locator(".canvas-node.moving").waitFor();
+      await capture("Узел следует за указателем");
+    });
+    assert.notEqual(await node.getAttribute("style"),prior);await capture("Узел в новой позиции");
+  });
+  await add("expert","lever-travel","Рубильник Эксперта",async capture=>{
+    const source=await point(page,'[data-mechanism="lever"]');
+    await capture("Туннель выключен");
+    await gesture(page,platform,source,{x:source.x,y:source.y-27},()=>capture("Промежуточный ход рукояти"));
+    assert.equal(await page.locator('[data-mechanism="lever"]').getAttribute("aria-checked"),"false");
+    await capture("Возврат при неполном ходе");
+    await gesture(page,platform,source,{x:source.x,y:source.y-52},()=>capture("Рукоять доведена до упора"));
+    await page.locator('body[data-variant="starting"]').waitFor();await capture("Команда запуска принята");
+    await page.locator('body[data-variant="ready"]').waitFor();await capture("Туннель подтверждён");
+  },{state:"disconnected"});
+  await add("profile","power-press","Нажатие круглой кнопки",async capture=>{
+    const source=await point(page,'[data-mechanism="power"]');
+    await capture("Кнопка в покое");
+    if(platform==="windows"){
+      await page.mouse.move(source.x,source.y);await page.mouse.down();
+      await capture("Кнопка нажата");await page.mouse.up();
+    }else{
+      await gesture(page,platform,source,source,()=>capture("Кнопка нажата"));
+    }
+    await page.locator('body[data-variant="starting"]').waitFor();await capture("Команда запуска принята");
+  },{state:"disconnected"});
+  await add("expert-dns","dns-edit","Переключить DNS и вставить IPv4",async capture=>{
+    await capture("Сервер выбирается исходной сетью");
+    await page.locator('[data-op="expert-dns-source"][data-id="custom"]').click();
+    await focus(page,"#expert-part-0");
+    await capture("Адрес по частям");
+    await page.locator("#expert-part-0").fill("224.21.30.54");
+    assert.match(await page.locator("#expert-ipv4-error").innerText(),/от 1 до 223/);
+    await capture("Ошибка в первой части");
+    await page.locator("#expert-part-0").fill("172");
+    await capture("Предпросмотр действительного адреса");
+  });
+  await add("profile-edit","transport-tls","Управление транспортом, TLS и портом",async capture=>{
+    await focus(page,"#x-port");await capture("Порт в фокусе");
+    await page.locator("#x-port").fill("65536");await capture("Граница числа");
+    await page.locator("#x-port").fill("443");
+    await page.locator("#x-transport").selectOption("XHTTP");
+    await focus(page,"#x-xhttpMode");await capture("Поля XHTTP");
+    await page.locator("#x-tls").uncheck();await capture("Поля после выключения TLS");
+  });
+  await add("conditions","network-mask","Ввод сети и длины префикса",async capture=>{
+    await page.locator("#x-kind").selectOption("IP-сеть");
+    await focus(page,"#x-ip");await capture("Поле адреса сети");
+    await page.locator("#x-ip").fill("2001:db8::/129");
+    await focus(page,"#x-prefix");await capture("Предел IPv6-префикса");
+    await page.locator("#x-ip").fill("192.0.2.0/24");await capture("Адрес и длина IPv4-префикса");
+  });
+  return frames;
+}
+async function platformFrames(browser,platform) {
+  const context=await browser.newContext({
+    viewport:dimensions[platform],deviceScaleFactor:platform==="android"?2:1,offline:true,
+    hasTouch:platform==="android",reducedMotion:"reduce"
+  });
+  try{
+    const page=await context.newPage();
+    page.setDefaultTimeout(8500);
+    page.on("pageerror",error=>failures.push(platform+": "+error));
+    page.on("request",request=>{if(/^https?:/.test(request.url()))http.push(request.url());});
+    const items=actionsOnly?[]:await visualCases(page,platform);
+    return [...items,...await interactions(page,platform)];
+  }finally{await context.close();}
+}
+(async()=>{
+  const executablePath=[process.env.LERNET_BROWSER,playwright.chromium.executablePath(),
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe","C:/Program Files/Google/Chrome/Application/chrome.exe"
+  ].find(exe=>exe&&fs.existsSync(exe));
+  const browser=await playwright.chromium.launch({executablePath,headless:true,
+    args:["--disable-background-networking","--disable-sync","--disable-component-update"]});
+  try{
+    const items=(await Promise.all(platforms.map(platform=>platformFrames(browser,platform)))).flat();
+    assert.deepEqual(failures,[]);assert.deepEqual(http,[]);
+    const report={items,screens:map.screens.length,variants:map.screens.reduce((total,row)=>total+row.variants.length,0),
+      frameCount:filenames.size,viewport:dimensions,http:0};
+    fs.writeFileSync(path.join(output,"manifest.json"),JSON.stringify(report,null,2));
+    console.log(JSON.stringify({screens:report.screens,variants:report.variants,items:items.length,frames:report.frameCount,http:0}));
+  }finally{await browser.close();}
+})().catch(error=>{console.error(error);if(failures.length)console.error(failures.slice(0,8));process.exitCode=1;});

@@ -1,0 +1,244 @@
+"""Build the offline Light Guide atlas from the checked browser and Compose captures."""
+
+import argparse
+import json
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from PIL import Image, ImageDraw, ImageFont
+
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent.parent.parent
+CATALOG = ROOT / "renders"
+DESKTOP = REPO / "desktop-app/build"
+ANDROID_PREFIX = "reports/ui/"
+
+
+def variant(title, *shots):
+    return title, shots
+
+
+def android_entries():
+    return [
+        ("vpn", "Подключение и состояния VPN", "Подключение", [
+            variant("Подключено", "mobile-home.png", "states/phone-connected-full.png"),
+            variant("Выключено", "states/phone-off.png", "states/phone-off-full.png"),
+            variant("Запуск", "states/phone-connecting.png", "states/phone-connecting-full.png"),
+            variant("Нет ответа", "states/phone-error-timeout.png", "states/phone-error-full.png"),
+            variant("Туннель держим", "mobile-home-all-configs-down.png", "states/phone-holding-full.png",
+                    "states/phone-hold-jammed-full.png", "states/phone-hold-silent-full.png"),
+            variant("Нет конфигов", "states/phone-no-configs.png"),
+            variant("Локальный прокси", "states/phone-proxy-connected-full.png"),
+            variant("Ожидание бюджета проверок", "states/phone-budget-wait-full.png"),
+            variant("Строки состояния", "states/phone-strips-hold.png"),
+        ]),
+        ("library", "Конфиги, папки и подписки", "Подключение", [
+            variant("Папки и конфиги", "states/phone-drawer.png", "android-expert/03-drawer.png"),
+            variant("Подписка", "states/phone-drawer-subscription.png", "android-expert/05-configs-subscription.png"),
+            variant("Копирование конфига", "android-expert/07-subscription-config-copy.png"),
+            variant("Каналы", "android-expert/02-configs-channels.png"),
+        ]),
+        ("expert", "Разделы Эксперта", "Маршруты", [
+            variant("Пульт", "android-expert-v2-pult.png", "android-expert/01-pult.png"),
+            variant("Схема", "android-expert-v2-schema.png"),
+            variant("Конфиги", "android-expert-v2-configs.png", "android-expert/02-configs.png"),
+            variant("Проверка пути", "android-expert-v2-rules.png"),
+            variant("События", "android-expert-v2-events.png", "android-expert/04-events.png"),
+            variant("Первый вход", "android-expert-v2-splash.png"),
+        ]),
+        ("expert-dns", "DNS Эксперта", "Маршруты", [
+            variant("Свой сервер", "android-dns-form.png"),
+            variant("Ошибка IPv4", "android-dns-invalid.png"),
+        ]),
+        ("rules", "Ветви и редактор правила", "Маршруты", [
+            variant("Список", "android-branch-list.png"),
+            variant("Схема", "android-branch-map.png"),
+            variant("Вложенный путь", "android-branch-deep-path.png"),
+            variant("Поиск по схеме", "android-branch-search.png"),
+            variant("Форма правила", "android-branch-editor.png"),
+        ]),
+        ("network", "Сеть устройства", "Сеть устройства", [
+            variant("Обзор", "android-network-overview.png"),
+            variant("DNS и источник", "android-network-dns-explanation.png"),
+            variant("Необычные значения", "android-network-unusual.png"),
+            variant("Изменения снимка", "android-network-changes.png"),
+        ]),
+        ("settings", "Настройки и прокси", "Настройки", [
+            variant("Свойства локального прокси", "mobile-settings-proxy.png"),
+        ]),
+    ]
+
+
+def title_hash(text):
+    value = 0
+    for character in text:
+        value = (31 * value + ord(character)) & 0xFFFFFFFF
+    return value - 2**32 if value >= 2**31 else value
+
+
+def windows_entries():
+    def frame(name):
+        return "light-guide-preview/" + name + ".png"
+
+    def workspace(title, file=None):
+        key = file or title_hash(title)
+        return variant(title, f"expert-ui-review/workspace-1440-{key}.png",
+                       f"expert-ui-review/workspace-1040-{key}.png")
+
+    def observation(title, suffix):
+        return variant(title, *(f"observation-previews/network-{width}{suffix}.png" for width in (1240, 560)))
+
+    return [
+        ("controls", "Кнопка и рубильник", "Подключение", [
+            variant("Состояния", frame("windows-controls"), frame("compact-controls")),
+            variant("Таймаут с удержанием туннеля", frame("windows-expert")),
+        ]),
+        ("expert", "Разделы Эксперта", "Маршруты", [
+            workspace("Пульт", "overview"), workspace("Схема"), workspace("Конфиги"),
+            workspace("Проверка пути"), workspace("События"), workspace("Защита и DNS"),
+        ]),
+        ("expert-dns", "DNS Эксперта", "Маршруты", [
+            variant("DNS исходной сети", frame("windows-dns-system")),
+            variant("Свой сервер", frame("windows-dns-form")),
+            variant("Ошибка IPv4", frame("windows-dns-invalid")),
+        ]),
+        ("workspace", "Состояния рабочей области", "Маршруты", [
+            variant("Ошибка чтения", "expert-ui-review/workspace-fail-one-banner.png"),
+            variant("Повышенный масштаб", "expert-ui-review/workspace-scaled-guard.png"),
+        ]),
+        ("network", "Сеть устройства", "Сеть устройства", [
+            observation("Обзор", ""), observation("Сведения об источнике", "-explanation"),
+            observation("Интерфейсы", "-adapters-guide"), observation("DNS", "-dns-guide"),
+            observation("Маршруты", "-routes"), observation("Сравнение снимков", "-comparison"),
+        ]),
+    ]
+
+
+def encode(image, destination, max_width=None):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if max_width and image.width > max_width:
+        image.thumbnail((max_width, 10000), Image.Resampling.LANCZOS)
+    if image.mode == "RGBA":
+        background = Image.new("RGBA", image.size, "#111728")
+        background.alpha_composite(image)
+        image = background
+    image.convert("RGB").save(destination, "WEBP", quality=89, method=4)
+
+
+def copy_design_item(raw, name):
+    relative = Path(name).relative_to("images")
+    source = raw / relative.with_suffix(".png")
+    with Image.open(source) as image:
+        encode(image, CATALOG / name)
+
+
+def add_native(data, zip_path):
+    with ZipFile(zip_path) as android:
+        for platform, entries in (("windows", windows_entries()), ("android", android_entries())):
+            for key, title, group, variants in entries:
+                modes = []
+                for index, (label, shots) in enumerate(variants, start=1):
+                    frames = []
+                    for number, name in enumerate(shots, start=1):
+                        relative = f"images/{platform}/compose/{key}-{index}-{number}.webp"
+                        if platform == "windows":
+                            source = DESKTOP / name
+                        else:
+                            source = BytesIO(android.read(ANDROID_PREFIX + name))
+                        with Image.open(source) as image:
+                            if len(shots) == 1:
+                                caption = "Рендер Compose"
+                            elif platform == "windows":
+                                caption = f"Ширина {image.width}"
+                            else:
+                                caption = f"Кадр {number}"
+                            encode(image, CATALOG / relative, 780 if platform == "android" else None)
+                        frames.append({"image": relative, "label": caption})
+                    modes.append({"id": "ready" if index == 1 else f"state-{index}", "label": label, "frames": frames})
+                data["items"].append({
+                    "id": "compose-" + key, "title": title, "group": group, "type": "Рендер Compose",
+                    "platform": platform, "source": "compose", "controls": [], "variants": modes,
+                })
+
+
+def overview(raw):
+    board = Image.new("RGB", (1700, 1075), "#0e1423")
+    draw = ImageDraw.Draw(board)
+    ui = Path("C:/Windows/Fonts")
+    if not (ui / "segoeui.ttf").is_file():
+        ui = Path("/usr/share/fonts/truetype/dejavu")
+    regular = ui / ("segoeui.ttf" if (ui / "segoeui.ttf").exists() else "DejaVuSans.ttf")
+    semibold = ui / ("seguisb.ttf" if (ui / "seguisb.ttf").exists() else "DejaVuSans-Bold.ttf")
+    draw.text((40, 23), "Световод", fill="#f3f5ff", font=ImageFont.truetype(str(semibold), 50))
+    draw.text((42, 87), "LerNET 1.2.0  ·  Атлас экранов", fill="#a9b5ff", font=ImageFont.truetype(str(regular), 24))
+    draw.line((40, 129, 1660, 129), fill="#394765", width=1)
+
+    def panel(name, x, y, width, label):
+        draw.text((x, y), label, fill="#adb9d0", font=ImageFont.truetype(str(semibold), 22))
+        with Image.open(raw / (name + ".png")) as image:
+            height = round(image.height * width / image.width)
+            photo = image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+            board.paste(photo, (x, y + 34))
+            draw.rectangle((x, y + 34, x + width - 1, y + 33 + height), outline="#394765")
+
+    panel("windows/profile/ready", 40, 151, 915, "Windows · Подключение")
+    panel("android/expert/ready", 976, 151, 328, "Android · Пульт Эксперта")
+    panel("android/gestures/move-profile-2", 1325, 151, 335, "Android · Перенос конфига")
+    panel("windows/gestures/dns-edit-3", 40, 818, 293, "Ошибка IPv4")
+    panel("windows/gestures/rule-priority-2", 351, 818, 293, "Перестановка правила")
+    panel("windows/gestures/layout-move-2", 662, 818, 293, "Перемещение узла")
+    encode(board, CATALOG / "overview.webp")
+
+
+def package(data, destination):
+    files = [
+        "index.html", "workspace.css", "light-guide.css", "map.js", "model.js", "screen-content.js",
+        "screens-view.js", "library-view.js", "workspace.js", "lernet.png",
+        "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
+        "renders/catalog.js", "renders/frames.js", "renders/overview.webp",
+    ]
+    images = [frame["image"] for item in data["items"] for state in item["variants"] for frame in state["frames"]]
+    assert len(set(images)) == len(images)
+    files.extend("renders/" + image for image in images)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temp = destination.with_suffix(".tmp")
+    with ZipFile(temp, "w", ZIP_DEFLATED, compresslevel=5) as archive:
+        archive.writestr("Открыть.txt", "Распакуйте архив и откройте renders/index.html.\n"
+                         "Интерактивный прототип использует только файлы из архива.\n")
+        for name in sorted(files):
+            archive.write(ROOT / name, name)
+    with ZipFile(temp) as archive:
+        assert archive.testzip() is None
+        assert len(archive.namelist()) == len(set(files)) + 1
+        assert all(archive.getinfo(name).file_size == (ROOT / name).stat().st_size for name in files)
+    temp.replace(destination)
+    return len(images)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("raw", type=Path)
+    parser.add_argument("android_zip", type=Path)
+    parser.add_argument("bundle", type=Path)
+    args = parser.parse_args()
+    data = json.loads((args.raw / "manifest.json").read_text(encoding="utf-8"))
+    assert data["http"] == 0
+    for platform in ("windows", "android"):
+        assert sum(item["platform"] == platform and item["type"] != "Действие" for item in data["items"]) == data["screens"]
+    names = [frame["image"] for item in data["items"] for state in item["variants"] for frame in state["frames"]]
+    assert len(names) == len(set(names)) == data["frameCount"]
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        list(workers.map(lambda name: copy_design_item(args.raw, name), names))
+    add_native(data, args.android_zip)
+    overview(args.raw)
+    (CATALOG / "frames.js").write_text("const renderCatalog = " + json.dumps(data, ensure_ascii=False) + ";\n", encoding="utf-8")
+    all_images = package(data, args.bundle)
+    print(json.dumps({"design": data["frameCount"], "compose": all_images - data["frameCount"], "all": all_images,
+                      "archiveBytes": args.bundle.stat().st_size}))
+
+
+if __name__ == "__main__":
+    main()

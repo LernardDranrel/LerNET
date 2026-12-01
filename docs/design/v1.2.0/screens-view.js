@@ -43,7 +43,11 @@ function createDesignViews(ctx) {
     if (field.type === "number") {
       const [min,limit]=bounds(field);
       const max = id === "conditions" && field.id === "prefix" && !String(read(id,screenContent[id].fields.find(f=>f.id==="ip"))).includes(":") ? 32 : limit;
-      if (!/^\d+$/.test(String(value)) || Number(value) < min || Number(value) > max) return "Введите целое число от " + min + " до " + max + ".";
+      const format=field.precision?/^\d+(?:\.\d{1,3})?$/:/^\d+$/;
+      if (!format.test(String(value)) || Number(value) < min || Number(value) > max)
+        return "Введите "+(field.precision?"число":"целое число")+" от " + min + " до " + max + ".";
+      if(id==="expert-health" && field.id==="maximum" && Number(value)<Number(read(id,screenContent[id].fields[0])))
+        return "Максимальный интервал должен быть не меньше минимального.";
     }
     if (field.type === "address" && !reviewModel.address(String(value).trim())) return "Введите IP-адрес или имя узла.";
     if (field.type === "ip" && !(reviewModel.address(String(value).trim()) && (/^[0-9.]+$/.test(value) || String(value).includes(":")))) return "Введите адрес IPv4 или IPv6.";
@@ -76,7 +80,7 @@ function createDesignViews(ctx) {
       } else {
         const type = ["number","password","url"].includes(f.type) ? f.type : "text";
         ctl = '<input ' + attrs + ' type="' + type + '" value="' + html(value) + '" autocomplete="off" spellcheck="false"' +
-          (type === "number" ? ' min="' + bounds(f)[0] + '" max="' + bounds(f)[1] + '" step="1"' : '') + ' aria-describedby="' + key + '-error">';
+          (type === "number" ? ' min="' + bounds(f)[0] + '" max="' + bounds(f)[1] + '" step="'+(f.precision?"0.001":"1")+'"' : '') + ' aria-describedby="' + key + '-error">';
         if(f.type==="password")ctl+=btn("reveal-password","Показать пароль","minor",key);
       }
       return '<div class="field"><label for="' + key + '">' + html(f.label) + (f.unit ? ' · ' + html(f.unit) : '') +

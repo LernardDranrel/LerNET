@@ -60,11 +60,12 @@
   }
   const impactLabel=()=>({hot:"Новые соединения после подтверждения ядра",restart:"Для этой правки нужен новый сеанс",next:"При следующем подключении"})[applyMode()];
   let connectionTimer;
+  const library=createLibraryView({state,html,btn,block,show:showScreen,render,notice});
   const views = createDesignViews({state, html, btn, details, block, notice, show:showScreen, render, changes:renderChanges,
     platform:currentPlatform, inspectorHeading, impactLabel, openDetail, stop:() => startTransition(false)});
   function phaseChanged(phase) {
     state.phase=phase;
-    if(state.screenId==="profile") {
+    if(["profile","expert"].includes(state.screenId)) {
       state.variant=lifecycleViews.includes(phase)?phase:"ready";
       syncAddress();
     }
@@ -75,7 +76,8 @@
   }
   function startTransition(wanted) {
     clearTimeout(connectionTimer);
-    state.back=[]; openScreen("profile"); phaseChanged(wanted?"starting":"stopping");
+    const owner=state.screenId==="expert" || state.back.at(-1)?.screenId==="expert"?"expert":"profile";
+    state.back=[]; openScreen(owner); phaseChanged(wanted?"starting":"stopping");
     connectionTimer=setTimeout(()=>{
       if(!wanted) {
         state.connected=false;
@@ -124,7 +126,7 @@
   function readAddress() {
     const [id,query] = location.hash.slice(1).split("?");
     const variant = new URLSearchParams(query||"").get("state")||"ready";
-    if(id==="profile" || id==="stop") {
+    if(["profile","expert","stop","system-control"].includes(id)) {
       state.phase=lifecycleViews.includes(variant)?variant:"ready";
       state.connected=!["empty","disconnected"].includes(state.phase);
     }
@@ -135,6 +137,9 @@
       if(variant==="error"){state.saved=copy(state.drafts);state.savedRev++;}
     }
     if(variant==="error" && id==="profile-edit") state.drafts.properties["profile-edit"]={port:"65536"};
+    if(variant==="error" && id==="expert-health") state.drafts.properties[id]={minimum:"40",maximum:"20"};
+    if(id==="expert-dns" && ["error","draft"].includes(variant))
+      state.drafts.properties[id]={source:"custom",address:variant==="error"?"224.20.30.53":"10.20.30.53"};
     if(variant==="error" && id==="dns-editor"){const d=activeDns(state.selected.profile);d.inheritPort=false;d.port="65536";}
     if(variant==="error" && id==="rule-editor") activeRule(state.selected.routes).host="office..example";
     if(variant==="error" && id==="import") state.importText='{"outbounds": [}';
@@ -229,9 +234,83 @@
   function ruleDescription(rule) {
     return reviewModel.ruleDescription(rule);
   }
-  function powerControl(phase) {
+  function powerControl(phase, kind="power") {
     const text={starting:"Отменить запуск",checking:"Отменить проверку и отключить",disconnected:"Подключить",ready:"Отключить",timeout:"Отключить",offline:"Отключить",stopping:"Останавливаем…",stopFailed:"Повторить остановку"}[phase];
-    return '<button type="button" class="power" data-op="power" data-tone="'+sessionLabels[phase][1]+'"'+(phase==="stopping"?' disabled':'')+'>'+html(text)+'</button>';
+    return '<button type="button" class="mechanism'+(kind==="lever"?" lever":"")+'" data-op="power" data-tone="'+sessionLabels[phase][1]+'" data-mechanism="'+kind+
+      '" aria-label="'+html(text)+'" title="'+html(text)+'"'+(kind==="lever"?' role="switch" aria-checked="'+(phase!=="disconnected")+'"':'')+
+      (phase==="stopping"?' disabled':'')+'><canvas aria-hidden="true"></canvas></button>';
+  }
+  const hardwareTheme=directions.find(theme=>theme.id==="lightpipe");
+  const hardwareObserver=new ResizeObserver(()=>paintMechanism());
+  let hardwareDepth=0, leverPreview=null, leverDrag=null, suppressPower=false;
+  const leverPosition=()=>["empty","disconnected"].includes(sessionPhase())?0:1;
+  function paintMechanism() {
+    const control=primary.querySelector("[data-mechanism]");
+    if(!control)return;
+    const phase=sessionPhase(), tone=sessionLabels[phase][1];
+    const color={good:"#87ddbd",failed:"#ffaba6",pending:"#f5c67b",off:"#a0adc0"}[tone];
+    paintHardware(control.firstChild,hardwareTheme,{kind:control.dataset.mechanism,phase,color,
+      lit:tone!=="off",focus:control.matches(":focus-visible"),depth:hardwareDepth,position:leverPreview??leverPosition(),
+      lightSweep:["starting","checking","stopping"].includes(phase)?.58:null});
+  }
+  function observeMechanism(){
+    hardwareObserver.disconnect();
+    const control=primary.querySelector("[data-mechanism]");
+    if(!control)return;
+    paintMechanism();hardwareObserver.observe(control);
+  }
+  function powerAction(){
+    if(sessionPhase()==="stopFailed"){startTransition(false);return;}
+    if(["starting","checking"].includes(sessionPhase())){state.restarting=false;startTransition(false);return;}
+    if(state.connected)showScreen("stop");else startTransition(true);
+  }
+  function expertPult(){
+    const phase=sessionPhase(), [label,tone]=sessionLabels[phase];
+    const heading=phase==="ready"?"Работает":phase==="timeout"?"Туннель держим":label;
+    const description=phase==="timeout"?"Сервер доступен, проверка через выход истекла.":"Схема «Общая» · ревизия "+state.activeRev;
+    return '<div class="lever-panel">'+powerControl(phase==="empty"?"disconnected":phase,"lever")+
+      '<div class="lever-copy" data-tone="'+tone+'"><span class="meta">Постоянный туннель</span><h2>'+html(heading)+'</h2><p>'+html(description)+'</p></div></div>'+
+      '<div class="expert-keys">'+btn("screen","Конфиги","minor","library")+btn("screen","Соединения","minor","traffic")+
+      btn("screen","Защита","minor","protection")+'</div>'+
+      '<div class="related">'+btn("screen","DNS Эксперта","minor","expert-dns")+btn("screen","Проверки связи","minor","expert-health")+
+      btn("screen","Схема","minor","graph")+btn("screen","События","minor","events")+'</div>'+
+      block("Правила устройства",renderRouteWorkspace());
+  }
+  const dnsDraft=()=>state.drafts.properties["expert-dns"]||{source:"network",address:"10.20.30.53"};
+  const dnsParts=()=>Array.from({length:4},(_,i)=>dnsDraft().address.split(".")[i]||"");
+  function dnsIssue(part,i){
+    if(!part)return "Заполни все четыре части адреса.";
+    if(!/^\d+$/.test(part))return "В части "+(i+1)+" нужны только цифры.";
+    if(/^0\d/.test(part))return "Убери ведущий ноль в части "+(i+1)+".";
+    if(Number(part)<(i?0:1)||Number(part)>(i?255:223))
+      return i?"Часть "+(i+1)+" должна быть от 0 до 255.":"Первая часть должна быть от 1 до 223.";
+    return "";
+  }
+  const invalidDns=()=>dnsDraft().source==="custom" && dnsParts().some(dnsIssue);
+  function expertDns(){
+    const d=dnsDraft(), custom=d.source==="custom";
+    const sources=[["network","Исходная сеть"],["custom","Свой сервер"]].map(([value,label])=>
+      '<button data-op="expert-dns-source" data-id="'+value+'" aria-pressed="'+(value===d.source)+'">'+label+'</button>').join("");
+    const slots=dnsParts().map((part,i)=>(i?'<span aria-hidden="true">·</span>':"")+
+      '<input id="expert-part-'+i+'" aria-label="Часть IPv4 '+(i+1)+' из 4" inputmode="numeric"'+
+      ' data-expert-octet="'+i+'" value="'+html(part)+'" aria-describedby="expert-ipv4-error">').join("");
+    return '<div class="dns-source-band" role="group" aria-label="Источник DNS">'+sources+'</div>'+
+      '<div class="dns-route" id="dns-route"><div><small>Предпросмотр</small><b>Прямой DNS</b></div><i aria-hidden="true"></i>'+
+      '<div><small>Сервер</small><b class="mono" id="expert-dns-target"></b></div></div>'+
+      (custom?'<div class="ipv4-field"><span>Адрес DNS-сервера <strong>IPv4</strong></span><div class="ipv4-cells">'+slots+
+      '</div><small id="expert-ipv4-error" aria-live="polite"></small></div>':
+      '<div class="card pad">Настройки текущей сети<br><small>Источник обновится при смене подключения.</small></div>')+
+      '<details class="config-json"><summary>Какие запросы изменятся</summary><p class="sub">Защищённые ветки используют DNS своего выхода. Адрес VPN-сервера разрешается через исходную сеть.</p></details>'+
+      '<p class="sub">Правки попадут в черновик и вступят в силу после применения схемы.</p>';
+  }
+  function refreshExpertDns(){
+    if(!$("#dns-route"))return;
+    const custom=dnsDraft().source==="custom", invalid=invalidDns();
+    $("#dns-route").dataset.valid=String(!invalid);
+    $("#expert-dns-target").textContent=custom?(invalid?"Проверь адрес":dnsDraft().address):"DNS сети";
+    const parts=dnsParts();
+    primary.querySelectorAll("[data-expert-octet]").forEach((el,i)=>el.setAttribute("aria-invalid",String(Boolean(parts[i]&&dnsIssue(parts[i],i)))));
+    if($("#expert-ipv4-error"))$("#expert-ipv4-error").textContent=parts.map(dnsIssue).find(Boolean)||"Четыре числа. Можно вставить адрес целиком.";
   }
   function probeRows(phase) {
     const netDown = phase === "offline";
@@ -245,8 +324,22 @@
   }
   function renderPrimary() {
     const meta=designMap.byId[state.screenId];
-    $("#page-title").textContent = state.extra || state.screenId==="graph" ? meta.title : titles[state.page];
+    $("#page-title").textContent = state.extra || ["graph","graph-layout"].includes(state.screenId) ? meta.title : titles[state.page];
     $("#page-description").textContent = state.extra || state.screenId==="graph" ? meta.purpose : descriptions[state.page];
+    if(state.screenId==="expert"){
+      $("#page-title").textContent="Пульт";
+      primary.innerHTML=expertPult();return;
+    }
+    if(state.screenId==="expert-dns"){primary.innerHTML=expertDns();refreshExpertDns();return;}
+    if(state.screenId==="graph-layout"){primary.innerHTML=layoutView();return;}
+    if(library.screens.has(state.screenId)){primary.innerHTML=library.view(state.screenId);return;}
+    if(state.screenId==="system-control"){
+      const windows=currentPlatform()==="windows";
+      primary.innerHTML=block(windows?"Область уведомлений Windows":"Уведомление Android",
+        '<div class="card pad"><div class="hero-session"><span class="signal" aria-hidden="true">⏻</span><div><h2>LerNET</h2><p>'+html(sessionLabels[sessionPhase()][0])+
+        '</p></div></div><div class="control-set">'+btn("screen",windows?"Показать окно":"Открыть LerNET","action","profile")+
+        btn("power",state.connected?"Отключить":"Подключить")+'</div></div>');return;
+    }
     if(state.extra){primary.innerHTML=views.primary(state.extra);return;}
     if (state.page === "traffic") {
       primary.innerHTML = '<div class="tools">' + toolSearch("flow-query", "Найти программу, домен или IP", state.queries.traffic) +
@@ -259,9 +352,11 @@
       primary.innerHTML = renderRouteWorkspace();
     } else {
       const phase=sessionPhase(), [status,tone]=sessionLabels[phase];
-      primary.innerHTML = block("Рабочий профиль", '<div class="card pad"><div class="hero-session"><span class="signal ' + tone + '" aria-hidden="true">⏻</span><div><h2>Рабочий VPN</h2><p>'+html(status)+'</p></div></div>' +
-        details([["Исполнитель", state.active.properties.runtime?.owner || "Экспертная схема"], ["Применённая ревизия", String(state.activeRev)]]) +
-        (phase==="empty"?"":powerControl(phase)) + '</div>') +
+      primary.innerHTML = (phase==="empty"?"":'<div class="connection-stage" data-tone="'+tone+'">'+powerControl(phase)+
+        '<h2>'+html(status)+'</h2><p>'+html(state.connected?"Нажмите, чтобы отключить":"Нажмите, чтобы подключить")+'</p></div>')+
+        '<div class="config-seat"><button class="config-key" data-op="screen" data-id="library" aria-label="Выбрать конфиг"><span class="config-mark" aria-hidden="true">⋮</span>'+
+        '<span><strong>Рабочий VPN</strong><small>Работа · VLESS · TLS</small></span><span aria-hidden="true">⌄</span></button>'+
+        btn("screen","Правила","minor","routes")+'</div>'+
         block("DNS-серверы профиля", list(state.drafts.dns.map(d => row(d.id, [pair(d.name, d.host), d.transport.toUpperCase() + ' · ' + html(effectivePort(d))]))));
       if(state.screenId==="profile")primary.insertAdjacentHTML("beforeend",'<div class="mobile-health">'+block("Проверка пути",probeRows(phase))+'</div>');
       if(phase==="empty") primary.innerHTML=block("Профилей пока нет",'<p class="sub">Добавьте ссылку, файл или архив LerNET.</p><div class="actions action-row">'+btn("screen","Добавить профиль","action","import")+'</div>');
@@ -343,6 +438,9 @@
   }
   function renderInspector() {
     inspector.hidden = false;
+    if(state.screenId==="expert"){
+      inspector.innerHTML=inspectorHeading("Проверка пути","Постоянный туннель")+probeRows(sessionPhase())+views.links(["events","simulate"]);return;
+    }
     if(state.extra){inspector.innerHTML=views.side(state.extra);views.refreshFields();return;}
     if(state.page==="traffic" && state.variant==="empty"){inspector.innerHTML=block("Сведения о соединении","<p>Здесь появятся сведения, когда источник передаст первое соединение.</p>");return;}
     if(state.screenId==="profile" && sessionPhase()==="empty"){inspector.innerHTML=block("Доступные источники",views.links(["import","archive"]));return;}
@@ -383,7 +481,7 @@
     const invalid = issues(state.drafts);
     if (dirty) {
       bar.innerHTML = '<span>Есть изменения в черновике<small>Активна ревизия ' + state.activeRev + '</small></span><div class="actions">' +
-        btn("discard", "Отменить правки") + '<button class="action" data-op="save"' + (invalid.length || views.invalid() ? ' disabled' : '') + '>Сохранить</button></div>';
+        btn("discard", "Отменить правки") + '<button class="action" data-op="save"' + (invalid.length || views.invalid() || invalidDns() ? ' disabled' : '') + '>Сохранить</button></div>';
     } else {
       const mode=applyMode(), queued=state.queuedRev===state.savedRev;
       const actions=mode==="hot"?btn("apply","Применить к примеру","action"):
@@ -396,12 +494,16 @@
     document.documentElement.dataset.platform=currentPlatform();
     document.body.dataset.screen=state.screenId;
     document.body.dataset.variant=state.variant;
+    const expert=state.screenId==="expert" || designMap.path(state.screenId).some(part=>part.id==="expert") || state.page==="routes";
+    document.body.dataset.mode=expert?"expert":"vpn";
+    for(const mode of document.querySelectorAll("[data-mode]"))
+      if(mode.tagName==="BUTTON")mode.setAttribute("aria-pressed",String(mode.dataset.mode===document.body.dataset.mode));
     const parts=designMap.path(state.screenId);
     $("#breadcrumbs").innerHTML=parts.length>1 ? parts.slice(0,-1).map(s=>btn("screen",s.title,"trail",s.id)).join('<span aria-hidden="true"> / </span>') : "";
     $("#variant").innerHTML=variantNotice();
     $("#session-rev").textContent = "Схема · ревизия " + state.activeRev;
     for (const nav of document.querySelectorAll("[data-nav]")) {
-      if (nav.dataset.nav === state.page) nav.setAttribute("aria-current", "page"); else nav.removeAttribute("aria-current");
+      if (nav.dataset.nav === state.screenId || (nav.dataset.nav===state.page && !["library","expert"].includes(state.screenId))) nav.setAttribute("aria-current", "page"); else nav.removeAttribute("aria-current");
     }
     $(".workspace").classList.toggle("show-detail", state.detail);
     if(state.extra || state.screenId==="graph") section.dataset.kind="nested"; else delete section.dataset.kind;
@@ -411,7 +513,7 @@
     }
     const [label,tone]=sessionLabels[sessionPhase()];
     $(".session").dataset.tone=tone;$("#session-state").textContent=label;
-    renderPrimary(); renderInspector(); renderChanges();modal();if(state.extra)views.refreshFields();
+    renderPrimary(); renderInspector(); renderChanges();modal();library.refresh();observeMechanism();paintLayout();if(state.extra)views.refreshFields();
   }
   function refreshedEditor(id) {
     renderPrimary(); renderInspector(); renderChanges();
@@ -419,6 +521,14 @@
   }
   document.addEventListener("input", event => {
     const el = event.target;
+    if(library.input(el))return;
+    if(el.matches("[data-expert-octet]")){
+      const parts=el.value.includes(".")?el.value.split("."):dnsParts();
+      if(!el.value.includes("."))parts[Number(el.dataset.expertOctet)]=el.value;
+      state.drafts.properties["expert-dns"]={source:"custom",address:parts.slice(0,4).join(".")};
+      primary.querySelectorAll("[data-expert-octet]").forEach((field,i)=>{if(field!==el || el.value.includes("."))field.value=parts[i]||"";});
+      refreshExpertDns();renderChanges();return;
+    }
     if(views.handleInput(el,"input"))return;
     if (el.id === "flow-query" || el.id === "report-query") {
       state.queries[state.page] = el.value;
@@ -433,6 +543,7 @@
   });
   document.addEventListener("change", event => {
     const el = event.target, id = selectedId();
+    if(library.input(el))return;
     if(views.handleInput(el,"change"))return;
     switch (el.id) {
       case "flow-transport": state.transport = el.value; $("#rows").innerHTML = flowRows(); return;
@@ -455,15 +566,17 @@
       syncAddress(true);render(); section.scrollTop = state.scroll[state.page] || 0; return;
     }
     const id = button.dataset.id;
+    if(library.action(button.dataset.op,id))return;
     if(views.action(button.dataset.op,id))return;
     switch (button.dataset.op) {
       case "screen": showScreen(id);return;
-      case "power":
-        if(sessionPhase()==="stopFailed"){startTransition(false);return;}
-        if(["starting","checking"].includes(sessionPhase())){state.restarting=false;startTransition(false);return;}
-        if(state.connected)showScreen("stop");else startTransition(true);return;
+      case "power": if(!suppressPower)powerAction();return;
+      case "expert-dns-source":
+        state.drafts.properties["expert-dns"]={...dnsDraft(),source:id};render();
+        primary.querySelector('[data-op="expert-dns-source"][data-id="'+id+'"]')?.focus();return;
       case "move-up": moveRule(id,-1);return;
       case "move-down": moveRule(id,1);return;
+      case "layout-reset": Object.assign(layoutPoints,reviewModel.copy(initialLayout));render();return;
       case "back": goBack(); return;
       case "select":
         rememberView();
@@ -484,7 +597,7 @@
       }
       case "discard": state.drafts = copy(state.saved); render(); notice("Восстановлена сохранённая версия"); return;
       case "save":
-        if (issues(state.drafts).length || views.invalid()) return;
+        if (issues(state.drafts).length || views.invalid() || invalidDns()) return;
         state.saved = copy(state.drafts); state.savedRev++;state.queuedRev=null; render(); notice("Черновик сохранён"); return;
       case "apply":
         if(applyMode()!=="hot" || state.variant==="error")return;
@@ -532,7 +645,8 @@
     const move=(r,i)=>r.kind==="default"?"":'<span class="move-actions"><button title="Переместить выше" aria-label="Переместить выше: '+html(r.name)+'" data-op="move-up" data-id="'+r.id+'"'+(i===0?" disabled":"")+'>↑</button><button title="Переместить ниже" aria-label="Переместить ниже: '+html(r.name)+'" data-op="move-down" data-id="'+r.id+'"'+(i>=state.drafts.rules.length-2?" disabled":"")+'>↓</button></span>';
     const rules=state.drafts.rules.map((r,i)=>'<div class="rule-line" data-rule="'+r.id+'">'+(r.kind==="default"?'<span class="grip fixed">└</span>':'<button class="grip" data-grip="'+r.id+'" aria-label="Перенести '+html(r.name)+'" title="Перетащите правило. Alt + стрелка меняет приоритет">⠿</button>')+
       '<button class="node" data-op="select" data-id="'+r.id+'"><b>'+html(r.name)+'</b><small>'+html(ruleDescription(r))+'</small></button><span class="node-target">'+html(r.enabled?targets[r.target]:"Выключено")+'</span>'+move(r,i)+'</div>').join("");
-    return '<div class="seg">'+btn("screen","Список",graph?"minor":"minor marked","routes")+btn("screen","Схема",graph?"minor marked":"minor","graph")+'</div>'+
+    return '<div class="seg">'+btn("screen","Список",graph?"minor":"minor marked","routes")+btn("screen","Схема",graph?"minor marked":"minor","graph")+
+      btn("screen","Расположение","minor","graph-layout")+'</div>'+
       '<div class="route-tree '+(graph?"as-graph":"")+'">'+(graph?'<div class="tree-root">Трафик устройства</div>':'')+rules+'</div>'+
       '<p class="meta sub">Приоритет сверху вниз. В сеансе действует ревизия '+state.activeRev+'.</p>';
   }
@@ -542,12 +656,124 @@
     rules.splice(next,0,rules.splice(old,1)[0]);render();
     primary.querySelector('[data-grip="'+id+'"]')?.focus({preventScroll:true});notice("Порядок изменён в черновике");
   }
+  const initialLayout={root:[.5,.15],office:[.28,.45],updates:[.72,.69],fallback:[.28,.83]};
+  const layoutPoints=reviewModel.copy(initialLayout);
+  let nodeDrag=null;
+  function layoutView(){
+    const cards=[["root","Трафик устройства",""],...state.drafts.rules.map(r=>[r.id,r.name,targets[r.target]])];
+    return '<div class="seg">'+btn("screen","Список","minor","routes")+btn("screen","Схема","minor","graph")+
+      btn("screen","Расположение","minor marked","graph-layout")+btn("layout-reset","Сбросить позиции")+'</div>'+
+      '<div class="layout-plane"><canvas aria-hidden="true"></canvas>'+cards.map(([id,name,exit])=>
+        '<button class="canvas-node" data-canvas-node="'+id+'" aria-label="Расположение: '+html(name)+'"><b>'+html(name)+
+        '</b>'+(exit?'<small>'+html(exit)+'</small>':"")+'</button>').join("")+'</div>';
+  }
+  function paintLayout(){
+    const plane=primary.querySelector(".layout-plane");
+    if(!plane)return;
+    const canvas=plane.firstChild,{width,height}=plane.getBoundingClientRect();
+    for (const node of plane.querySelectorAll("[data-canvas-node]")) {
+      const [x,y]=layoutPoints[node.dataset.canvasNode];
+      node.style.left=x*100+"%";node.style.top=y*100+"%";
+    }
+    const scale=Math.min(devicePixelRatio||1,2);
+    canvas.width=width*scale;canvas.height=height*scale;
+    const g=canvas.getContext("2d");g.scale(scale,scale);
+    g.lineWidth=1.5;g.strokeStyle="#798bbd";g.lineJoin="round";
+    const [x,y]=layoutPoints.root;
+    for(const [id,p] of Object.entries(layoutPoints)){
+      if(id==="root")continue;
+      g.beginPath();g.moveTo(x*width,y*height);
+      g.lineTo(x*width,(y+.14)*height);
+      g.lineTo(p[0]*width,(y+.14)*height);g.lineTo(p[0]*width,p[1]*height);g.stroke();
+    }
+  }
+  function moveCanvasNode(node,x,y){
+    const frame=node.parentElement.getBoundingClientRect(),width=node.offsetWidth/frame.width;
+    const half=width/2+.02;
+    const point=[Math.max(half,Math.min(1-half,x)),Math.max(.09,Math.min(.91,y))];
+    layoutPoints[node.dataset.canvasNode]=point;
+    paintLayout();
+  }
+  window.addEventListener("resize",paintLayout);
   let dragging=null;
-  primary.addEventListener("pointerdown",e=>{const el=e.target.closest("[data-grip]");if(!el)return;dragging={id:el.dataset.grip};el.setPointerCapture(e.pointerId);});
-  primary.addEventListener("pointermove",e=>{if(!dragging)return;primary.querySelector(".drop-target")?.classList.remove("drop-target");const row=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-rule]");if(row && row.dataset.rule!=="fallback")row.classList.add("drop-target");});
-  primary.addEventListener("pointerup",e=>{if(!dragging)return;const id=dragging.id;dragging=null;primary.querySelector(".drop-target")?.classList.remove("drop-target");const other=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-rule]")?.dataset.rule;const idx=s=>state.drafts.rules.findIndex(r=>r.id===s);if(other && other!==id && other!=="fallback")moveRule(id,idx(other)-idx(id));});
-  primary.addEventListener("pointercancel",()=>{dragging=null;primary.querySelector(".drop-target")?.classList.remove("drop-target");});
-  primary.addEventListener("keydown",e=>{if(e.altKey && ["ArrowUp","ArrowDown"].includes(e.key) && e.target.dataset.grip){e.preventDefault();moveRule(e.target.dataset.grip,e.key==="ArrowUp"?-1:1);}});
+  const dropRow=(e,drag)=>document.elementFromPoint(e.clientX,e.clientY)?.closest(drag.inLibrary?"[data-library-drop]":"[data-rule]");
+  function targetKey(row,drag){return drag.inLibrary?row?.dataset.libraryDrop:row?.dataset.rule;}
+  function canUse(key,drag){return drag.inLibrary?library.canDrop(drag.id,key):Boolean(key && key!==drag.id && key!=="fallback");}
+  function endDrag(){
+    dragging?.source.classList.remove("drag-source");
+    dragging?.label.remove();
+    primary.querySelector(".drop-target")?.classList.remove("drop-target");
+    dragging=null;
+  }
+  primary.addEventListener("pointerdown",e=>{
+    const node=e.target.closest("[data-canvas-node]");
+    if(node){nodeDrag={node,offsetX:e.clientX-node.getBoundingClientRect().left-node.offsetWidth/2,
+      offsetY:e.clientY-node.getBoundingClientRect().top-node.offsetHeight/2};node.setPointerCapture(e.pointerId);return;}
+    const mech=e.target.closest("[data-mechanism]");
+    if(mech && !mech.disabled){
+      hardwareDepth=1;paintMechanism();
+      if(mech.dataset.mechanism==="lever"){
+        leverDrag={y:e.clientY,position:leverPosition(),moved:false};mech.setPointerCapture(e.pointerId);
+      }
+      return;
+    }
+    const grip=e.target.closest("[data-grip],[data-library-grip]");
+    if(!grip)return;
+    const inLibrary=grip.hasAttribute("data-library-grip"), id=inLibrary?grip.dataset.libraryGrip:grip.dataset.grip;
+    const source=grip.closest(inLibrary?"[data-library-drop]":"[data-rule]");
+    const label=document.createElement("div");
+    label.className="drag-label";label.textContent=source.dataset.label||source.querySelector(".node b").textContent;
+    dragging={id,source,label,inLibrary,x:e.clientX,y:e.clientY,moved:false};grip.setPointerCapture(e.pointerId);
+  });
+  primary.addEventListener("pointermove",e=>{
+    if(nodeDrag){
+      const {node,offsetX,offsetY}=nodeDrag,frame=node.parentElement.getBoundingClientRect();
+      node.classList.add("moving");
+      moveCanvasNode(node,(e.clientX-frame.left-offsetX)/frame.width,(e.clientY-frame.top-offsetY)/frame.height);return;
+    }
+    if(leverDrag){
+      const dy=leverDrag.y-e.clientY;
+      leverDrag.moved||=Math.abs(dy)>4;
+      leverPreview=Math.max(0,Math.min(1,leverDrag.position+dy/60));paintMechanism();
+    }
+    const drag=dragging;
+    if(!drag)return;
+    if(!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
+    if(!drag.moved){drag.moved=true;drag.source.classList.add("drag-source");document.body.append(drag.label);}
+    drag.label.style.left=Math.max(6,Math.min(e.clientX+10,innerWidth-drag.label.offsetWidth-7))+"px";
+    drag.label.style.top=Math.max(6,Math.min(e.clientY+12,innerHeight-drag.label.offsetHeight-7))+"px";
+    primary.querySelector(".drop-target")?.classList.remove("drop-target");
+    const target=dropRow(e,drag);
+    if(canUse(targetKey(target,drag),drag))target.classList.add("drop-target");
+  });
+  primary.addEventListener("pointerup",e=>{
+    if(nodeDrag){nodeDrag.node.classList.remove("moving");nodeDrag=null;return;}
+    hardwareDepth=0;
+    if(leverDrag?.moved){
+      const requested=leverPreview>.60?1:leverPreview<.40?0:leverDrag.position;
+      suppressPower=true;setTimeout(()=>{suppressPower=false;},0);
+      const changed=requested!==leverDrag.position;
+      leverDrag=null;leverPreview=null;paintMechanism();if(changed)powerAction();return;
+    }
+    leverDrag=null;leverPreview=null;paintMechanism();
+    const drag=dragging;
+    if(!drag)return;
+    const key=targetKey(dropRow(e,drag),drag);endDrag();
+    if(!drag.moved || !canUse(key,drag))return;
+    if(drag.inLibrary)library.move(drag.id,key);
+    else {
+      const index=id=>state.drafts.rules.findIndex(rule=>rule.id===id);
+      moveRule(drag.id,index(key)-index(drag.id));
+    }
+  });
+  primary.addEventListener("pointercancel",()=>{nodeDrag?.node.classList.remove("moving");nodeDrag=null;hardwareDepth=0;leverDrag=null;leverPreview=null;paintMechanism();endDrag();});
+  primary.addEventListener("pointerleave",()=>{if(!leverDrag && hardwareDepth){hardwareDepth=0;paintMechanism();}});
+  primary.addEventListener("keydown",e=>{
+    if(e.altKey && ["ArrowUp","ArrowDown"].includes(e.key) && e.target.dataset.grip){e.preventDefault();moveRule(e.target.dataset.grip,e.key==="ArrowUp"?-1:1);return;}
+    const node=e.target.closest("[data-canvas-node]");
+    const direction={ArrowUp:[0,-.045],ArrowDown:[0,.045],ArrowLeft:[-.045,0],ArrowRight:[.045,0]}[e.key];
+    if(node && direction){e.preventDefault();const p=layoutPoints[node.dataset.canvasNode];moveCanvasNode(node,p[0]+direction[0],p[1]+direction[1]);}
+  });
   window.addEventListener("popstate",e=>{
     if(e.state?.key!==historyKey || !historyViews.has(e.state.index))return;
     historyViews.set(historyIndex,{view:snapshot(),back:state.back.slice()});

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Световод · Атлас LerNET</title>
+  <link rel="icon" href="../lernet.png">
+  <link rel="stylesheet" href="catalog.css">
+  <script defer src="frames.js"></script>
+  <script defer src="catalog.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#" aria-label="Световод. Первый экран"><img src="../lernet.png" alt="" width="29" height="29"><span><strong>Световод</strong><small>Атлас LerNET 1.2.0</small></span></a>
+    <div id="platform" class="segment" role="group" aria-label="Платформа"></div>
+    <div id="collection" class="segment" role="group" aria-label="Подборка"></div>
+  </header>
+  <aside class="nav">
+    <label for="search">Поиск по экранам и полям</label>
+    <input id="search" type="search" placeholder="Например, порт или папка">
+    <p id="count" aria-live="polite"></p>
+    <nav id="screens" aria-label="Экраны"></nav>
+  </aside>
+  <main>
+    <div id="heading" class="heading"></div>
+    <div id="states" class="states" role="group" aria-label="Состояния экрана"></div>
+    <section class="view" aria-label="Рендер">
+      <a id="zoom" target="_blank" rel="noopener"><img id="frame" alt=""></a>
+    </section>
+    <div class="frame-controls">
+      <button id="prev" type="button" aria-label="Предыдущий кадр">←</button>
+      <span id="position" aria-live="polite"></span>
+      <button id="next" type="button" aria-label="Следующий кадр">→</button>
+    </div>
+    <ol id="frames" class="frames" aria-label="Кадры"></ol>
+    <details id="fields"><summary>Поля и команды на экране</summary><ul id="labels"></ul></details>
+  </main>
+</body>
+</html>

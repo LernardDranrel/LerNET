@@ -86,7 +86,7 @@ async function applicationJourney(p,platform) {
   const path=p.locator(platform==="android"?".mobile-health":"#inspector");
   assert.match(await path.innerText(),/Ответ получен · 24 мс[\s\S]*Нет ответа за 15 с/);
   await load(p,platform,"profile","stopping");assert.equal(await p.locator('[data-op="power"]').isDisabled(),true);
-  await load(p,platform,"profile","disconnected");assert.equal(await p.locator('[data-op="power"]').innerText(),"Подключить");
+  await load(p,platform,"profile","disconnected");assert.equal(await p.locator('[data-op="power"]').getAttribute("aria-label"),"Подключить");
 }
 async function editingJourney(p,platform) {
   await load(p,platform,"conditions");

@@ -7,26 +7,41 @@
   <title>LerNET 1.2.0 · Рабочая область</title>
   <link rel="icon" href="lernet.png">
   <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="light-guide.css">
+  <script defer src="styles/catalog.js"></script>
+  <script defer src="styles/hardware.js"></script>
   <script defer src="map.js"></script>
   <script defer src="model.js"></script>
   <script defer src="screen-content.js"></script>
   <script defer src="screens-view.js"></script>
+  <script defer src="library-view.js"></script>
   <script defer src="workspace.js"></script>
 </head>
 <body>
   <div class="shell">
+    <header class="topbar">
+      <div class="app-brand"><img src="lernet.png" alt="" width="24" height="24"><strong>LerNET</strong></div>
+      <div class="app-mode" role="group" aria-label="Режим работы">
+        <button type="button" data-op="screen" data-id="profile" data-mode="vpn">VPN</button>
+        <button type="button" data-op="screen" data-id="expert" data-mode="expert">Эксперт</button>
+      </div>
+      <div class="top-tools">
+        <span class="session"><i aria-hidden="true"></i><span id="session-state" role="status"></span></span>
+        <button type="button" class="top-settings" data-nav="settings" aria-label="Настройки">⚙</button>
+        <span id="session-rev" class="revision"></span>
+      </div>
+    </header>
     <aside class="rail">
-      <div class="brand"><img src="lernet.png" alt="" width="34" height="34"><span>LerNET</span></div>
       <nav aria-label="Рабочая область">
         <button data-nav="profile" type="button">Подключение</button>
+        <button data-nav="library" type="button">Конфиги</button>
         <button data-nav="routes" type="button">Маршруты</button>
         <button data-nav="traffic" type="button">Трафик</button>
         <button data-nav="network" type="button">Сеть устройства</button>
       </nav>
-      <div class="rail-foot"><a href="atlas.html" target="_top">Карта макетов ↗</a><br><span>Дизайн 1.2.0</span></div>
+      <div class="rail-foot"><a href="renders/index.html" target="_top">Рендеры экранов ↗</a><br><span>LerNET 1.2.0</span></div>
     </aside>
     <main>
-      <header class="topbar"><span class="session"><i aria-hidden="true"></i><span class="session-label"><small>Учебный сеанс</small><span id="session-state" role="status"></span></span></span><div class="tools top-tools"><span id="session-rev"></span><button type="button" class="top-settings" data-nav="settings" aria-label="Настройки">Настройки</button></div></header>
       <div class="workspace">
         <section class="primary" aria-labelledby="page-title" tabindex="-1">
           <div id="breadcrumbs" class="breadcrumbs" aria-label="Путь к экрану"></div>
