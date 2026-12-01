@@ -3,22 +3,38 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
   let exchange=null;
 
   const isPlaying=()=>state.owner==="vpn" && state.phase==="ready" && state.connected && Boolean(state.vpnConfig);
-  function cassetteInfo(source=state.vpnSource, installed=true){
+  function cassetteInfo(source=state.vpnSource){
     if(!source)return null;
     const folder=source.kind==="folder";
-    const active=library.profile(state.vpnConfig), profile=library.profile(source.id);
-    const current=installed && state.owner==="vpn" && state.connected;
-    const server=folder?(current?active:null):profile;
-    const fresh=current && ["ready","timeout"].includes(state.phase);
-    const latency=server?.health?.latency;
+    const profile=folder?null:library.profile(source.id);
     return {kind:source.kind,name:sourceName(source),label:folder?"Папка":"Конфиг",
-      detail:folder?folderStrategies[library.policy(source.id).strategy]:profile?library.folderLabel(profile.group)+" · "+profile.detail:"Из библиотеки",
-      meter:cassetteMeter(html,fresh?"До сервера":"Посл. замер",latency?latency+" мс":"Нет замера",fresh&&latency?"live":"idle")+
-        (folder?cassetteMeter(html,"Выход",current?(active?.name||"Нет выхода"):"При запуске",isPlaying()&&installed?"live":"idle"):"")};
+      detail:folder?folderStrategies[library.policy(source.id).strategy]:profile?library.folderLabel(profile.group)+" · "+profile.detail:"Из библиотеки"};
+  }
+  function sourceReadings(source,installed){
+    const session=Boolean(source && installed && state.owner==="vpn" && state.connected);
+    const measured=session && ["ready","timeout"].includes(state.phase);
+    const active=session?library.profile(state.vpnConfig):null;
+    const server=source?.kind==="profile"?library.profile(source.id):active;
+    const latency=server?.health?.latency;
+    const hasLatency=Number.isFinite(latency) && latency>=0;
+    let exit="—";
+    if(source?.kind==="folder" && installed && state.phase==="folderBlocked")exit="Нет выхода";
+    else if(session && !["starting","checking"].includes(state.phase) && active)exit=active.name;
+    return {caption:hasLatency && !measured?"Посл. замер":"До сервера",latency:hasLatency?latency+" мс":"—",exit,
+      measured:hasLatency && measured,running:session && isPlaying()};
+  }
+  function displayFields(source,installed){
+    const reading=sourceReadings(source,installed);
+    return '<span class="display-field" data-field="latency" data-lit="'+reading.measured+'"><small>'+reading.caption+'</small><b>'+html(reading.latency)+'</b></span>'+
+      '<span class="display-field" data-field="exit" data-lit="'+reading.running+'"><small>Выход</small><b title="'+html(reading.exit)+'">'+html(reading.exit)+'</b></span>';
+  }
+  function sourceDisplay(source){
+    return '<div class="source-display" role="group" '+(source?'aria-label="Показания источника"':'aria-label="Пустое гнездо" data-unpowered="true"')+'>'+
+      displayFields(source,true)+'</div>';
   }
   const emblem=kind=>kind==="folder"?libraryGlyphs.folder:libraryGlyphs.config;
   const face=info=>'<span class="cartridge-emblem">'+emblem(info.kind)+'</span><span class="cartridge-name paper-label"><small>'+html(info.label)+
-    '</small><strong>'+html(info.name)+'</strong><span>'+html(info.detail)+'</span></span><span class="cassette-instruments">'+info.meter+'</span><span class="reel-window" aria-hidden="true"><i class="cassette-reel"></i></span>';
+    '</small><strong>'+html(info.name)+'</strong><span>'+html(info.detail)+'</span></span><span class="reel-window" aria-hidden="true"><i class="cassette-reel"></i></span>';
   const cam=side=>'<span class="slot-lock" data-side="'+side+'" aria-hidden="true"><i></i></span>';
 
   function sourceSlot(empty=false){
@@ -27,12 +43,12 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
     const change=!empty&&current?exchange:null;
     const old=change?.outgoing;
     return '<div class="source-dock"'+(current?' data-library-drop="vpn-source"':' data-empty="true"')+
-      (change?' data-exchange="'+(old?'replace':'insert')+'"':'')+'><span class="slot-mouth" aria-hidden="true"><i></i></span>'+
+      (change?' data-exchange="'+(old?'replace':'insert')+'"':'')+'><div class="cassette-bay"><span class="slot-mouth" aria-hidden="true"><i></i></span>'+
       (old?'<span class="cartridge departing" aria-hidden="true" data-kind="'+old.kind+'">'+face(old)+'</span>':"")+
       (current?'<button class="config-key cartridge" type="button" data-op="choose-shelf" data-running="'+isPlaying()+'" data-kind="'+current.kind+
-        '" aria-label="Выбрать источник VPN" aria-pressed="'+state.vpnPick+'" title="'+html(current.name)+'">'+face(current)+'</button>':
+        '" aria-label="Выбрать источник VPN" aria-description="'+html(current.name+" · "+current.detail)+'" aria-pressed="'+state.vpnPick+'" title="'+html(current.name)+'">'+face(current)+'</button>':
         '<label class="slot-file"><b>Выбрать файл</b><small>JSON или текстовый файл</small><input type="file" id="import-file" aria-label="Выбрать файл конфига" accept=".json,.txt,application/json,text/plain"></label>')+
-      cam("left")+cam("right")+'</div>';
+      cam("left")+cam("right")+'</div>'+sourceDisplay(empty?null:state.vpnSource)+'</div>';
   }
   function beginExchange(){
     if(!allowMotion()){exchange=null;return;}
@@ -71,6 +87,9 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
       {transform:"rotate(-95deg)",offset:.22},{transform:"rotate(-95deg)",offset:.84,easing:soft},
       {transform:"rotate(3deg)",offset:.97},{transform:"rotate(0deg)",offset:1}
     ]);
+    for(const field of deck.querySelectorAll(".source-display .display-field"))animate(field,"cassette-reading",[
+      {opacity:0,offset:0},{opacity:0,offset:.9},{opacity:1,offset:1}
+    ]);
     Promise.allSettled(animations.map(animation=>animation.finished)).then(()=>{
       if(exchange!==change || !deck.isConnected)return;
       delete deck.dataset.exchange;
@@ -83,13 +102,17 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
     return emblem(kind)+'<b class="paper-label">'+html(name)+'</b><i class="cartridge-ribs" aria-hidden="true"></i>';
   }
   function switchPreview(){
-    function ticket(info, caption, playing){
+    function ticket(source,caption,installed){
+      const info=cassetteInfo(source);
       return '<div class="exchange-item"><dt>'+caption+'</dt><dd class="source-ticket" data-kind="'+info.kind+
-        '" data-running="'+playing+'">'+face(info)+'</dd></div>';
+        '" data-running="'+(installed&&isPlaying())+'">'+face(info)+'</dd></div>';
     }
-    const current=cassetteInfo(), next=cassetteInfo(state.pendingSource,false);
+    const current=state.vpnSource, next=state.pendingSource;
     if(!current || !next)return '<p class="sub">Сначала выберите источник в библиотеке.</p>';
-    return '<dl class="exchange-tray">'+ticket(current,"Текущий источник",isPlaying())+ticket(next,"Новый источник",false)+'</dl>'+
+    return '<dl class="exchange-tray">'+ticket(current,"Текущий источник",true)+ticket(next,"Новый источник",false)+'</dl>'+
+      '<div class="source-display comparison-display" role="group" aria-label="Сравнение источников">'+
+      '<span class="reading-origin">Текущий</span>'+displayFields(current,true)+
+      '<span class="reading-origin">Новый</span>'+displayFields(next,false)+'</div>'+
       '<p class="exchange-note">Соединения через текущий VPN могут прерваться.'+
       (next.kind==="folder"?' Папка выберет доступный конфиг по своей политике.':'')+'</p>'+
       springPair("confirm-profile","Переключить");

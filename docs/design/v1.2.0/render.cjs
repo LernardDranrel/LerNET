@@ -235,6 +235,16 @@ async function recordCassette(page,key,mode){
   const seek=time=>dock.evaluate((el,time)=>{
     for(const animation of el.getAnimations({subtree:true}))if(animation.id.startsWith("cassette-"))animation.currentTime=time;
   },time);
+  const glass=dock.locator(":scope > .source-display");
+  assert.equal(await dock.locator(".source-display").count(),1);
+  const fixedBox=await glass.boundingBox();
+  for(const fraction of [0,.51,.98]){
+    await seek(duration*fraction);
+    assert.deepEqual(await glass.boundingBox(),fixedBox);
+    assert.equal(await glass.evaluate(el=>getComputedStyle(el).opacity),"1");
+    const digits=await glass.locator(".display-field").evaluateAll(fields=>fields.map(field=>Number(getComputedStyle(field).opacity)));
+    assert.ok(digits.every(opacity=>fraction<.9?opacity===0:opacity>0));
+  }
   await seek(duration*.24);
   const angles=await dock.locator(".slot-lock>i").evaluateAll(locks=>locks.map(lock=>getComputedStyle(lock).transform));
   assert.ok(angles.length===2 && angles.every(angle=>angle!=="none" && angle!=="matrix(1, 0, 0, 1, 0, 0)"));
@@ -294,8 +304,9 @@ async function track(page,platform,screen,id,title,steps,options={}) {
   const capture=async (label,motion)=>{
     names.push(...await controls(page));
     const key=platform+"/gestures/"+id+"-"+(frames.length+1);
+    const crop=options.focus?paddedClip(page,await page.locator(options.focus).boundingBox(),{inline:14,top:8,bottom:9}):undefined;
     const visual=motion==="spring"?await recordSpring(page,key,platform):motion==="reel"?await recordReel(page,key):
-      motion?await recordCassette(page,key,motion):{image:await still(page,key)};
+      motion?await recordCassette(page,key,motion):{image:await still(page,key,{clip:crop})};
     const frame={label,...visual};
     if(id==="folder-symbols"){
       frame.libraryBounds=await page.locator("#library-pane").evaluate(rail=>{
@@ -630,7 +641,7 @@ async function interactions(page,platform) {
     await capture("Папка выбрана. Подключение ещё не началось");
     await page.locator('[data-op="power"]').click();
     await page.waitForFunction(()=>document.querySelector("#session-state").textContent==="Трафик проходит");
-    assert.match(await page.locator(".cartridge .cassette-meter").last().innerText(),/Рабочий VPN/);
+    assert.equal(await page.locator('.source-dock [data-field="exit"] b').innerText(),"Рабочий VPN");
     await capture("Папка остаётся источником. Видно выбранный выход");
     if(platform==="android")await page.locator("#toggle-library").click();
     await page.locator(shelf('[data-op="folder-open"][data-id="work"]')).click();
@@ -638,6 +649,15 @@ async function interactions(page,platform) {
     await page.locator("#folder-region").selectOption("only");
     await capture("Политика папки · только та же страна");
   },{state:"disconnected"});
+  await add("profile","source-display","Дисплей гнезда",async capture=>{
+    await capture("Конфиг «Рабочий VPN» · 24 мс");
+    await open(page,platform,"profile","folderSource");
+    await capture("Папка «Работа» · тот же выход");
+    await open(page,platform,"profile","folderRecovery");
+    await capture("Папка переключилась на «Рабочий резерв» · 46 мс");
+    await open(page,platform,"profile","folderBlocked");
+    await capture("Нет доступного выхода");
+  },{focus:".source-dock"});
   await add("profile","cassette-insert","Первая кассета в гнезде",async capture=>{
     await capture("Пустое гнездо принимает файл конфига");
     await page.locator("#import-text").fill("vless://00000000-0000-4000-8000-000000000001@gateway.example:443");

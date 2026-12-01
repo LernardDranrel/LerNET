@@ -1121,6 +1121,13 @@
   }
   primary.addEventListener("pointerleave",()=>{if(!leverDrag && hardwareDepth){hardwareDepth=0;paintMechanism();}});
   primary.addEventListener("keydown",e=>{
+    if(e.target.matches("button.cartridge") && !e.altKey && !e.ctrlKey && !e.metaKey && ["ArrowUp","ArrowDown"].includes(e.key)){
+      const label=e.target.querySelector(".paper-label");
+      if(label.scrollHeight>label.clientHeight){
+        label.scrollTop+=(e.key==="ArrowUp"?-1:1)*label.clientHeight;
+        e.preventDefault();return;
+      }
+    }
     if(e.altKey && ["ArrowUp","ArrowDown"].includes(e.key) && e.target.dataset.grip){e.preventDefault();moveRule(e.target.dataset.grip,e.key==="ArrowUp"?-1:1);return;}
     const node=e.target.closest("[data-canvas-node]");
     const direction={ArrowUp:[0,-.045],ArrowDown:[0,.045],ArrowLeft:[-.045,0],ArrowRight:[.045,0]}[e.key];

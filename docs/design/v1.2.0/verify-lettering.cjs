@@ -36,7 +36,21 @@ module.exports = function letteringIssues() {
       top:box.top + inset("top"), bottom:box.bottom - inset("bottom")}, 4, 2, 2, true);
   }
   for (const el of root.querySelectorAll(".session, .session-readout, .lever-copy, .panel-jack, .grid-row, .canvas-node, .patch-jack, .source-ticket, .selector-value, .cartridge-name, .module-port, .dialog-heading, .row-copy, .bench-label, .cassette-meter, .logic-chip, .board-key, .file-tab, .register-record")) {
-    if (visible(el)) checkText(el, el.getBoundingClientRect(), el.matches(".row-copy,.dialog-heading") ? 0 : 2, 1, 1);
+    if (!visible(el)) continue;
+    const box=el.getBoundingClientRect().toJSON();
+    if(el.matches(".cassette-bay .paper-label") && el.scrollHeight>el.clientHeight){
+      box.top-=el.scrollTop;
+      box.bottom=box.top+el.scrollHeight;
+    }
+    checkText(el, box, el.matches(".row-copy,.dialog-heading") ? 0 : 2, 1, 1);
+  }
+  for(const field of root.querySelectorAll(".display-field")){
+    if(!visible(field))continue;
+    const box=field.getBoundingClientRect(), digits=field.querySelector("b"), bounds=digits.getBoundingClientRect();
+    checkText(field.querySelector("small"),box,0,0,0);
+    if(bounds.left<box.left-1 || bounds.right>box.right+1)issues.push("показания за пределами поля ЖК");
+    const left=bounds.left-digits.scrollLeft;
+    checkText(digits,{left,right:left+digits.scrollWidth,top:bounds.top,bottom:bounds.bottom},0,0,0);
   }
   for (const select of root.querySelectorAll(".selector-field select")) {
     if (visible(select) && select.previousElementSibling.textContent !== (select.selectedOptions[0]?.label || "")) {

@@ -2,23 +2,29 @@
 .mechanism:disabled,.mechanism:disabled canvas { opacity:1;filter:none; }
 .shelf-reading { color:#bcd8ca;font-variant-numeric:tabular-nums;white-space:nowrap; }
 .folder-list .profile-row,.rail-body .folder-list .profile-row { padding-inline-start:31px; }
-.source-dock { container-type:inline-size; }
-.cartridge { grid-template-columns:28px minmax(0,1fr) minmax(77px,.34fr) 37px; }
-.cassette-instruments { display:grid;gap:3px;min-width:0;align-content:center; }
-.cassette-meter { display:grid;align-content:center;gap:3px;min-width:0;padding:5px 7px;border:1px solid #131f1e;border-radius:4px;
+.source-dock { --slot-gutter:32px;container-type:inline-size;align-content:start;min-height:0;padding:0 0 11px; }
+.cassette-bay { position:relative;display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);height:104px;padding:12px var(--slot-gutter); }
+.cassette-bay .cartridge { height:100%;min-height:0;grid-template-columns:33px minmax(0,1fr) 38px; }
+.cassette-bay .cartridge.departing { height:auto;inset:12px var(--slot-gutter); }
+.cassette-bay .paper-label { align-self:stretch;min-height:0;align-content:safe center;grid-auto-rows:max-content;overflow:auto;scrollbar-width:thin; }
+.cassette-meter,.source-display { display:grid;align-content:center;min-width:0;border:1px solid #131f1e;border-radius:4px;
   background:linear-gradient(153deg,#8497871b,transparent 58%),linear-gradient(#172722,#23382f);
   box-shadow:inset 0 2px 3px #07100dbd,0 1px #b4c4ae4f;color:#b1c8b7;text-align:left; }
-.cassette-meter small { font:600 9px/1.2 "Segoe UI",Roboto,sans-serif;letter-spacing:.045em;text-transform:uppercase;color:#acbdad; }
-.cassette-meter b { font:600 13px/1.25 Consolas,ui-monospace,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere; }
-.cassette-meter[data-tone="live"] { color:#b9f1ce;text-shadow:0 0 5px #93f6b633; }
-.source-ticket { grid-template-areas:"mark spool" "label label" "meter meter";grid-template-rows:30px 1fr auto; }
-.source-ticket .cassette-instruments { grid-area:meter; }
-@container (max-width:380px) {
-  .cartridge { grid-template-columns:minmax(0,1fr) 34px;grid-template-areas:"label spool" "meter meter";gap:6px; }
-  .cartridge .cartridge-emblem { display:none; }
-  .cartridge-name { grid-area:label; }
-  .cartridge>.reel-window { grid-area:spool; }
-  .cartridge .cassette-instruments { grid-area:meter;grid-template-columns:repeat(auto-fit,minmax(min(88px,100%),1fr)); }
+.cassette-meter { gap:3px;padding:5px 7px; }
+.cassette-meter small,.source-display small { font:600 9px/1.2 "Segoe UI",Roboto,sans-serif;letter-spacing:.045em;text-transform:uppercase;color:#acbdad; }
+.cassette-meter b,.source-display b { font:600 13px/1.25 Consolas,ui-monospace,monospace;font-variant-numeric:tabular-nums; }
+.cassette-meter b { overflow-wrap:anywhere; }
+.cassette-meter[data-tone="live"],.display-field[data-lit="true"] b { color:#b9f1ce;text-shadow:0 0 5px #93f6b633; }
+.source-display { grid-template-columns:minmax(68px,.7fr) minmax(0,1.3fr);column-gap:10px;height:42px;padding:4px 11px; }
+.source-dock>.source-display { margin-inline:var(--slot-gutter); }
+.display-field { display:grid;align-content:center;gap:2px;min-width:0; }
+.source-display b { display:block;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none; }
+.source-display[data-unpowered] .display-field { visibility:hidden; }
+.comparison-display { height:auto;grid-template-columns:auto minmax(68px,.65fr) minmax(0,1.35fr);row-gap:9px;padding-block:9px; }
+.reading-origin { align-self:center;color:#bdcbbf;font-size:12px; }
+@container (max-width:350px) {
+  .cassette-bay .cartridge { grid-template-columns:minmax(0,1fr) 34px; }
+  .cassette-bay .cartridge-emblem { display:none; }
 }
 
 .service-bench { overflow:hidden;border:1px solid #54615d;border-radius:11px;padding:clamp(12px,3vw,23px);
@@ -155,9 +161,8 @@
   .lcd-arrows button:not(:disabled),.lcd-arrows button:disabled { min-width:42px;min-height:42px; }
   .rule-line,.as-graph .rule-line { grid-template-columns:17px minmax(0,1fr) 88px; }
   .rule-line:not(:has(.move-actions))>.node-target { grid-column:2 / -1; }
-  .source-ticket { grid-template-columns:minmax(0,1fr) 38px;grid-template-rows:auto;grid-template-areas:"label spool" "meter meter"; }
+  .source-ticket { grid-template-columns:minmax(0,1fr) 38px;grid-template-rows:auto;grid-template-areas:"label spool"; }
   .source-ticket .cartridge-emblem { display:none; }
-  .source-ticket .cassette-instruments { grid-template-columns:repeat(auto-fit,minmax(min(90px,100%),1fr)); }
   .bench-tools { gap:9px; }
   .file-tab { min-height:44px; }
 }

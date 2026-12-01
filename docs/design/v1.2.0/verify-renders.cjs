@@ -15,6 +15,7 @@ const standalone=path.extname(target)===".html";
 const folder=standalone?__dirname:target;
 const catalog=path.join(folder,"renders");
 assert.ok(fs.statSync(path.join(catalog,"library.webp")).size>500);
+assert.ok(fs.statSync(path.join(catalog,"source-display.webp")).size>500);
 const data=vm.runInNewContext(fs.readFileSync(path.join(catalog,"frames.js"),"utf8")+";renderCatalog");
 const design=data.items.filter(entry=>entry.source==="design" && entry.type!=="Действие");
 const ids=platform=>design.filter(entry=>entry.platform===platform).map(entry=>entry.id).sort();
@@ -94,6 +95,13 @@ async function image(page) {
     await page.getByRole("button",{name:"Android",exact:true}).click();
     await image(page);
     await page.getByRole("button",{name:"Действия",exact:true}).click();
+    await page.getByRole("button",{name:"Дисплей гнезда",exact:true}).click();
+    const captions=["Конфиг «Рабочий VPN»","Папка «Работа»","Папка переключилась","Нет доступного выхода"];
+    for(const [index,caption] of captions.entries()){
+      if(index)await page.getByRole("button",{name:"Следующий кадр"}).click();
+      assert.ok((await page.locator("#position").innerText()).includes(caption));
+      await image(page);
+    }
     await page.getByRole("button",{name:"Провод и длинная стойка выходов",exact:true}).click();
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/2 \/ 4.*гнезду выше окна/);

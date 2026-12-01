@@ -94,13 +94,29 @@ async function applicationJourney(p,platform) {
   await load(p,platform,"profile","disconnected");assert.equal(await p.locator('[data-op="power"]').getAttribute("aria-label"),"Подключить");
 }
 async function connectionWorkspace(p,platform){
-  const stable=async()=>Promise.all([".mechanism",".source-dock","#work-tabs"].map(selector=>p.locator(selector).boundingBox()));
-  await load(p,platform,"profile");
-  const positions=await stable();
-  for(const phase of ["starting","timeout","offline","stopFailed"]){
-    await load(p,platform,"profile",phase);
-    assert.deepEqual(await stable(),positions);
+  const dock=p.locator(".source-dock");
+  const glass=dock.locator(":scope > .source-display");
+  const stable=()=>p.locator(".mechanism,.source-dock,.slot-mouth,.slot-lock,button.cartridge,.reel-window,.source-display,.display-field,#work-tabs")
+    .evaluateAll(parts=>parts.map(part=>part.getBoundingClientRect().toJSON()));
+  const original=p.viewportSize();
+  for(const viewport of [original,{...original,width:platform==="android"?320:820}]){
+    await p.setViewportSize(viewport);
+    await load(p,platform,"profile");
+    const positions=await stable();
+    for(const phase of ["ready","folderSource","folderRecovery","folderBlocked","disconnected","starting","checking","timeout","offline","stopping","stopFailed"]){
+      await load(p,platform,"profile",phase);
+      assert.deepEqual(await stable(),positions,platform+" "+viewport.width+" "+phase);
+      assert.equal(await dock.locator(".source-display").count(),1);
+      assert.equal(await glass.locator(".display-field").count(),2);
+      const expected={
+        ready:["24 мс","Рабочий VPN"],folderSource:["24 мс","Рабочий VPN"],folderRecovery:["46 мс","Рабочий резерв"],
+        folderBlocked:["—","Нет выхода"],disconnected:["24 мс","—"],checking:["24 мс","—"],timeout:["24 мс","Рабочий VPN"]
+      }[phase];
+      if(expected)assert.deepEqual(await glass.locator("b").allTextContents(),expected,phase);
+      if(phase==="disconnected")assert.equal(await glass.locator('[data-field="latency"] small').textContent(),"Посл. замер");
+    }
   }
+  await p.setViewportSize(original);
   const tabs=await p.locator("#work-tabs button").evaluateAll(buttons=>buttons.map(button=>button.offsetWidth));
   assert.ok(Math.max(...tabs)-Math.min(...tabs)<=1);
   await load(p,platform,"profile","timeout");
@@ -115,6 +131,9 @@ async function connectionWorkspace(p,platform){
   assert.equal(await p.locator("body").getAttribute("data-screen"),"events");
 
   await load(p,platform,"profile","empty");
+  assert.equal(await glass.count(),1);
+  assert.equal(await glass.getAttribute("data-unpowered"),"true");
+  assert.equal(await glass.locator(".display-field:visible").count(),0);
   assert.equal(await p.locator('#primary-content [data-id="runtime"], #primary-content [data-id="permission"], #primary-content [data-id="conflict"], #primary-content [data-id="path"], .mechanism').count(),0);
   assert.equal(await p.locator("#first-review").isDisabled(),true);
   await p.locator("#import-text").fill('vless://00000000-0000-4000-8000-000000000001@gateway.example:443');
@@ -127,7 +146,8 @@ async function connectionWorkspace(p,platform){
   await p.waitForFunction(()=>document.querySelector("#session-state").textContent==="Трафик проходит");
 
   await load(p,platform,"profile","folderRecovery");
-  assert.match(await p.locator(".cartridge").innerText(),/Работа[\s\S]*Рабочий резерв/);
+  assert.equal(await p.locator(".cartridge-name strong").innerText(),"Работа");
+  assert.equal(await glass.locator('[data-field="exit"] b').innerText(),"Рабочий резерв");
   if(platform==="android")await p.locator("#toggle-inspector").click();
   assert.match(await p.locator(".path-event").innerText(),/Германия/);
   await load(p,platform,"profile","folderBlocked");
@@ -144,7 +164,7 @@ async function connectionWorkspace(p,platform){
   await p.locator('[data-op="folder-policy-save"]').click();
   await p.locator('#work-tabs [data-nav="profile"]').click();
   assert.match(await p.locator(".cartridge-name").innerText(),/Задержка при выборе/);
-  assert.match(await p.locator(".cartridge .cassette-meter").last().innerText(),/Рабочий VPN/);
+  assert.equal(await glass.locator('[data-field="exit"] b').innerText(),"Рабочий VPN");
 }
 async function tactileControls(p,platform){
   await load(p,platform,"profile-edit");
@@ -346,7 +366,7 @@ async function consolePages(p,platform){
   assert.deepEqual(await lever.evaluate(el=>[getComputedStyle(el).opacity,getComputedStyle(el.firstChild).opacity]),["1","1"]);
   await load(p,platform,"profile","timeout");
   assert.doesNotMatch(await p.locator(".cartridge-name").innerText(),/мс|таймаут/i);
-  assert.match(await p.locator(".cassette-meter").innerText(),/24 мс/);
+  assert.equal(await p.locator('.source-dock .source-display [data-field="latency"] b').innerText(),"24 мс");
   await load(p,platform,"profile-actions");
   await p.locator(".bench-label").click();
   assert.equal(await p.locator("#profile-name").inputValue(),"Рабочий резерв");
@@ -459,14 +479,29 @@ async function longSourceLabel(p,platform) {
   await p.locator('[data-op="profile-save-name"]').click();
   await p.locator('#work-tabs [data-nav="profile"]').click();
   if(narrow)await p.setViewportSize({width:320,height:780});
+  const dock=p.locator(".source-dock"), paper=dock.locator(".paper-label");
+  const size=await dock.boundingBox();
   await p.locator('.cartridge').click();
   await p.locator('#library-pane [data-op="shelf-profile"][data-id="reserve"]').click();
   const dialog=p.locator("dialog[open]");
   assert.equal(await dialog.locator(".source-ticket strong").last().innerText(),longName);
   assert.equal(await dialog.locator('.source-ticket[data-running="false"]').count(),1);
+  assert.equal(await dialog.locator(".source-display").count(),1);
+  assert.deepEqual(await dialog.locator('.source-display [data-field="exit"] b').allTextContents(),["Рабочий VPN","—"]);
   await invariant(p,platform+"/64-character source");
   await dialog.locator('[data-op="confirm-profile"]').click();
   await p.waitForFunction(()=>document.querySelector(".config-key .cartridge-name strong")?.textContent?.endsWith("Ж"));
+  const installed=await dock.boundingBox();
+  assert.equal(installed.width,size.width);
+  assert.equal(installed.height,size.height);
+  assert.equal(await paper.locator("strong").textContent(),longName);
+  if(await paper.evaluate(el=>el.scrollHeight>el.clientHeight)){
+    const cassette=dock.locator("button.cartridge");
+    await cassette.press("ArrowDown");
+    assert.ok(await paper.evaluate(el=>el.scrollTop>0));
+    await cassette.press("ArrowUp");
+    assert.equal(await paper.evaluate(el=>el.scrollTop),0);
+  }
   await invariant(p,platform+"/installed long source");
   if(narrow)await p.setViewportSize({width:390,height:844});
 }

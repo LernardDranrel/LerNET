@@ -276,6 +276,34 @@ def console_review(raw):
     encode(board, CATALOG / "console-review.webp", lossless=True)
 
 
+def dock_comparison(raw):
+    rows = ("Подключён конфиг", "Папка выбрала тот же выход", "Папка перешла на резерв")
+    columns = []
+    for platform, scale in (("windows", 1), ("android", 2)):
+        captures = []
+        for index in range(1, len(rows) + 1):
+            with Image.open(raw / platform / "gestures" / f"source-display-{index}.png") as shot:
+                captures.append(shot.convert("RGB").resize((shot.width // scale, shot.height // scale), Image.Resampling.LANCZOS))
+        assert len({shot.size for shot in captures}) == 1
+        columns.append(captures)
+    margin, gap, top = 20, 20, 52
+    row_height = max(column[0].height for column in columns) + 41
+    width = 2 * margin + gap + sum(column[0].width for column in columns)
+    board = Image.new("RGB", (width, top + row_height * len(rows)), "#141c1f")
+    draw = ImageDraw.Draw(board)
+    regular, semibold = board_fonts()
+    heading, caption = ImageFont.truetype(semibold, 21), ImageFont.truetype(regular, 15)
+    x = margin
+    for platform, captures in zip(("Windows", "Android"), columns):
+        draw.text((x, 13), platform, fill="#e1e9e3", font=heading)
+        for index, shot in enumerate(captures):
+            y = top + index * row_height
+            draw.text((x, y), rows[index], fill="#b9c9bf", font=caption)
+            board.paste(shot, (x, y + 24))
+        x += captures[0].width + gap
+    encode(board, CATALOG / "source-display.webp", lossless=True)
+
+
 def frames(data):
     return [frame for item in data["items"] for state in item["variants"] for frame in state["frames"]]
 
@@ -301,7 +329,7 @@ def package(data, destination):
         "index.html", "workspace.css", "light-guide.css", "front-panel.css", "instrument-controls.css", "console-pages.css", "map.js", "rule-conditions.js", "model.js", "screen-content.js",
         "screens-view.js", "library-view.js", "connection-view.js", "ipv4-dials.js", "patch-bay.js", "hardware-controls.js", "spring-control.js", "workspace.js", "lernet.png",
         "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
-        "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp", "renders/console-review.webp",
+        "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp", "renders/console-review.webp", "renders/source-display.webp",
     ]
     images = image_names(data)
     assert len(set(images)) == len(images)
@@ -341,6 +369,7 @@ def main():
     overview(args.raw)
     library_detail(args.raw, data)
     console_review(args.raw)
+    dock_comparison(args.raw)
     remove_obsolete_images(data)
     (CATALOG / "frames.js").write_text("const renderCatalog = " + json.dumps(data, ensure_ascii=False) + ";\n", encoding="utf-8")
     package(data, args.bundle)
