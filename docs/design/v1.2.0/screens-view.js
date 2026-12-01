@@ -1,5 +1,5 @@
 function createDesignViews(ctx) {
-  const { state, html, btn, details, block, toggle, switchPosition, restoreControl, patchBay, notice, show, render, changes, platform } = ctx;
+  const { state, html, btn, details, block, hardware, toggle, switchPosition, restoreControl, patchBay, notice, show, render, changes, platform } = ctx;
   const { flows, targets, simulate, effectivePort } = reviewModel;
   const values = () => state.drafts.properties;
   const transient = {};
@@ -37,12 +37,15 @@ function createDesignViews(ctx) {
     if (!other) return true;
     return (Array.isArray(expected) ? expected : [expected]).includes(read(id, other));
   }
-  const bounds=field=>field.bounds?.[platform()]??[field.min,field.max];
+  function bounds(id,field){
+    const [min,max]=field.bounds?.[platform()]??[field.min,field.max];
+    if(id==="conditions" && field.id==="prefix" && !String(read(id,screenContent[id].fields.find(f=>f.id==="ip"))).includes(":"))return [min,32];
+    return [min,max];
+  }
   function problem(id, field) {
     const value = read(id, field);
     if (field.type === "number") {
-      const [min,limit]=bounds(field);
-      const max = id === "conditions" && field.id === "prefix" && !String(read(id,screenContent[id].fields.find(f=>f.id==="ip"))).includes(":") ? 32 : limit;
+      const [min,max]=bounds(id,field);
       const format=field.precision?/^\d+(?:\.\d{1,3})?$/:/^\d+$/;
       if (!format.test(String(value)) || Number(value) < min || Number(value) > max)
         return "Введите "+(field.precision?"число":"целое число")+" от " + min + " до " + max + ".";
@@ -74,13 +77,15 @@ function createDesignViews(ctx) {
       let ctl;
       if (f.type === "select") {
         const options = id === "external" && f.id === "type" && platform() === "android" ? f.options.filter(v => v !== "Системный интерфейс") : f.options;
-        ctl = '<select ' + attrs + '>' + options.map(o => '<option' + (o === value ? " selected" : "") + '>' + html(o) + '</option>').join("") + '</select>';
+        ctl = hardware.selector(key,f.label,'<select '+attrs+'>'+options.map(o=>'<option'+(o===value?' selected':'')+'>'+html(o)+'</option>').join("")+'</select>');
       } else if(f.type==="json"){
         ctl='<textarea '+attrs+' rows="4" spellcheck="false" aria-describedby="'+key+'-error">'+html(value)+'</textarea>';
       } else {
         const type = ["number","password","url"].includes(f.type) ? f.type : "text";
+        const [min,max]=type==="number"?bounds(id,f):[];
         ctl = '<input ' + attrs + ' type="' + type + '" value="' + html(value) + '" autocomplete="off" spellcheck="false"' +
-          (type === "number" ? ' min="' + bounds(f)[0] + '" max="' + bounds(f)[1] + '" step="'+(f.precision?"0.001":"1")+'"' : '') + ' aria-describedby="' + key + '-error">';
+          (type === "number" ? ' min="'+min+'" max="'+max+'" step="'+(f.precision?"0.001":"1")+'"' : '') + ' aria-describedby="' + key + '-error">';
+        if(type==="number")ctl=hardware.number(key,f.label,ctl);
         if(f.type==="password")ctl+=btn("reveal-password","Показать пароль","minor",key);
       }
       return '<div class="field"><label for="' + key + '">' + html(f.label) + (f.unit ? ' · ' + html(f.unit) : '') +
@@ -94,8 +99,9 @@ function createDesignViews(ctx) {
     return unique.length>2?'<details class="context-actions"><summary>Связанные экраны</summary>'+list+'</details>':list;
   };
   const facts = spec => spec.platform?.[platform()] || spec.facts;
-  const listItem = o => '<button class="grid-row" data-op="screen" data-id="' + html(o.link) + '"><span><b>' + html(o.name) + '</b><small>' + html(o.note || "") +
-    '</small></span><span class="accent">' + html(o.value || "") + ' ›</span></button>';
+  const listItem = item => '<button type="button" class="grid-row panel-jack" data-op="screen" data-id="'+html(item.link)+'">'+
+    '<i class="jack-ring" aria-hidden="true"></i><span><b>'+html(item.name)+'</b>'+(item.note?'<small>'+html(item.note)+'</small>':"")+
+    '</span><span class="jack-value">'+(item.value?'<span class="value-window">'+html(item.value)+'</span>':"")+'<i aria-hidden="true"></i></span></button>';
   function table(id, rows, q = "") {
     const body = rows.slice(1).map((cells, i) => ({ cells,i })).filter(r => r.cells.join(" ").toLowerCase().includes(q.trim().toLowerCase()));
     return '<div class="table-scroll"><table><thead><tr>' + rows[0].map(h => '<th scope="col">' + html(h) + '</th>').join("") +
@@ -160,8 +166,8 @@ function createDesignViews(ctx) {
     }
     if (name === "simulate") {
       const f = flows.find(x=>x.id===state.example);
-      return '<div class="field"><label for="x-flow">Данные соединения</label><select id="x-flow">' + flows.map(x=>'<option value="' + x.id + '"' +
-        (f.id===x.id ? ' selected' : '') + '>' + html(x.host || x.ip) + '</option>').join("") + '</select></div>' +
+      return '<div class="field"><label for="x-flow">Данные соединения</label>'+hardware.selector("x-flow","Данные соединения",'<select id="x-flow">'+
+        flows.map(x=>'<option value="'+x.id+'"'+(f.id===x.id?' selected':'')+'>'+html(x.host||x.ip)+'</option>').join("")+'</select>')+'</div>'+
         details([["Записанное решение · 09:42",targets[f.target] || "Не передано"],["Активная схема · ревизия "+state.activeRev,simulate(state.active,f).label],
           ["Расчёт черновика",issuesForRules() ? "Исправьте условие" : simulate(state.drafts,f).label]]) +
         '<p class="meta">Расчёт использует поля соединения. Предыдущий выбор ядра остаётся исторической записью.</p>';
@@ -198,7 +204,7 @@ function createDesignViews(ctx) {
     if (id === "templates") for (const n of state.templateNames) items.push({name:n,value:"Черновик",note:"Учебная копия",link:"graph"});
     let body = s.computed ? computed(id,s.computed) : "";
     if (s.fields) body += controls(id,s.fields);
-    if (items.length) body += '<div class="table-frame two">' + items.map(listItem).join("") + '</div>';
+    if(items.length)body+='<div class="jack-panel">'+items.map(listItem).join("")+'</div>';
     if (s.table) body += '<div class="tools"><input type="search" id="x-table-query" aria-label="Найти в таблице" placeholder="Найти в таблице" value="' +
       html(state.tableQueries[id] || "") + '"></div><div id="advance-table">' + table(id,s.table,state.tableQueries[id]) + '</div>';
     if (!s.fields && !s.items && !s.table && !s.computed && facts(s)) body += details(facts(s));
@@ -215,12 +221,20 @@ function createDesignViews(ctx) {
       body+='<p class="runtime-hint">'+html(context[0])+'</p>';
       availableLinks=[context[1]];
     }
-    return block(s.title,body) + links(availableLinks) + (meta.parent ? '<div class="compact-context">' + ctx.btn("view-context","Сведения об экране","minor") + '</div>' : '');
+    const panel=id==="profile-details"?'<section class="block profile-faceplate"><header class="profile-nameplate">'+libraryGlyphs.config+
+      '<h3>'+html(s.title)+'</h3></header>'+body+'</section>':block(s.title,body);
+    return panel+links(availableLinks)+(meta.parent?'<div class="compact-context">'+btn("view-context","Сведения об экране","minor")+'</div>':"");
   }
   function side(id) {
     const s = screenContent[id], meta = designMap.byId[id], rows = rowsOf(id,s);
     let part = "";
-    if (rows && state.extraRow != null && rows[state.extraRow+1]) {
+    if(id==="profile-details"){
+      const id="profile-edit", fields=screenContent[id].fields;
+      part=block("Сервер профиля",details(["server","port","transport"].map(key=>{
+        const field=fields.find(item=>item.id===key);
+        return [field.label,read(id,field)];
+      })));
+    } else if (rows && state.extraRow != null && rows[state.extraRow+1]) {
       part = block("Выбранная строка",details(rows[0].map((h,i)=>[h,rows[state.extraRow+1][i]])));
     } else if(id==="library" && state.variant==="empty") part=links(["import","archive"]);
     else if(id==="system-events" && state.variant==="denied") part=links(["sources"]);
@@ -237,7 +251,15 @@ function createDesignViews(ctx) {
     const visibleFields = spec.fields.filter(f=>visible(id,f));
     for (const f of visibleFields) {
       const input = document.getElementById("x-"+f.id), error = document.getElementById("x-"+f.id+"-error");
-      if (input && error) { const msg = problem(id,f); error.textContent = msg; input.setAttribute("aria-invalid",String(!!msg)); }
+      if(input && error){
+        if(f.type==="number"){
+          const [min,max]=bounds(id,f);
+          input.min=min;input.max=max;hardware.sync(input);
+        }
+        const message=problem(id,f);
+        error.textContent=message;
+        input.setAttribute("aria-invalid",String(!!message));
+      }
     }
     const preview = document.getElementById("x-preview");
     if (preview) preview.innerHTML = details(visibleFields.map(f=>[f.label,f.type==="password" ? "Скрыто" : f.type==="checkbox" ? (read(id,f)?"Вкл.":"Выкл.") : String(read(id,f))]));

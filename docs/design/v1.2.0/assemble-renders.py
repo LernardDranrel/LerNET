@@ -117,15 +117,24 @@ def windows_entries():
     ]
 
 
-def encode(image, destination, max_width=None):
+def write_webp(image, destination, **options):
     destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(".webp.tmp")
+    try:
+        image.save(temporary, "WEBP", quality=89, method=4, **options)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def encode(image, destination, max_width=None):
     if max_width and image.width > max_width:
         image.thumbnail((max_width, 10000), Image.Resampling.LANCZOS)
     if image.mode == "RGBA":
         background = Image.new("RGBA", image.size, "#111728")
         background.alpha_composite(image)
         image = background
-    image.convert("RGB").save(destination, "WEBP", quality=89, method=4)
+    write_webp(image.convert("RGB"), destination)
 
 
 def copy_design_item(raw, name):
@@ -143,9 +152,8 @@ def copy_animation(raw, animation):
         with Image.open(frame) as image:
             images.append(image.convert("RGB"))
     assert len(images) >= 5 and len({image.size for image in images}) == 1, source
-    durations = [animation["intervalMs"]] * (len(images) - 1) + [1050]
-    target.parent.mkdir(parents=True, exist_ok=True)
-    images[0].save(target, "WEBP", save_all=True, append_images=images[1:], duration=durations, loop=0, quality=89, method=4)
+    durations = [animation["intervalMs"]] * (len(images) - 1) + [animation.get("holdMs", 1050)]
+    write_webp(images[0], target, save_all=True, append_images=images[1:], duration=durations, loop=0)
     with Image.open(target) as animation_image:
         assert animation_image.is_animated, target
 
@@ -259,8 +267,8 @@ def remove_obsolete_images(data):
 
 def package(data, destination):
     files = [
-        "index.html", "workspace.css", "light-guide.css", "map.js", "model.js", "screen-content.js",
-        "screens-view.js", "library-view.js", "connection-view.js", "ipv4-dials.js", "patch-bay.js", "workspace.js", "lernet.png",
+        "index.html", "workspace.css", "light-guide.css", "front-panel.css", "map.js", "model.js", "screen-content.js",
+        "screens-view.js", "library-view.js", "connection-view.js", "ipv4-dials.js", "patch-bay.js", "hardware-controls.js", "workspace.js", "lernet.png",
         "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
         "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp",
     ]

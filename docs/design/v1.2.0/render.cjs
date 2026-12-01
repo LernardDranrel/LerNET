@@ -197,6 +197,24 @@ async function point(page,selector) {
   assert.ok(box,selector);
   return {x:box.x+box.width/2,y:box.y+box.height/2};
 }
+function paddedClip(page,box,{inline,top,bottom}){
+  const viewport=page.viewportSize();
+  const x=Math.max(0,Math.floor(box.x-inline)), y=Math.max(0,Math.floor(box.y-top));
+  return {x,y,width:Math.min(viewport.width,Math.ceil(box.x+box.width+inline))-x,
+    height:Math.min(viewport.height,Math.ceil(box.y+box.height+bottom))-y};
+}
+async function motionFrames(page,key,clip,duration,seek,poster,holdMs=1050){
+  await seek(duration*poster);
+  const image=await still(page,key,{clip,animations:"allow"});
+  const animationKey=key+"-motion", folder=path.join(output,animationKey), intervalMs=32;
+  fs.mkdirSync(folder,{recursive:true});
+  const count=Math.ceil(duration/intervalMs)+1;
+  for(let i=0;i<count;i++){
+    await seek(Math.min(i*intervalMs,duration-.1));
+    await page.screenshot({path:path.join(folder,String(i).padStart(3,"0")+".png"),clip,animations:"allow",caret:"hide"});
+  }
+  return {image,animation:{image:"images/"+animationKey+".webp",intervalMs,holdMs}};
+}
 async function recordCassette(page,key,mode){
   const dock=page.locator('.source-dock[data-exchange="'+mode+'"]');
   const duration=await dock.evaluate(el=>{
@@ -208,10 +226,7 @@ async function recordCassette(page,key,mode){
   assert.equal(await dock.locator(".departing").count(),mode==="replace"?1:0);
   const readout=page.locator(".session-readout");
   await readout.evaluate(el=>{el.style.visibility="hidden";});
-  const box=await dock.boundingBox(), viewport=page.viewportSize();
-  const x=Math.max(0,Math.floor(box.x-46)), y=Math.max(0,Math.floor(box.y-43));
-  const clip={x,y,width:Math.min(viewport.width,Math.ceil(box.x+box.width+46))-x,
-    height:Math.min(viewport.height,Math.ceil(box.y+box.height+13))-y};
+  const clip=paddedClip(page,await dock.boundingBox(),{inline:46,top:43,bottom:13});
   const seek=time=>dock.evaluate((el,time)=>{
     for(const animation of el.getAnimations({subtree:true}))if(animation.id.startsWith("cassette-"))animation.currentTime=time;
   },time);
@@ -222,27 +237,34 @@ async function recordCassette(page,key,mode){
     await seek(duration*.51);
     for(const cassette of await dock.locator(".cartridge").all())assert.equal(await cassette.evaluate(el=>getComputedStyle(el).opacity),"0");
   }
-  await seek(duration*.98);
-  const image=await still(page,key,{clip,animations:"allow"});
-  const animationKey=key+"-motion", folder=path.join(output,animationKey), intervalMs=32;
-  fs.mkdirSync(folder,{recursive:true});
-  const count=Math.ceil(duration/intervalMs)+1;
-  for(let i=0;i<count;i++){
-    await seek(Math.min(i*intervalMs,duration-.1));
-    await page.screenshot({path:path.join(folder,String(i).padStart(3,"0")+".png"),clip,animations:"allow",caret:"hide"});
-  }
+  const result=await motionFrames(page,key,clip,duration,seek,.98);
   await dock.evaluate(el=>el.getAnimations({subtree:true}).filter(animation=>animation.id.startsWith("cassette-")).forEach(animation=>animation.finish()));
   await page.locator('.source-dock:not([data-exchange])').waitFor();
   await readout.evaluate(el=>{el.style.removeProperty("visibility");});
-  return {image,animation:{image:"images/"+animationKey+".webp",intervalMs}};
+  return result;
+}
+async function recordReel(page,key){
+  const reel=page.locator('.cartridge[data-running="true"] .cassette-reel');
+  const duration=await reel.evaluate(node=>{
+    const motion=node.getAnimations().find(animation=>animation.animationName==="spool");
+    motion.pause();
+    return motion.effect.getTiming().duration;
+  });
+  const seek=time=>reel.evaluate((node,time)=>{node.getAnimations().find(animation=>animation.animationName==="spool").currentTime=time;},time);
+  await seek(0);
+  const atRest=await reel.evaluate(node=>getComputedStyle(node).transform);
+  await seek(duration*.3);
+  assert.notEqual(await reel.evaluate(node=>getComputedStyle(node).transform),atRest);
+  const clip=paddedClip(page,await page.locator(".source-dock").boundingBox(),{inline:10,top:7,bottom:12});
+  return motionFrames(page,key,clip,duration,seek,.3,32);
 }
 async function track(page,platform,screen,id,title,steps,options={}) {
   await open(page,platform,screen,options.state);
   const frames=[], names=[];
-  const capture=async (label,exchange)=>{
+  const capture=async (label,motion)=>{
     names.push(...await controls(page));
     const key=platform+"/gestures/"+id+"-"+(frames.length+1);
-    const visual=exchange?await recordCassette(page,key,exchange):{image:await still(page,key)};
+    const visual=motion==="reel"?await recordReel(page,key):motion?await recordCassette(page,key,motion):{image:await still(page,key)};
     frames.push({label,...visual});
   };
   await steps(capture);
@@ -612,6 +634,33 @@ async function interactions(page,platform) {
     assert.equal(await page.locator('.patch-jack[data-id="direct"]').getAttribute("aria-pressed"),"true");
     assert.equal(await page.locator('#changes [data-op="save"]').count(),1);
     await capture("Новая связь видна на схеме и сохранится в черновике");
+  });
+  await add("profile-details","front-panel","Органы управления профиля",async capture=>{
+    await capture("Разъёмы свойств профиля и показания рядом с ними");
+    await page.locator(central('.panel-jack[data-id="profile-edit"]')).click();
+    const plus=page.locator('.number-key[data-id="x-port"][data-step="1"]');
+    if(platform==="windows"){
+      const {x,y}=await point(page,'.number-key[data-id="x-port"][data-step="1"]');
+      await page.mouse.move(x,y);await page.mouse.down();
+      assert.notEqual(await plus.evaluate(el=>getComputedStyle(el,"::after").transform),"none");
+      await capture("Клавиша утоплена в гнездо, пока её держат");
+      await page.mouse.up();
+    }else await plus.tap();
+    assert.equal(await page.locator("#x-port").inputValue(),"444");
+    await page.locator('.selector-key[data-id="x-transport"]').click();
+    assert.equal(await page.locator("#x-transport").inputValue(),"WebSocket");
+    await capture("Клавиша изменила число, селектор выбрал транспорт");
+    await open(page,platform,"folder-delete");
+    await capture("Защищённая цветом клавиша подтверждения");
+  });
+  await add("profile","cassette-reel","Катушка при прохождении трафика",async capture=>{
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await capture("Катушка вращается в подтверждённом сеансе","reel");
+    await open(page,platform,"profile","timeout");
+    const reel=page.locator(".cassette-reel");
+    assert.equal(await reel.evaluate(el=>el.getAnimations().some(animation=>animation.animationName==="spool")),false);
+    await capture("Если трафик перестал отвечать, катушка остановлена");
+    await page.emulateMedia({reducedMotion:"reduce"});
   });
   return frames;
 }

@@ -2,7 +2,7 @@
 
 ## Атлас «Световода»
 
-Сохраните HTML и откройте его в браузере. В файле 680 кадров, включая 75 снимков Compose, и четыре ролика движения. Доступно по 75 экранов Windows и Android с диалогами, состояниями, продолжениями прокрутки и условными полями. Кнопка «Поля и команды» открывает указатель элементов выбранной платформы. Нажатие на кадр позволяет увеличить его до исходного размера. [Автономный HTML](../LerNET-v1.2.0-light-guide-atlas.html) · [Архив с интерактивным прототипом](../LerNET-v1.2.0-light-guide-atlas.zip) · [Общий вид](renders/overview.webp) · [Папки и конфиги крупным планом](renders/library.webp)
+Сохраните HTML и откройте его в браузере. В файле 712 кадров, включая 75 снимков Compose, и шесть роликов движения. Доступно по 75 экранов Windows и Android с диалогами, состояниями, продолжениями прокрутки и условными полями. Кнопка «Поля и команды» открывает указатель элементов выбранной платформы. Нажатие на кадр позволяет увеличить его до исходного размера. [Автономный HTML](../LerNET-v1.2.0-light-guide-atlas.html) · [Архив с интерактивным прототипом](../LerNET-v1.2.0-light-guide-atlas.zip) · [Общий вид](renders/overview.webp) · [Папки и конфиги крупным планом](renders/library.webp)
 
 В широкой раскладке библиотека и сведения идут на всю высоту окна. Верхняя и нижняя полосы относятся к центральной колонке. В узком окне Windows сведения выдвигаются справа. На Android обе панели открываются по кнопкам и свайпам поверх центра. [Рабочая область](renders/index.html#platform=windows&collection=gesture&screen=workspace-panes&variant=steps&frame=0) · [Назначение панелей](interaction.md)
 
@@ -11,6 +11,8 @@
 Первый запуск открывает ввод конфига и создание папки. Подключение использует кассету источника, куда в широком окне можно перетащить конфиг или папку. В правой панели измерения прокручиваются отдельно от журнала. [Первый запуск](renders/index.html#platform=windows&collection=gesture&screen=first-folder&variant=steps&frame=0) · [Выбор папки](renders/index.html#platform=windows&collection=gesture&screen=folder-session&variant=steps&frame=0) · [Проверка пути](renders/index.html#platform=android&collection=gesture&screen=path-anchor&variant=steps&frame=0)
 
 В «Действиях» кадры первой вставки и замены кассеты имеют кнопку «Показать движение». Там же есть поворот колец IPv4, два положения тумблера и переподключение кабеля между выходами правила. [Замена кассеты](renders/index.html#platform=windows&collection=gesture&screen=cassette-swap&variant=steps&frame=1) · [Кольца IPv4](renders/index.html#platform=android&collection=gesture&screen=ipv4-dials&variant=steps&frame=1) · [Схема и кабель](renders/index.html#platform=windows&collection=gesture&screen=patch-cable&variant=steps&frame=0) · [Органы управления](interaction.md#пульт-и-органы-управления)
+
+Разъёмы профиля открывают его панели. В редакторе порт имеет клавиши шага, а транспорт и настройки с перечнем значений можно переключить селектором или выбрать из списка. Окошко кассеты показывает вращение при подтверждённом трафике. [Управление профилем](renders/index.html#platform=windows&collection=gesture&screen=front-panel&variant=steps&frame=0) · [Катушка](renders/index.html#platform=windows&collection=gesture&screen=cassette-reel&variant=steps&frame=0)
 
 В атласе из архива ссылка «Открыть интерактивно» открывает экран прототипа. Адреса, потоки и измерения в прототипе учебные. Правки живут в памяти вкладки до перезагрузки. [Интерактивная карта](atlas.html) · [Десять исходных вариантов](styles/index.html)
 

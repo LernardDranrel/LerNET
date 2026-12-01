@@ -139,6 +139,16 @@ async function image(page) {
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/Кабель ведёт от правила/);
     await image(page);
+    await page.getByRole("button",{name:"Органы управления профиля",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/селектор выбрал транспорт/);
+    await image(page);
+    await page.getByRole("button",{name:"Катушка при прохождении трафика",exact:true}).click();
+    await page.getByRole("button",{name:"Показать движение"}).click();
+    await image(page);
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/катушка остановлена/);
+    assert.equal(await page.locator("#motion-control").isVisible(),false);
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Compose",exact:true}).click();
     await page.getByRole("button",{name:"DNS Эксперта",exact:true}).click();

@@ -21,7 +21,7 @@ function selectFolderMember(members, policy, {country=null, excluded=[]}={}) {
   return candidates[0]||null;
 }
 
-function createLibraryView({state, html, btn, block, pick, show, render, notice, choose, useFor}) {
+function createLibraryView({state, html, btn, block, pick, hardware, show, render, notice, choose, useFor}) {
   const screens = new Set(["library","folder","profile-actions","profile-name","profile-delete","folder-form","folder-move","folder-delete","folder-policy"]);
   const initial = {
     folders:[
@@ -230,8 +230,8 @@ function createLibraryView({state, html, btn, block, pick, show, render, notice,
     const shown=state.variant==="readonly"?"team":moveTo;
     const targets=[{id:"root",name:"Без папки"},...list.folders];
     return block(current.name,'<p class="meta">Из папки «'+html(folderLabel(current.group))+'»</p>'+
-      '<div class="field"><label for="folder-destination">Место назначения</label><select id="folder-destination">'+targets.map(item=>
-        '<option value="'+item.id+'"'+(item.id===shown?" selected":"")+'>'+html(item.name+(item.readonly?" · подписка":""))+'</option>').join("")+'</select>'+
+      '<div class="field"><label for="folder-destination">Место назначения</label>'+hardware.selector("folder-destination","Место назначения",'<select id="folder-destination">'+targets.map(item=>
+        '<option value="'+item.id+'"'+(item.id===shown?" selected":"")+'>'+html(item.name+(item.readonly?" · подписка":""))+'</option>').join("")+'</select>')+
       '<small id="folder-move-status" class="error-text"></small></div><div class="control-set">'+btn("back","Отмена")+
       btn("folder-confirm-move","Переместить","action")+'</div>');
   }

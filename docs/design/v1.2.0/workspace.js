@@ -30,12 +30,15 @@
   };
   const html = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const hardware=createHardwareControls({html,allowMotion});
   const field = (label, control) => '<div class="field">' + label + control + '</div>';
   const pick = (id, label, options, value, disabled=false) => field('<label for="' + id + '">' + html(label) + '</label>',
-    '<select id="' + id + '"'+(disabled?' disabled':'')+'>' + Object.entries(options).map(([v, title]) =>
-      '<option value="' + html(v) + '"' + (v === value ? ' selected' : '') + '>' + html(title) + '</option>').join("") + '</select>');
-  const input = (id, label, value, attrs = "") => field('<label for="' + id + '">' + html(label) + '</label>',
-    '<input id="' + id + '" value="' + html(value) + '" ' + attrs + '>');
+    hardware.selector(id,label,'<select id="' + id + '"'+(disabled?' disabled':'')+'>' + Object.entries(options).map(([v, title]) =>
+      '<option value="' + html(v) + '"' + (v === value ? ' selected' : '') + '>' + html(title) + '</option>').join("") + '</select>'));
+  function input(id,label,value,attrs=""){
+    const element='<input id="'+id+'" value="'+html(value)+'" '+attrs+'>';
+    return field('<label for="'+id+'">'+html(label)+'</label>',attrs.includes('type="number"')?hardware.number(id,label,element):element);
+  }
   const btn = (op, label, css = "minor", value = "") => '<button type="button" class="' + css + '" data-op="' + op + '" data-id="' + html(value) + '">' + html(label) + '</button>';
   const toggle = (attributes, on, label) => '<label class="toggle"><input '+attributes+' type="checkbox" role="switch"'+(on?' checked':'')+
     '><span class="switch-well" aria-hidden="true"><i></i></span><span>'+html(label)+'</span></label>';
@@ -82,10 +85,10 @@
   }
   const impactLabel=()=>({hot:"Новые соединения после подтверждения ядра",restart:"Для этой правки нужен новый сеанс",next:"При следующем подключении"})[applyMode()];
   let connectionTimer;
-  const library=createLibraryView({state,html,btn,block,pick,show:showScreen,render,notice,choose:chooseConfig,useFor:schemeUsage});
+  const library=createLibraryView({state,html,btn,block,pick,hardware,show:showScreen,render,notice,choose:chooseConfig,useFor:schemeUsage});
   const connection=createConnectionView({state,html,btn,library,powerControl,allowMotion});
   const patchBay=createPatchBay(primary,{html,targets});
-  const views = createDesignViews({state, html, btn, details, block, toggle, switchPosition, restoreControl, patchBay, notice, show:showScreen, render, changes:renderChanges,
+  const views = createDesignViews({state, html, btn, details, block, hardware, toggle, switchPosition, restoreControl, patchBay, notice, show:showScreen, render, changes:renderChanges,
     platform:currentPlatform, inspectorHeading, impactLabel, openDetail, addImport, grant, stop:() => startTransition(false)});
   function addImport(detail){
     const config=library.addImported(detail);
@@ -492,8 +495,8 @@
     if(state.extra){primary.innerHTML=views.primary(state.extra);return;}
     if (state.page === "traffic") {
       primary.innerHTML = '<div class="tools">' + toolSearch("flow-query", "Найти программу, домен или IP", state.queries.traffic) +
-        '<select id="flow-transport" aria-label="Транспорт">' + ["Все", "TCP", "UDP"].map(t =>
-          '<option' + (state.transport === t ? ' selected' : '') + '>' + t + '</option>').join("") + '</select></div><div id="rows">' + flowRows() + '</div>';
+        hardware.selector("flow-transport","Транспорт",'<select id="flow-transport" aria-label="Транспорт">'+["Все","TCP","UDP"].map(t=>
+          '<option'+(state.transport===t?' selected':'')+'>'+t+'</option>').join("")+'</select>')+'</div><div id="rows">'+flowRows()+'</div>';
     } else if (state.page === "network") {
       primary.innerHTML = '<div class="tools">' + toolSearch("report-query", "Поиск по всему снимку", state.queries.network) +
         '</div><div id="rows">' + evidenceRows() + '</div>';
@@ -674,6 +677,7 @@
     $(".session").dataset.tone=tone;$("#session-state").textContent=(otherOwner()?ownerName()+" · ":"")+label;
     renderPrimary(); renderInspector(); renderChanges();modal();library.refresh();library.renderShelf();syncPanes();
     connection.syncExchange(primary);observeMechanism();paintLayout();patchBay.draw();if(state.extra)views.refreshFields();
+    hardware.refresh();
   }
   function renderTabs(parts){
     const expert=state.mode==="expert";
@@ -692,6 +696,7 @@
   }
   function refreshedEditor(id,position) {
     renderPrimary(); renderInspector(); renderChanges();
+    hardware.refresh();
     restoreControl(id,position);
   }
   document.addEventListener("input", event => {
@@ -745,6 +750,8 @@
     switch (button.dataset.op) {
       case "screen": showScreen(id);return;
       case "pane": togglePane(id);return;
+      case "advance-selector": hardware.advance(button);return;
+      case "step-number": hardware.step(button);return;
       case "close-pane": closePane();return;
       case "patch-plug": primary.querySelector('.patch-jack[aria-pressed="true"]')?.focus();return;
       case "patch-rule": state.selected.routes=id;showScreen("targets");return;

@@ -142,6 +142,16 @@ async function connectionWorkspace(p,platform){
   assert.match(await p.locator(".cartridge").innerText(),/Задержка при выборе[\s\S]*Выход · Рабочий VPN/);
 }
 async function tactileControls(p,platform){
+  await load(p,platform,"profile-edit");
+  const port=p.locator("#x-port"), portKey=step=>p.locator(`.number-key[data-id="x-port"][data-step="${step}"]`);
+  await port.fill("65535");
+  assert.equal(await portKey(1).isDisabled(),true);
+  await portKey(-1).click();
+  assert.equal(await port.inputValue(),"65534");
+  assert.equal(await portKey(1).isDisabled(),false);
+  await p.locator('.selector-key[data-id="x-transport"]').click();
+  assert.equal(await p.locator("#x-transport").inputValue(),"WebSocket");
+  assert.equal(await p.locator("#x-path").isVisible(),true);
   await load(p,platform,"expert-dns","draft");
   const first=p.locator("#expert-part-0"), last=p.locator("#expert-part-3");
   await last.press("End");

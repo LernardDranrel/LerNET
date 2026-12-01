@@ -14,7 +14,7 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
   }
   const emblem=kind=>kind==="folder"?libraryGlyphs.folder:libraryGlyphs.config;
   const face=info=>'<span class="cartridge-emblem">'+emblem(info.kind)+'</span><span class="cartridge-name"><small>'+html(info.label)+
-    '</small><strong>'+html(info.name)+'</strong><span>'+html(info.detail)+'</span></span><i class="cartridge-ribs" aria-hidden="true"></i>';
+    '</small><strong>'+html(info.name)+'</strong><span>'+html(info.detail)+'</span></span><span class="reel-window" aria-hidden="true"><i class="cassette-reel"></i></span>';
   const cam=side=>'<span class="slot-lock" data-side="'+side+'" aria-hidden="true"><i></i></span>';
 
   function sourceSlot(empty=false){
@@ -22,10 +22,11 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
     if(exchange && performance.now()-exchange.at>=exchange.duration)exchange=null;
     const change=!empty&&current?exchange:null;
     const old=change?.outgoing;
+    const running=state.owner==="vpn" && state.phase==="ready" && state.connected && Boolean(state.vpnConfig);
     return '<div class="source-dock"'+(current?' data-library-drop="vpn-source"':' data-empty="true"')+
       (change?' data-exchange="'+(old?'replace':'insert')+'"':'')+'><span class="slot-mouth" aria-hidden="true"><i></i></span>'+
       (old?'<span class="cartridge departing" aria-hidden="true" data-kind="'+old.kind+'">'+face(old)+'</span>':"")+
-      (current?'<button class="config-key cartridge" type="button" data-op="choose-shelf" data-kind="'+current.kind+
+      (current?'<button class="config-key cartridge" type="button" data-op="choose-shelf" data-running="'+running+'" data-kind="'+current.kind+
         '" aria-label="Выбрать источник VPN" aria-pressed="'+state.vpnPick+'" title="'+html(current.name)+'">'+face(current)+'</button>':
         '<label class="slot-file"><b>Выбрать файл</b><small>JSON или текстовый файл</small><input type="file" id="import-file" aria-label="Выбрать файл конфига" accept=".json,.txt,application/json,text/plain"></label>')+
       cam("left")+cam("right")+'</div>';

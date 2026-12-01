@@ -39,9 +39,9 @@ const screenContent = (() => {
       item("Рабочий резерв","Резерв","Второй в папке","folder-policy"), item("Подписка команды","2 профиля","Обновление можно проверить заранее","subscription")],
       links: ["import","archive"] },
     "profile-details": { title: "Рабочий VPN", items: [
-      item("Сервер и транспорт","TLS · TCP","Свойства соединения","profile-edit"), item("DNS","2 сервера","Открыть любой элемент списка","dns-editor"),
-      item("Правила профиля","Открыть","Условия и приоритет","routes"), item("Итоговая конфигурация","Сравнить","Источник каждого изменения","config-preview"),
-      item("Путь до сервера","3 наблюдения","Открыть сохранённый результат","path")], links: ["folder"] },
+      item("Сервер и транспорт","TLS · TCP","Свойства соединения","profile-edit"), item("DNS","2 сервера","Адреса и протоколы резолверов","dns-editor"),
+      item("Правила профиля","","Условия и приоритет","routes"), item("Итоговая конфигурация","","Исходные и действующие значения","config-preview"),
+      item("Путь до сервера","3 наблюдения","Сохранённые измерения","path")], links: ["folder"] },
     "profile-edit": { title: "Рабочий VPN", fields: [
       text("server","Адрес сервера","gateway.example","address"), number("port","Порт",443,1,65535),
       choice("transport","Транспорт","TCP",["TCP","WebSocket","XHTTP"]), toggle("tls","TLS",true),

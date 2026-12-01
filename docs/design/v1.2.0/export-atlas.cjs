@@ -36,5 +36,11 @@ const html = read("index.html")
   .replace(/^  <script defer src="(?:frames|catalog)\.js"><\/script>\n/gm,"")
   .replace("</body>",()=>`  <script id="catalog-data" type="application/json">${data}</script>\n  <script>${script}</script>\n</body>`);
 
-fs.writeFileSync(destination,html,"utf8");
+const temporary=destination+".tmp";
+try {
+  fs.writeFileSync(temporary,html,"utf8");
+  fs.renameSync(temporary,destination);
+} finally {
+  fs.rmSync(temporary,{force:true});
+}
 console.log(JSON.stringify({file:destination,frames,bytes:Buffer.byteLength(html)}));
