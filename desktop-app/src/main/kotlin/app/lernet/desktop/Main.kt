@@ -563,6 +563,7 @@ internal data class DesktopScreenPreview(
     val tunnel: TunnelSnapshot? = null,
     val ui: ((DesktopUiState) -> DesktopUiState)? = null,
     val page: String? = null,
+    val runningProfileId: String? = null,
 )
 private data class ExportSelection(val groupId: String?, val suggestedName: String)
 
@@ -584,6 +585,10 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     // A click on the status strip opens the home, as on the phone (it used to be counted and never read).
     LaunchedEffect(homeRequest) { if (homeRequest > 0) tab = Tab.PROFILES }
     LaunchedEffect(tab) { onHomeShown(tab == Tab.PROFILES) }
+    val selectedId = ui.saved.selectedProfileId
+    LaunchedEffect(tab, selectedId, preview == null) {
+        if (preview == null && tab == Tab.PROFILES && selectedId != null) controller.probe(listOf(selectedId))
+    }
     var importOpen by remember { mutableStateOf(false) }
     var importDraft by remember { mutableStateOf("") }
     var importGroupId by remember { mutableStateOf<String?>(null) }
@@ -641,6 +646,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 Spacer(Modifier.height(if (tab == Tab.PROFILES) 18.dp else 8.dp))
                 when (tab) {
                     Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.vpnStatus(tunnel), ui.probes, ui.tunnelLatencyMs, trace, controller,
+                        runningProfileId = if (preview == null) controller.runningProfileId() else preview.runningProfileId,
                         dockTarget = dockTarget, onDockBounds = { dockBounds = it },
                         onFirstImport = { raw ->
                             importDraft = raw
@@ -1029,11 +1035,10 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     controller: DesktopController, onImport: (String?) -> Unit,
     localProxy: LocalProxyAccess?, tried: FailoverReport?, diagnostics: CoreDiagnostics,
     onOpenRules: (String) -> Unit, onOpenJournal: () -> Unit, detail: String? = null,
-    connectionError: ConnectionError? = null, reducedMotion: Boolean = false,
+    connectionError: ConnectionError? = null, reducedMotion: Boolean = false, runningProfileId: String? = null,
     dockTarget: Boolean = false, onDockBounds: (Rect?) -> Unit = {},
     onFirstImport: ((String) -> Unit)? = null, onFirstFolder: ((String) -> Unit)? = null, onRestore: (() -> Unit)? = null) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
-    LaunchedEffect(selected?.id) { selected?.let { controller.probe(listOf(it.id)) } }
     if (selected == null) {
         val folder = saved.groups.firstOrNull { it.id == saved.selectedFolderId && it.subscriptionUrl == null }
             ?: saved.groups.singleOrNull { it.subscriptionUrl == null }
@@ -1087,8 +1092,8 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 dockTarget = dockTarget, onDockBounds = onDockBounds,
                 onSelectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true),
                 latencyMs = probes[selected.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs,
-                activeExit = controller.runningProfileId()?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
-                verified = vpn == VpnStatus.ONLINE, reducedMotion = reducedMotion,
+                activeExit = runningProfileId?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
+                verified = vpn == VpnStatus.ONLINE && runningProfileId == selected.id, reducedMotion = reducedMotion,
                 onRules = { onOpenRules(routeOwner(selected)) })
             if (attention.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().testTag("home_attention"), verticalArrangement = Arrangement.spacedBy(10.dp)) {

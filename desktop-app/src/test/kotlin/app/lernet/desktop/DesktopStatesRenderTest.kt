@@ -144,7 +144,8 @@ class DesktopStatesRenderTest {
     private val connecting = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STARTING, "Запускаем VPN"),
         { it.copy(busy = true, changingConnection = true, message = "Запускаем VPN", probes = goodProbes) })
     private val connected = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RUNNING, "Подключено"),
-        { it.copy(probes = goodProbes, healthMessage = "VPN отвечает · 142 мс", reachability = TunnelReachability.VERIFIED, tunnelLatencyMs = 142) })
+        { it.copy(probes = goodProbes, healthMessage = "VPN отвечает · 142 мс", reachability = TunnelReachability.VERIFIED, tunnelLatencyMs = 142) },
+        runningProfileId = "nl")
     // The phone's failedWholeScroll: the server refused the connection; the raw line is behind «Подробнее».
     private val refused = "dial tcp 203.0.113.5:443: connect: connection refused"
     private val failed = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.FAILED, refused),

@@ -88,6 +88,7 @@ jobs:
             desktop-app/build/reports/ui/
             desktop-app/build/ux-states/
             desktop-app/build/expert-ui-review/
+            desktop-app/build/observation-previews/
             desktop-app/build/test-results/test/TEST-*.xml
   android:
     runs-on: ubuntu-latest
@@ -101,7 +102,15 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Build the Android release
-        run: bash gradlew :app:assembleRelease --configure-on-demand --max-workers=3 --console=plain
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if bash gradlew :app:assembleRelease --configure-on-demand --max-workers=3 --console=plain 2>&1 | tee "$RUNNER_TEMP/assemble.log"; then exit 0; fi
+            if ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD|resolve all files)|Read timed out|Connection reset' "$RUNNER_TEMP/assemble.log"; then exit 1; fi
+            if (( attempt < 3 )); then sleep 12; fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: android-unsigned
