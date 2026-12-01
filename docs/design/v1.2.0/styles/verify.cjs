@@ -231,11 +231,64 @@ async function galleryCases(page) {
   assert.equal(await compose.isVisible(),false);
   await page.goto(gallery+"#v=lightpipe&device=android");
   await compose.waitFor({state:"visible"});
+  const dnsPreview=page.locator("#dns-preview");
+  await dnsPreview.waitFor({state:"visible"});
+  assert.match(await dnsPreview.getAttribute("href"),/theme=lightpipe.*editor=dns/);
   const imagePath=path.join(__dirname,await compose.getAttribute("href"));
   assert.ok(fs.statSync(imagePath).size>0,"the Compose board is packaged with the gallery");
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.locator("#back").click();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+}
+async function lightGuideForms(page) {
+  await page.emulateMedia({reducedMotion:"reduce"});
+  for(const width of [320,390,1200]){
+    await page.setViewportSize({width,height:760});
+    await page.goto(url("lightpipe","expert")+"&editor=dns");
+    const form=page.locator('dialog[data-editor="expert-dns"]');
+    const save=form.locator('[data-op="save-expert-dns"]');
+    const source=form.getByRole("button",{name:"Свой сервер"});
+    const before=await source.boundingBox();
+    await source.click();
+    assert.ok(Math.abs((await source.boundingBox()).y-before.y)<2,`selecting a DNS source keeps the controls in place at ${width}px`);
+    assert.equal(await form.locator("#expert-dns-target").innerText(),"10.20.30.53");
+    if(screenshots)await page.screenshot({path:path.join(screenshots,"dns-form-"+width+".png")});
+    const first=form.locator('[data-octet="0"]');
+    const middle=form.locator('[data-octet="1"]');
+    await first.focus();await page.keyboard.press(".");
+    assert.equal(await middle.evaluate(el=>document.activeElement===el),true);
+    await middle.evaluate(el=>{
+      const payload=new DataTransfer();
+      payload.setData("text/plain","224.21.30.54");
+      el.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:payload}));
+    });
+    assert.equal(await first.inputValue(),"224");
+    assert.equal(await middle.inputValue(),"21");
+    assert.match(await form.locator("#expert-dns-hint").innerText(),/от 1 до 223/);
+    assert.equal(await save.isDisabled(),true);
+    await layout(page,"Light Guide DNS error / "+width);
+    if(screenshots)await page.screenshot({path:path.join(screenshots,"dns-error-"+width+".png")});
+    await first.fill("172");
+    assert.equal(await form.locator("#expert-dns-target").innerText(),"172.21.30.54");
+    await save.click();
+    assert.match(await page.locator('#work [data-op="expert-dns"]').innerText(),/172.21.30.54/);
+    await page.locator('#work [data-op="expert-dns"]').click();
+    await middle.fill("300");
+    assert.equal(await save.isDisabled(),true);
+    await page.keyboard.press("Escape");
+    await page.locator('#work [data-op="expert-dns"]').click();
+    assert.equal(await middle.inputValue(),"21");
+    await page.keyboard.press("Escape");
+  }
+  await load(page,"lightpipe","protection");
+  await page.locator('[data-op="dns"][data-i="backup"]').click();
+  await page.locator("#dns-port").fill("65534");
+  const up=page.getByRole("button",{name:"Увеличить порт"});
+  await up.click();
+  assert.equal(await page.locator("#dns-port").inputValue(),"65535");
+  assert.equal(await up.isDisabled(),true);
+  await page.getByRole("button",{name:"Уменьшить порт"}).click();
+  assert.equal(await page.locator("#dns-port").inputValue(),"65534");
 }
 async function motionCases(page) {
   await page.emulateMedia({reducedMotion:"no-preference"});
@@ -295,7 +348,7 @@ async function motionCases(page) {
     let responsive=0;
     if(!process.argv.includes("--covers")){
       const ctx=await browser.newContext({offline:true,reducedMotion:"reduce"}),page=await ctx.newPage();watch(page);
-      await galleryCases(page);responsive=await narrow(page);await motionCases(page);await ctx.close();
+      await galleryCases(page);responsive=await narrow(page);await motionCases(page);await lightGuideForms(page);await ctx.close();
     }
     assert.deepEqual(errors,[]);assert.deepEqual(http,[]);assert.deepEqual(problems,[]);
     if(screenshots)fs.writeFileSync(path.join(screenshots,"boxes.json"),JSON.stringify(boxes,null,2));

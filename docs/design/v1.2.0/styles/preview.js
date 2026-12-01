@@ -44,7 +44,7 @@
     library:copy(styleData.profiles), profile:"nl", query:"", collapsed:new Set(),
     filter:"", transport:"all", selectedFlow:0, flowTab:"path", selectedEvidence:0,
     rule:0, rules:copy(original), saved:copy(original), active:copy(original), rev:12, savedRev:12, ruleEdit:null, ruleView:"list",
-    dnsByProfile:new Map(), dnsDraft:null, linkedFrom:null,
+    dnsByProfile:new Map(), dnsDraft:null, expertDns:{source:"network", address:"10.20.30.53"}, expertDnsDraft:null, linkedFrom:null,
     detail:false, returnTo:null, motion:false, scrolled:0
   };
   const sysReduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -56,6 +56,7 @@
   let lightSweep = {phase:null, since:0};
   let press = null, hovered = false, skipClick = false, keyPressed = false;
   const motionDuration = 225;
+  const lightGuide = theme.finish === "light";
   const colors = {muted:"#a0adc0", progress:"#abc5ff", warn:"#f0c780", ok:"#87ddbd", bad:"#ff9b9b"};
   const session = sessionDemo.controller(sessionDemo.initial(readPhase(params.get("state")),
     params.get("owner")==="expert"?"expert":params.get("owner")==="vpn"?"vpn":vm.mode,vm.profile), () => {
@@ -173,7 +174,7 @@
     const selected=profile(), active=runtimeProfile(), pending=active.id!==selected.id && current().phase!=="off";
     const f=facts();
     const how=otherOwner()?"Нажмите для перехода к подтверждению":(current().phase==="stopping"?"Ожидаем подтверждение":powerLabel());
-    const profileLine='<div class="surface profile-line"><button class="profile-option" data-op="profiles">'+icon("folder")+
+    const profileLine='<div class="surface profile-line"><button class="profile-option" data-op="profiles">'+icon(lightGuide?"tree":"folder")+
       '<span><b>'+e(selected.name)+'</b><small>'+e(pending?"Следующее подключение · сейчас "+active.name:selected.group?selected.group+" · "+selected.type:selected.type)+'</small></span>'+chevron+
       '</button>'+button("page","Правила","key","routes")+button("dns-list","DNS","key text")+'</div>';
     const checkRows=connectionRows().map((r,i)=>listRow("reading",i,r.label,"",r.value,{tone:r.tone})).join("");
@@ -199,6 +200,7 @@
         ["Выходы",currentPhase==="off"?"Сохранены":currentPhase==="online"?"2 готовы из 2":"Открыть состояние","exits"],
         ["Соединения","4 в снимке","traffic"],["Защита и DNS",currentPhase==="off"?"Настройки":"Проверить состояние","protection"]
       ].map(([label,value,id])=>'<button class="stat" data-page="'+id+'"><span>'+label+'</span><b>'+value+' ›</b></button>').join("")+'</div>'+
+      (lightGuide?panel("Параметры схемы",expertDnsRow()):"")+
       panel("Правила устройства",'<div class="rule-preview">'+vm.rules.map((r,i)=>listRow("open-rule",i,r.name,ruleScope(r),targets[r.target])).join("")+'</div>',button("page","Вся схема","key text","routes"))+'</div>';
   }
   function ruleScope(r) {
@@ -276,6 +278,7 @@
   }
   function protectionPage(){
     return '<div class="pult">'+heading("Защита и DNS","Данные одного учебного сеанса")+
+      (lightGuide?panel("Прямые ветки",expertDnsRow()):"")+
       panel("DNS профиля",'<div class="link-readings">'+dnsRows().map(d=>listRow("dns",d.id,d.title,d.host,d.transport+" · "+d.port)).join("")+'</div>')+
       panel("Сведения о защите",'<div class="inside">'+details([["Проверено","DNS относится к выбранному профилю"],["Системный фильтр","Источник недоступен в снимке"]])+button("page","Открыть анализ сети","key","network")+'</div>')+'</div>';
   }
@@ -358,12 +361,13 @@
   }
   function dialog(kind,title,body) {
     if(!modal.open)vm.returnTo=focusKey(document.activeElement);
+    delete modal.dataset.editor;
     $("detail-kind").textContent=kind;$("detail-title").textContent=title;$("detail-body").innerHTML=body;
     if(!modal.open)modal.showModal();
   }
   function closeDialog(focus=true) {
     if(!modal.open)return;
-    const trigger=vm.returnTo;modal.close();vm.returnTo=null;
+    const trigger=vm.returnTo;modal.close();vm.returnTo=null;vm.expertDnsDraft=null;
     if(focus)restoreFocus(trigger);
   }
   function confirmation(kind,title,description,ok,op) {
@@ -405,9 +409,16 @@
     vm.dnsDraft={...d};
     dialog("Профиль · "+profile().name,d.title,input("dns-host","IP или имя сервера",d.host,'spellcheck="false"')+
       choose("dns-transport","Транспорт",{UDP:"UDP",TCP:"TCP",TLS:"DNS over TLS",HTTPS:"DNS over HTTPS"},d.transport)+
-      input("dns-port","Порт",d.port,'type="number" min="1" max="65535" step="1" aria-describedby="dns-error"')+
+      (lightGuide?portControl(d.port):input("dns-port","Порт",d.port,'type="number" min="1" max="65535" step="1" aria-describedby="dns-error"'))+
       '<p id="dns-error" class="errors" aria-live="polite"></p><p>Параметры вступят в силу при следующем подключении этого профиля.</p><div class="dialog-actions">'+
       button("close","Отмена")+button("save-dns","При следующем подключении","key primary")+'</div>');
+    dnsFeedback();
+  }
+  function portControl(port) {
+    return '<div class="field"><label for="dns-port">Порт</label><div class="port-control">'+
+      '<button class="key" type="button" data-op="step-port" data-i="-1" aria-label="Уменьшить порт">−</button>'+
+      '<input id="dns-port" type="number" min="1" max="65535" step="1" value="'+e(port)+'" aria-describedby="dns-error">'+
+      '<button class="key" type="button" data-op="step-port" data-i="1" aria-label="Увеличить порт">+</button></div></div>';
   }
   function dnsFeedback() {
     const d=vm.dnsDraft, port=Number(d.port);
@@ -415,8 +426,67 @@
     const valid=hostOk && portOk;
     $("dns-host")?.setAttribute("aria-invalid",String(!hostOk));$("dns-port")?.setAttribute("aria-invalid",String(!portOk));
     if($("dns-error"))$("dns-error").textContent=valid?"":"Нужны адрес и целый порт от 1 до 65535.";
+    modal.querySelectorAll('[data-op="step-port"]').forEach(key=>{
+      key.disabled=key.dataset.i==="-1"?port===1:port===65535;
+    });
     const key=modal.querySelector('[data-op="save-dns"]');if(key)key.disabled=!valid;
     return valid;
+  }
+  const expertDnsRow=()=>listRow("expert-dns",0,"DNS Эксперта","Разрешение имён в прямых ветках",
+    vm.expertDns.source==="custom"?vm.expertDns.address:"Исходная сеть");
+  function openExpertDns(){
+    vm.expertDnsDraft={...vm.expertDns};
+    showExpertDns();
+  }
+  function showExpertDns(){
+    const d=vm.expertDnsDraft, custom=d.source==="custom";
+    const parts=d.address.split(".");
+    const sources=[["network","Исходная сеть"],["custom","Свой сервер"]].map(([value,label])=>
+      '<button type="button" class="dns-source" data-op="dns-source" data-i="'+value+'" aria-pressed="'+(d.source===value)+'">'+e(label)+'</button>').join("");
+    const fields='<div class="dns-address"><div class="dns-field-title"><b>Адрес DNS-сервера</b><span>IPv4</span></div>'+
+      '<div class="dns-cells">'+Array.from({length:4},(_,i)=>(i?'<span aria-hidden="true">·</span>':"")+
+        '<input type="text" inputmode="numeric" spellcheck="false" aria-label="Часть IPv4 '+(i+1)+' из 4" aria-describedby="expert-dns-hint" data-octet="'+i+
+        '" value="'+e(i===3?parts.slice(3).join("."):parts[i])+'" placeholder="–">').join("")+'</div>'+
+      '<p id="expert-dns-hint" aria-live="polite"></p></div>';
+    dialog("Разрешение имён в прямых ветках","DNS Эксперта",
+      '<div class="dns-sources" role="group" aria-label="Источник DNS">'+sources+'</div>'+
+      '<div class="dns-path"><div><small>Предпросмотр</small><b>Прямой DNS</b></div><i aria-hidden="true"></i>'+
+      '<div><small>Сервер</small><b id="expert-dns-target"></b></div></div>'+
+      (custom?fields:'<div class="dns-system"><div class="dns-field-title"><b>Источник адреса</b></div>'+
+        '<b>Настройки текущей сети</b><p>Источник обновится при смене подключения.</p></div>')+
+      '<details class="dns-scope"><summary>Какие запросы изменятся</summary><p>Защищённые ветки используют DNS своего выхода. Адрес VPN-сервера разрешается через исходную сеть.</p></details>'+
+      '<div class="dns-footer"><p>Правки попадут в черновик и вступят в силу после применения схемы.</p><div class="dialog-actions">'+
+      button("close","Отмена")+button("save-expert-dns","Сохранить","key primary")+'</div></div>');
+    modal.dataset.editor="expert-dns";
+    expertDnsFeedback();
+  }
+  function expertDnsFeedback(){
+    const d=vm.expertDnsDraft, fields=[...modal.querySelectorAll("[data-octet]")];
+    if(fields.length)d.address=fields.map(field=>field.value).join(".");
+    const problems=fields.map((field,i)=>{
+      const value=field.value;
+      const message=!value?"":!/^\d+$/.test(value)?"В части "+(i+1)+" нужны только цифры.":
+        /^0\d/.test(value)?"Убери ведущий ноль в части "+(i+1)+".":
+        Number(value)<(i?0:1)||Number(value)>(i?255:223)?(i?"Часть "+(i+1)+" должна быть от 0 до 255.":"Первая часть должна быть от 1 до 223."):"";
+      field.setAttribute("aria-invalid",String(Boolean(message)));
+      return message;
+    });
+    const problem=problems.find(Boolean);
+    const ready=d.source==="network" || (!problem && fields.every(field=>field.value));
+    const target=$("expert-dns-target");
+    target.textContent=d.source==="network"?"DNS сети":ready?d.address:"Проверь адрес";
+    target.closest(".dns-path").dataset.ready=String(Boolean(ready));
+    if($("expert-dns-hint")){
+      $("expert-dns-hint").textContent=problem||"Четыре числа. Можно вставить адрес целиком.";
+      $("expert-dns-hint").classList.toggle("errors",Boolean(problem));
+    }
+    modal.querySelector('[data-op="save-expert-dns"]').disabled=!ready;
+    return ready;
+  }
+  function setExpertDnsParts(text){
+    const parts=text.trim().split(".");
+    modal.querySelectorAll("[data-octet]").forEach((field,i)=>{field.value=i===3?parts.slice(3).join("."):parts[i]||"";});
+    expertDnsFeedback();
   }
   function openRecorded(i) {
     const f=flows[i], r=original[f.rule];if(!r)return;
@@ -494,6 +564,18 @@
       case "evidence":vm.selectedEvidence=Number(i);showDetail();return;
       case "jump-flow":vm.selectedFlow=0;vm.flowTab="path";navigate("traffic",{detail:true});return;
       case "dns":dnsDialog(i);return;
+      case "step-port":
+        if(i==="1")$("dns-port").stepUp();else $("dns-port").stepDown();
+        vm.dnsDraft.port=$("dns-port").value;dnsFeedback();return;
+      case "expert-dns":openExpertDns();return;
+      case "dns-source":
+        if(vm.expertDnsDraft.source===i)return;
+        vm.expertDnsDraft.source=i;showExpertDns();
+        modal.querySelector('[data-op="dns-source"][data-i="'+i+'"]').focus();return;
+      case "save-expert-dns":
+        if(!expertDnsFeedback())return;
+        vm.expertDns={...vm.expertDnsDraft};closeDialog();render();
+        tell("DNS записан в черновик схемы");return;
       case "dns-list":
         dialog("Профиль · "+profile().name,"DNS профиля",dnsRows().map(d=>listRow("dns",d.id,d.title,d.host,d.transport+" · "+d.port)).join(""));return;
       case "save-dns":
@@ -516,6 +598,10 @@
     if(b.dataset.op)handleAction(b.dataset.op,b.dataset.i);
   });
   function handleInput(el){
+    if(el.matches("[data-octet]")){
+      if(el.value.includes("."))setExpertDnsParts(el.value);else expertDnsFeedback();
+      return;
+    }
     if(el.id==="side-query" || el.id==="modal-query"){vm.query=el.value;$(el.id==="side-query"?"side-list":"modal-list").innerHTML=library({dialog:el.id==="modal-query"});return;}
     if(el.id==="flow-filter" || el.id==="flow-transport"){
       if(el.id==="flow-filter")vm.filter=el.value;else vm.transport=el.value;
@@ -530,8 +616,20 @@
   const discrete=element=>element.tagName==="SELECT" || element.type==="checkbox";
   document.addEventListener("input",event=>{if(!discrete(event.target))handleInput(event.target);});
   document.addEventListener("change",event=>{if(discrete(event.target))handleInput(event.target);});
+  modal.addEventListener("paste",event=>{
+    if(!event.target.matches("[data-octet]"))return;
+    const value=event.clipboardData?.getData("text/plain");
+    if(value?.includes(".")){event.preventDefault();setExpertDnsParts(value);}
+  });
   modal.addEventListener("cancel",event=>{event.preventDefault();closeDialog();});
   document.addEventListener("keydown",event=>{
+    if(event.target.matches("[data-octet]")){
+      const index=Number(event.target.dataset.octet);
+      const direction=event.key==="." && index<3?1:event.key==="Backspace" && index>0 && !event.target.value?-1:0;
+      if(direction){
+        event.preventDefault();modal.querySelector('[data-octet="'+(index+direction)+'"]').focus();
+      }
+    }
     if(event.key==="Escape" && !modal.open && vm.detail){event.preventDefault();closeDetail();return;}
     if(event.target.id==="mechanism" && event.target.classList.contains("lever") && ["ArrowUp","ArrowDown"].includes(event.key)){
       event.preventDefault();toggleHardware(event.key==="ArrowUp");
@@ -590,5 +688,6 @@
   sysReduced.addEventListener("change",()=>render());
   setup();
   render();
+  if(lightGuide && vm.mode==="expert" && params.get("editor")==="dns")openExpertDns();
   new ResizeObserver(()=>paint(false)).observe(work);
 })();
