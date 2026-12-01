@@ -10,7 +10,9 @@ try {
 } catch {
   playwright = require(path.join(os.homedir(),".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright"));
 }
-const folder=path.resolve(process.argv[2]||__dirname);
+const target=path.resolve(process.argv[2]||__dirname);
+const standalone=path.extname(target)===".html";
+const folder=standalone?__dirname:target;
 const catalog=path.join(folder,"renders");
 assert.ok(fs.statSync(path.join(catalog,"library.webp")).size>500);
 const data=vm.runInNewContext(fs.readFileSync(path.join(catalog,"frames.js"),"utf8")+";renderCatalog");
@@ -25,7 +27,21 @@ for(const item of data.items)for(const state of item.variants)for(const frame of
   assert.ok(fs.statSync(path.join(catalog,frame.image)).size>500);
   files.add(frame.image);
 }
-const entry=pathToFileURL(path.join(catalog,"index.html")).href;
+if(standalone){
+  const html=fs.readFileSync(target,"utf8");
+  const block=html.match(/<script id="catalog-data" type="application\/json">([^]*?)<\/script>/);
+  assert.ok(block,"В HTML нет встроенного каталога");
+  const embedded=JSON.parse(block[1]);
+  const frames=embedded.items.flatMap(item=>item.variants.flatMap(variant=>variant.frames));
+  assert.equal(frames.length,files.size);
+  const prefix="data:image/webp;base64,";
+  for(const [index,name] of [...files].entries()){
+    const source=frames[index].image;
+    assert.ok(source.startsWith(prefix),name);
+    assert.ok(Buffer.from(source.slice(prefix.length),"base64").equals(fs.readFileSync(path.join(catalog,name))),name);
+  }
+}
+const entry=pathToFileURL(standalone?target:path.join(catalog,"index.html")).href;
 async function image(page) {
   assert.ok(await page.locator("#frame").evaluate(async element=>{await element.decode();return element.naturalWidth>0;}));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
@@ -38,14 +54,36 @@ async function image(page) {
     args:["--disable-background-networking","--disable-sync","--disable-component-update"]});
   try{
     const ctx=await browser.newContext({offline:true,viewport:{width:1370,height:910},reducedMotion:"reduce"});
-    const errors=[], http=[];
-    ctx.on("request",request=>{if(/^https?:/.test(request.url()))http.push(request.url());});
+    const errors=[], unexpected=[];
+    ctx.on("request",request=>{
+      const url=request.url();
+      if(/^https?:/.test(url) || standalone && url!==entry && !url.startsWith("data:"))unexpected.push(url);
+    });
     ctx.on("page",page=>page.on("pageerror",error=>errors.push(String(error))));
     const page=await ctx.newPage();
     await page.goto(entry);
     await image(page);
+    await page.getByRole("button",{name:"Поля и команды",exact:true}).click();
+    assert.ok(await page.locator("#screens button").count()>300);
     await page.locator("#search").fill("Длина префикса");
+    await page.locator("#screens").getByRole("button",{name:"Длина префикса · бит",exact:true}).click();
+    assert.equal(await page.locator("#control-index").getAttribute("aria-pressed"),"false");
+    assert.equal(await page.locator("#search").inputValue(),"Длина префикса · бит");
     await page.locator("#screens").getByRole("button",{name:"Условия совпадения",exact:true}).click();
+    await image(page);
+    await page.locator("#zoom").click();
+    const large=page.locator("#large-view[open]");
+    await large.waitFor();
+    await large.getByRole("button",{name:"100%",exact:true}).click();
+    assert.ok(await large.locator("img").evaluate(async element=>{
+      await element.decode();
+      return element.naturalWidth>0 && element.getBoundingClientRect().width===element.naturalWidth;
+    }));
+    await page.keyboard.press("Escape");
+    await large.waitFor({state:"hidden"});
+    await page.locator("#search").fill("Рабочая папка закрыта");
+    await page.locator("#screens").getByRole("button",{name:"Папки и конфиги в левой панели",exact:true}).click();
+    assert.match(await page.locator("#position").innerText(),/2 \/ 2.*Рабочая папка закрыта/);
     await image(page);
     await page.locator("#search").fill("");
     await page.getByRole("button",{name:"Android",exact:true}).click();
@@ -55,11 +93,15 @@ async function image(page) {
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/2 \/ 4.*назначения/);
     await image(page);
-    const newTab=page.waitForEvent("popup");
-    await page.getByRole("link",{name:/Открыть интерактивно/}).click();
-    const prototype=await newTab;
-    await prototype.locator('body[data-screen="library"] #primary-content [data-library-grip="profile/reserve"]').waitFor();
-    await prototype.close();
+    const liveLink=page.getByRole("link",{name:/Открыть интерактивно/});
+    if(standalone)assert.equal(await liveLink.count(),0);
+    else {
+      const newTab=page.waitForEvent("popup");
+      await liveLink.click();
+      const prototype=await newTab;
+      await prototype.locator('body[data-screen="library"] #primary-content [data-library-grip="profile/reserve"]').waitFor();
+      await prototype.close();
+    }
     await page.getByRole("button",{name:"Рабочая область Эксперта и боковые панели",exact:true}).click();
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/Библиотека открылась свайпом/);
@@ -74,8 +116,8 @@ async function image(page) {
     await page.getByRole("button",{name:"Ошибка IPv4",exact:true}).click();
     await image(page);
     assert.deepEqual(errors,[]);
-    assert.deepEqual(http,[]);
-    console.log(JSON.stringify({screensPerPlatform:data.screens,images:files.size,http:0}));
+    assert.deepEqual(unexpected,[]);
+    console.log(JSON.stringify({standalone,screensPerPlatform:data.screens,images:files.size,http:0}));
     await ctx.close();
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

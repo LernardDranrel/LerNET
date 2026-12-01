@@ -17,16 +17,19 @@
     <div id="collection" class="segment" role="group" aria-label="Подборка"></div>
   </header>
   <aside class="nav">
-    <label for="search">Поиск по экранам и полям</label>
-    <input id="search" type="search" placeholder="Например, порт или папка">
-    <p id="count" aria-live="polite"></p>
+    <label for="search">Поиск по экранам, полям и состояниям</label>
+    <input id="search" type="search" placeholder="Например, порт или таймаут">
+    <div class="nav-meta">
+      <p id="count" aria-live="polite"></p>
+      <button id="control-index" type="button" aria-pressed="false" aria-controls="screens">Поля и команды</button>
+    </div>
     <nav id="screens" aria-label="Экраны"></nav>
   </aside>
   <main>
     <div id="heading" class="heading"></div>
     <div id="states" class="states" role="group" aria-label="Состояния экрана"></div>
     <section class="view" aria-label="Рендер">
-      <a id="zoom" target="_blank" rel="noopener"><img id="frame" alt=""></a>
+      <button id="zoom" type="button" aria-label="Увеличить кадр"><img id="frame" alt=""></button>
     </section>
     <div class="frame-controls">
       <button id="prev" type="button" aria-label="Предыдущий кадр">←</button>
@@ -36,5 +39,13 @@
     <ol id="frames" class="frames" aria-label="Кадры"></ol>
     <details id="fields"><summary>Поля и команды на экране</summary><ul id="labels"></ul></details>
   </main>
+  <dialog id="large-view" aria-labelledby="large-caption">
+    <div class="large-toolbar">
+      <strong id="large-caption"></strong>
+      <button id="actual-size" type="button" aria-pressed="false">100%</button>
+      <button id="close-large" type="button" aria-label="Закрыть кадр" autofocus>×</button>
+    </div>
+    <div class="large-scroll" tabindex="0" aria-label="Изображение кадра"><img id="large-image" alt=""></div>
+  </dialog>
 </body>
 </html>
