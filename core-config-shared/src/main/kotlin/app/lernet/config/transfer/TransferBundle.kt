@@ -37,6 +37,7 @@ data class TransferGroup(
     val canvasLayout: String? = null,
     /** Set when the folder is a live subscription. Absent in archives written before that. */
     val subscriptionUrl: String? = null,
+    val connection: app.lernet.config.model.FolderConnection = app.lernet.config.model.FolderConnection(),
 )
 
 @Serializable
@@ -81,6 +82,7 @@ data class TransferRule(
 )
 
 object TransferCodec {
+    private val validCountries = java.util.Locale.getISOCountries().toSet()
     /** Wire value for a saved branch detached from the active tree, not an actual rule id. */
     const val ORPHAN_PARENT = "orphan"
     private const val MAX_CHARS = 20_000_000
@@ -152,6 +154,10 @@ object TransferCodec {
         val groupIds = bundle.groups.map { it.id }
         val profileIds = bundle.profiles.map { it.id }
         val ruleIds = bundle.rules.map { it.id }
+        require(bundle.groups.all { group ->
+            val members = group.profileIds.toSet()
+            group.connection.countries.all { (id, country) -> id in members && country in validCountries }
+        }) { "Страна выхода должна относиться к конфигу этой папки и иметь код ISO 3166-1." }
         require(groupIds.size == groupIds.toSet().size && profileIds.size == profileIds.toSet().size && ruleIds.size == ruleIds.toSet().size) {
             "Повторяющиеся идентификаторы в архиве"
         }

@@ -121,6 +121,7 @@ fun ConfigDrawer(
     var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
     var creatingGroup by remember { mutableStateOf(false) }
     var groupName by remember { mutableStateOf("") }
+    var settingsGroup by remember { mutableStateOf<String?>(null) }
     var createMenu by remember { mutableStateOf(false) }
     var movingId by remember { mutableStateOf<String?>(null) }
     var renameGroup by remember { mutableStateOf<Group?>(null) }
@@ -205,6 +206,14 @@ fun ConfigDrawer(
     }
     val visible = remember(profiles, query) {
         if (query.isBlank()) profiles else profiles.filter { it.name.contains(query, ignoreCase = true) }
+    }
+    groups.firstOrNull { it.id == settingsGroup }?.let { group ->
+        val members = profiles.filter { it.id in group.profileIds }.map { it.id to it.name }
+        app.lernet.ui.controls.FolderConnectionDialog(group.name, members, group.connection, group.autoFailover,
+            close = { settingsGroup = null }) { swap, policy ->
+            actions.onFolderSettings(group.id, swap, policy)
+            settingsGroup = null
+        }
     }
     if (renameGroup != null) {
         AlertDialog(
@@ -406,6 +415,7 @@ fun ConfigDrawer(
                                         renameGroupDraft = group.name
                                     },
                                     onDelete = { deleteGroup = group },
+                                    onSettings = { settingsGroup = group.id },
                                     index = folderIndex,
                                     folderCount = groups.size,
                                     actions = actions,
@@ -633,6 +643,7 @@ private fun FolderHeader(
     probe: Map<String, ProfileProbe>,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    onSettings: () -> Unit,
     index: Int,
     folderCount: Int,
     actions: DrawerActions,
@@ -698,6 +709,11 @@ private fun FolderHeader(
                         Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.more))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (!actions.managementOnly) {
+                            DropdownMenuItem(text = { Text("Выбрать папку для VPN") }, enabled = group.profileIds.isNotEmpty(),
+                                onClick = { menu = false; actions.onSelectFolder(group.id) })
+                            DropdownMenuItem(text = { Text("Настройки выхода папки") }, onClick = { menu = false; onSettings() })
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.drawer_move_up)) },
                             enabled = index > 0, onClick = {

@@ -211,6 +211,19 @@ fun LerNetAppRoot() {
         val secondary = route != null && route != Dest.Home.route && route != Dest.Expert.route
         val expertViewModel: ExpertViewModel = hiltViewModel()
         val expertState by expertViewModel.state.collectAsStateWithLifecycle()
+        val snapshot = homeState.snapshot
+        val readings = buildList {
+            if (expertMode) {
+                val runtime = expertState.runtime
+                add(app.lernet.ui.controls.InspectorReading("Ревизия схемы", runtime?.appliedRevision?.toString() ?: "Применение не подтверждено"))
+                add(app.lernet.ui.controls.InspectorReading("Библиотека", "${homeState.profiles.size} конфигов"))
+            } else {
+                homeState.activeProfile?.let { add(app.lernet.ui.controls.InspectorReading("Конфиг", it.name)) }
+                add(app.lernet.ui.controls.InspectorReading("Соединение", snapshot.vpnStatus.text))
+                add(app.lernet.ui.controls.InspectorReading("Сервер", snapshot.serverTcpMs?.let { "$it мс · TCP" } ?: "Нет измерения"))
+            }
+        }
+        SessionInspectorDrawer(if (expertMode) "Эксперт" else "Проверка пути", readings, { openAppPage(Dest.Network.route) }) {
         Column(Modifier.fillMaxSize()) {
           if (secondary) {
             // Audit G1: the connection status stays visible on every secondary screen.
@@ -252,6 +265,7 @@ fun LerNetAppRoot() {
                     .padding(bottom = 16.dp),
             )
           }
+        }
         }
     }
 }
@@ -372,6 +386,8 @@ private fun drawerActions(
     onExportGroup: (String) -> Unit,
     close: () -> Unit,
 ): DrawerActions = DrawerActions(
+    onSelectFolder = { id -> homeViewModel.onIntent(HomeIntent.SelectFolder(id)); close() },
+    onFolderSettings = { id, swap, policy -> homeViewModel.onIntent(HomeIntent.SetFolderConnection(id, swap, policy)) },
     onSelect = {
         homeViewModel.onIntent(HomeIntent.SelectProfile(it))
         close()

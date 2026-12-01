@@ -359,6 +359,7 @@ internal fun ExpertScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     actions = {
+                        app.lernet.ui.nav.InspectorAction()
                         IconButton(onClick = onOpenDiag, Modifier.testTag("expert_diag")) {
                             Icon(LerNetSymbols.journal(), contentDescription = stringResource(R.string.cd_diag))
                         }

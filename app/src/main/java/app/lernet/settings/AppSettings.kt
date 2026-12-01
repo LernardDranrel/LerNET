@@ -23,4 +23,5 @@ data class AppSettings(
     /** Own persistent login/password for the local proxy; empty means random for every connection. */
     val proxyUsername: String = "",
     val proxyPassword: String = "",
+    val selectedFolderId: String? = null,
 )

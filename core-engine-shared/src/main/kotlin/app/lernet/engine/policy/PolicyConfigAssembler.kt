@@ -990,12 +990,12 @@ object PolicyConfigAssembler {
                             put("candidate_tags", JsonArray(folder.candidateTags.map(::JsonPrimitive)))
                             folder.preferredTag?.let { put("preferred_tag", it) }
                             put("auto_swap", folder.policy.autoSwap)
-                            // «Самый быстрый» removed: emit preferred/stable only (old "fastest" files migrate on load).
                             val selection = folder.policy.selection.normalized()
-                            put("selection", "preferred")
+                            // Native "fastest" compares candidates at admission. Only strategy "fast" can move a healthy exit.
+                            put("selection", if (selection == FolderSelection.LATENCY_AT_SELECTION) "fastest" else "preferred")
                             when (selection) {
                                 FolderSelection.STABLE -> put("strategy", "stable")
-                                FolderSelection.PREFERRED, FolderSelection.LOWEST_LATENCY -> Unit
+                                FolderSelection.PREFERRED, FolderSelection.LOWEST_LATENCY, FolderSelection.LATENCY_AT_SELECTION -> Unit
                             }
                             // Backups are checked always (also on mobile data), one at a time, never waking a cold exit.
                             put("backup_checks", folder.candidateTags.size > 1)

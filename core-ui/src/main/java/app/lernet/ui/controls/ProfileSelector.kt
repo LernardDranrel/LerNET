@@ -76,7 +76,7 @@ fun ProfileSelector(
                     .heightIn(min = 60.dp).padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalArrangement = Arrangement.Center) {
                     Text(label.kind, style = MaterialTheme.typography.labelSmall, color = LightGuide.paperInk)
-                    Text(label.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                    Text(label.name, Modifier.testTag("home_profile_name"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                         color = LightGuide.paperInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (label.detail.isNotBlank()) Text(label.detail, style = MaterialTheme.typography.bodySmall,
                         color = LightGuide.paperInk, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -95,6 +95,7 @@ data class ProfileProbe(
     val throughTunnel: Boolean = false,
     /** The check waits for the handshake budget; time left, shown instead of a silent spinner. */
     val budgetWaitMs: Long? = null,
+    val measuredAt: Long? = null,
 )
 
 sealed class HomeIntent {
@@ -103,6 +104,8 @@ sealed class HomeIntent {
     data class SetMode(val mode: RunMode) : HomeIntent()
 
     data class SelectProfile(val id: String) : HomeIntent()
+    data class SelectFolder(val id: String) : HomeIntent()
+    data class SetFolderConnection(val id: String, val autoSwap: Boolean, val policy: app.lernet.config.model.FolderConnection) : HomeIntent()
 
     data object ConfirmSwitch : HomeIntent()
 
@@ -167,6 +170,7 @@ private data class HomeOverlay(
     /** Titles of rules whose conditions do not work on Android (mockup 10: «Пропущенные условия»). */
     val skippedRules: List<String> = emptyList(),
     val pendingSwitchId: String? = null,
+    val pendingFolderId: String? = null,
     val pendingMode: RunMode? = null,
     /** Mode chosen while connected; apply only after VPN consent. */
     val modeAwaitingVpn: RunMode? = null,
@@ -326,7 +330,7 @@ class HomeViewModel @Inject constructor(
                     it to repository.ensureDefaultElse(ownerId)
                 }
             },
-            onSelected = { profileId -> settingsStore.setActiveProfile(profileId) },
+            onSelected = { profileId -> settingsStore.setResolvedProfile(profileId) },
         )
         viewModelScope.launch {
             val mb = settingsStore.settings.first().journalMaxMb
@@ -341,7 +345,9 @@ class HomeViewModel @Inject constructor(
         repository.groups,
         overlay,
     ) { snapshot, settings, profiles, groups, extra ->
-        val active = profiles.firstOrNull { it.id == settings.activeProfileId } ?: profiles.firstOrNull()
+        val directory = groups.firstOrNull { it.id == settings.selectedFolderId }
+        val eligible = if (directory != null) profiles.filter { it.id in directory.profileIds } else profiles
+        val active = eligible.firstOrNull { it.id == settings.activeProfileId } ?: eligible.firstOrNull()
         HomeUiState(
             snapshot = snapshot,
             settings = settings,
@@ -383,6 +389,7 @@ class HomeViewModel @Inject constructor(
                             name = it.name,
                             outboundIds = outboundIds,
                             labels = labels,
+                            connection = it.connection.remap(profiles.associate { p -> p.id to p.selectedOutboundId }),
                         )
                     },
                 )
@@ -402,7 +409,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onIntent(intent: HomeIntent) {
-        if (intent is HomeIntent.SetMode || intent is HomeIntent.SelectProfile || intent in setOf(
+        if (intent is HomeIntent.SetMode || intent is HomeIntent.SelectProfile || intent is HomeIntent.SelectFolder || intent in setOf(
                 HomeIntent.ToggleConnect, HomeIntent.ConfirmSwitch, HomeIntent.ConfirmModeSwitch, HomeIntent.ConfirmApplyRoutes,
             )) expertCoordinator.noteSimpleModeIntent()
         viewModelScope.launch {
@@ -410,6 +417,12 @@ class HomeViewModel @Inject constructor(
                 HomeIntent.ToggleConnect -> toggleConnect()
                 is HomeIntent.SetMode -> requestMode(intent.mode)
                 is HomeIntent.SelectProfile -> requestSelect(intent.id)
+                is HomeIntent.SelectFolder -> {
+                    val folder = state.value.groups.firstOrNull { it.id == intent.id } ?: return@launch
+                    val member = folderMember(folder, state.value.profiles) ?: return@launch
+                    requestSelect(member, folder.id)
+                }
+                is HomeIntent.SetFolderConnection -> repository.setFolderConnection(intent.id, intent.autoSwap, intent.policy)
                 HomeIntent.ConfirmSwitch -> confirmSwitch()
                 HomeIntent.DismissSwitch -> overlay.update { it.copy(pendingSwitchId = null) }
                 HomeIntent.ConfirmModeSwitch -> confirmModeSwitch()
@@ -578,6 +591,7 @@ class HomeViewModel @Inject constructor(
                 val diagnostic = plan.fullPath == app.lernet.engine.policy.LinkCheck.FullPath.DIAGNOSTIC
                 val result = server?.copy(
                     tunnelMs = tunnel?.getOrNull(),
+                    measuredAt = tunnel?.let { System.currentTimeMillis() },
                     tunnelChecked = tunnel != null || diagnostic,
                     requestId = requestId,
                 )
@@ -649,14 +663,17 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private suspend fun requestSelect(id: String) {
+    private suspend fun requestSelect(id: String, folderId: String? = null) {
         val current = state.value
-        if (current.activeProfile?.id == id) return
-        if (isSessionActive(current.snapshot.state)) {
-            overlay.update { it.copy(pendingSwitchId = id, pendingMode = null) }
+        if (current.activeProfile?.id == id) {
+            if (current.settings.selectedFolderId != folderId) settingsStore.setActiveProfile(id, folderId)
             return
         }
-        settingsStore.setActiveProfile(id)
+        if (isSessionActive(current.snapshot.state)) {
+            overlay.update { it.copy(pendingSwitchId = id, pendingFolderId = folderId, pendingMode = null) }
+            return
+        }
+        settingsStore.setActiveProfile(id, folderId)
     }
 
     private suspend fun requestMode(mode: RunMode) {
@@ -677,8 +694,10 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun confirmSwitch() {
         val pending = state.value.pendingSwitch ?: return
-        overlay.update { it.copy(pendingSwitchId = null) }
-        settingsStore.setActiveProfile(pending.id)
+        val folderId = overlay.value.pendingFolderId
+        overlay.update { it.copy(pendingSwitchId = null, pendingFolderId = null) }
+        if (folderId != null && repository.groups.first().none { it.id == folderId && pending.id in it.profileIds }) return
+        settingsStore.setActiveProfile(pending.id, folderId)
         requestConnection(pending.id)
     }
 
@@ -724,8 +743,27 @@ class HomeViewModel @Inject constructor(
         requestConnection()
     }
 
-    private suspend fun readConnectionRequest(profileId: String? = null): HomeConnectionRequest? =
-        homeConnectionRequest(settingsStore.settings.first(), repository.profiles.first(), profileId)
+    private fun folderMember(folder: Group, profiles: List<Profile>): String? {
+        val members = folder.profileIds.filter { id -> profiles.any { it.id == id } }
+        val live = controller.snapshot.value
+        if (isSessionActive(live.state) && live.activeProfileId in members) return live.activeProfileId
+        val runtime = controller.folderMeasurements()
+        val samples = profiles.mapNotNull { profile -> runtime[profile.selectedOutboundId]?.let { profile.id to it } }.toMap() +
+            overlay.value.probes.mapNotNull { (id, probe) ->
+            probe.measuredAt?.let { id to app.lernet.config.model.MemberMeasurement(it, probe.tunnelMs) }
+        }.toMap()
+        return folder.connection.ranked(members, samples = samples, nowMs = System.currentTimeMillis()).firstOrNull()
+    }
+
+    private suspend fun readConnectionRequest(profileId: String? = null): HomeConnectionRequest? {
+        val settings = settingsStore.settings.first()
+        val profiles = repository.profiles.first()
+        val folder = repository.groups.first().firstOrNull { it.id == settings.selectedFolderId }
+        val member = if (folder == null) profileId else {
+            profileId?.takeIf { it in folder.profileIds } ?: folderMember(folder, profiles) ?: return null
+        }
+        return homeConnectionRequest(settings, profiles, member)
+    }
 
     private suspend fun requestConnection(profileId: String? = null) {
         val request = readConnectionRequest(profileId) ?: return
@@ -755,8 +793,8 @@ class HomeViewModel @Inject constructor(
         (appContext as LerNetApp).logStore.armCrashWatch()
         val (ownerId, _) = repository.routingOwnerForProfile(profile.id)
         val nodes = repository.ensureDefaultElse(ownerId)
-        if (settings.activeProfileId == null) {
-            settingsStore.setActiveProfile(profile.id)
+        if (settings.activeProfileId != profile.id) {
+            settingsStore.setResolvedProfile(profile.id)
         }
         CrashTrail.mark("ui startEngine profile=${profile.id} mode=${request.mode} routes=$ownerId")
         LerNetLog.i(TAG, "ui startEngine profile=${profile.id} mode=${request.mode} routes=$ownerId")

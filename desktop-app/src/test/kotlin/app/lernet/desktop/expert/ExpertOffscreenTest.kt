@@ -93,7 +93,10 @@ class ExpertOffscreenTest {
             fold.config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "map-expanded")
             assertThat(nodes(scene).any { "Единый вход" in texts(it) }).isTrue()
-            val search = nodes(scene).first { it.config.getOrNull(SemanticsActions.SetText) != null }
+            val search = nodes(scene).first {
+                "Найти правило" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
+                    it.config.getOrNull(SemanticsActions.SetText) != null
+            }
             search.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Единый вход"))
             repeat(3) { scene.render(0).close() }
             val hit = nodes(scene).single { "Вся схема › Локальная сеть" in texts(it) && "Единый вход" in texts(it) }

@@ -65,6 +65,7 @@ data class GroupEntity(
     val autoFailover: Boolean = false,
     /** Set when the folder is a live subscription. Null for a folder the user owns. */
     val subscriptionUrl: String? = null,
+    val connectionJson: String? = null,
 )
 
 @Entity(

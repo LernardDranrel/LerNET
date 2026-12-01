@@ -34,6 +34,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core-config-shared"))
     implementation(project(":core-routing"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

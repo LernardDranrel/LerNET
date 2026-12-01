@@ -15,6 +15,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -152,10 +154,9 @@ class ConnectionHeroTest {
             }
         }
         rule.onNodeWithContentDescription("Отключить").assertIsDisplayed()
-        // H2: no ⤨ icon on the button card; the rules open from «Правила» in the config line.
-        rule.onNodeWithText("Правила").assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Правила").assertIsEnabled().performClick()
         rule.runOnIdle { assertThat(openedOwner).isEqualTo(profile.id) }
-        rule.onNodeWithText(profile.name).assertIsDisplayed()
+        rule.onNodeWithTag("home_profile_name", useUnmergedTree = true).assertTextEquals(profile.name).assertIsDisplayed()
         // m1: one «Связь» card below the button; on a 844 dp screen it is reached by scrolling.
         rule.onNodeWithText("отвечает · 46 мс").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("работает · 147 мс").performScrollTo().assertIsDisplayed()

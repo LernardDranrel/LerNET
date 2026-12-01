@@ -23,6 +23,8 @@ data class DrawerActions(
     val onReorderUngrouped: (String, String) -> Unit,
     val onRefreshSubscription: (String) -> Unit = {},
     val managementOnly: Boolean = false,
+    val onSelectFolder: (String) -> Unit = {},
+    val onFolderSettings: (String, Boolean, app.lernet.config.model.FolderConnection) -> Unit = { _, _, _ -> },
 ) {
     fun openProfile(id: String) {
         if (managementOnly) onConfig(id) else onSelect(id)

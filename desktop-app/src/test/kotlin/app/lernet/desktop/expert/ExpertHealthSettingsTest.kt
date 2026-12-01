@@ -140,6 +140,7 @@ class ExpertHealthSettingsTest {
         try {
             render(scene)
             // X7: health checks are a row on the «Защита и DNS» page, no longer a ⋮ menu item.
+            openExpertNavigation(scene)
             click(scene, "Защита и DNS")
             render(scene)
             click(scene, "Проверки связи")

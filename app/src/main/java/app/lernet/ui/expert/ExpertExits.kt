@@ -255,6 +255,7 @@ internal fun ExpertExits(
                             stringResource(
                                 when (settings.selection.normalized()) {
                                     FolderSelection.PREFERRED -> R.string.expert_folder_preferred_hint
+                                    FolderSelection.LATENCY_AT_SELECTION -> R.string.expert_folder_latency_hint
                                     FolderSelection.STABLE, FolderSelection.LOWEST_LATENCY -> R.string.expert_folder_stable_hint
                                 },
                             ),
@@ -734,6 +735,11 @@ private fun FolderConfigCard(
                 selected = current == FolderSelection.STABLE || current == FolderSelection.LOWEST_LATENCY,
                 onClick = { onStrategy(FolderSelection.STABLE) },
                 tag = "expert_folder_chip_stable_${folder.id}",
+            )
+            StrategyChip(
+                label = stringResource(R.string.expert_folder_latency),
+                selected = current == FolderSelection.LATENCY_AT_SELECTION,
+                onClick = { onStrategy(FolderSelection.LATENCY_AT_SELECTION) }, tag = "expert_folder_chip_latency_${folder.id}",
             )
             Icon(
                 Icons.Outlined.Settings,

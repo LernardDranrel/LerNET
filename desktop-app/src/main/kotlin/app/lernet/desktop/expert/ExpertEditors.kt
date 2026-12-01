@@ -549,6 +549,7 @@ internal fun ExpertFolderEditor(
             listOf(
                 FolderSelection.PREFERRED to "Предпочтительный",
                 FolderSelection.STABLE to "Самый стабильный",
+                FolderSelection.LATENCY_AT_SELECTION to "Задержка при выборе",
             ),
             policy.selection
         ) { policy = policy.copy(selection = it) }
@@ -780,11 +781,13 @@ private fun withFallback(target: PolicyTarget, fallback: UnavailableFallback): P
 
 internal fun folderStrategyTitle(selection: FolderSelection): String = when (selection.normalized()) {
     FolderSelection.PREFERRED -> "Предпочтительный"
+    FolderSelection.LATENCY_AT_SELECTION -> "Задержка при выборе"
     FolderSelection.STABLE, FolderSelection.LOWEST_LATENCY -> "Самый стабильный"
 }
 
 internal fun folderStrategyText(selection: FolderSelection): String = when (selection.normalized()) {
     FolderSelection.PREFERRED -> "Работает выбранный конфиг. Соседи — только если он перестал отвечать."
+    FolderSelection.LATENCY_AT_SELECTION -> "Среди проверенных выходов выбирается самый быстрый. Работающий выход сохраняется до сбоя."
     FolderSelection.STABLE, FolderSelection.LOWEST_LATENCY ->
         "Рабочий выход не меняется. После сбоя берётся тот, у кого меньше всего сбоев за последние 30 минут."
 }

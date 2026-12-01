@@ -21,7 +21,7 @@ object DesktopTransfer {
         val layouts = bundle.profiles.associate { it.id to it.canvasLayout } +
             bundle.groups.associate { groupOwner(it.id) to it.canvasLayout }
         return saved.copy(
-            groups = bundle.groups.map { StoredGroup(it.id, it.name, it.autoSwap, it.canvasLayout, it.subscriptionUrl) },
+            groups = bundle.groups.map { StoredGroup(it.id, it.name, it.autoSwap, it.canvasLayout, it.subscriptionUrl, it.connection) },
             profiles = bundle.profiles.map { profile ->
                 StoredProfile(
                     id = profile.id, name = profile.name, source = profile.source,
@@ -62,7 +62,9 @@ object DesktopTransfer {
             scope = if (groupId == null) "all" else "group",
             groups = groups.map { group -> TransferGroup(group.id, group.name,
                 profiles.filter { it.groupId == group.id }.map { it.id }, group.autoSwap, group.canvasLayout,
-                group.subscriptionUrl) },
+                group.subscriptionUrl, group.connection.copy(countries = group.connection.countries.filterKeys { id ->
+                    profiles.any { it.id == id && it.groupId == group.id }
+                })) },
             profiles = profiles.map { profile -> TransferProfile(
                 id = profile.id, name = profile.name, source = profile.source,
                 outbounds = profile.outbounds.map { TransferOutbound(it.id, it.tag, it.type, it.singBoxJson) },
@@ -94,7 +96,7 @@ object DesktopTransfer {
             bundle.groups.associate { groupOwner(it.id) to it.canvasLayout }
         val importedGroups = bundle.groups.map { group ->
             StoredGroup(groupIds.getValue(group.id), group.name, group.autoSwap,
-                TransferCodec.remapCanvasLayout(group.canvasLayout, ruleIds), group.subscriptionUrl)
+                TransferCodec.remapCanvasLayout(group.canvasLayout, ruleIds), group.subscriptionUrl, group.connection.remap(profileIds))
         }
         val profileToGroup = bundle.groups.flatMap { group -> group.profileIds.map { it to groupIds.getValue(group.id) } }.toMap()
         val profileById = bundle.profiles.associateBy { it.id }

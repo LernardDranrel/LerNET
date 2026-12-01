@@ -186,6 +186,8 @@ enum class FolderSelection {
     LOWEST_LATENCY,
     /** «Самый стабильный»: keep a working exit; after a failure take the one with the cleanest record. */
     STABLE,
+    /** Compare confirmed replies when a choice is required. A healthy selected exit stays in place. */
+    LATENCY_AT_SELECTION,
 }
 
 /** «Самый быстрый» → «Самый стабильный»; other values unchanged. */

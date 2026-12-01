@@ -1,5 +1,7 @@
 package app.lernet.config.repo
 
+import app.lernet.config.model.FolderConnection
+
 import app.lernet.config.db.GroupDao
 import app.lernet.config.db.LerNetDatabase
 import app.lernet.config.db.GroupEntity
@@ -93,6 +95,7 @@ class ConfigRepository(
                     hasRoutes = ownerId in routeOwners,
                     autoFailover = group.autoFailover,
                     subscriptionUrl = group.subscriptionUrl,
+                    connection = FolderConnection.decode(group.connectionJson),
                 )
             }
         }
@@ -112,7 +115,7 @@ class ConfigRepository(
         val allGroups = groupDao.listGroups().sortedWith(compareBy<GroupEntity> { it.sortIndex }.thenBy { it.name }).map { group ->
             Group(group.id, group.name, groupMemberDao.listForGroup(group.id).map { it.profileId },
                 group.canvasLayout, allRules.any { it.profileId == RouteOwners.group(group.id) }, group.autoFailover,
-                group.subscriptionUrl)
+                group.subscriptionUrl, FolderConnection.decode(group.connectionJson))
         }
         val chosenGroups = if (groupId == null) allGroups else listOf(allGroups.firstOrNull { it.id == groupId }
             ?: error("Папка не найдена"))
@@ -125,7 +128,8 @@ class ConfigRepository(
         return TransferCodec.encode(TransferBundle(
             scope = if (groupId == null) "all" else "group",
             groups = chosenGroups.map {
-                TransferGroup(it.id, it.name, it.profileIds.filter(ids::contains), it.autoFailover, it.canvasLayout, it.subscriptionUrl)
+                TransferGroup(it.id, it.name, it.profileIds.filter(ids::contains), it.autoFailover, it.canvasLayout, it.subscriptionUrl,
+                    it.connection.copy(countries = it.connection.countries.filterKeys(it.profileIds.toSet()::contains)))
             },
             profiles = chosenProfiles.map { profile -> TransferProfile(
                 id = profile.id, name = profile.name, source = profile.source.name,
@@ -217,7 +221,7 @@ class ConfigRepository(
                 })
             }
             bundle.groups.forEachIndexed { index, item ->
-                groupDao.upsertGroup(GroupEntity(item.id, item.name, index, item.canvasLayout, item.autoSwap, item.subscriptionUrl))
+                groupDao.upsertGroup(GroupEntity(item.id, item.name, index, item.canvasLayout, item.autoSwap, item.subscriptionUrl, item.connection.encode()))
                 groupMemberDao.upsertAll(item.profileIds.mapIndexed { position, id -> GroupMemberEntity(item.id, id, position) })
             }
             ruleNodeDao.upsertAll(bundle.rules.map { item ->
@@ -261,7 +265,7 @@ class ConfigRepository(
             bundle.groups.forEach { item ->
                 val id = groupIds.getValue(item.id)
                 upsertGroup(item.name, id, item.subscriptionUrl)
-                setGroupAutoFailover(id, item.autoSwap)
+                setFolderConnection(id, item.autoSwap, item.connection.remap(profileIds))
                 setGroupMembers(id, item.profileIds.map(profileIds::getValue))
                 (TransferCodec.remapCanvasLayout(item.canvasLayout, ruleIds)
                     ?: TransferCodec.layoutFromPositions(bundle.rules.filter { it.ownerId == RouteOwners.group(item.id) }, ruleIds))
@@ -620,6 +624,11 @@ class ConfigRepository(
     suspend fun setGroupAutoFailover(id: String, enabled: Boolean) {
         val existing = groupDao.listGroups().firstOrNull { it.id == id } ?: return
         groupDao.upsertGroup(existing.copy(autoFailover = enabled))
+    }
+
+    suspend fun setFolderConnection(id: String, autoSwap: Boolean, connection: FolderConnection) {
+        val existing = groupDao.listGroups().firstOrNull { it.id == id } ?: return
+        groupDao.upsertGroup(existing.copy(autoFailover = autoSwap, connectionJson = connection.encode()))
     }
 
     suspend fun reorderGroups(orderedIds: List<String>) {

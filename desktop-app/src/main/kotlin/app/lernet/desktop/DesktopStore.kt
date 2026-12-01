@@ -60,6 +60,7 @@ data class StoredGroup(
     val canvasLayout: String? = null,
     /** Set when the folder is a live subscription. The remote list owns its configs. */
     val subscriptionUrl: String? = null,
+    val connection: app.lernet.config.model.FolderConnection = app.lernet.config.model.FolderConnection(),
 )
 
 @Serializable
@@ -119,9 +120,17 @@ data class StoredState(
     val realityKeyShare: String = "",
     /** Audit R3: programs (chrome.exe) that go past the VPN in VPN mode, chosen in «Программы через VPN». */
     val bypassApps: List<String> = emptyList(),
+    val selectedFolderId: String? = null,
 )
 
 /** One place that turns stored preferences into assembler defaults (VPN, Expert and probes alike). */
+internal fun StoredState.withValidSource(): StoredState {
+    val selected = selectedFolderId ?: return this
+    if (groups.none { it.id == selected }) return copy(selectedFolderId = null)
+    if (profiles.any { it.id == selectedProfileId && it.groupId == selected }) return this
+    return copy(selectedProfileId = profiles.firstOrNull { it.groupId == selected }?.id)
+}
+
 fun StoredState.engineDefaults(strict: Boolean = strictRoute) = app.lernet.engine.compile.EngineDefaults(
     tunMtu = tunMtu, xmuxChannels = xmuxChannels.coerceIn(1, 2), directDnsServer = directDnsServer, strictRoute = strict,
     tlsRecordFragment = tlsRecordFragment,
@@ -156,25 +165,12 @@ class DesktopStore(private val directory: Path = defaultDirectory()) {
         Files.createDirectories(directory)
         val temp = directory.resolve("state.json.tmp")
         Files.writeString(temp, json.encodeToString(state))
-        if (Files.exists(file)) Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING)
-        // Windows cannot replace a file while another reader holds it without FILE_SHARE_DELETE.
-        for (attempt in 0..4) {
-            try {
-                replaceState(temp)
-                return
-            } catch (error: AccessDeniedException) {
-                if (attempt == 4) throw error
-                Thread.sleep(25L shl attempt)
-            }
+        if (Files.exists(file)) {
+            val previous = directory.resolve("state.json.bak.tmp")
+            Files.copy(file, previous, StandardCopyOption.REPLACE_EXISTING)
+            app.lernet.config.store.replaceSyncedFile(previous, backup)
         }
-    }
-
-    private fun replaceState(temp: Path) {
-        try {
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
-        }
+        app.lernet.config.store.replaceSyncedFile(temp, file)
     }
 
     fun workDirectory(): Path = directory.also(Files::createDirectories)

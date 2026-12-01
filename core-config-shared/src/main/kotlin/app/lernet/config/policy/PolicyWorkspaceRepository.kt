@@ -370,6 +370,7 @@ object PolicyWorkspaceImport {
             groups = workspace.legacy.groups.map { group ->
                 group.copy(
                     id = mapping.folders.getValue(group.id), profileIds = group.profileIds.map(mapping.profiles::getValue),
+                    connection = group.connection.remap(mapping.profiles),
                     canvasLayout = TransferCodec.remapCanvasLayout(group.canvasLayout, mapping.nodes),
                 )
             },

@@ -1,10 +1,9 @@
 package app.lernet.config.policy
 
 import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
+import app.lernet.config.store.replaceSyncedFile
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -38,14 +37,14 @@ class PolicyWorkspaceStore(private val file: Path) {
         writeSynced(temp, raw)
         if (Files.exists(file)) {
             // Never replace a valid backup with an unreadable primary after recovery.
-            val existing = runCatching { PolicyWorkspaceCodec.decode(read(file)) }
+            val existing = runCatching { read(file).also(PolicyWorkspaceCodec::decode) }
             if (existing.exceptionOrNull() is UnsupportedPolicyVersion) throw existing.exceptionOrNull()!!
             if (existing.isSuccess) {
-                writeSynced(backupTemp, read(file))
-                replace(backupTemp, backup)
+                writeSynced(backupTemp, existing.getOrThrow())
+                replaceSyncedFile(backupTemp, backup)
             }
         }
-        replace(temp, file)
+        replaceSyncedFile(temp, file)
     }
 
     @Synchronized
@@ -55,7 +54,7 @@ class PolicyWorkspaceStore(private val file: Path) {
         )
         Files.createDirectories(file.toAbsolutePath().parent)
         writeSynced(pendingImportTemp, encoded)
-        replace(pendingImportTemp, pendingImport)
+        replaceSyncedFile(pendingImportTemp, pendingImport)
     }
 
     @Synchronized
@@ -76,14 +75,6 @@ class PolicyWorkspaceStore(private val file: Path) {
         FileOutputStream(path.toFile()).use { output ->
             output.write(raw.toByteArray(Charsets.UTF_8))
             output.fd.sync()
-        }
-    }
-
-    private fun replace(source: Path, target: Path) {
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
         }
     }
 

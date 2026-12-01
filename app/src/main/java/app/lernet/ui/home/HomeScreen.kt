@@ -171,6 +171,7 @@ private fun HomeBody(
     val snapshot = state.snapshot
     // As on Windows: no configs — no power button and no link card, only what to add and the button that adds it.
     val vpn = snapshot.vpnStatus
+    val selectedFolder = state.groups.firstOrNull { it.id == state.settings.selectedFolderId }
     if (state.profiles.isEmpty() && vpn.action == VpnAction.CONNECT) {
         NoConfigsHome(onAddConfig, modifier)
         return
@@ -214,13 +215,14 @@ private fun HomeBody(
             showAction = snapshot.tried == null && vpn != VpnStatus.FAILED && vpn != VpnStatus.STOPPING,
         )
         ProfileLine(
-            name = state.activeProfile?.name,
+            name = selectedFolder?.name ?: state.activeProfile?.name,
             group = state.groups.firstOrNull { state.activeProfile?.id in it.profileIds },
             empty = state.profiles.isEmpty(),
             onChange = onOpenDrawer,
             onRules = homeRouteOwnerId(state)?.let { ownerId -> { onOpenRoutes(ownerId) } },
             proxyMode = state.effectiveMode == RunMode.PROXY,
-            sourceId = state.activeProfile?.id.orEmpty(),
+            sourceId = selectedFolder?.let { "folder/${it.id}" } ?: "profile/${state.activeProfile?.id.orEmpty()}",
+            folderSource = selectedFolder != null,
             latencyMs = state.probes[state.activeProfile?.id]?.tcpMs,
             verified = vpn == VpnStatus.ONLINE && snapshot.activeProfileId == state.activeProfile?.id,
             activeExit = state.profiles.firstOrNull { it.id == snapshot.activeProfileId && isSessionActive(snapshot.state) }?.name,
@@ -323,6 +325,7 @@ private fun HomeTopBar(onOpenDrawer: () -> Unit, onOpenSettings: () -> Unit, onO
             }
         },
         actions = {
+            app.lernet.ui.nav.InspectorAction()
             IconButton(onClick = onOpenDiag) {
                 Icon(LerNetSymbols.journal(), contentDescription = stringResource(R.string.cd_diag))
             }

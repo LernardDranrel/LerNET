@@ -135,6 +135,16 @@ class ConnectionController(
     private var tunnelHealthJob: Job? = null
     private var backupJob: Job? = null
     private val backupRotation = app.lernet.engine.policy.BackupRotation()
+    private val memberHealth = java.util.concurrent.ConcurrentHashMap<String, app.lernet.config.model.MemberMeasurement>()
+
+    fun folderMeasurements(): Map<String, app.lernet.config.model.MemberMeasurement> = memberHealth.toMap()
+
+    private fun recordMember(outboundId: String, latency: Long?) {
+        memberHealth.compute(outboundId) { _, last ->
+            val streak = if (latency == null) 0 else (last?.consecutiveSuccesses ?: 0) + 1
+            app.lernet.config.model.MemberMeasurement(clock(), latency, streak)
+        }
+    }
     /** What background checks learned about backups; valid for the current network only. */
     private val backupHealth = java.util.concurrent.ConcurrentHashMap<String, app.lernet.engine.policy.BackupHealth>()
     @Volatile private var probeSchedule: TunnelProbeSchedule? = null
@@ -620,6 +630,7 @@ class ConnectionController(
         blockingDetector.reset()
         // Results from the previous network say nothing about this one.
         backupHealth.clear()
+        memberHealth.clear()
         backupRotation.reset()
         if (_snapshot.value.waitingForNetwork) _snapshot.value = _snapshot.value.copy(waitingForNetwork = false)
         if (_snapshot.value.state == ConnectionState.RECONNECTING && retryJob?.isActive == true) {
@@ -851,7 +862,10 @@ class ConnectionController(
                     }
                     if (resolve != null) {
                         // Backups verified by the background checks go first: the switch takes seconds.
-                        val ordered = app.lernet.engine.policy.BackupHealth.order(command.outboundIds, backupHealth, clock())
+                        val folder = context.group?.connection
+                        val ordered = if (folder == null || folder == app.lernet.config.model.FolderConnection())
+                            app.lernet.engine.policy.BackupHealth.order(command.outboundIds, backupHealth, clock())
+                        else folder.ranked(command.outboundIds, _snapshot.value.activeOutboundId, memberHealth, clock())
                         for ((index, outboundId) in ordered.withIndex()) {
                             // One at a time with a random gap: never a burst of new connections.
                             if (index > 0) delay(candidateGapMs())
@@ -864,6 +878,7 @@ class ConnectionController(
                             } ?: continue
                             val json = profile.selectedOutbound()?.singBoxJson ?: continue
                             val result = checkCandidate(outboundId, json) ?: continue
+                            recordMember(outboundId, result.getOrNull())
                             checked += outboundId
                             profileNames[profile.id] = profile.name
                             if (result.isSuccess) {

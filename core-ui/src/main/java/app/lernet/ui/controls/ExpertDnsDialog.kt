@@ -104,7 +104,8 @@ fun ExpertDnsDialog(
             ) {
                 DnsSourceSwitch(draft.mode, enabled, reducedMotion) { onChange(draft.copy(mode = it)) }
                 DnsPath(candidate, reducedMotion)
-                Box(Modifier.fillMaxWidth().heightIn(min = 120.dp)) {
+                val typeScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+                Box(Modifier.fillMaxWidth().heightIn(min = 100.dp + 90.dp * typeScale)) {
                     if (draft.mode == PolicyDnsMode.CUSTOM) {
                         DnsIpv4Field(candidate.server, { onChange(draft.copy(server = it)) }, enabled)
                     } else {

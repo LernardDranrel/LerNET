@@ -25,9 +25,12 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setMode(mode: RunMode) = edit { it[MODE] = mode.name }
 
-    suspend fun setActiveProfile(id: String?) = edit {
+    suspend fun setActiveProfile(id: String?, folderId: String? = null) = edit {
         if (id == null) it.remove(ACTIVE_PROFILE) else it[ACTIVE_PROFILE] = id
+        if (folderId == null) it.remove(SELECTED_FOLDER) else it[SELECTED_FOLDER] = folderId
     }
+
+    suspend fun setResolvedProfile(id: String) = edit { it[ACTIVE_PROFILE] = id }
 
     suspend fun setReconnect(settings: ReconnectSettings) = edit {
         it[MAX_ATTEMPTS] = settings.maxAttempts
@@ -94,6 +97,7 @@ class SettingsStore(private val context: Context) {
         return AppSettings(
             mode = mode,
             activeProfileId = this[ACTIVE_PROFILE],
+            selectedFolderId = this[SELECTED_FOLDER],
             reconnect = ReconnectSettings(
                 maxAttempts = this[MAX_ATTEMPTS] ?: 5,
                 initialBackoffMs = this[BACKOFF_INITIAL] ?: 1_000L,
@@ -127,6 +131,7 @@ class SettingsStore(private val context: Context) {
     private companion object {
         val MODE = stringPreferencesKey("mode")
         val ACTIVE_PROFILE = stringPreferencesKey("active_profile")
+        val SELECTED_FOLDER = stringPreferencesKey("selected_folder")
         val MAX_ATTEMPTS = intPreferencesKey("max_attempts")
         val BACKOFF_INITIAL = longPreferencesKey("backoff_initial")
         val BACKOFF_CAP = longPreferencesKey("backoff_cap")

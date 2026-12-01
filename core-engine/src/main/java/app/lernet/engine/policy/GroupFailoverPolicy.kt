@@ -18,8 +18,7 @@ object GroupFailoverPolicy {
         currentOutboundId: String?,
         knownDead: Set<String>,
     ): List<String> =
-        group.outboundIds
-            .filter { it != currentOutboundId }
+        group.connection.ranked(group.outboundIds, previous = currentOutboundId, nowMs = 0)
             .filterNot { it in knownDead }
 
     fun firstAlive(probeOrder: List<String>, alive: Set<String>): String? =

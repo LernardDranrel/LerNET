@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="expert_folder_latency">Задержка</string>
+    <string name="expert_folder_latency_hint">При выборе сравнивается время ответа проверенных выходов. Работающий выход сохраняется до сбоя.</string>
     <string name="transfer_import">Импорт архива LerNET</string>
     <string name="transfer_export_all">Экспортировать всё</string>
     <string name="transfer_export_group">Экспортировать папку</string>

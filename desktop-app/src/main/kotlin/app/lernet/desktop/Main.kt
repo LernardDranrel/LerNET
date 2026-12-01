@@ -715,6 +715,16 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     addAction: @Composable () -> Unit) {
     // Сознательная смена конфига всегда разрешена (решения 23.10 п.1): спрашиваем, не блокируем.
     val selectProfile = confirmedProfileSelection(saved, tunnel, onSelect)
+    val selectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true)
+    var settingsGroup by remember { mutableStateOf<String?>(null) }
+    var search by rememberSaveable { mutableStateOf("") }
+    val grouped = remember(saved.profiles) { saved.profiles.groupBy { it.groupId } }
+    saved.groups.firstOrNull { it.id == settingsGroup }?.let { group ->
+        app.lernet.ui.controls.FolderConnectionDialog(group.name, grouped[group.id].orEmpty().map { it.id to it.name },
+            group.connection, group.autoSwap, close = { settingsGroup = null }) { swap, policy ->
+            if (controller.setFolderConnection(group.id, swap, policy)) settingsGroup = null
+        }
+    }
     var editProfile by remember { mutableStateOf<StoredProfile?>(null) }
     var renameGroup by remember { mutableStateOf<StoredGroup?>(null) }
     var deleteGroup by remember { mutableStateOf<StoredGroup?>(null) }
@@ -788,6 +798,8 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                 Text(app.lernet.engine.text.ConfigListWords.TITLE + " · " + saved.profiles.size, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 addAction()
             }
+            if (saved.profiles.isNotEmpty() || saved.groups.isNotEmpty())
+                OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Поиск по библиотеке") })
             TextButton(onClick = { controller.probe(saved.profiles.map { it.id }) }, enabled = saved.profiles.isNotEmpty() && probes.values.none { it.checking },
                 contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Проверить все", fontSize = 12.sp) }
             val known = saved.profiles.mapNotNull { probes[it.id] }
@@ -799,6 +811,9 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
             Spacer(Modifier.height(10.dp))
             LazyColumn(modifier = Modifier.weight(1f).onGloballyPositioned { listBounds = it.boundsInWindow() }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 saved.groups.forEach { group ->
+                    val folderMatches = group.name.contains(search, ignoreCase = true)
+                    val visible = grouped[group.id].orEmpty().filter { folderMatches || it.name.contains(search, true) }
+                    if (!folderMatches && visible.isEmpty()) return@forEach
                     item("group-" + group.id) {
                         DisposableEffect(group.id) { onDispose { groupBounds.remove(group.id) } }
                         val groupFocus = remember(group.id) { FocusRequester() }
@@ -865,8 +880,10 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                         Text("⋮", color = color, fontSize = 18.sp, lineHeight = 18.sp)
                                     }
                                     DropdownMenu(expanded = groupMenu == group.id, onDismissRequest = { groupMenu = null }) {
-                                        DropdownMenuItem(text = { Text(if (group.autoSwap) "Выключить автосмену" else "Включить автосмену") },
-                                            onClick = { controller.setGroupSwap(group.id, !group.autoSwap); groupMenu = null })
+                                        DropdownMenuItem(text = { Text("Выбрать папку для VPN") }, enabled = !grouped[group.id].isNullOrEmpty(),
+                                            onClick = { groupMenu = null; selectFolder(group.id) })
+                                        DropdownMenuItem(text = { Text("Настройки выхода папки") },
+                                            onClick = { groupMenu = null; settingsGroup = group.id })
                                         if (subscription) {
                                             DropdownMenuItem(text = { Text("Обновить список") }, onClick = {
                                                 group.subscriptionUrl?.let(controller::refreshSubscription)
@@ -887,7 +904,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                             }
                         }
                     }
-                    items(saved.profiles.filter { it.groupId == group.id && group.id in expanded }, key = { it.id }) { profile ->
+                    items(if (group.id in expanded || search.isNotBlank()) visible else emptyList(), key = { it.id }) { profile ->
                         DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
                         ProfileRow(profile, profile.id == saved.selectedProfileId, true, probes[profile.id],
                             onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
@@ -905,7 +922,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                         }
                     }
                 }
-                items(saved.profiles.filter { it.groupId == null }, key = { it.id }) { profile ->
+                items(grouped[null].orEmpty().filter { it.name.contains(search, true) }, key = { it.id }) { profile ->
                     DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
                     ProfileRow(profile, profile.id == saved.selectedProfileId, true, probes[profile.id],
                         onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
@@ -1039,7 +1056,9 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 }
             }
             HomeProfileLine(saved, selected, group, proxyMode, confirmedProfileSelection(saved, tunnel, controller::select),
-                latencyMs = probes[selected.id]?.latencyMs, activeExit = selected.name.takeIf { tunnel.status == TunnelStatus.RUNNING },
+                onSelectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true),
+                latencyMs = probes[selected.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs,
+                activeExit = controller.runningProfileId()?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
                 verified = vpn == VpnStatus.ONLINE, reducedMotion = reducedMotion,
                 onRules = { onOpenRules(routeOwner(selected)) })
             if (attention.isNotEmpty()) {
@@ -1064,30 +1083,33 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
 
 @Composable
 private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: StoredGroup?, proxyMode: Boolean,
-    onSelect: (String) -> Unit, latencyMs: Long?, activeExit: String?, verified: Boolean, reducedMotion: Boolean, onRules: () -> Unit) {
+    onSelect: (String) -> Unit, onSelectFolder: (String) -> Unit, latencyMs: Long?, activeExit: String?, verified: Boolean, reducedMotion: Boolean, onRules: () -> Unit) {
     var change by remember { mutableStateOf(false) }
+    val directory = group?.takeIf { it.id == saved.selectedFolderId }
     Box {
         ProfileSelector(
-            name = selected.name,
+            name = directory?.name ?: selected.name,
             subtitle = HomeWords.profileSubtitle(group?.name, group?.autoSwap == true, proxyMode),
             changeLabel = HomeWords.CHANGE, rulesLabel = HomeWords.RULES,
-            onChoose = if (saved.profiles.size > 1) ({ change = true }) else null,
+            onChoose = if (saved.profiles.size > 1 || group != null) ({ change = true }) else null,
             onRules = onRules,
-            sourceId = selected.id, activeExit = activeExit, latencyMs = latencyMs, verified = verified, reducedMotion = reducedMotion,
+            sourceId = directory?.let { "folder/${it.id}" } ?: "profile/${selected.id}", folder = directory != null,
+            activeExit = activeExit, latencyMs = latencyMs, verified = verified, reducedMotion = reducedMotion,
         )
-        ConfigChoiceMenu(change, saved, exclude = selected.id, onDismiss = { change = false }, onPick = onSelect)
+        ConfigChoiceMenu(change, saved, exclude = selected.id.takeIf { directory == null }, onDismiss = { change = false },
+            onFolder = onSelectFolder, onPick = onSelect)
     }
 }
 
 @Composable
-private fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapshot, onSelect: (String) -> Unit): (String) -> Unit {
+private fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapshot, onSelect: (String) -> Unit, folder: Boolean = false): (String) -> Unit {
     var pendingSwitchId by remember { mutableStateOf<String?>(null) }
     pendingSwitchId?.let { id ->
-        val name = saved.profiles.firstOrNull { it.id == id }?.name ?: return@let
+        val name = (if (folder) saved.groups.firstOrNull { it.id == id }?.name else saved.profiles.firstOrNull { it.id == id }?.name) ?: return@let
         AlertDialog(
             onDismissRequest = { pendingSwitchId = null },
             title = { Text("Сменить и переподключить?") },
-            text = { Text("Сейчас активна сессия. Подключимся заново с конфигом «$name».") },
+            text = { Text("Сейчас активна сессия. Переключить источник на «$name»?") },
             confirmButton = {
                 TextButton(onClick = { pendingSwitchId = null; onSelect(id) }) { Text("Сменить") }
             },
@@ -1097,14 +1119,19 @@ private fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapshot
 
     return { id ->
         val active = tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RUNNING, TunnelStatus.RECONNECTING)
-        if (active && id != saved.selectedProfileId) pendingSwitchId = id else onSelect(id)
+        val changesMember = if (folder) saved.profiles.none { it.id == saved.selectedProfileId && it.groupId == id } else id != saved.selectedProfileId
+        if (active && changesMember) pendingSwitchId = id else onSelect(id)
     }
 }
 
 /** Groups the alternative profiles by folder. */
 @Composable
-private fun ConfigChoiceMenu(open: Boolean, saved: StoredState, exclude: String?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+private fun ConfigChoiceMenu(open: Boolean, saved: StoredState, exclude: String?, onDismiss: () -> Unit,
+    onFolder: ((String) -> Unit)? = null, onPick: (String) -> Unit) {
     DropdownMenu(open, onDismissRequest = onDismiss) {
+        if (onFolder != null) saved.groups.filter { group -> group.id != saved.selectedFolderId && saved.profiles.any { it.groupId == group.id } }
+            .forEach { group -> DropdownMenuItem(text = { Text(group.name) }, leadingIcon = { FolderGlyph() },
+                onClick = { onDismiss(); onFolder(group.id) }) }
         val folders = saved.groups.map { g -> g.name to saved.profiles.filter { it.groupId == g.id && it.id != exclude } } +
             listOf("без папки" to saved.profiles.filter { p -> p.id != exclude && saved.groups.none { it.id == p.groupId } })
         folders.filter { it.second.isNotEmpty() }.forEach { (folder, profiles) ->

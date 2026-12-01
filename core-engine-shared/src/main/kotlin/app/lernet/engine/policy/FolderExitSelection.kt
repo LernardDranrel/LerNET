@@ -66,6 +66,7 @@ object FolderExitSelection {
         val selection = policy.selection.normalized()
         val selected = when (selection) {
             FolderSelection.PREFERRED -> candidates.firstOrNull { it == preferred } ?: candidates.firstOrNull()
+            FolderSelection.LATENCY_AT_SELECTION -> candidates.minByOrNull { byId.getValue(it).httpsLatencyMs!! }
             FolderSelection.STABLE, FolderSelection.LOWEST_LATENCY ->
                 StableRank.order(candidates, samples, nowMs).firstOrNull()
         }

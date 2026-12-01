@@ -145,7 +145,7 @@ class DesktopController(
     }
     private val loaded = runCatching { store.load() }
     internal val sessionMarks = DesktopSessionMarks(store.workDirectory())
-    private val opened = loaded.getOrDefault(StoredState()).withExplicitDns().let { state ->
+    private val opened = loaded.getOrDefault(StoredState()).withValidSource().withExplicitDns().let { state ->
         if (loaded.isFailure) state else DesktopSubscriptions.adoptAll(state).also { adopted ->
             if (adopted != state) runCatching { store.save(adopted) }
         }
@@ -229,6 +229,7 @@ class DesktopController(
     private val backupRotation = BackupRotation()
     /** What background checks learned about folder backups; valid for the current network only. */
     private val backupHealth = ConcurrentHashMap<String, BackupHealth>()
+    private val memberHealth = ConcurrentHashMap<String, app.lernet.config.model.MemberMeasurement>()
     @Volatile private var nextBackupAt = 0L
     private val backupChecking = AtomicBoolean(false)
     private val monitorThread = thread(name = "lernet-windows-diagnostics", isDaemon = true) {
@@ -417,6 +418,8 @@ class DesktopController(
      * running (starting, recovering, waiting for a retry), direct only when it is off.
      */
     private fun recordHealth(evidence: TunnelReachability, detail: String, latency: Long? = null) {
+        if (evidence == TunnelReachability.VERIFIED || evidence == TunnelReachability.NO_REPLY)
+            activeSimpleConnection?.profileId?.let { recordMember(it, latency) }
         if (state.value.reachability != evidence) {
             tunnel.logDiagnostic(DiagnosticJournal.wire(DiagEvent.PROBE_RESULT, DiagKind.EDGE,
                 "stage" to "tunnel", "outcome" to evidence.name.lowercase(), "session" to connectGeneration.get().toString()))
@@ -505,7 +508,9 @@ class DesktopController(
                         if (!awaitBudgetShowing(profile.id, ticket, null)) return@forEachIndexed
                         val health = WindowsTunnelHealth.check(saved.healthUrl, effectiveMode(profile), proxyAccess = state.value.localProxy)
                         if (probeTickets[profile.id] != ticket) return@forEachIndexed
+                        recordMember(profile.id, health.latencyMs)
                         mutable.update { it.copy(probes = it.probes + (profile.id to ProbeResult(
+                            latencyIsEndToEnd = true,
                             latencyMs = health.latencyMs, message = "Подключён сейчас",
                             tunnelLatencyMs = health.latencyMs,
                             tunnelMessage = if (health.latencyMs != null) "Работает" else health.error.ifBlank { "Не удалось проверить связь через VPN" },
@@ -531,7 +536,9 @@ class DesktopController(
                             if (keyOf(profile) != null && !awaitBudgetShowing(profile.id, ticket, keyOf(profile))) return@forEachIndexed
                             val full = checkOutbound(profile, state.value.saved)
                             if (probeTickets[profile.id] != ticket) return@forEachIndexed
+                            recordMember(profile.id, full.latencyMs)
                             mutable.update { it.copy(probes = it.probes + (profile.id to ProbeResult(
+                                latencyIsEndToEnd = true,
                                 latencyMs = full.latencyMs,
                                 message = if (full.latencyMs != null) "Сервер отвечает" else full.message,
                                 tunnelLatencyMs = full.latencyMs,
@@ -780,8 +787,30 @@ class DesktopController(
     }
 
     fun select(profileId: String) {
-        if (state.value.saved.selectedProfileId == profileId || state.value.saved.profiles.none { it.id == profileId }) return
-        reconfigureConnection { saved -> saved.copy(selectedProfileId = profileId) }
+        val saved = state.value.saved
+        if (saved.profiles.none { it.id == profileId }) return
+        if (saved.selectedProfileId == profileId) {
+            if (saved.selectedFolderId != null) change { it.copy(selectedFolderId = null) }
+        } else reconfigureConnection { it.copy(selectedProfileId = profileId, selectedFolderId = null) }
+    }
+
+    fun selectFolder(id: String) {
+        val saved = state.value.saved
+        val folder = saved.groups.firstOrNull { it.id == id } ?: return
+        val members = saved.profiles.filter { it.groupId == id }.map { it.id }
+        val current = saved.selectedProfileId?.takeIf { it in members && desiredConnection }
+        val next = current ?: folder.connection.ranked(members, samples = memberHealth, nowMs = System.currentTimeMillis()).firstOrNull()
+            ?: return
+        if (saved.selectedProfileId == next) change { it.copy(selectedFolderId = id) }
+        else reconfigureConnection { it.copy(selectedProfileId = next, selectedFolderId = id) }
+    }
+
+    private fun recordMember(id: String, latencyMs: Long?) {
+        val now = System.currentTimeMillis()
+        memberHealth.compute(id) { _, last ->
+            val streak = if (latencyMs == null) 0 else (last?.consecutiveSuccesses ?: 0) + 1
+            app.lernet.config.model.MemberMeasurement(now, latencyMs, streak)
+        }
     }
 
     fun switchMode(profile: StoredProfile?, mode: RunMode) {
@@ -1052,6 +1081,9 @@ class DesktopController(
     fun setGroupSwap(groupId: String, enabled: Boolean) = change { saved ->
         saved.copy(groups = saved.groups.map { if (it.id == groupId) it.copy(autoSwap = enabled) else it })
     }
+    fun setFolderConnection(id: String, autoSwap: Boolean, policy: app.lernet.config.model.FolderConnection) = change { saved ->
+        saved.copy(groups = saved.groups.map { if (it.id == id) it.copy(autoSwap = autoSwap, connection = policy) else it })
+    }
     fun renameGroup(groupId: String, name: String) = change { saved ->
         saved.copy(groups = saved.groups.map { if (it.id == groupId) it.copy(name = name.trim()) else it })
     }
@@ -1224,6 +1256,14 @@ class DesktopController(
     }
 
     fun connect() {
+        val saved = state.value.saved
+        val folder = saved.groups.firstOrNull { it.id == saved.selectedFolderId }
+        if (folder != null && !desiredConnection) {
+            val eligible = saved.profiles.filter { it.groupId == folder.id }.map { it.id }
+            val next = folder.connection.ranked(eligible, samples = memberHealth, nowMs = System.currentTimeMillis()).firstOrNull()
+            if (next == null) { reportConnectionError("В выбранной папке нет конфигов"); return }
+            if (next != saved.selectedProfileId && !change { it.copy(selectedProfileId = next) }) return
+        }
         sessionMarks.vpnWanted()
         synchronized(connectLock) {
             if (expertReserved.get()) connectGeneration.incrementAndGet()
@@ -1419,6 +1459,7 @@ class DesktopController(
         networkChangedAt = now
         penalties.onNetworkChanged(now)
         backupHealth.clear()
+        memberHealth.clear()
         backupRotation.reset()
         synchronized(blockingDetector) { blockingDetector.reset() }
         silentRounds.set(0)
@@ -1490,9 +1531,10 @@ class DesktopController(
     /** Folder configs that may be tried now: same folder with auto-switch, not this one, not resting. */
     private fun freeCandidates(saved: StoredState, failedId: String): List<StoredProfile> {
         val failed = saved.profiles.firstOrNull { it.id == failedId } ?: return emptyList()
-        if (saved.groups.none { it.id == failed.groupId && it.autoSwap }) return emptyList()
+        val folder = saved.groups.firstOrNull { it.id == failed.groupId && it.autoSwap } ?: return emptyList()
         val now = System.currentTimeMillis()
-        return saved.profiles.filter { it.groupId == failed.groupId && it.id != failedId && !penalties.isResting(it.id, now) }
+        val eligible = saved.profiles.filter { it.groupId == failed.groupId && !penalties.isResting(it.id, now) }.associateBy { it.id }
+        return folder.connection.ranked(eligible.keys.toList(), failedId, memberHealth, now).mapNotNull(eligible::get)
     }
 
     private fun msSinceNetworkChange(): Long =
@@ -1610,7 +1652,10 @@ class DesktopController(
         val group = saved.groups.firstOrNull { it.id == failed.groupId && it.autoSwap } ?: return false
         val unordered = freeCandidates(saved, failedProfileId)
         // Backups verified by the background checks go first: the switch takes seconds.
-        val order = BackupHealth.order(unordered.map { it.id }, backupHealth, System.currentTimeMillis())
+        val nowForSelection = System.currentTimeMillis()
+        val verifiedOrder = BackupHealth.order(unordered.map { it.id }, backupHealth, nowForSelection)
+        val order = if (group.connection == app.lernet.config.model.FolderConnection()) verifiedOrder
+            else group.connection.ranked(unordered.map { it.id }, failedProfileId, memberHealth, nowForSelection)
         val candidates = order.mapNotNull { id -> unordered.firstOrNull { it.id == id } }
         val attempts = mutableListOf(
             FailoverAttempt(failed.name, state.value.probes[failed.id]?.let(::attemptReason) ?: "нет ответа", System.currentTimeMillis()),
@@ -1627,6 +1672,7 @@ class DesktopController(
             val outbound = checkOutbound(candidate, saved)
             if (!wantsSession(ticket)) return false
             val probe = tcp.copy(tunnelLatencyMs = outbound.latencyMs, tunnelMessage = outbound.message)
+            recordMember(candidate.id, outbound.latencyMs)
             mutable.update { it.copy(probes = it.probes + (candidate.id to probe)) }
             if (probe.tunnelLatencyMs != null) {
                 val next = synchronized(connectLock) {
@@ -1718,6 +1764,11 @@ class DesktopController(
             changingConnection = false, reachability = TunnelReachability.UNCHECKED, healthMessage = "", tunnelLatencyMs = null) }
     }
 
+    internal fun runningProfileId(): String? = synchronized(connectLock) {
+        val connection = activeSimpleConnection ?: return@synchronized null
+        connection.profileId.takeIf { desiredConnection && tunnel.captureRunningLaunch() === connection.launch }
+    }
+
     /** Report only a running VPN whose profile/settings still match the applied launch. */
     fun connectedVpnProfileId(): String? = synchronized(connectLock) {
         val connection = activeSimpleConnection ?: return@synchronized null
@@ -1802,7 +1853,7 @@ class DesktopController(
                 mutable.update { it.copy(message = "Файл конфигов повреждён. Изменения не сохранены.") }
                 return false
             }
-            val next = block(mutable.value.saved).withExplicitDns()
+            val next = block(mutable.value.saved).withValidSource().withExplicitDns()
             runCatching { store.save(next) }.onFailure { error ->
                 mutable.update { it.copy(message = app.lernet.engine.text.UserText.withReason("Не удалось сохранить", error)) }
                 return false

@@ -9,4 +9,5 @@ data class Group(
     val autoFailover: Boolean = false,
     /** Set when this folder is a live subscription. The remote list owns [profileIds]. */
     val subscriptionUrl: String? = null,
+    val connection: FolderConnection = FolderConnection(),
 )
