@@ -24,7 +24,9 @@ const shot = (file) => path.join(output,file+".png");
 const filenames = new Set();
 
 async function open(page,platform,id,state="ready") {
-  await page.goto(entryPoint+shortcut(platform,id,state).slice("index.html".length));
+  const destination=entryPoint+shortcut(platform,id,state).slice("index.html".length);
+  if(page.url()===destination)await page.reload();
+  else await page.goto(destination);
   await page.waitForFunction(([id,state])=>document.body.dataset.screen===id && document.body.dataset.variant===state,[id,state]);
 }
 async function still(page,name) {
@@ -40,8 +42,10 @@ async function settled(page) {
 }
 async function controls(page) {
   return page.evaluate(()=>{
-    const root=document.querySelector("dialog[open]") || document.querySelector(".workspace");
-    const nodes=[...root.querySelectorAll("button,input,select,textarea,summary")].filter(el=>el.getClientRects().length);
+    const dialog=document.querySelector("dialog[open]");
+    const roots=dialog?[dialog]:[...document.querySelectorAll(".workspace,#inspector,#library-pane,#work-tabs")].filter(el=>!el.inert);
+    const nodes=roots.flatMap(root=>Array.from(root.querySelectorAll("button,input,select,textarea,summary")))
+      .filter(el=>el.getClientRects().length && getComputedStyle(el).visibility==="visible");
     const read=el=>el.labels?.[0]?.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
       el.getAttribute("placeholder") || el.innerText;
     return [...new Set(nodes.map(read).map(x=>x?.trim().replace(/\s+/g," ")).filter(Boolean))].sort();
@@ -50,7 +54,10 @@ async function controls(page) {
 async function scrollPage(page,index) {
   return page.evaluate((index)=>{
     const dialog=document.querySelector("dialog[open]");
-    const scrollers=dialog?[dialog]:[...document.querySelectorAll(".primary,.inspector")].filter(el=>el.clientHeight);
+    const pane=document.body.dataset.pane;
+    const targets=pane==="right"?"#inspector":pane==="left"?"#shelf-body":".primary,#inspector";
+    const scrollers=dialog?[dialog]:[...document.querySelectorAll(targets)]
+      .filter(el=>el.clientHeight && getComputedStyle(el).visibility==="visible");
     let remaining=false, changed=false;
     for(const node of scrollers){
       const max=node.scrollHeight-node.clientHeight;
@@ -195,16 +202,18 @@ async function track(page,platform,screen,id,title,steps,options={}) {
 }
 async function interactions(page,platform) {
   const frames=[];
+  const central=selector=>"#primary-content "+selector;
+  const shelf=selector=>"#library-pane "+selector;
   async function add(screen,id,title,steps,options){frames.push(await track(page,platform,screen,id,title,steps,options));}
   await add("library","move-profile","Перетащить конфиг в другую папку",async capture=>{
-    const source=await point(page,'[data-library-grip="profile/reserve"]');
-    const target=await point(page,'[data-library-drop="folder/personal"]');
+    const source=await point(page,central('[data-library-grip="profile/reserve"]'));
+    const target=await point(page,central('[data-library-drop="folder/personal"]'));
     await capture("Конфиг в папке «Работа»");
     await gesture(page,platform,source,target,async ()=>{
-      await page.locator('[data-library-drop="folder/personal"].drop-target').waitFor();
+      await page.locator(central('[data-library-drop="folder/personal"].drop-target')).waitFor();
       await capture("Указана папка назначения");
     });
-    const row=page.locator('[data-library-drop="profile/reserve"]');
+    const row=page.locator(central('[data-library-drop="profile/reserve"]'));
     assert.ok(await row.evaluate(el=>{
       let prev=el.previousElementSibling;
       while(prev && !prev.classList.contains("folder-row"))prev=prev.previousElementSibling;
@@ -215,25 +224,25 @@ async function interactions(page,platform) {
     await capture("Отмена перемещения");
   });
   await add("library","move-folder","Изменить порядок папок",async capture=>{
-    const source=await point(page,'[data-library-grip="folder/personal"]');
-    const target=await point(page,'[data-library-drop="folder/work"]');
+    const source=await point(page,central('[data-library-grip="folder/personal"]'));
+    const target=await point(page,central('[data-library-drop="folder/work"]'));
     await capture("Порядок папок");
     await gesture(page,platform,source,target,async ()=>{
-      await page.locator('[data-library-drop="folder/work"].drop-target').waitFor();
+      await page.locator(central('[data-library-drop="folder/work"].drop-target')).waitFor();
       await capture("Выбрано место в списке");
     });
-    assert.equal(await page.locator(".folder-row").first().getAttribute("data-library-drop"),"folder/personal");
+    assert.equal(await page.locator(central(".folder-row")).first().getAttribute("data-library-drop"),"folder/personal");
     await capture("Папка перемещена");
   });
   await add("folder","reserve-order","Изменить порядок конфигов в папке",async capture=>{
-    const source=await point(page,'[data-library-grip="profile/reserve"]');
-    const target=await point(page,'[data-library-drop="profile/main"]');
+    const source=await point(page,central('[data-library-grip="profile/reserve"]'));
+    const target=await point(page,central('[data-library-drop="profile/main"]'));
     await capture("Рабочий VPN первый");
     await gesture(page,platform,source,target,async ()=>{
-      await page.locator('[data-library-drop="profile/main"].drop-target').waitFor();
+      await page.locator(central('[data-library-drop="profile/main"].drop-target')).waitFor();
       await capture("Позиция перед рабочим VPN");
     });
-    assert.equal(await page.locator(".profile-row").first().getAttribute("data-library-drop"),"profile/reserve");
+    assert.equal(await page.locator(central(".profile-row")).first().getAttribute("data-library-drop"),"profile/reserve");
     await capture("Резерв перенесён на первое место");
   });
   await add("folder-form","folder-create","Ввести название папки",async capture=>{
@@ -241,7 +250,7 @@ async function interactions(page,platform) {
     await page.locator("#folder-name").fill("Личное");await capture("Имя уже занято");
     await page.locator("#folder-name").fill("Поездки");await capture("Новое имя готово");
     await page.locator('[data-op="folder-save"]').click();
-    await page.getByText("Поездки",{exact:false}).first().waitFor();
+    await page.locator("#primary-content").getByText("Поездки",{exact:false}).first().waitFor();
     await capture("Папка появилась в списке");
   },{state:"new"});
   await add("graph","rule-priority","Переставить правило в порядке проверки",async capture=>{
@@ -313,6 +322,97 @@ async function interactions(page,platform) {
     await page.locator("#x-ip").fill("2001:db8::/129");
     await focus(page,"#x-prefix");await capture("Предел IPv6-префикса");
     await page.locator("#x-ip").fill("192.0.2.0/24");await capture("Адрес и длина IPv4-префикса");
+  });
+  await add("expert","workspace-panes","Рабочая область Эксперта и боковые панели",async capture=>{
+    const source=page.locator(shelf('[data-op="shelf-profile"][data-id="main"]'));
+    const geometry=await page.evaluate(()=>{
+      const bounds=selector=>document.querySelector(selector).getBoundingClientRect().toJSON();
+      return {viewport:innerHeight,width:innerWidth,left:bounds("#library-pane"),right:bounds("#inspector"),
+        top:bounds(".topbar"),main:bounds(".workspace"),bottom:bounds("#work-tabs")};
+    });
+    if(platform==="windows"){
+      assert.equal(geometry.left.top,0);
+      assert.equal(geometry.right.top,0);
+      assert.equal(geometry.left.bottom,geometry.viewport);
+      assert.equal(geometry.right.bottom,geometry.viewport);
+      for(const strip of [geometry.top,geometry.bottom]){
+        assert.ok(Math.abs(strip.left-geometry.left.right)<1);
+        assert.ok(Math.abs(strip.right-geometry.right.left)<1);
+      }
+    }else{
+      assert.equal(geometry.main.width,geometry.width);
+      assert.equal(await page.locator("#toggle-library").getAttribute("aria-expanded"),"false");
+      assert.equal(await page.locator("#toggle-inspector").getAttribute("aria-expanded"),"false");
+    }
+    await capture(platform==="windows"?"Пульт, библиотека и сведения":"Пульт и нижние разделы");
+    if(platform==="android"){
+      await gesture(page,platform,{x:20,y:112},{x:193,y:113},async()=>{});
+      await page.locator('body[data-pane="left"]').waitFor();
+      await capture("Библиотека открылась свайпом");
+    }
+    await page.locator(shelf('[data-op="shelf-filter"][data-id="used"]')).click();
+    assert.equal(await page.locator(shelf(".profile-row")).count(),1);
+    assert.match(await source.innerText(),/Активный выход/);
+    await source.click();
+    await page.locator("#inspector").getByText("Внутренние сайты",{exact:true}).waitFor();
+    assert.equal(await page.locator("body").getAttribute("data-screen"),"expert");
+    assert.equal(await page.locator("body").getAttribute("data-owner"),"expert");
+    await capture("Правила выбранного конфига");
+    if(platform==="windows"){
+      await page.setViewportSize({width:1024,height:dimensions.windows.height});
+      await page.locator('body[data-pane="right"]').waitFor();
+      const before=await page.locator(".workspace").boundingBox();
+      await capture("Узкое окно с выдвижными сведениями");
+      await page.locator("#toggle-inspector").click();
+      assert.equal((await page.locator(".workspace").boundingBox()).width,before.width);
+      assert.equal((await page.locator("#library-pane").boundingBox()).y,0);
+      await capture("Библиотека в узком окне");
+      await page.setViewportSize(dimensions.windows);
+    }else{
+      await page.locator("#toggle-inspector").click();
+      const width=dimensions.android.width;
+      await gesture(page,platform,{x:width-20,y:112},{x:width-193,y:113},async()=>{});
+      await page.locator('body[data-pane="right"]').waitFor();
+      await capture("Сведения открылись свайпом справа");
+    }
+  });
+  await add("profile","switch-from-library","Найти и переключить конфиг из библиотеки",async capture=>{
+    if(platform==="android")await page.locator("#toggle-library").click();
+    assert.match(await page.locator("#shelf-count").innerText(),/366/);
+    await capture("Библиотека с сотнями конфигов");
+    await page.locator("#shelf-search").fill("Лаборатория 017");
+    const filtered=page.locator(shelf('[data-op="shelf-profile"]'));
+    assert.equal(await filtered.count(),1);
+    await capture("Поиск по названию");
+    await filtered.click();
+    await page.locator('dialog[open]').getByText("Лаборатория 017",{exact:true}).waitFor();
+    await capture("Подтверждение переключения VPN");
+    await page.locator('[data-op="confirm-profile"]').click();
+    await page.locator('body[data-screen="profile"][data-variant="ready"]').waitFor();
+    await page.locator(".config-key").getByText("Лаборатория 017",{exact:true}).waitFor();
+    await capture("Настройка переключилась");
+    await page.locator('[data-mode="expert"]').click();
+    assert.equal(await page.locator("body").getAttribute("data-owner"),"vpn");
+    if(platform==="android")await page.locator("#toggle-library").click();
+    assert.equal(await page.locator("#shelf-search").inputValue(),"Лаборатория 017");
+    await capture("Библиотека и поиск сохранились в Эксперте");
+  },{state:"libraryScale"});
+  await add("profile","shelf-drag","Перенос конфига в боковой библиотеке",async capture=>{
+    if(platform==="android")await page.locator("#toggle-library").click();
+    const source=await point(page,shelf('[data-library-grip="profile/reserve"]'));
+    const target=await point(page,shelf('[data-library-drop="folder/personal"]'));
+    await capture("Конфиг в рабочей папке");
+    await gesture(page,platform,source,target,async ()=>{
+      await page.locator(shelf('[data-library-drop="folder/personal"].drop-target')).waitFor();
+      await capture("Папка подсвечена в левой панели");
+    });
+    assert.ok(await page.locator(shelf('[data-library-drop="profile/reserve"]')).evaluate(el=>{
+      let prev=el.previousElementSibling;
+      while(prev && !prev.classList.contains("folder-row"))prev=prev.previousElementSibling;
+      return prev?.dataset.libraryDrop==="folder/personal";
+    }));
+    assert.equal(await page.locator("body").getAttribute("data-screen"),"profile");
+    await capture("Конфиг на новом месте");
   });
   return frames;
 }

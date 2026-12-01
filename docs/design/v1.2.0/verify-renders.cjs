@@ -57,8 +57,12 @@ async function image(page) {
     const newTab=page.waitForEvent("popup");
     await page.getByRole("link",{name:/Открыть интерактивно/}).click();
     const prototype=await newTab;
-    await prototype.locator('body[data-screen="library"] [data-library-grip="profile/reserve"]').waitFor();
+    await prototype.locator('body[data-screen="library"] #primary-content [data-library-grip="profile/reserve"]').waitFor();
     await prototype.close();
+    await page.getByRole("button",{name:"Рабочая область Эксперта и боковые панели",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/Библиотека открылась свайпом/);
+    await image(page);
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Compose",exact:true}).click();
     await page.getByRole("button",{name:"DNS Эксперта",exact:true}).click();

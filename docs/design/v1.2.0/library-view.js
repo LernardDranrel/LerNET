@@ -1,4 +1,4 @@
-function createLibraryView({state, html, btn, block, show, render, notice}) {
+function createLibraryView({state, html, btn, block, show, render, notice, choose, useFor}) {
   const screens = new Set(["library","folder","profile-actions","profile-name","profile-delete","folder-form","folder-move","folder-delete"]);
   const initial = {
     folders:[
@@ -16,39 +16,99 @@ function createLibraryView({state, html, btn, block, show, render, notice}) {
     ]
   };
   let list = reviewModel.copy(initial);
-  let folderId="work", profileId="reserve", query="", undo=null, moveTo="personal";
+  let folderId="work", profileId="reserve", query="", undo=null, moveTo="personal", onlyUsed=false;
   const folder = id => list.folders.find(row=>row.id===id);
   const profile = id => list.profiles.find(row=>row.id===id);
   const count = id => list.profiles.filter(item=>item.group===id).length;
   const matches = text => text.toLowerCase().includes(query.trim().toLowerCase());
-  const shelf = id => folder(id)?.name || "Без папки";
+  const folderLabel = id => folder(id)?.name || "Без папки";
   const grip = (key, name) => '<button type="button" class="grip" data-library-grip="'+key+'" aria-label="Перетащить '+html(name)+'" title="Перетащить">⠿</button>';
-  function profileRow(item) {
+  function profileRow(item, inRail) {
     const key="profile/"+item.id;
-    return '<div class="profile-row" data-library-drop="'+key+'" data-label="'+html(item.name)+'">'+
+    const expert=inRail && state.mode==="expert";
+    const usage=expert?useFor(item):null;
+    const status=usage ? usage.label : inRail && item.id===state.vpnConfig ?
+      (state.owner==="vpn" && state.phase!=="empty" && state.phase!=="disconnected"?"Выбран для VPN":"Следующее подключение") : "";
+    const highlight=inRail && (expert?state.contextConfig===item.id : state.vpnConfig===item.id);
+    const active=inRail && (usage ? usage.active : item.id===state.vpnConfig && state.owner==="vpn" && state.phase==="ready");
+    const action=inRail?"shelf-profile":"open-profile";
+    return '<div class="profile-row" data-library-drop="'+key+'" data-label="'+html(item.name)+'" data-highlight="'+highlight+'" data-current-exit="'+active+'">'+
       (folder(item.group)?.readonly?'<span></span>':grip(key,item.name))+
-      '<button class="name" data-op="open-profile" data-id="'+item.id+'"><b>'+html(item.name)+'</b><small>'+html(item.detail)+'</small></button>'+
+      '<button class="name" data-op="'+action+'" data-id="'+item.id+'"><b>'+html(item.name)+'</b><small>'+html(item.detail)+'</small>'+
+      (status?'<small class="profile-status">'+html(status)+'</small>':"")+'</button>'+
       '<button class="row-menu" data-op="profile-menu" data-id="'+item.id+'" aria-label="Действия с конфигом '+html(item.name)+'">⋯</button></div>';
   }
-  function rows(only) {
+  function visibleProfiles(inRail){
+    const scope=inRail && state.mode==="expert" && onlyUsed;
+    return list.profiles.filter(item=>!scope || useFor(item).rules.length);
+  }
+  function rows(only, inRail=false) {
+    const visible=visibleProfiles(inRail);
+    const filtered=inRail && state.mode==="expert" && onlyUsed;
     const current = only ? list.folders.filter(item=>item.id===only) : list.folders;
     const groups = current.flatMap(item=>{
-      const profiles = list.profiles.filter(p=>p.group===item.id && (matches(p.name)||matches(item.name)));
-      if(query && !profiles.length && !matches(item.name))return [];
-      const expanded=only || item.open || query;
+      const profiles = visible.filter(p=>p.group===item.id && (matches(p.name)||matches(item.name)));
+      if((filtered && !profiles.length) || (query && !profiles.length && !matches(item.name)))return [];
+      const expanded=only || item.open || query || filtered;
       const key="folder/"+item.id;
       return ['<div class="folder-row" data-library-drop="'+key+'" data-label="'+html(item.name)+'">'+
         grip(key,item.name)+'<button class="name" data-op="folder-toggle" data-id="'+item.id+'" aria-expanded="'+Boolean(expanded)+'"><b>'+
         (expanded?"▾ ":"▸ ")+html(item.name)+'</b><small>'+count(item.id)+' · '+(item.readonly?"Подписка":"Профили")+'</small></button>'+
         '<button class="row-menu" data-op="folder-open" data-id="'+item.id+'" aria-label="Настройки папки '+html(item.name)+'">⋯</button></div>'+
-        (expanded?profiles.map(profileRow).join(""):"")];
+        (expanded?profiles.map(item=>profileRow(item,inRail)).join(""):"")];
     });
     if(!only) {
-      groups.push('<div class="folder-row" data-library-drop="folder/root"><span></span><b>Без папки</b><span></span></div>');
-      groups.push(...list.profiles.filter(p=>p.group==null&&matches(p.name)).map(profileRow));
-      groups.push(...state.importedNames.filter(matches).map((name)=>'<div class="profile-row"><span></span>'+btn("screen",name,"name","profile-details")+'<span>Импорт</span></div>'));
+      const unfiled=visible.filter(p=>p.group==null&&matches(p.name));
+      if(unfiled.length || (!query && !filtered && !inRail)){
+        groups.push('<div class="folder-row" data-library-drop="folder/root"><span></span><b>Без папки</b><span></span></div>');
+        groups.push(...unfiled.map(item=>profileRow(item,inRail)));
+      }
+      if(!filtered)groups.push(...state.importedNames.filter(matches).map((name)=>'<div class="profile-row"><span></span>'+btn("screen",name,"name","profile-details")+'<span>Импорт</span></div>'));
     }
     return groups.join("");
+  }
+  function shelfRows(){
+    const body=document.getElementById("shelf-body");
+    const top=body.scrollTop;
+    const empty=state.phase==="empty";
+    const result=empty?"":rows(null,true);
+    body.innerHTML=result?'<div class="folder-list">'+result+'</div>':
+      '<p class="meta pad">'+(empty?"Добавь первый конфиг.":"Совпадений нет.")+'</p>';
+    body.scrollTop=top;
+    const visible=empty?0:visibleProfiles(true).filter(item=>matches(item.name)||matches(folderLabel(item.group))).length;
+    const total=empty?0:list.profiles.length;
+    document.getElementById("shelf-count").textContent=visible===total?total+" конфигов":visible+" из "+total;
+  }
+  function renderShelf(){
+    const tools=document.getElementById("library-tools");
+    if(tools.dataset.mode!==state.mode){
+      tools.dataset.mode=state.mode;
+      tools.innerHTML='<div class="library-heading"><h2>Конфиги</h2>'+
+        '<button class="mini" type="button" aria-label="Добавить конфиг" title="Добавить конфиг" data-op="screen" data-id="import">+</button>'+
+        '<button class="mini" type="button" aria-label="Управление библиотекой" title="Управление библиотекой" data-op="screen" data-id="library">⋯</button>'+
+        '<button class="mini close-library" type="button" aria-label="Закрыть библиотеку" data-op="close-pane">×</button></div>'+
+        '<input type="search" id="shelf-search" aria-label="Поиск конфигов и папок" placeholder="Поиск по библиотеке">'+
+        '<div class="library-meta">'+(state.mode==="expert"?'<div class="library-filter" role="group" aria-label="Участие в схеме">'+
+        '<button type="button" data-op="shelf-filter" data-id="all">Все</button>'+
+        '<button type="button" data-op="shelf-filter" data-id="used">В схеме</button></div>':"")+
+        '<small id="shelf-count" aria-live="polite"></small></div>';
+    }
+    const search=document.getElementById("shelf-search");
+    if(search.value!==query)search.value=query;
+    tools.querySelectorAll("[data-op='shelf-filter']").forEach(key=>
+      key.setAttribute("aria-pressed",String((key.dataset.id==="used")===onlyUsed)));
+    shelfRows();
+  }
+  function populate(){
+    if(list.profiles.length>=300)return;
+    for(let i=1;i<=12;i++){
+      const group="lab-"+i;
+      list.folders.push({id:group,name:"Стенд "+String(i).padStart(2,"0"),open:false});
+      for(let j=1;j<=30;j++){
+        const key=String((i-1)*30+j).padStart(3,"0");
+        list.profiles.push({id:"lab-profile-"+key,name:"Лаборатория "+key,group,detail:"VLESS · TLS"});
+      }
+    }
   }
   function toolbar(isLibrary) {
     const editable=!folder(folderId)?.readonly;
@@ -95,7 +155,7 @@ function createLibraryView({state, html, btn, block, show, render, notice}) {
       ' конфига будут перенесены в «Без папки».</p><div class="control-set">'+btn("back","Отмена")+btn("folder-confirm-delete","Удалить папку","action")+'</div>');
     const shown=state.variant==="readonly"?"team":moveTo;
     const targets=[{id:"root",name:"Без папки"},...list.folders];
-    return block(current.name,'<p class="meta">Из папки «'+html(shelf(current.group))+'»</p>'+
+    return block(current.name,'<p class="meta">Из папки «'+html(folderLabel(current.group))+'»</p>'+
       '<div class="field"><label for="folder-destination">Место назначения</label><select id="folder-destination">'+targets.map(item=>
         '<option value="'+item.id+'"'+(item.id===shown?" selected":"")+'>'+html(item.name+(item.readonly?" · подписка":""))+'</option>').join("")+'</select>'+
       '<small id="folder-move-status" class="error-text"></small></div><div class="control-set">'+btn("back","Отмена")+
@@ -153,9 +213,14 @@ function createLibraryView({state, html, btn, block, show, render, notice}) {
     notice("Перемещение сохранено");
   }
   function input(el) {
-    if(el.id==="library-search"){
+    if(["library-search","shelf-search"].includes(el.id)){
+      if(query===el.value)return true;
       query=el.value;
-      document.getElementById("library-rows").innerHTML=rows(null);
+      const expanded=document.getElementById("library-rows");
+      if(expanded && state.screenId==="library")expanded.innerHTML=rows(null);
+      const other=document.getElementById(el.id==="shelf-search"?"library-search":"shelf-search");
+      if(other && other.value!==query)other.value=query;
+      shelfRows();
       return true;
     }
     if(el.id==="folder-auto"){
@@ -183,6 +248,8 @@ function createLibraryView({state, html, btn, block, show, render, notice}) {
         list.profiles.filter(item=>item.group===folderId).forEach(item=>{item.group=null;});
         list.folders=list.folders.filter(item=>item.id!==folderId);folderId=list.folders[0]?.id;show("library");return true;
       case "open-profile": profileId=id;show("profile-details");return true;
+      case "shelf-profile": choose(id);return true;
+      case "shelf-filter": onlyUsed=id==="used";renderShelf();return true;
       case "profile-menu": profileId=id;show("profile-actions");return true;
       case "profile-check": show("path");return true;
       case "profile-transfer": show("folder-move");return true;
@@ -208,5 +275,5 @@ function createLibraryView({state, html, btn, block, show, render, notice}) {
       default: return false;
     }
   }
-  return {screens, view, input, action, refresh, canDrop, move};
+  return {screens, view, input, action, refresh, canDrop, move, renderShelf, populate, profile, folderLabel};
 }

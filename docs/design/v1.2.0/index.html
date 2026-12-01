@@ -20,26 +20,29 @@
 <body>
   <div class="shell">
     <header class="topbar">
-      <div class="app-brand"><img src="lernet.png" alt="" width="24" height="24"><strong>LerNET</strong></div>
+      <div class="app-brand">
+        <button type="button" class="pane-key library-key" id="toggle-library" data-op="pane" data-id="left"
+          aria-label="Конфиги и папки" aria-controls="library-pane" aria-expanded="false" title="Конфиги и папки"><i aria-hidden="true"></i></button>
+        <img src="lernet.png" alt="" width="24" height="24"><strong>LerNET</strong>
+      </div>
       <div class="app-mode" role="group" aria-label="Режим работы">
         <button type="button" data-op="screen" data-id="profile" data-mode="vpn">VPN</button>
         <button type="button" data-op="screen" data-id="expert" data-mode="expert">Эксперт</button>
       </div>
       <div class="top-tools">
         <span class="session"><i aria-hidden="true"></i><span id="session-state" role="status"></span></span>
+        <button type="button" class="pane-key inspector-key" id="toggle-inspector" data-op="pane" data-id="right"
+          aria-label="Сведения" aria-controls="inspector" aria-expanded="false" title="Сведения"><i aria-hidden="true"></i></button>
+        <button type="button" class="pane-key network-key" data-nav="network" aria-label="Анализ сети"
+          title="Анализ сети"><i aria-hidden="true"></i></button>
         <button type="button" class="top-settings" data-nav="settings" aria-label="Настройки">⚙</button>
         <span id="session-rev" class="revision"></span>
       </div>
     </header>
-    <aside class="rail">
-      <nav aria-label="Рабочая область">
-        <button data-nav="profile" type="button">Подключение</button>
-        <button data-nav="library" type="button">Конфиги</button>
-        <button data-nav="routes" type="button">Маршруты</button>
-        <button data-nav="traffic" type="button">Трафик</button>
-        <button data-nav="network" type="button">Сеть устройства</button>
-      </nav>
-      <div class="rail-foot"><a href="renders/index.html" target="_top">Рендеры экранов ↗</a><br><span>LerNET 1.2.0</span></div>
+    <aside class="rail" id="library-pane" aria-label="Конфиги и папки" tabindex="-1">
+      <div id="library-tools"></div>
+      <div id="shelf-body" class="rail-body"></div>
+      <div class="rail-foot"><span>LerNET 1.2.0</span></div>
     </aside>
     <main>
       <div class="workspace">
@@ -49,12 +52,14 @@
           <div id="variant" aria-live="polite"></div>
           <div id="primary-content"></div>
         </section>
-        <aside id="inspector" class="inspector" aria-label="Свойства выбранного объекта" tabindex="-1" hidden></aside>
       </div>
       <div id="changes" class="changes" hidden></div>
+      <nav id="work-tabs" class="work-tabs" aria-label="Разделы режима"></nav>
       <div id="notice" role="status" aria-live="polite"></div>
     </main>
+    <aside id="inspector" class="inspector" aria-label="Свойства выбранного объекта" tabindex="-1" hidden></aside>
   </div>
+  <button type="button" id="pane-shade" class="pane-shade" aria-label="Закрыть панель" data-op="close-pane" hidden></button>
   <dialog id="decision-dialog" aria-labelledby="dialog-title">
     <div class="dialog-heading"><div><p class="meta" id="dialog-owner"></p><h2 id="dialog-title"></h2></div>
       <button class="minor" type="button" data-op="back" aria-label="Закрыть диалог">Закрыть</button></div>

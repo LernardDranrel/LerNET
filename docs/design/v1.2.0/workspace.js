@@ -10,7 +10,9 @@
   };
   const $ = selector => document.querySelector(selector);
   const primary = $("#primary-content"), inspector = $("#inspector");
-  const section = $(".primary");
+  const section = $(".primary"), rail = $("#library-pane");
+  const compactLibrary=matchMedia("(max-width:760px)"), compactInspector=matchMedia("(max-width:1139px)");
+  let pane=null, pinnedInspector=true;
   const historyKey = String(performance.timeOrigin);
   const historyViews = new Map();
   let historyIndex = 0;
@@ -20,7 +22,8 @@
     queries: { traffic: "", network: "" }, transport: "Все", example: "web",
     flowTab: "decision", reportSource: false, back: [], scroll: {}, editor: false, recordedId: null,
     extraRow: null, tableQueries: {}, importedNames: [], templateNames: [], importText: "", updateStep: 0,
-    connected: true, phase: "ready", queuedRev: null, restarting: false, permission: false, archiveReview: false
+    connected: true, phase: "ready", queuedRev: null, restarting: false, permission: false, archiveReview: false,
+    mode:"vpn", owner:"vpn", vpnConfig:"main", pendingConfig:null, contextConfig:null
   };
   const html = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -48,6 +51,10 @@
     offline:["Нет исходной сети","pending"], stopping:["Остановка","pending"], stopFailed:["Остановка не подтверждена","failed"]
   };
   const sessionPhase = () => state.phase === "ready" && !state.connected ? "disconnected" : state.phase;
+  const otherOwner=()=>Boolean(state.owner && state.owner!==state.mode && !["empty","disconnected"].includes(sessionPhase()));
+  const ownerName=()=>state.owner==="expert"?"Эксперт":"VPN";
+  const ownerRoom=()=>state.owner==="expert"?"expert":"profile";
+  const configName=id=>library.profile(id)?.name||"Рабочий VPN";
   function applyMode() {
     if (!state.connected || sessionPhase() === "disconnected") return "next";
     if (!same(state.active.dns,state.saved.dns)) return "restart";
@@ -60,7 +67,7 @@
   }
   const impactLabel=()=>({hot:"Новые соединения после подтверждения ядра",restart:"Для этой правки нужен новый сеанс",next:"При следующем подключении"})[applyMode()];
   let connectionTimer;
-  const library=createLibraryView({state,html,btn,block,show:showScreen,render,notice});
+  const library=createLibraryView({state,html,btn,block,show:showScreen,render,notice,choose:chooseConfig,useFor:schemeUsage});
   const views = createDesignViews({state, html, btn, details, block, notice, show:showScreen, render, changes:renderChanges,
     platform:currentPlatform, inspectorHeading, impactLabel, openDetail, stop:() => startTransition(false)});
   function phaseChanged(phase) {
@@ -76,11 +83,12 @@
   }
   function startTransition(wanted) {
     clearTimeout(connectionTimer);
-    const owner=state.screenId==="expert" || state.back.at(-1)?.screenId==="expert"?"expert":"profile";
-    state.back=[]; openScreen(owner); phaseChanged(wanted?"starting":"stopping");
+    const owner=wanted?state.mode:(state.owner||state.mode);
+    state.owner=owner;
+    state.back=[];openScreen(ownerRoom());pane=null;phaseChanged(wanted?"starting":"stopping");
     connectionTimer=setTimeout(()=>{
       if(!wanted) {
-        state.connected=false;
+        state.connected=false;state.owner=null;
         if(state.restarting){state.restarting=false;startTransition(true);} else phaseChanged("disconnected");
         return;
       }
@@ -90,6 +98,8 @@
   }
   function openScreen(id, variant = "ready") {
     if (!designMap.byId[id]) id = "profile";
+    if(id==="profile" || id==="expert")state.mode=id==="expert"?"expert":"vpn";
+    state.contextConfig=null;
     state.screenId=id; state.variant=id==="profile" && variant==="ready" && lifecycleViews.includes(state.phase) ? state.phase : variant; state.extra=screenContent[id] ? id : null;
     state.page=designMap.root(id); state.detail=false; state.editor=false; state.reportSource=false; state.extraRow=null; state.recordedId=null;
     if (id==="rule-editor" || id==="recorded") {
@@ -106,7 +116,7 @@
   function showScreen(id, variant="ready") {
     if(!designMap.byId[id]) return;
     rememberView();state.scroll[state.page]=section.scrollTop;
-    openScreen(id,variant); syncAddress(true);render();section.scrollTop=0;inspector.scrollTop=0;
+    openScreen(id,variant); arrangePaneForScreen();syncAddress(true);render();section.scrollTop=0;inspector.scrollTop=0;
     (state.detail ? inspector : section).focus({preventScroll:true});
   }
   function rememberView() {
@@ -115,7 +125,7 @@
     state.back.push(view);
   }
   function openDetail(row=null) {
-    rememberView();state.extraRow=row;state.detail=true;syncAddress(true);render();inspector.focus({preventScroll:true});
+    rememberView();state.contextConfig=null;state.extraRow=row;state.detail=true;arrangePaneForScreen();syncAddress(true);render();inspector.focus({preventScroll:true});
   }
   function syncAddress(push=false) {
     const hash=locationFor(state.screenId,state.variant);
@@ -126,12 +136,17 @@
   function readAddress() {
     const [id,query] = location.hash.slice(1).split("?");
     const variant = new URLSearchParams(query||"").get("state")||"ready";
+    state.mode=designMap.path(id).some(screen=>screen.id==="expert" || screen.id==="routes")?"expert":"vpn";
+    if(variant==="libraryScale")library.populate();
     if(["profile","expert","stop","system-control"].includes(id)) {
       state.phase=lifecycleViews.includes(variant)?variant:"ready";
       state.connected=!["empty","disconnected"].includes(state.phase);
     }
     openScreen(id||"profile",designMap.byId[id]?.variants.includes(variant) ? variant : "ready");
     if(id==="library" && variant==="empty" || id==="welcome"){state.phase="empty";state.connected=false;}
+    state.owner=state.connected?state.mode:null;
+    if(id==="switch-profile")state.pendingConfig="reserve";
+    arrangePaneForScreen();
     if(id==="apply" && ["error","draft"].includes(variant) && state.savedRev===state.activeRev) {
       state.drafts.rules[0].target="direct";
       if(variant==="error"){state.saved=copy(state.drafts);state.savedRev++;}
@@ -166,19 +181,19 @@
     const active=document.activeElement, esc=CSS.escape;
     const focusLocator=active.id?"#"+esc(active.id):active.dataset.nav?'[data-nav="'+esc(active.dataset.nav)+'"]':
       active.dataset.op?'[data-op="'+esc(active.dataset.op)+'"][data-id="'+esc(active.dataset.id||"")+'"]':null;
-    return { page: state.page, selected: { ...state.selected }, detail: state.detail, flowTab: state.flowTab,
+    return { page: state.page, selected: { ...state.selected }, detail: state.detail, flowTab: state.flowTab, mode:state.mode, contextConfig:state.contextConfig,
       reportSource: state.reportSource, example: state.example, editor: state.editor, screenId:state.screenId, extra:state.extra, variant:state.variant,
       extraRow:state.extraRow, recordedId:state.recordedId, focusLocator,top: section.scrollTop, inspectorTop: inspector.scrollTop };
   }
   function jump(page, id, options = {}) {
     rememberView();
     state.scroll[state.page] = section.scrollTop;
-    state.page = page; state.selected[page] = id; state.detail = true; state.editor = !!options.editor;
+    state.page = page; state.selected[page] = id; state.contextConfig=null;state.detail = true; state.editor = !!options.editor;
     state.extra=null;state.variant="ready";state.screenId=options.recorded ? "recorded" : (page==="traffic"?"flow":page==="profile"?"dns-editor":page);
     state.recordedId=options.recorded ? options.example : null;
     state.reportSource = !!options.source; state.flowTab = "decision";
     if (options.example) state.example = options.example;
-    syncAddress(true);render(); inspector.scrollTop = 0; inspector.focus({ preventScroll: true });
+    arrangePaneForScreen();syncAddress(true);render(); inspector.scrollTop = 0; inspector.focus({ preventScroll: true });
   }
   function focusSelection(locator) {
     const trigger=locator && document.querySelector(locator);
@@ -192,7 +207,61 @@
     if(state.detail && state.extra) state.detail=false;
     else if(owner) openScreen(owner);
     else {state.detail=false;state.editor=false;state.reportSource=false;}
-    syncAddress();render();focusSelection();
+    arrangePaneForScreen();syncAddress();render();focusSelection();
+  }
+  function arrangePaneForScreen(){
+    pane=compactInspector.matches && (state.detail || state.contextConfig)?"right":null;
+    if(state.detail || state.contextConfig)pinnedInspector=true;
+  }
+  function syncPanes(){
+    if((pane==="right"&&!compactInspector.matches) || (pane==="left"&&!compactLibrary.matches))pane=null;
+    const left=compactLibrary.matches?pane==="left":true;
+    const right=compactInspector.matches?pane==="right":pinnedInspector;
+    document.body.dataset.pane=pane||"none";
+    $(".shell").classList.toggle("no-inspector",!compactInspector.matches&&!right);
+    $("#toggle-library").setAttribute("aria-expanded",String(left));
+    $("#toggle-inspector").setAttribute("aria-expanded",String(right));
+    $("#pane-shade").hidden=!pane;
+    rail.inert=!left;inspector.inert=!right;section.inert=Boolean(pane);
+    $("#work-tabs").inert=Boolean(pane);$("#changes").inert=pane==="left";
+  }
+  function togglePane(side){
+    if(side==="right"&&!compactInspector.matches){
+      pinnedInspector=!pinnedInspector;syncPanes();return;
+    }
+    if(side==="left"&&!compactLibrary.matches)return;
+    if(pane===side){closePane();return;}
+    pane=side;syncPanes();
+    (side==="left"?rail:inspector).focus({preventScroll:true});
+  }
+  function closePane(){
+    if(!pane)return;
+    const key=pane==="left"?"#toggle-library":"#toggle-inspector";
+    pane=null;syncPanes();$(key).focus({preventScroll:true});
+  }
+  compactLibrary.addEventListener("change",syncPanes);
+  compactInspector.addEventListener("change",()=>{
+    arrangePaneForScreen();syncPanes();
+  });
+  function schemeUsage(item){
+    const confirmed=state.connected && state.owner==="expert";
+    const policy=confirmed?state.active:state.saved;
+    const rules=policy.rules.filter(rule=>rule.enabled &&
+      ((item.id==="main" && ["vpn","channel"].includes(rule.target)) || (item.group==="work" && rule.target==="folder")));
+    const active=confirmed && rules.length>0 && item.id==="main";
+    return {rules,active,label:active?"Активный выход":rules.length?"В схеме":""};
+  }
+  function chooseConfig(id){
+    if(!library.profile(id))return;
+    if(state.mode==="expert"){
+      state.contextConfig=id;arrangePaneForScreen();render();
+      inspector.scrollTop=0;inspector.focus({preventScroll:true});return;
+    }
+    if(state.owner==="vpn" && !["empty","disconnected"].includes(sessionPhase()) && id!==state.vpnConfig){
+      state.pendingConfig=id;showScreen("switch-profile");return;
+    }
+    state.vpnConfig=id;
+    showScreen("profile");
   }
   let noticeTimer;
   function notice(message) {
@@ -235,7 +304,8 @@
     return reviewModel.ruleDescription(rule);
   }
   function powerControl(phase, kind="power") {
-    const text={starting:"Отменить запуск",checking:"Отменить проверку и отключить",disconnected:"Подключить",ready:"Отключить",timeout:"Отключить",offline:"Отключить",stopping:"Останавливаем…",stopFailed:"Повторить остановку"}[phase];
+    const text=otherOwner()?"Открыть "+ownerName():
+      {starting:"Отменить запуск",checking:"Отменить проверку и отключить",disconnected:"Подключить",ready:"Отключить",timeout:"Отключить",offline:"Отключить",stopping:"Останавливаем…",stopFailed:"Повторить остановку"}[phase];
     return '<button type="button" class="mechanism'+(kind==="lever"?" lever":"")+'" data-op="power" data-tone="'+sessionLabels[phase][1]+'" data-mechanism="'+kind+
       '" aria-label="'+html(text)+'" title="'+html(text)+'"'+(kind==="lever"?' role="switch" aria-checked="'+(phase!=="disconnected")+'"':'')+
       (phase==="stopping"?' disabled':'')+'><canvas aria-hidden="true"></canvas></button>';
@@ -243,11 +313,11 @@
   const hardwareTheme=directions.find(theme=>theme.id==="lightpipe");
   const hardwareObserver=new ResizeObserver(()=>paintMechanism());
   let hardwareDepth=0, leverPreview=null, leverDrag=null, suppressPower=false;
-  const leverPosition=()=>["empty","disconnected"].includes(sessionPhase())?0:1;
+  const leverPosition=()=>otherOwner() || ["empty","disconnected"].includes(sessionPhase())?0:1;
   function paintMechanism() {
     const control=primary.querySelector("[data-mechanism]");
     if(!control)return;
-    const phase=sessionPhase(), tone=sessionLabels[phase][1];
+    const phase=otherOwner()?"disconnected":sessionPhase(), tone=control.dataset.tone;
     const color={good:"#87ddbd",failed:"#ffaba6",pending:"#f5c67b",off:"#a0adc0"}[tone];
     paintHardware(control.firstChild,hardwareTheme,{kind:control.dataset.mechanism,phase,color,
       lit:tone!=="off",focus:control.matches(":focus-visible"),depth:hardwareDepth,position:leverPreview??leverPosition(),
@@ -260,20 +330,20 @@
     paintMechanism();hardwareObserver.observe(control);
   }
   function powerAction(){
+    if(otherOwner()){showScreen(ownerRoom());return;}
     if(sessionPhase()==="stopFailed"){startTransition(false);return;}
     if(["starting","checking"].includes(sessionPhase())){state.restarting=false;startTransition(false);return;}
     if(state.connected)showScreen("stop");else startTransition(true);
   }
   function expertPult(){
-    const phase=sessionPhase(), [label,tone]=sessionLabels[phase];
-    const heading=phase==="ready"?"Работает":phase==="timeout"?"Туннель держим":label;
-    const description=phase==="timeout"?"Сервер доступен, проверка через выход истекла.":"Схема «Общая» · ревизия "+state.activeRev;
+    const phase=otherOwner()?"disconnected":sessionPhase(), [label,tone]=sessionLabels[phase];
+    const heading=otherOwner()?"Туннель у VPN":phase==="ready"?"Работает":phase==="timeout"?"Туннель держим":label;
+    const description=otherOwner()?"Экспертная схема доступна для просмотра.":phase==="timeout"?"Сервер доступен, проверка через выход истекла.":"Схема «Общая» · ревизия "+state.activeRev;
     return '<div class="lever-panel">'+powerControl(phase==="empty"?"disconnected":phase,"lever")+
       '<div class="lever-copy" data-tone="'+tone+'"><span class="meta">Постоянный туннель</span><h2>'+html(heading)+'</h2><p>'+html(description)+'</p></div></div>'+
-      '<div class="expert-keys">'+btn("screen","Конфиги","minor","library")+btn("screen","Соединения","minor","traffic")+
+      '<div class="expert-keys">'+btn("screen","Выходы","minor","exits")+btn("screen","Соединения","minor","traffic")+
       btn("screen","Защита","minor","protection")+'</div>'+
-      '<div class="related">'+btn("screen","DNS Эксперта","minor","expert-dns")+btn("screen","Проверки связи","minor","expert-health")+
-      btn("screen","Схема","minor","graph")+btn("screen","События","minor","events")+'</div>'+
+      '<div class="related">'+btn("screen","DNS Эксперта","minor","expert-dns")+btn("screen","Проверки связи","minor","expert-health")+'</div>'+
       block("Правила устройства",renderRouteWorkspace());
   }
   const dnsDraft=()=>state.drafts.properties["expert-dns"]||{source:"network",address:"10.20.30.53"};
@@ -331,6 +401,11 @@
       primary.innerHTML=expertPult();return;
     }
     if(state.screenId==="expert-dns"){primary.innerHTML=expertDns();refreshExpertDns();return;}
+    if(state.screenId==="switch-profile"){
+      primary.innerHTML=details([["Текущий конфиг",configName(state.vpnConfig)],["Выбранный конфиг",configName(state.pendingConfig)]])+
+        '<p class="sub">Смена конфига может прервать соединения текущего VPN.</p><div class="actions action-row">'+
+        btn("back","Отмена")+btn("confirm-profile","Переключить","action")+'</div>';return;
+    }
     if(state.screenId==="graph-layout"){primary.innerHTML=layoutView();return;}
     if(library.screens.has(state.screenId)){primary.innerHTML=library.view(state.screenId);return;}
     if(state.screenId==="system-control"){
@@ -351,17 +426,19 @@
     } else if (state.page === "routes") {
       primary.innerHTML = renderRouteWorkspace();
     } else {
-      const phase=sessionPhase(), [status,tone]=sessionLabels[phase];
+      const phase=otherOwner()?"disconnected":sessionPhase(), [status,tone]=sessionLabels[phase];
+      const chosen=library.profile(state.vpnConfig);
       primary.innerHTML = (phase==="empty"?"":'<div class="connection-stage" data-tone="'+tone+'">'+powerControl(phase)+
-        '<h2>'+html(status)+'</h2><p>'+html(state.connected?"Нажмите, чтобы отключить":"Нажмите, чтобы подключить")+'</p></div>')+
-        '<div class="config-seat"><button class="config-key" data-op="screen" data-id="library" aria-label="Выбрать конфиг"><span class="config-mark" aria-hidden="true">⋮</span>'+
-        '<span><strong>Рабочий VPN</strong><small>Работа · VLESS · TLS</small></span><span aria-hidden="true">⌄</span></button>'+
+        '<h2>'+html(otherOwner()?"Работает Эксперт":status)+'</h2><p>'+html(otherOwner()?"Открыть текущий пульт":state.connected?"Нажмите, чтобы отключить":"Нажмите, чтобы подключить")+'</p></div>')+
+        '<div class="config-seat"><button class="config-key" data-op="choose-shelf" aria-label="Выбрать конфиг"><span class="config-mark" aria-hidden="true">⋮</span>'+
+        '<span><strong>'+html(configName(state.vpnConfig))+'</strong><small>'+html(library.folderLabel(chosen?.group))+
+        (chosen?' · '+html(chosen.detail):"")+'</small></span><span aria-hidden="true">⌄</span></button>'+
         btn("screen","Правила","minor","routes")+'</div>'+
         block("DNS-серверы профиля", list(state.drafts.dns.map(d => row(d.id, [pair(d.name, d.host), d.transport.toUpperCase() + ' · ' + html(effectivePort(d))]))));
       if(state.screenId==="profile")primary.insertAdjacentHTML("beforeend",'<div class="mobile-health">'+block("Проверка пути",probeRows(phase))+'</div>');
       if(phase==="empty") primary.innerHTML=block("Профилей пока нет",'<p class="sub">Добавьте ссылку, файл или архив LerNET.</p><div class="actions action-row">'+btn("screen","Добавить профиль","action","import")+'</div>');
     }
-    const children={profile:["library","runtime","permission","conflict","path"],routes:["templates","exits","simulate","apply"],traffic:["events","journal"]};
+    const children={profile:["runtime","permission","conflict","path"],routes:["templates","exits","simulate","apply"],traffic:["events","journal"]};
     primary.insertAdjacentHTML("beforeend",state.page==="network"?reportSections():views.links(children[state.page]));
   }
   function inspectorHeading(name, context) {
@@ -438,14 +515,26 @@
   }
   function renderInspector() {
     inspector.hidden = false;
+    const config=library.profile(state.contextConfig);
+    if(config){
+      const use=schemeUsage(config);
+      inspector.innerHTML=inspectorHeading(config.name,"Конфиг · "+library.folderLabel(config.group))+
+        details([["Параметры",config.detail],["Схема",use.label||"Нет ссылок в схеме"]])+
+        block("Ветви схемы",use.rules.length?use.rules.map(rule=>'<p class="sub">'+html(rule.name)+'</p>').join(""):
+        '<p class="sub">В схеме «Общая» пока нет ветвей с этим конфигом.</p>')+
+        (use.rules.length?'<div class="actions action-row">'+btn("screen","Открыть схему","minor","graph")+'</div>':"");
+      return;
+    }
     if(state.screenId==="expert"){
-      inspector.innerHTML=inspectorHeading("Проверка пути","Постоянный туннель")+probeRows(sessionPhase())+views.links(["events","simulate"]);return;
+      inspector.innerHTML=inspectorHeading("Проверка пути",otherOwner()?"VPN · текущий сеанс":"Постоянный туннель")+
+        probeRows(sessionPhase())+views.links(["events","simulate"]);return;
     }
     if(state.extra){inspector.innerHTML=views.side(state.extra);views.refreshFields();return;}
     if(state.page==="traffic" && state.variant==="empty"){inspector.innerHTML=block("Сведения о соединении","<p>Здесь появятся сведения, когда источник передаст первое соединение.</p>");return;}
     if(state.screenId==="profile" && sessionPhase()==="empty"){inspector.innerHTML=block("Доступные источники",views.links(["import","archive"]));return;}
     if(state.screenId==="profile" && !state.detail){
-      inspector.innerHTML=inspectorHeading("Проверка пути","Рабочий VPN · текущий сеанс")+probeRows(sessionPhase())+views.links(["events","path"]);return;
+      inspector.innerHTML=inspectorHeading("Проверка пути",otherOwner()?ownerName()+" · текущий сеанс":configName(state.vpnConfig)+" · текущий сеанс")+
+        probeRows(sessionPhase())+views.links(["events","path"]);return;
     }
     const id = selectedId();
     if (state.page === "traffic") inspector.innerHTML = renderFlow(flows.find(f => f.id === id));
@@ -494,17 +583,17 @@
     document.documentElement.dataset.platform=currentPlatform();
     document.body.dataset.screen=state.screenId;
     document.body.dataset.variant=state.variant;
-    const expert=state.screenId==="expert" || designMap.path(state.screenId).some(part=>part.id==="expert") || state.page==="routes";
-    document.body.dataset.mode=expert?"expert":"vpn";
+    document.body.dataset.mode=state.mode;
+    document.body.dataset.owner=state.owner||"none";
     for(const mode of document.querySelectorAll("[data-mode]"))
       if(mode.tagName==="BUTTON")mode.setAttribute("aria-pressed",String(mode.dataset.mode===document.body.dataset.mode));
     const parts=designMap.path(state.screenId);
     $("#breadcrumbs").innerHTML=parts.length>1 ? parts.slice(0,-1).map(s=>btn("screen",s.title,"trail",s.id)).join('<span aria-hidden="true"> / </span>') : "";
     $("#variant").innerHTML=variantNotice();
     $("#session-rev").textContent = "Схема · ревизия " + state.activeRev;
-    for (const nav of document.querySelectorAll("[data-nav]")) {
-      if (nav.dataset.nav === state.screenId || (nav.dataset.nav===state.page && !["library","expert"].includes(state.screenId))) nav.setAttribute("aria-current", "page"); else nav.removeAttribute("aria-current");
-    }
+    renderTabs(parts);
+    if(state.page==="settings")$("#toggle-inspector").title="Сведения о настройках";
+    else $("#toggle-inspector").title="Сведения";
     $(".workspace").classList.toggle("show-detail", state.detail);
     if(state.extra || state.screenId==="graph") section.dataset.kind="nested"; else delete section.dataset.kind;
     const sideKey=state.screenId+"|"+selectedId()+"|"+state.reportSource;
@@ -512,8 +601,24 @@
       inspector.classList.remove("reveal"); void inspector.offsetWidth;inspector.classList.add("reveal");inspector.dataset.selection=sideKey;
     }
     const [label,tone]=sessionLabels[sessionPhase()];
-    $(".session").dataset.tone=tone;$("#session-state").textContent=label;
-    renderPrimary(); renderInspector(); renderChanges();modal();library.refresh();observeMechanism();paintLayout();if(state.extra)views.refreshFields();
+    $(".session").dataset.tone=tone;$("#session-state").textContent=(otherOwner()?ownerName()+" · ":"")+label;
+    renderPrimary(); renderInspector(); renderChanges();modal();library.refresh();library.renderShelf();syncPanes();
+    observeMechanism();paintLayout();if(state.extra)views.refreshFields();
+  }
+  function renderTabs(parts){
+    const expert=state.mode==="expert";
+    const tabs=expert?[["expert","Пульт"],["graph","Схема"],["exits","Выходы"],["simulate","Проверка пути"],["events","События"]]:
+      [["profile","Подключение"],["routes","Правила"],["traffic","Журнал"],["network","Сеть"]];
+    const all=new Set(parts.map(screen=>screen.id));
+    const direct=tabs.find(([id])=>id===state.screenId);
+    const branch=tabs.slice().reverse().find(([id])=>all.has(id));
+    const active=(direct||branch)?.[0]||(state.page==="routes"&&expert?"graph":"");
+    const row=$("#work-tabs");
+    const signature=state.mode+"|"+active;
+    if(row.dataset.state===signature)return;
+    row.dataset.state=signature;
+    row.innerHTML=tabs.map(([id,label])=>'<button type="button" data-nav="'+id+
+      '"'+(id===active?' aria-current="page"':'')+'>'+label+'</button>').join("");
   }
   function refreshedEditor(id) {
     renderPrimary(); renderInspector(); renderChanges();
@@ -559,10 +664,11 @@
   });
   document.addEventListener("click", event => {
     const button = event.target.closest("button"); if (!button || button.disabled) return;
+    if(suppressSwipeClick)return;
     if (button.dataset.nav) {
       rememberView();
       state.scroll[state.page] = section.scrollTop;
-      openScreen(button.dataset.nav);
+      openScreen(button.dataset.nav);arrangePaneForScreen();
       syncAddress(true);render(); section.scrollTop = state.scroll[state.page] || 0; return;
     }
     const id = button.dataset.id;
@@ -570,6 +676,17 @@
     if(views.action(button.dataset.op,id))return;
     switch (button.dataset.op) {
       case "screen": showScreen(id);return;
+      case "pane": togglePane(id);return;
+      case "close-pane": closePane();return;
+      case "choose-shelf":
+        if(compactLibrary.matches && pane!=="left")togglePane("left");
+        else if(!compactLibrary.matches)$("#shelf-search").focus({preventScroll:true});
+        return;
+      case "confirm-profile":
+        if(state.pendingConfig){
+          state.vpnConfig=state.pendingConfig;state.pendingConfig=null;startTransition(true);
+        }
+        return;
       case "power": if(!suppressPower)powerAction();return;
       case "expert-dns-source":
         state.drafts.properties["expert-dns"]={...dnsDraft(),source:id};render();
@@ -577,22 +694,27 @@
       case "move-up": moveRule(id,-1);return;
       case "move-down": moveRule(id,1);return;
       case "layout-reset": Object.assign(layoutPoints,reviewModel.copy(initialLayout));render();return;
-      case "back": goBack(); return;
+      case "back":
+        if(button.closest("#inspector") && state.contextConfig){
+          state.contextConfig=null;arrangePaneForScreen();render();if(!compactInspector.matches)inspector.focus();return;
+        }
+        if(button.closest("#inspector") && pane==="right" && !state.detail){closePane();return;}
+        goBack();return;
       case "select":
         rememberView();
-        state.selected[state.page] = id; state.detail = true; state.editor = false; state.reportSource = false; state.flowTab = "decision";state.recordedId=null;
+        state.selected[state.page] = id; state.contextConfig=null;state.detail = true; state.editor = false; state.reportSource = false; state.flowTab = "decision";state.recordedId=null;
         if(state.page==="traffic"){state.example=id;state.screenId="flow";} else if(state.page==="profile"){state.screenId="dns-editor";}
-        syncAddress(true);
+        arrangePaneForScreen();syncAddress(true);
         render(); inspector.scrollTop = 0; inspector.focus({ preventScroll: true }); return;
       case "flow-tab": if(id===state.flowTab)return;rememberView();state.flowTab = id;state.screenId=id==="records"?"packets":"flow";syncAddress(true);renderInspector(); inspector.querySelector('[data-id="' + id + '"]')?.focus(); return;
       case "recorded-rule": { const f = flows.find(x => x.id === id); jump("routes", f.rule, { example: f.id,recorded:true }); return; }
-      case "edit-rule": rememberView();state.screenId="rule-editor";state.editor = true; state.detail = true;syncAddress(true); render(); $("#rule-kind")?.focus({ preventScroll: true }); return;
+      case "edit-rule": rememberView();state.screenId="rule-editor";state.contextConfig=null;state.editor = true; state.detail = true;arrangePaneForScreen();syncAddress(true); render(); $("#rule-kind")?.focus({ preventScroll: true }); return;
       case "source": jump("network", id, { source: true }); return;
       case "related-flow": jump("traffic", id); return;
       case "related-dns": jump("profile", id); return;
       case "snapshot-row": {
         const [screen,index]=id.split("@");showScreen(screen);
-        if(index!==""){state.extraRow=Number(index);state.detail=true;render();inspector.focus({preventScroll:true});}
+        if(index!==""){state.extraRow=Number(index);state.detail=true;arrangePaneForScreen();render();inspector.focus({preventScroll:true});}
         return;
       }
       case "discard": state.drafts = copy(state.saved); render(); notice("Восстановлена сохранённая версия"); return;
@@ -608,8 +730,35 @@
     }
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !$("#decision-dialog").open && (state.detail || state.back.length)) { event.preventDefault(); goBack(); }
+    if(event.key==="Enter" && event.target.id==="shelf-search"){
+      const first=rail.querySelector('[data-op="shelf-profile"]');
+      if(event.target.value.trim() && first){event.preventDefault();first.click();}
+    }
+    if(event.key!=="Escape" || $("#decision-dialog").open)return;
+    if(pane){event.preventDefault();closePane();return;}
+    if(state.detail || state.back.length){event.preventDefault();goBack();}
   });
+  let edgeSwipe=null, suppressSwipeClick=false;
+  document.addEventListener("pointerdown",event=>{
+    if(event.pointerType!=="touch" || !compactLibrary.matches || $("#decision-dialog").open ||
+      event.target.closest("input,textarea,select,[data-mechanism],[data-grip],[data-library-grip],[data-canvas-node]"))return;
+    const x=event.clientX, distanceRight=innerWidth-x;
+    const from=pane==="left" && rail.contains(event.target)?"close-left":
+      pane==="right" && inspector.contains(event.target)?"close-right":
+      !pane && x>=13 && x<=34?"left":!pane && distanceRight>=13 && distanceRight<=34?"right":null;
+    if(from)edgeSwipe={from,x,y:event.clientY,id:event.pointerId};
+  });
+  document.addEventListener("pointerup",event=>{
+    const swipe=edgeSwipe;
+    if(!swipe || swipe.id!==event.pointerId)return;
+    edgeSwipe=null;
+    const dx=event.clientX-swipe.x, dy=event.clientY-swipe.y;
+    const direction=["left","close-right"].includes(swipe.from)?1:-1;
+    if(dx*direction<66 || Math.abs(dx)<1.7*Math.abs(dy))return;
+    suppressSwipeClick=true;setTimeout(()=>{suppressSwipeClick=false;},0);
+    if(swipe.from.startsWith("close-"))closePane();else togglePane(swipe.from);
+  });
+  document.addEventListener("pointercancel",()=>{edgeSwipe=null;});
   function variantNotice() {
     if(state.variant==="ready")return "";
     if(state.screenId==="profile" && ["disconnected","starting","checking","empty","stopping"].includes(state.variant))return "";
@@ -696,23 +845,27 @@
   }
   window.addEventListener("resize",paintLayout);
   let dragging=null;
-  const dropRow=(e,drag)=>document.elementFromPoint(e.clientX,e.clientY)?.closest(drag.inLibrary?"[data-library-drop]":"[data-rule]");
+  const dropRow=(e,drag)=>{
+    const row=document.elementFromPoint(e.clientX,e.clientY)?.closest(drag.inLibrary?"[data-library-drop]":"[data-rule]");
+    return row && drag.surface.contains(row)?row:null;
+  };
   function targetKey(row,drag){return drag.inLibrary?row?.dataset.libraryDrop:row?.dataset.rule;}
   function canUse(key,drag){return drag.inLibrary?library.canDrop(drag.id,key):Boolean(key && key!==drag.id && key!=="fallback");}
   function endDrag(){
     dragging?.source.classList.remove("drag-source");
     dragging?.label.remove();
-    primary.querySelector(".drop-target")?.classList.remove("drop-target");
+    dragging?.surface.querySelector(".drop-target")?.classList.remove("drop-target");
     dragging=null;
   }
-  primary.addEventListener("pointerdown",e=>{
+  for(const surface of [primary,rail]){
+  surface.addEventListener("pointerdown",e=>{
     const node=e.target.closest("[data-canvas-node]");
     if(node){nodeDrag={node,offsetX:e.clientX-node.getBoundingClientRect().left-node.offsetWidth/2,
       offsetY:e.clientY-node.getBoundingClientRect().top-node.offsetHeight/2};node.setPointerCapture(e.pointerId);return;}
     const mech=e.target.closest("[data-mechanism]");
     if(mech && !mech.disabled){
       hardwareDepth=1;paintMechanism();
-      if(mech.dataset.mechanism==="lever"){
+      if(mech.dataset.mechanism==="lever" && !otherOwner()){
         leverDrag={y:e.clientY,position:leverPosition(),moved:false};mech.setPointerCapture(e.pointerId);
       }
       return;
@@ -723,9 +876,9 @@
     const source=grip.closest(inLibrary?"[data-library-drop]":"[data-rule]");
     const label=document.createElement("div");
     label.className="drag-label";label.textContent=source.dataset.label||source.querySelector(".node b").textContent;
-    dragging={id,source,label,inLibrary,x:e.clientX,y:e.clientY,moved:false};grip.setPointerCapture(e.pointerId);
+    dragging={id,source,label,inLibrary,surface,x:e.clientX,y:e.clientY,moved:false};grip.setPointerCapture(e.pointerId);
   });
-  primary.addEventListener("pointermove",e=>{
+  surface.addEventListener("pointermove",e=>{
     if(nodeDrag){
       const {node,offsetX,offsetY}=nodeDrag,frame=node.parentElement.getBoundingClientRect();
       node.classList.add("moving");
@@ -742,11 +895,11 @@
     if(!drag.moved){drag.moved=true;drag.source.classList.add("drag-source");document.body.append(drag.label);}
     drag.label.style.left=Math.max(6,Math.min(e.clientX+10,innerWidth-drag.label.offsetWidth-7))+"px";
     drag.label.style.top=Math.max(6,Math.min(e.clientY+12,innerHeight-drag.label.offsetHeight-7))+"px";
-    primary.querySelector(".drop-target")?.classList.remove("drop-target");
+    drag.surface.querySelector(".drop-target")?.classList.remove("drop-target");
     const target=dropRow(e,drag);
     if(canUse(targetKey(target,drag),drag))target.classList.add("drop-target");
   });
-  primary.addEventListener("pointerup",e=>{
+  surface.addEventListener("pointerup",e=>{
     if(nodeDrag){nodeDrag.node.classList.remove("moving");nodeDrag=null;return;}
     hardwareDepth=0;
     if(leverDrag?.moved){
@@ -766,7 +919,8 @@
       moveRule(drag.id,index(key)-index(drag.id));
     }
   });
-  primary.addEventListener("pointercancel",()=>{nodeDrag?.node.classList.remove("moving");nodeDrag=null;hardwareDepth=0;leverDrag=null;leverPreview=null;paintMechanism();endDrag();});
+  surface.addEventListener("pointercancel",()=>{nodeDrag?.node.classList.remove("moving");nodeDrag=null;hardwareDepth=0;leverDrag=null;leverPreview=null;paintMechanism();endDrag();});
+  }
   primary.addEventListener("pointerleave",()=>{if(!leverDrag && hardwareDepth){hardwareDepth=0;paintMechanism();}});
   primary.addEventListener("keydown",e=>{
     if(e.altKey && ["ArrowUp","ArrowDown"].includes(e.key) && e.target.dataset.grip){e.preventDefault();moveRule(e.target.dataset.grip,e.key==="ArrowUp"?-1:1);return;}
@@ -781,7 +935,7 @@
     const {view,back}=historyViews.get(historyIndex), {top,inspectorTop,focusLocator,...fields}=view;
     Object.assign(state,fields,{selected:{...fields.selected},back:back.slice()});
     if(state.screenId==="profile")state.variant=lifecycleViews.includes(state.phase)?state.phase:"ready";
-    syncAddress();render();section.scrollTop=top;inspector.scrollTop=inspectorTop;focusSelection(focusLocator);
+    arrangePaneForScreen();syncAddress();render();section.scrollTop=top;inspector.scrollTop=inspectorTop;focusSelection(focusLocator);
   });
   // An externally selected atlas example gets a fresh in-memory session.
   window.addEventListener("hashchange",()=>{if(history.state?.key!==historyKey)location.reload();});

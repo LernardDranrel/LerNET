@@ -165,7 +165,7 @@ def add_native(data, zip_path):
 
 
 def overview(raw):
-    board = Image.new("RGB", (1700, 1075), "#0e1423")
+    board = Image.new("RGB", (1770, 1337), "#0e1423")
     draw = ImageDraw.Draw(board)
     ui = Path("C:/Windows/Fonts")
     if not (ui / "segoeui.ttf").is_file():
@@ -173,8 +173,8 @@ def overview(raw):
     regular = ui / ("segoeui.ttf" if (ui / "segoeui.ttf").exists() else "DejaVuSans.ttf")
     semibold = ui / ("seguisb.ttf" if (ui / "seguisb.ttf").exists() else "DejaVuSans-Bold.ttf")
     draw.text((40, 23), "Световод", fill="#f3f5ff", font=ImageFont.truetype(str(semibold), 50))
-    draw.text((42, 87), "LerNET 1.2.0  ·  Атлас экранов", fill="#a9b5ff", font=ImageFont.truetype(str(regular), 24))
-    draw.line((40, 129, 1660, 129), fill="#394765", width=1)
+    draw.text((42, 87), "LerNET 1.2.0  ·  Рабочая область", fill="#a9b5ff", font=ImageFont.truetype(str(regular), 24))
+    draw.line((40, 129, 1730, 129), fill="#394765", width=1)
 
     def panel(name, x, y, width, label):
         draw.text((x, y), label, fill="#adb9d0", font=ImageFont.truetype(str(semibold), 22))
@@ -184,13 +184,29 @@ def overview(raw):
             board.paste(photo, (x, y + 34))
             draw.rectangle((x, y + 34, x + width - 1, y + 33 + height), outline="#394765")
 
-    panel("windows/profile/ready", 40, 151, 915, "Windows · Подключение")
-    panel("android/expert/ready", 976, 151, 328, "Android · Пульт Эксперта")
-    panel("android/gestures/move-profile-2", 1325, 151, 335, "Android · Перенос конфига")
-    panel("windows/gestures/dns-edit-3", 40, 818, 293, "Ошибка IPv4")
-    panel("windows/gestures/rule-priority-2", 351, 818, 293, "Перестановка правила")
-    panel("windows/gestures/layout-move-2", 662, 818, 293, "Перемещение узла")
+    panel("windows/profile/ready", 40, 151, 824, "Windows · VPN")
+    panel("windows/expert/ready", 906, 151, 824, "Windows · Эксперт")
+    panel("android/gestures/workspace-panes-1", 40, 747, 246, "Android · Пульт")
+    panel("android/gestures/workspace-panes-2", 309, 747, 246, "Android · Библиотека")
+    panel("android/gestures/workspace-panes-3", 578, 747, 246, "Android · Сведения")
+    panel("windows/gestures/workspace-panes-3", 864, 747, 620, "Windows · Узкое окно")
     encode(board, CATALOG / "overview.webp")
+
+
+def image_names(data):
+    return [frame["image"] for item in data["items"] for state in item["variants"] for frame in state["frames"]]
+
+
+def remove_obsolete_images(data):
+    manifest = CATALOG / "frames.js"
+    if not manifest.exists():
+        return
+    before = json.loads(manifest.read_text(encoding="utf-8").removeprefix("const renderCatalog = ").strip().removesuffix(";"))
+    image_root = (CATALOG / "images").resolve()
+    for name in set(image_names(before)) - set(image_names(data)):
+        file = (CATALOG / name).resolve()
+        assert file.is_relative_to(image_root) and file.suffix == ".webp", name
+        file.unlink(missing_ok=True)
 
 
 def package(data, destination):
@@ -200,7 +216,7 @@ def package(data, destination):
         "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
         "renders/catalog.js", "renders/frames.js", "renders/overview.webp",
     ]
-    images = [frame["image"] for item in data["items"] for state in item["variants"] for frame in state["frames"]]
+    images = image_names(data)
     assert len(set(images)) == len(images)
     files.extend("renders/" + image for image in images)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -228,12 +244,13 @@ def main():
     assert data["http"] == 0
     for platform in ("windows", "android"):
         assert sum(item["platform"] == platform and item["type"] != "Действие" for item in data["items"]) == data["screens"]
-    names = [frame["image"] for item in data["items"] for state in item["variants"] for frame in state["frames"]]
+    names = image_names(data)
     assert len(names) == len(set(names)) == data["frameCount"]
     with ThreadPoolExecutor(max_workers=4) as workers:
         list(workers.map(lambda name: copy_design_item(args.raw, name), names))
     add_native(data, args.android_zip)
     overview(args.raw)
+    remove_obsolete_images(data)
     (CATALOG / "frames.js").write_text("const renderCatalog = " + json.dumps(data, ensure_ascii=False) + ";\n", encoding="utf-8")
     all_images = package(data, args.bundle)
     print(json.dumps({"design": data["frameCount"], "compose": all_images - data["frameCount"], "all": all_images,
