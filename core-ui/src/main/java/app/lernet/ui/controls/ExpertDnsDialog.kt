@@ -104,8 +104,12 @@ fun ExpertDnsDialog(
             ) {
                 DnsSourceSwitch(draft.mode, enabled, reducedMotion) { onChange(draft.copy(mode = it)) }
                 DnsPath(candidate, reducedMotion)
-                if (draft.mode == PolicyDnsMode.CUSTOM) {
-                    DnsIpv4Field(candidate.server, { onChange(draft.copy(server = it)) }, enabled)
+                Box(Modifier.fillMaxWidth().heightIn(min = 120.dp)) {
+                    if (draft.mode == PolicyDnsMode.CUSTOM) {
+                        DnsIpv4Field(candidate.server, { onChange(draft.copy(server = it)) }, enabled)
+                    } else {
+                        SystemDnsSource()
+                    }
                 }
                 DnsDisclosure(details, onToggle = { details = !details })
                 if (details) {
@@ -205,7 +209,7 @@ private fun DnsPath(draft: PolicyDnsSettings, reducedMotion: Boolean) {
     val name = when {
         !custom -> "DNS сети"
         addressReady -> draft.server
-        else -> "Укажи адрес"
+        else -> "Проверь адрес"
     }
     val rail by animateColorAsState(
         if (addressReady) LightGuide.accent else LightGuide.rim,
@@ -254,6 +258,27 @@ private fun DnsPath(draft: PolicyDnsSettings, reducedMotion: Boolean) {
                 style = MaterialTheme.typography.titleSmall, fontFamily = if (addressReady && custom) FontFamily.Monospace else null,
                 fontSize = 13.sp, maxLines = 1)
         }
+    }
+}
+
+@Composable
+private fun SystemDnsSource() {
+    val shape = RoundedCornerShape(13.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text("Источник адреса", color = LightGuide.ink, style = MaterialTheme.typography.labelLarge)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 59.dp).background(LightGuide.well, shape)
+                .border(1.dp, LightGuide.rim, shape).padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Canvas(Modifier.size(13.dp)) {
+                drawCircle(LightGuide.accent.copy(alpha = .31f), 5.dp.toPx())
+                drawCircle(LightGuide.accent, 2.4.dp.toPx())
+            }
+            Text("Настройки текущей сети", color = LightGuide.ink, style = MaterialTheme.typography.titleSmall)
+        }
+        Text("Источник обновится при смене подключения.", color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
     }
 }
 
