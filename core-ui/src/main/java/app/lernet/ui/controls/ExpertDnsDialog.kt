@@ -127,12 +127,12 @@ fun ExpertDnsDialog(
                 }
             }
             HorizontalDivider(color = LightGuide.rim)
-            Text("Сохраняется в черновик. Вступит в силу после применения схемы.",
+            Text("Правки попадут в черновик и вступят в силу после применения схемы.",
                 color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LightGuideKey("Отмена", cancel, Modifier.weight(.40f), enabled = !saving)
                 LightGuideKey(
-                    if (saving) "Сохраняем…" else "Сохранить в черновик", save,
+                    if (saving) "Сохраняем…" else "Сохранить", save,
                     Modifier.weight(.60f).testTag("expert_dns_save"), enabled = canSave, primary = true,
                 )
             }
