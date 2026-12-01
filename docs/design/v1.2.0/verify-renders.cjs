@@ -110,6 +110,15 @@ async function image(page) {
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/Рабочая папка закрыта/);
     await image(page);
+    await page.getByRole("button",{name:"Папка как источник VPN",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/Папка выбрана/);
+    await image(page);
+    await page.getByRole("button",{name:"Проверка пути с закреплённым журналом",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/Журнал остаётся на месте/);
+    await image(page);
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Compose",exact:true}).click();
     await page.getByRole("button",{name:"DNS Эксперта",exact:true}).click();

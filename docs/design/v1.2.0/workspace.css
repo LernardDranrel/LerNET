@@ -162,7 +162,6 @@ body:is([data-variant="draft"],[data-variant="historic"],[data-variant="empty"])
 .probe-path [data-tone="good"] .probe-dot { border-color:var(--accent);background:var(--selected); }
 .probe-path [data-tone="failed"] .probe-dot { border-color:var(--error);background:#603532; }
 .probe-path [data-tone="pending"] .probe-dot { border-color:var(--warning);background:#544332; }
-.mobile-health { display:none; }
 .session[data-tone="failed"] i { background:var(--error); }
 .session[data-tone="pending"] i { background:var(--warning); }
 .session[data-tone="off"] i { background:var(--faint); }
@@ -201,7 +200,6 @@ button, a, .grid-row { transition:background-color 130ms ease-out, border-color 
 @keyframes reveal { from { opacity:.45;transform:translateY(3px); } to { opacity:1;transform:none; } }
 @media (max-width:760px) {
   .compact-context { display:block;margin-top:18px; }
-  .mobile-health { display:block;margin-top:24px; }
   .report-link { min-height:44px; }
   .power,.toggle { min-height:44px; }
   .top-tools { gap:8px;font-size:12px; } .top-settings { padding-left:8px; }

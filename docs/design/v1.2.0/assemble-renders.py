@@ -199,16 +199,16 @@ def overview(raw):
 
 
 def library_detail(raw):
-    board = Image.new("RGB", (973, 590), "#0e1423")
+    board = Image.new("RGB", (973, 615), "#0e1423")
     draw = ImageDraw.Draw(board)
     regular, semibold = board_fonts()
     draw.text((28, 17), "Папки и конфиги", fill="#f3f5ff", font=ImageFont.truetype(semibold, 38))
     draw.text((29, 68), "LerNET 1.2.0  ·  Световод", fill="#a9b5ff", font=ImageFont.truetype(regular, 18))
     draw.line((28, 100, 945, 100), fill="#394765")
     panels = (
-        ("windows", 1, 28, (0, 0, 269, 438), "Windows · Раскрыто"),
-        ("windows", 2, 315, (0, 0, 269, 438), "Windows · Закрыто"),
-        ("android", 1, 602, (0, 176, 686, 1052), "Android · Библиотека"),
+        ("windows", 1, 28, (0, 0, 269, 463), "Windows · Раскрыто"),
+        ("windows", 2, 315, (0, 0, 269, 463), "Windows · Закрыто"),
+        ("android", 1, 602, (0, 176, 686, 1102), "Android · Библиотека"),
     )
     caption = ImageFont.truetype(semibold, 17)
     for platform, frame, x, bounds, label in panels:
@@ -241,7 +241,7 @@ def remove_obsolete_images(data):
 def package(data, destination):
     files = [
         "index.html", "workspace.css", "light-guide.css", "map.js", "model.js", "screen-content.js",
-        "screens-view.js", "library-view.js", "workspace.js", "lernet.png",
+        "screens-view.js", "library-view.js", "connection-view.js", "workspace.js", "lernet.png",
         "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
         "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp",
     ]

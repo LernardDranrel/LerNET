@@ -83,10 +83,63 @@ async function applicationJourney(p,platform) {
   assert.equal(await p.locator('dialog [data-op="apply"]').count(),0);
   await load(p,platform,"profile","timeout");
   assert.equal(await p.locator('[data-op="power"]').getAttribute("data-tone"),"failed");
-  const path=p.locator(platform==="android"?".mobile-health":"#inspector");
+  if(platform==="android")await p.locator("#toggle-inspector").click();
+  const path=p.locator("#inspector");
   assert.match(await path.innerText(),/Ответ получен · 24 мс[\s\S]*Нет ответа за 15 с/);
   await load(p,platform,"profile","stopping");assert.equal(await p.locator('[data-op="power"]').isDisabled(),true);
   await load(p,platform,"profile","disconnected");assert.equal(await p.locator('[data-op="power"]').getAttribute("aria-label"),"Подключить");
+}
+async function connectionWorkspace(p,platform){
+  const stable=async()=>Promise.all([".mechanism",".source-dock","#work-tabs"].map(selector=>p.locator(selector).boundingBox()));
+  await load(p,platform,"profile");
+  const positions=await stable();
+  for(const phase of ["starting","timeout","offline","stopFailed"]){
+    await load(p,platform,"profile",phase);
+    assert.deepEqual(await stable(),positions);
+  }
+  const tabs=await p.locator("#work-tabs button").evaluateAll(buttons=>buttons.map(button=>button.offsetWidth));
+  assert.ok(Math.max(...tabs)-Math.min(...tabs)<=1);
+  await load(p,platform,"profile","timeout");
+  if(platform==="android")await p.locator("#toggle-inspector").click();
+  const journal=p.locator(".path-footer button");
+  const anchor=await journal.boundingBox();
+  await p.locator(".path-history summary").click();
+  assert.ok(await p.locator(".probe-scroll").evaluate(el=>el.scrollHeight>el.clientHeight));
+  await p.locator(".probe-scroll").evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  assert.deepEqual(await journal.boundingBox(),anchor);
+  await journal.click();
+  assert.equal(await p.locator("body").getAttribute("data-screen"),"events");
+
+  await load(p,platform,"profile","empty");
+  assert.equal(await p.locator('#primary-content [data-id="runtime"], #primary-content [data-id="permission"], #primary-content [data-id="conflict"], #primary-content [data-id="path"], .mechanism').count(),0);
+  assert.equal(await p.locator("#first-review").isDisabled(),true);
+  await p.locator("#import-text").fill('vless://00000000-0000-4000-8000-000000000001@gateway.example:443');
+  await p.locator("#first-review").click();
+  await p.locator('[data-op="add-import"]').click();
+  assert.equal(await p.locator("#session-state").innerText(),"Отключено");
+  await p.locator('[data-op="power"]').click();
+  assert.equal(await p.locator("body").getAttribute("data-screen"),"permission");
+  await p.locator('[data-op="grant"]').click();
+  await p.waitForFunction(()=>document.querySelector("#session-state").textContent==="Трафик проходит");
+
+  await load(p,platform,"profile","folderRecovery");
+  assert.match(await p.locator(".cartridge").innerText(),/Работа[\s\S]*Рабочий резерв/);
+  if(platform==="android")await p.locator("#toggle-inspector").click();
+  assert.match(await p.locator(".path-event").innerText(),/Германия/);
+  await load(p,platform,"profile","folderBlocked");
+  if(platform==="android")await p.locator("#toggle-inspector").click();
+  assert.match(await p.locator(".path-event").innerText(),/Нидерландах.*исключает/);
+  assert.equal(await p.locator(".mechanism").getAttribute("data-tone"),"failed");
+
+  await load(p,platform,"profile","folderSource");
+  if(platform==="android")await p.locator("#toggle-library").click();
+  await p.locator('#library-pane [data-op="folder-open"][data-id="work"]').click();
+  await p.locator('#primary-content [data-op="folder-policy"]').click();
+  await p.locator("#folder-strategy").selectOption("latency");
+  assert.match(await p.locator(".policy-preview").innerText(),/Рабочий · Нидерланды/);
+  await p.locator('[data-op="folder-policy-save"]').click();
+  await p.locator('#work-tabs [data-nav="profile"]').click();
+  assert.match(await p.locator(".cartridge").innerText(),/Задержка при выборе[\s\S]*Выход · Рабочий VPN/);
 }
 async function editingJourney(p,platform) {
   await load(p,platform,"conditions");
@@ -96,11 +149,13 @@ async function editingJourney(p,platform) {
   assert.equal(await p.locator("#x-prefix").getAttribute("aria-invalid"),"true");
   await p.locator("#x-ip").fill("192.0.2.0/24");
   assert.equal(await p.locator("#x-prefix").inputValue(),"24");
+  await p.locator('#primary-content .context-actions summary').click();
   await p.locator('#primary-content [data-id="simulate"]').click();
   assert.match(await p.locator("#primary-content").innerText(),/Расчёт черновика\s+Рабочий VPN/);
   await p.goBack();await p.locator("#x-ip").waitFor({state:"visible"});
   assert.equal(await p.locator("#x-ip").inputValue(),"192.0.2.0");
   await p.locator("#x-kind").selectOption("Страна");
+  await p.locator('#primary-content .context-actions summary').click();
   await p.locator('#primary-content [data-id="simulate"]').click();
   assert.match(await p.locator("#primary-content").innerText(),/Не хватает страны назначения/);
   await load(p,platform,"graph");
@@ -121,7 +176,7 @@ async function editingJourney(p,platform) {
 async function sizes(p,platform) {
   for(const width of (platform==="android"?[320,360,600]:[768,1024,1600])) {
     await p.setViewportSize({width,height:800});
-    for(const id of ["profile","rule-editor","config-preview","graph","packets","stop","export"]){
+    for(const id of ["profile","folder-policy","rule-editor","config-preview","graph","packets","stop","export"]){
       await load(p,platform,id);await invariant(p,platform+"/"+width+"/"+id);
     }
   }
@@ -195,7 +250,7 @@ async function run(platform,browser){
     assert.match(await p.locator("#inspector").innerText(),/Решение в 09:42:16/);
     await p.goBack();await p.locator('[data-op="recorded-rule"]').waitFor({state:"visible"});
   }
-  await platformSettings(p,platform);await sizes(p,platform);
+  await platformSettings(p,platform);await connectionWorkspace(p,platform);await sizes(p,platform);
   await ctx.close();return count;
 }
 (async()=>{
@@ -213,6 +268,6 @@ async function run(platform,browser){
     await p.frameLocator("iframe").locator("#inspector").getByRole("heading",{name:"Только счётчики"}).waitFor();
     await p.close();
     assert.deepEqual(consoleErrors,[]);assert.deepEqual(attemptedHttp,[]);assert.deepEqual(failures,[]);
-    console.log(JSON.stringify({screens:pages.length,windows:counts[0],android:counts[1],additionalLayoutChecks:42,httpRequests:attemptedHttp.length,errors:failures.length}));
+    console.log(JSON.stringify({screens:pages.length,windows:counts[0],android:counts[1],additionalLayoutChecks:48,httpRequests:attemptedHttp.length,errors:failures.length}));
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);if(failures.length)console.error(failures.slice(0,20));if(consoleErrors.length)console.error(consoleErrors.slice(0,4));process.exitCode=1;});

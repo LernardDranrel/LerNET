@@ -145,6 +145,15 @@ async function visualCases(page,platform) {
       names.push(...await controls(page));
       const key=[platform,screen.id,state].join("/");
       const captured=await captureScroll(page,key);
+      if(state==="ready"){
+        const context=page.locator('#primary-content .context-actions > summary, #dialog-body .context-actions > summary').first();
+        if(await context.isVisible() && await context.evaluate(el=>!el.closest('[inert]'))){
+          await context.click();
+          names.push(...await controls(page));
+          captured.push(...await captureScroll(page,key+"-context","Действия по контексту"));
+          await context.click();
+        }
+      }
       if(platform==="android" && state==="ready"){
         const detail=page.locator('.compact-context [data-op="view-context"]');
         if(await detail.isVisible()){
@@ -437,6 +446,61 @@ async function interactions(page,platform) {
     assert.equal(await work.getAttribute("aria-expanded"),"true");
     assert.ok(await main.isVisible());
   });
+  await add("profile","first-folder","Первый запуск и добавление в папку",async capture=>{
+    await capture("Пустая библиотека · ввод первого конфига");
+    await page.locator(central('[data-op="folder-new"]')).click();
+    await page.locator("#folder-name").fill("Моя первая папка");
+    await capture("Название папки");
+    await page.locator('[data-op="folder-save"]').click();
+    await page.locator(central('[data-op="library-import"]')).click();
+    await page.locator('[data-op="sample-import"]').click();
+    await page.locator('[data-op="parse-import"]').click();
+    await capture("Проверка конфига перед добавлением");
+    await page.locator('[data-op="add-import"]').click();
+    assert.equal(await page.locator("#session-state").innerText(),"Отключено");
+    assert.match(await page.locator(".cartridge").innerText(),/Моя первая папка/);
+    await capture("Конфиг выбран. VPN выключен");
+    await page.locator('[data-op="power"]').click();
+    await page.locator('dialog[open] [data-op="grant"]').waitFor();
+    await capture("Разрешение запрашивается при подключении");
+  },{state:"empty"});
+  await add("profile","path-anchor","Проверка пути с закреплённым журналом",async capture=>{
+    if(platform==="android")await page.locator("#toggle-inspector").click();
+    const journal=page.locator(".path-footer button");
+    const anchor=await journal.boundingBox();
+    await capture("Три этапа проверки");
+    await page.locator(".path-history summary").click();
+    assert.deepEqual(await journal.boundingBox(),anchor);
+    await capture("История раскрылась внутри панели");
+    await page.locator(".probe-scroll").evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    assert.deepEqual(await journal.boundingBox(),anchor);
+    await capture("История прокручивается. Журнал остаётся на месте");
+  },{state:"timeout"});
+  await add("profile","folder-session","Папка как источник VPN",async capture=>{
+    if(platform==="windows"){
+      const source=await point(page,shelf('[data-library-grip="folder/work"]'));
+      const socket=await point(page,central('.source-dock'));
+      await gesture(page,platform,source,socket,async()=>{
+        await page.locator('.source-dock.drop-target').waitFor();
+        await capture("Перетащите папку в разъём источника");
+      });
+    }else{
+      await page.locator('.cartridge').tap();
+      await capture("Выбор источника в библиотеке");
+      await page.locator(shelf('[data-op="shelf-folder"][data-id="work"]')).tap();
+    }
+    assert.match(await page.locator(".cartridge").innerText(),/Папка[\s\S]*Работа/);
+    await capture("Папка выбрана. Подключение ещё не началось");
+    await page.locator('[data-op="power"]').click();
+    await page.waitForFunction(()=>document.querySelector("#session-state").textContent==="Трафик проходит");
+    assert.match(await page.locator(".cartridge").innerText(),/Выход · Рабочий VPN/);
+    await capture("Папка остаётся источником. Видно выбранный выход");
+    if(platform==="android")await page.locator("#toggle-library").click();
+    await page.locator(shelf('[data-op="folder-open"][data-id="work"]')).click();
+    await page.locator(central('[data-op="folder-policy"][data-id="work"]')).click();
+    await page.locator("#folder-region").selectOption("only");
+    await capture("Политика папки · только та же страна");
+  },{state:"disconnected"});
   return frames;
 }
 async function platformFrames(browser,platform) {

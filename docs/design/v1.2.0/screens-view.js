@@ -87,8 +87,12 @@ function createDesignViews(ctx) {
         '</label>' + ctl + '<small class="error-text" id="' + key + '-error"></small></div>';
     }).join("");
   }
-  const links = ids => ids?.length ? '<div class="related">' + [...new Set(ids)].map(id =>
-    btn("screen",designMap.byId[id].title + " ›","minor",id)).join("") + '</div>' : "";
+  const links = ids => {
+    const unique=[...new Set(ids||[])];
+    if(!unique.length)return "";
+    const list='<div class="related">'+unique.map(id=>btn("screen",designMap.byId[id].title,"object-link",id)).join("")+'</div>';
+    return unique.length>2?'<details class="context-actions"><summary>Связанные экраны</summary>'+list+'</details>':list;
+  };
   const facts = spec => spec.platform?.[platform()] || spec.facts;
   const listItem = o => '<button class="grid-row" data-op="screen" data-id="' + html(o.link) + '"><span><b>' + html(o.name) + '</b><small>' + html(o.note || "") +
     '</small></span><span class="accent">' + html(o.value || "") + ' ›</span></button>';
@@ -188,10 +192,10 @@ function createDesignViews(ctx) {
     if(id==="stop" && state.variant==="stopping") return block("Останавливаем сеанс",'<p class="sub">Ожидаем подтверждения освобождения туннеля.</p>');
     if(id==="stop" && state.variant==="stopFailed") return block("Исполнитель не подтвердил остановку",'<p class="sub">Владение туннелем проверяется повторно. Новый сеанс пока не запускается.</p>'+btn("stop-demo","Повторить остановку","action"));
     const items = (s.items || []).map(item=>({...item}));
+    if(id==="events" && state.folderOutcome)items.unshift({name:state.folderOutcome.title,value:"Источник VPN",note:state.folderOutcome.detail,link:"folder-policy"});
     if(id==="exits" && ["sleeping","error"].includes(state.variant)){
       items[0].value=state.variant==="sleeping"?"Спит":"Ошибка";items[0].note=state.variant==="sleeping"?"Ждёт первого запроса":"Последний запуск не подтверждён";
     }
-    if (id === "library") for (const n of state.importedNames) items.push({name:n,value:"Добавлен",note:"Учебная библиотека",link:"profile-details"});
     if (id === "templates") for (const n of state.templateNames) items.push({name:n,value:"Черновик",note:"Учебная копия",link:"graph"});
     let body = s.computed ? computed(id,s.computed) : "";
     if (s.fields) body += controls(id,s.fields);
@@ -203,7 +207,15 @@ function createDesignViews(ctx) {
     if (id==="update-progress" && state.updateStep) body += '<p class="result">Учебный этап ' + state.updateStep + ' из 3</p>';
     if (id==="archive" && state.archiveReview) body += '<p class="result">Предпросмотр архива · 2 профиля, одна папка, 3 правила. Сеанс использует прежнюю ревизию.</p>';
     const descendants = designMap.screens.filter(x=>x.parent===id).map(x=>x.id);
-    const availableLinks = [...(s.links || []),...descendants].filter(x=>!items.some(i=>i.link===x));
+    let availableLinks = [...(s.links || []),...descendants].filter(x=>!items.some(i=>i.link===x));
+    if(id==="runtime"){
+      const owner=read(id,s.fields[0]);
+      const context={"Обычный VPN":["Трафик устройства проходит через выбранный источник. Подключение запускается с пульта VPN.","protection"],
+        "Локальный прокси":["Прокси используют только программы, настроенные на его адрес.","proxy"],
+        "Экспертная схема":["Решение для каждого соединения определяют ветви схемы.","expert"]}[owner];
+      body+='<p class="runtime-hint">'+html(context[0])+'</p>';
+      availableLinks=[context[1]];
+    }
     return block(s.title,body) + links(availableLinks) + (meta.parent ? '<div class="compact-context">' + ctx.btn("view-context","Сведения об экране","minor") + '</div>' : '');
   }
   function side(id) {
@@ -232,16 +244,21 @@ function createDesignViews(ctx) {
     if (preview) preview.innerHTML = details(visibleFields.map(f=>[f.label,f.type==="password" ? "Скрыто" : f.type==="checkbox" ? (read(id,f)?"Вкл.":"Выкл.") : String(read(id,f))]));
   }
   function handleInput(el, kind) {
-    if (!state.extra) return false;
-    if (el.id==="import-text") { state.importText=el.value; return true; }
-    if (el.id==="apps-query") { document.querySelectorAll(".app-option").forEach(l=>{l.hidden=!l.textContent.toLowerCase().includes(el.value.toLowerCase());});return true; }
-    if (el.id==="x-table-query") { state.tableQueries[state.extra]=el.value; document.getElementById("advance-table").innerHTML=table(state.extra,screenContent[state.extra].table,el.value);return true; }
-    if (kind==="change" && el.id==="x-flow") {state.example=el.value;render();return true;}
+    if (el.id==="import-text") {
+      state.importText=el.value;
+      const review=document.getElementById("first-review");
+      if(review)review.disabled=!el.value.trim();
+      return true;
+    }
     if (kind==="change" && el.id==="import-file") {
       const file=el.files?.[0]; if (!file) return true;
       if(file.size>1024*1024){notice("Макет открывает текстовые файлы до 1 МБ");return true;}
       file.text().then(value=>{state.importText=value;show("import-review");}).catch(()=>notice("Файл не удалось прочитать"));return true;
     }
+    if (!state.extra) return false;
+    if (el.id==="apps-query") { document.querySelectorAll(".app-option").forEach(l=>{l.hidden=!l.textContent.toLowerCase().includes(el.value.toLowerCase());});return true; }
+    if (el.id==="x-table-query") { state.tableQueries[state.extra]=el.value; document.getElementById("advance-table").innerHTML=table(state.extra,screenContent[state.extra].table,el.value);return true; }
+    if (kind==="change" && el.id==="x-flow") {state.example=el.value;render();return true;}
     if (kind==="change" && el.dataset.app) {
       if(state.extra==="vpn-apps"){
         const key="vpn-apps",excluded=new Set(values()[key]?.excluded||[]);
@@ -284,11 +301,11 @@ function createDesignViews(ctx) {
       case "sample-import": state.importText=importExample;render();return true;
       case "sample-review": state.importText=importExample;render();return true;
       case "parse-import": show("import-review");return true;
-      case "add-import": {const info=imported();if(info.error){notice(info.error);return true;}state.importedNames.push("Импорт · "+(state.importedNames.length+1));show("library");notice("Профиль добавлен в учебную библиотеку");return true;}
+      case "add-import": {const info=imported();if(info.error){notice(info.error);return true;}ctx.addImport(info.rows[0][1]);return true;}
       case "set-target": {const rule=state.drafts.rules.find(r=>r.id===state.selected.routes);if(rule && targets[id]) rule.target=id;show("rule-editor");return true;}
       case "copy-template": {const n=read("templates",screenContent.templates.fields[0]);if(!n.trim()){notice("Введите название");return true;}state.templateNames.push(n);render();notice("Копия создана в примере");return true;}
       case "archive-demo": state.archiveReview=true;render();return true;
-      case "grant": state.permission=true;state.variant="ready";render();notice("Учебное разрешение получено");return true;
+      case "grant": ctx.grant();return true;
       case "stop-demo": ctx.stop();return true;
       case "update-demo": state.updateStep=state.updateStep%3+1;render();return true;
       case "export-demo": {
