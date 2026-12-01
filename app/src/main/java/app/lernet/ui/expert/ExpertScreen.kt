@@ -344,7 +344,7 @@ internal fun ExpertScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             Column {
-                // ☰ configs · mode tabs · journal + ⚙ always (как VPN) · ⋮ Expert extras.
+                // Configs, journal and settings stay in the same toolbar as on the VPN screen.
                 TopAppBar(
                     navigationIcon = {
                         IconButton(onOpenDrawer) {
@@ -352,7 +352,10 @@ internal fun ExpertScreen(
                         }
                     },
                     title = {
-                        AppModeTabs(true, onVpn, {}, Modifier.width(220.dp).testTag("expert_mode_switch"))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LerNetLogo(size = 28.dp)
+                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
+                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     actions = {
@@ -390,6 +393,7 @@ internal fun ExpertScreen(
                         }
                     }
                 )
+                AppModeTabs(true, onVpn, {}, Modifier.testTag("expert_mode_switch"))
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },

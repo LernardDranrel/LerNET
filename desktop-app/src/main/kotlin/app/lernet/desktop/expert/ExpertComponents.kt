@@ -1,5 +1,7 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.LightGuide
+
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -52,15 +54,15 @@ import app.lernet.config.policy.ExternalExitKind
 import app.lernet.engine.policy.ExitPhase
 
 internal object ExpertColors {
-    val background = Color(0xFF111824)
-    val panel = Color(0xFF18212F)
-    val border = Color(0xFF344358)
-    val text = Color(0xFFF5F7FB)
-    val muted = Color(0xFFA8B5CB)
-    val blue = Color(0xFFB1C6FF)
-    val green = Color(0xFF80DEBE)
-    val amber = Color(0xFFF5C16C)
-    val red = Color(0xFFFFB4AB)
+    val background = LightGuide.background
+    val panel = LightGuide.panel
+    val border = LightGuide.outlineMuted
+    val text = LightGuide.ink
+    val muted = LightGuide.muted
+    val blue = LightGuide.accent
+    val green = LightGuide.success
+    val amber = LightGuide.warning
+    val red = LightGuide.problem
 }
 
 @Composable

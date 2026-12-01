@@ -38,6 +38,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -78,10 +83,10 @@ fun NetworkLever(
     val travelPx = with(LocalDensity.current) { 44.dp.toPx() }
     val lampColor by animateColorAsState(
         when (lamp) {
-            NetworkLeverLamp.OFF -> Color(0xFF4B5769)
-            NetworkLeverLamp.PENDING -> Color(0xFFF4C66C)
-            NetworkLeverLamp.HEALTHY -> Color(0xFF80DEBE)
-            NetworkLeverLamp.ERROR -> Color(0xFFFF938C)
+            NetworkLeverLamp.OFF -> Color(0xFF667597)
+            NetworkLeverLamp.PENDING -> LightGuide.warning
+            NetworkLeverLamp.HEALTHY -> LightGuide.success
+            NetworkLeverLamp.ERROR -> LightGuide.problem
         },
         tween(if (reducedMotion) 0 else 180), label = "network-lever-lamp",
     )
@@ -98,19 +103,29 @@ fun NetworkLever(
     val shape = RoundedCornerShape(18.dp)
     Column(
         modifier.width(120.dp).clip(shape)
-            .background(Brush.verticalGradient(listOf(Color(0xFF192538), Color(0xFF0D1522))))
+            .background(Brush.verticalGradient(listOf(LightGuide.elevated, LightGuide.background)))
             .border(
                 1.dp,
                 if (focused) {
                     MaterialTheme.colorScheme.primary
                 } else if (hovered && enabled) {
-                    Color(0xFF617590)
+                    LightGuide.outline
                 } else {
-                    Color(0xFF35445B)
+                    LightGuide.outlineMuted
                 },
                 shape,
             )
             .hoverable(interaction, enabled)
+            .onPreviewKeyEvent { key ->
+                val target = when (key.key) {
+                    Key.DirectionUp -> true
+                    Key.DirectionDown -> false
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (!enabled) return@onPreviewKeyEvent false
+                if (key.type == KeyEventType.KeyUp && target != checked) callback(target)
+                true
+            }
             .pointerInput(checked, enabled, travelPx) {
                 if (enabled) {
                     detectVerticalDragGestures(
@@ -157,7 +172,7 @@ private fun DrawScope.drawLever(position: Float, depth: Float, lamp: Color, lit:
     fun area(w: Float, h: Float) = Size(w * sx, h * sy)
     fun rect(color: Color, x: Float, y: Float, w: Float, h: Float, r: Float = 3f) =
         drawRoundRect(color, point(x, y), area(w, h), CornerRadius(r * sx))
-    val dark = Color(0xFF080E18)
+    val dark = Color(0xFF0A1020)
     val copper = Color(0xFFD79C70)
     val copperLight = Color(0xFFFFD4AC)
     val copperDark = Color(0xFF77533C)
@@ -165,29 +180,34 @@ private fun DrawScope.drawLever(position: Float, depth: Float, lamp: Color, lit:
     val panelSize = area(102f, 109f)
     drawRoundRect(dark.copy(alpha = .6f), point(7f, 9f), panelSize, CornerRadius(12f * sx))
     drawRoundRect(
-        Brush.verticalGradient(listOf(Color(0xFF27364C), Color(0xFF131E2E))),
+        Brush.verticalGradient(listOf(Color(0xFF38486B), LightGuide.surface)),
         panel, panelSize, CornerRadius(12f * sx),
     )
-    drawRoundRect(Color(0xFF42536B), panel, panelSize, CornerRadius(12f * sx), style = Stroke(sx))
+    drawRoundRect(Color(0xFF596B96), panel, panelSize, CornerRadius(12f * sx), style = Stroke(sx))
+    drawLine(Color(0xFF9BAACF).copy(alpha = .33f), point(20f, 7f), point(96f, 7f), sx)
     listOf(16f to 15f, 100f to 15f, 16f to 106f, 100f to 106f).forEach { (x, y) ->
         drawCircle(dark, 3.7f * sx, point(x, y + 1f))
         drawCircle(Color(0xFF687B93), 2.8f * sx, point(x, y))
         drawLine(Color(0xFF223044), point(x - 1.3f, y + 1.3f), point(x + 1.3f, y - 1.3f), sx)
     }
-    // The separate indicator stays readable even when controls are disabled during a transition.
-    drawCircle(dark, 8f * sx, point(58f, 19f))
-    drawCircle(Color(0xFF63758B), 7f * sx, point(58f, 18f), style = Stroke(sx))
+    // The diffuser follows feedback from the engine. Moving the grip only previews its position.
+    rect(dark, 42f, 13f, 32f, 12f, 6f)
+    drawRoundRect(Color(0xFF7384AF), point(43f, 13f), area(30f, 11f), CornerRadius(5.5f * sx),
+        style = Stroke(.7f * sx))
     if (lit) {
-        drawCircle(
-            Brush.radialGradient(listOf(lamp.copy(alpha = .38f), Color.Transparent), point(58f, 18f), 17f * sx),
-            17f * sx, point(58f, 18f),
+        drawRoundRect(
+            lamp.copy(alpha = .16f),
+            point(43f, 14f), area(30f, 10f), CornerRadius(5f * sx),
         )
     }
-    drawCircle(
-        Brush.radialGradient(listOf(lamp, lamp.copy(alpha = if (lit) .85f else .45f)), point(56f, 16f), 9f * sx),
-        5f * sx, point(58f, 18f),
+    drawRoundRect(
+        Brush.verticalGradient(
+            listOf(if (lit) Color(0xFFE5F3FF) else lamp.copy(alpha = .58f), lamp, lamp.copy(alpha = .42f)),
+            startY = 16f * sy,
+            endY = 21f * sy,
+        ),
+        point(46f, 16f), area(24f, 5f), CornerRadius(2.5f * sx),
     )
-    drawCircle(Color.White.copy(alpha = if (lit) .8f else .25f), 1.4f * sx, point(56f, 16f))
 
     // Vertical guide slots and end stops make the travel direction explicit.
     listOf(19f, 97f).forEach { x ->
@@ -212,18 +232,18 @@ private fun DrawScope.drawLever(position: Float, depth: Float, lamp: Color, lit:
     }
     rect(dark.copy(alpha = .65f), 23f, barY + 2f, 74f, 11f, 4f)
     drawRoundRect(
-        Brush.verticalGradient(listOf(Color(0xFF9CABBC), Color(0xFF536680), Color(0xFF2A394F))),
+        Brush.verticalGradient(listOf(Color(0xFFA8B5D3), Color(0xFF53648B), Color(0xFF283550))),
         point(22f, barY - 2f), area(72f, 9f), CornerRadius(3f * sx),
     )
     drawLine(Color(0xFFC2CDDB), point(26f, barY - 1f), point(90f, barY - 1f), sx)
     // A broad, bevelled grip rather than a small icon: the entire control is draggable.
     rect(dark, 29f, barY - 12f + depth, 58f, 21f, 6f)
     drawRoundRect(
-        Brush.verticalGradient(listOf(Color(0xFF586A84), Color(0xFF24354F), Color(0xFF101B2D))),
+        Brush.verticalGradient(listOf(Color(0xFF687BA8), Color(0xFF2E4064), Color(0xFF141E37))),
         point(29f, barY - 14f + depth), area(58f, 21f), CornerRadius(6f * sx),
     )
     drawRoundRect(
-        Color(0xFF7186A4), point(29f, barY - 14f + depth), area(58f, 21f), CornerRadius(6f * sx), style = Stroke(sx),
+        Color(0xFF8496C0), point(29f, barY - 14f + depth), area(58f, 21f), CornerRadius(6f * sx), style = Stroke(sx),
     )
     drawLine(Color(0xFF9AACBE).copy(alpha = .6f), point(35f, barY - 12f + depth), point(81f, barY - 12f + depth), sx)
     listOf(48f, 53f, 58f, 63f, 68f).forEach { x ->

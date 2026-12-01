@@ -1,5 +1,7 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.LightGuide
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -95,15 +97,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val routeBackground = Color(0xFF101724)
-private val routeBorder = Color(0xFF3B4961)
-private val routeText = Color(0xFFF5F7FB)
-private val routeMuted = Color(0xFFA1AEC4)
-private val routeBlue = Color(0xFF91ABFF)
-private val routeGreen = Color(0xFF80DEBE)
-private val routeRed = Color(0xFFFFB4AB)
-private val routeAmber = Color(0xFFF5C16C)
-private val routeCard = Color(0xFF151D2B)
+private val routeBackground = LightGuide.surface
+private val routeBorder = LightGuide.outline
+private val routeText = LightGuide.ink
+private val routeMuted = LightGuide.muted
+private val routeBlue = LightGuide.accent
+private val routeGreen = LightGuide.success
+private val routeRed = LightGuide.problem
+private val routeAmber = LightGuide.warning
+private val routeCard = LightGuide.panel
 
 
 @Composable

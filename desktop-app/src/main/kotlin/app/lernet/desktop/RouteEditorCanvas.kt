@@ -1,5 +1,7 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.LightGuide
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.VerticalScrollbar
@@ -175,7 +177,7 @@ internal fun RouteEditorCanvas(
     }
     val wheelZoom by rememberUpdatedState<(Float, Offset) -> Unit> { delta, at -> zoom(transform.zoom - delta * .08f, at) }
     Box(
-        modifier.clipToBounds().background(if (overview == null) Color(0xFF101724) else Color(0xFF131C29)).onSizeChanged { viewport = it }
+        modifier.clipToBounds().background(if (overview == null) LightGuide.background else LightGuide.surface).onSizeChanged { viewport = it }
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) {
@@ -238,7 +240,7 @@ internal fun RouteEditorCanvas(
                 while (x < size.width) {
                     var y = startY
                     while (y < size.height) {
-                        drawCircle(Color(0xFF28384D), .9.dp.toPx(), Offset(x, y))
+                        drawCircle(LightGuide.outlineMuted, .9.dp.toPx(), Offset(x, y))
                         y += step
                     }
                     x += step
@@ -246,12 +248,12 @@ internal fun RouteEditorCanvas(
             } else if (grid > 12f) {
                 var x = transform.pan.x % grid
                 while (x < size.width) {
-                    drawLine(Color(0xFF3B4961).copy(alpha = .22f), Offset(x, 0f), Offset(x, size.height), 1f)
+                    drawLine(LightGuide.outline.copy(alpha = .22f), Offset(x, 0f), Offset(x, size.height), 1f)
                     x += grid
                 }
                 var y = transform.pan.y % grid
                 while (y < size.height) {
-                    drawLine(Color(0xFF3B4961).copy(alpha = .22f), Offset(0f, y), Offset(size.width, y), 1f)
+                    drawLine(LightGuide.outline.copy(alpha = .22f), Offset(0f, y), Offset(size.width, y), 1f)
                     y += grid
                 }
             }
@@ -264,10 +266,10 @@ internal fun RouteEditorCanvas(
                 transform = transform.copy(pan = center - point * (density * transform.zoom))
                 fitted = true
             }
-        } else Surface(Modifier.align(Alignment.TopEnd).padding(10.dp), color = Color(0xFF151D2B), shape = RoundedCornerShape(12.dp)) {
+        } else Surface(Modifier.align(Alignment.TopEnd).padding(10.dp), color = LightGuide.panel, shape = RoundedCornerShape(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TextButton(onClick = { zoom(transform.zoom - .15f) }) { Text("−") }
-                Text("${(transform.zoom * 100).roundToInt()}%", color = Color(0xFFA1AEC4), fontSize = 12.sp)
+                Text("${(transform.zoom * 100).roundToInt()}%", color = LightGuide.muted, fontSize = 12.sp)
                 TextButton(onClick = { zoom(transform.zoom + .15f) }) { Text("+") }
                 TextButton(onClick = {
                     transform = RouteCanvasTransform.fit(bounds, viewport, density)
@@ -356,40 +358,40 @@ internal fun RouteEditorNodeFace(
     highlighted: Boolean = false,
     channel: Boolean = false,
     ordinal: String? = null,
-    highlightTone: Color = Color(0xFF91ABFF),
+    highlightTone: Color = LightGuide.accent,
 ) {
     Surface(
         modifier.width(210.dp).height(76.dp),
         color = if (muted) {
-            Color(0xFF202329)
+            LightGuide.surface
         } else if (selected) {
-            Color(0xFF243056)
+            LightGuide.selection
         } else if (channel) {
-            Color(0xFF302B22)
+            LightGuide.scheme.tertiaryContainer
         } else {
-            Color(0xFF151D2B)
+            LightGuide.panel
         },
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             if (selected || highlighted) 2.dp else 1.dp,
             if (selected) {
-                Color(0xFF91ABFF)
+                LightGuide.accent
             } else if (highlighted) {
                 highlightTone
             } else if (channel && !muted) {
-                Color(0xFFC4A566)
+                LightGuide.warning.copy(alpha = .7f)
             } else {
-                Color(0xFF3B4961)
+                LightGuide.outline
             }
         )
     ) {
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    title, color = if (muted) Color(0xFFA1AEC4) else Color(0xFFF5F7FB), fontWeight = FontWeight.SemiBold,
+                    title, color = if (muted) LightGuide.muted else LightGuide.ink, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp
                 )
-                Text(description, color = Color(0xFFA1AEC4), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                Text(description, color = LightGuide.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
                 Text(target, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
             }
             ordinal?.let { Text(it, color = tone, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp)) }
@@ -431,11 +433,11 @@ internal fun RouteEditorModal(
                     }
                 }
             },
-            color = Color(0xFF151D2B), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Color(0xFF3B4961)),
+            color = LightGuide.panel, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, LightGuide.outline),
         ) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(title, color = Color(0xFFF5F7FB), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                HorizontalDivider(color = Color(0xFF3B4961))
+                Text(title, color = LightGuide.ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                HorizontalDivider(color = LightGuide.outline)
                 val scroll = rememberScrollState()
                 Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                     Column(
@@ -446,7 +448,7 @@ internal fun RouteEditorModal(
                         VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                     }
                 }
-                HorizontalDivider(color = Color(0xFF3B4961))
+                HorizontalDivider(color = LightGuide.outline)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     if (showCancel) TextButton(onClick = onDismiss) { Text("Отмена · Esc") }
                     Button(onClick = onSave, enabled = canSave) { Text("$saveText · Ctrl+Enter") }

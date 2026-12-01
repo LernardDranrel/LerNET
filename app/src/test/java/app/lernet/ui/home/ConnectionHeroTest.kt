@@ -23,9 +23,11 @@ import app.lernet.config.model.Profile
 import app.lernet.config.model.ProfileSource
 import app.lernet.config.model.Group
 import app.lernet.config.repo.RouteOwners
+import app.lernet.R
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.policy.TunnelReachability
+import app.lernet.engine.policy.VpnStatus
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -77,6 +79,19 @@ class ConnectionHeroTest {
         }
         rule.onNodeWithContentDescription("Подключить").assertIsNotEnabled()
         rule.runOnIdle { assertThat(toggles).isEqualTo(0) }
+    }
+
+    @Test
+    fun stoppingKeepsItsOwnStatusAndDoesNotAskForAProfile() {
+        val status = VpnStatus.STOPPING
+        rule.setContent {
+            LerNetTheme {
+                ConnectionHero(vpn = status, status = status.text, enabled = false, onToggle = {})
+            }
+        }
+        rule.onNodeWithContentDescription(status.text).assertIsNotEnabled()
+        rule.onNodeWithText(status.text).assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.home_choose_before_connect)).assertDoesNotExist()
     }
 
     @Test

@@ -5,8 +5,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,30 +20,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lernet.R
+import app.lernet.ui.controls.WorkspaceModeSwitch
+import app.lernet.ui.motion.rememberReduceMotion
 
 /**
- * Mode switch «VPN | Эксперт» (audit N2/N19, mockup m4): an M3-style segmented button that lives in the
- * title of the top bar on both modes, so it no longer takes its own 48 dp row. Same component as on Windows.
+ * The mode switch occupies the same centred row under the toolbar in both workspaces.
  */
 @Composable
 fun AppModeTabs(expert: Boolean, onVpn: () -> Unit, onExpert: () -> Unit, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val description = stringResource(app.lernet.R.string.mode_switch)
-    Row(
-        modifier.clip(RoundedCornerShape(50))
-            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(50))
-            .padding(3.dp).selectableGroup().semantics { contentDescription = description },
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        ModeSegment(stringResource(R.string.expert_tab_vpn), !expert, onVpn, Modifier.weight(.8f), 4.dp)
-        ModeSegment(stringResource(R.string.expert_tab_expert), expert, onExpert, Modifier.weight(1.2f), 4.dp)
+    Box(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+        WorkspaceModeSwitch(
+            expert = expert,
+            vpnLabel = stringResource(R.string.expert_tab_vpn),
+            expertLabel = stringResource(R.string.expert_tab_expert),
+            description = stringResource(R.string.mode_switch),
+            onSelect = { if (it) onExpert() else onVpn() },
+            modifier = Modifier.widthIn(max = 230.dp).fillMaxWidth(),
+            minSegmentHeight = 42.dp,
+            reducedMotion = rememberReduceMotion(),
+        )
     }
 }
 

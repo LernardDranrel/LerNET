@@ -6,11 +6,11 @@ import app.lernet.engine.policy.TunnelReachability
 import app.lernet.engine.policy.VpnAction
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.VpnTone
+import app.lernet.engine.policy.PultStatus
 
+import app.lernet.ui.controls.ConnectionPowerButton
+import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.ProfileSelector
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.graphics.Brush
 import app.lernet.engine.text.HomeWords
 import app.lernet.engine.text.ImportWords
 import app.lernet.engine.text.JournalWords
@@ -86,7 +86,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.Role
@@ -122,31 +121,18 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.RowScope
 
-private val background = Color(0xFF0B1019)
-private val panel = Color(0xFF151D2B)
-private val blue = Color(0xFF91ABFF)
-private val muted = Color(0xFFA1AEC4)
-private val green = Color(0xFF80DEBE)
+private val background = LightGuide.background
+private val panel = LightGuide.panel
+private val blue = LightGuide.accent
+private val muted = LightGuide.muted
+private val green = LightGuide.success
 /** The one extra palette colour: amber for «нет связи · VPN держим» (same value as LerNetHold on Android). */
-internal val hold = Color(0xFFF0A93B)
+internal val hold = LightGuide.hold
 internal val APP_VERSION: String = AppVersionResource::class.java.getResourceAsStream("/lernet-version.txt")
     ?.bufferedReader()?.use { it.readText().trim() }?.takeIf { it.isNotBlank() } ?: "dev"
 private object AppVersionResource
 private data class ExpertArchivePreview(val raw: String, val fileName: String, val profiles: Int, val folders: Int)
-internal val desktopColors = darkColorScheme(
-    primary = blue, onPrimary = background,
-    primaryContainer = Color(0xFF293B62), onPrimaryContainer = Color(0xFFE1E8FF),
-    secondary = green, secondaryContainer = Color(0xFF23473F), onSecondaryContainer = Color(0xFFD2F8EA),
-    // The phone's LerNetWarn: notes like «переподключите VPN» and the «напрямую» badge are amber on both
-    // (the Material default here was pink).
-    tertiary = Color(0xFFF5C16C), onTertiary = background,
-    background = background, onBackground = Color(0xFFF5F7FB),
-    surface = Color(0xFF101724), onSurface = Color(0xFFECF0F8),
-    surfaceVariant = panel, onSurfaceVariant = muted,
-    outline = Color(0xFF3B4961), outlineVariant = Color(0xFF253249), error = Color(0xFFFFB4AB),
-    // The phone's error colours (core-ui LerNetErrorContainer…): the failure card is the same red on both.
-    onError = Color(0xFF690005), errorContainer = Color(0xFF8C1D18), onErrorContainer = Color(0xFFFFDAD6),
-)
+internal val desktopColors = LightGuide.scheme
 internal val desktopTypography = Typography(
     headlineMedium = TextStyle(fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold),
     headlineSmall = TextStyle(fontSize = 23.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold),
@@ -228,6 +214,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     val modeStates = rememberSaveableStateHolder()
     var expertTab by rememberSaveable { mutableStateOf(false) }
     var homeRequest by remember { mutableIntStateOf(0) }
+    var expertHomeRequested by remember { mutableStateOf(false) }
     // G1 as on the phone: the strip is for the other pages; the basic home says the state under its button.
     var basicHome by remember { mutableStateOf(true) }
     var expertConfirm by remember { mutableStateOf<ExpertIntent?>(null) }
@@ -294,23 +281,31 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
             Surface(color = background, contentColor = desktopColors.onBackground) {
                 if (startupCheck == null) DesktopUpdatePrompt()
                 Column(Modifier.fillMaxSize()) {
-                    // Both modes: VPN|Эксперт only in the right column so the sidebar reaches the window top.
+                    val reducedMotion = expertUi?.reducedMotion == true
+                    val expertOwns = expertUi != null && expertUi.phase != ExpertPhase.STOPPED
+                    DesktopModeTabs(
+                        expert = expertTab && expertUi != null,
+                        onSelect = { expertTab = it },
+                        status = workspaceStatus(expertUi, tunnel, ui).takeIf { expertTab || !basicHome || expertOwns },
+                        reducedMotion = reducedMotion,
+                        onStatusClick = {
+                            expertTab = expertOwns
+                            if (expertOwns) expertHomeRequested = true else homeRequest++
+                        },
+                        showBrand = true,
+                    )
+                    HorizontalDivider(color = desktopColors.outlineVariant)
                     Crossfade(expertTab, Modifier.weight(1f).fillMaxWidth(),
-                        animationSpec = tween(if (expertUi?.reducedMotion == true) 0 else 180), label = "workspace") { showExpert ->
+                        animationSpec = tween(if (reducedMotion) 0 else 160), label = "workspace") { showExpert ->
                         modeStates.SaveableStateProvider(showExpert) {
                             if (showExpert && expert != null && expertUi != null) {
                                 val splash = rememberDesktopExpertSplash()
                                 Box(Modifier.fillMaxSize()) {
-                                DesktopExpert(expertUi, onTemplateChange = expert::changeTemplate, topChrome = {
-                                    DesktopModeTabs(true, { expertTab = it },
-                                        status = workspaceStatus(expertUi, tunnel, ui),
-                                        reducedMotion = expertUi?.reducedMotion == true,
-                                        onStatusClick = {
-                                            val expertOwns = expertUi?.phase in setOf(ExpertPhase.RUNNING, ExpertPhase.STARTING, ExpertPhase.APPLYING, ExpertPhase.FAILED)
-                                            expertTab = expertOwns
-                                            homeRequest++
-                                        })
-                                }, onIntent = { intent ->
+                                DesktopExpert(expertUi, onTemplateChange = expert::changeTemplate,
+                                    showSidebarBrand = false,
+                                    overviewRequested = expertHomeRequested,
+                                    onOverviewShown = { expertHomeRequested = false },
+                                    onIntent = { intent ->
                                     when (intent) {
                                         ExpertIntent.OpenNetworkObservation -> networkWindowOpen = true
                                         ExpertIntent.Import -> chooseTransferFile(false)?.let { file ->
@@ -358,19 +353,11 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 if (splash.visible) DesktopExpertSplash()
                                 }
                             } else DesktopScreen(controller, homeRequest = homeRequest, onHomeShown = { basicHome = it },
+                                reducedMotion = reducedMotion, showSidebarBrand = false,
                                 onOpenNetwork = { networkWindowOpen = true }, onRequestElevation = {
                                 WindowsElevation.relaunchAsAdministrator()
                                     .onSuccess { expert?.close(); controller.close(); exitApplication() }
                                     .onFailure { controller.showMessage(app.lernet.engine.text.UserText.of(it, "Не удалось запросить права администратора")) }
-                            }, topChrome = {
-                                DesktopModeTabs(false, { expertTab = it },
-                                    status = workspaceStatus(expertUi, tunnel, ui).takeUnless { basicHome },
-                                    reducedMotion = expertUi?.reducedMotion == true,
-                                    onStatusClick = {
-                                        val expertOwns = expertUi?.phase in setOf(ExpertPhase.RUNNING, ExpertPhase.STARTING, ExpertPhase.APPLYING, ExpertPhase.FAILED)
-                                        expertTab = expertOwns
-                                        homeRequest++
-                                    })
                             })
                         }
                     }
@@ -511,23 +498,19 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
 
 /** One status line for the window strip; the words match the phone's status strip. */
 internal fun workspaceStatus(expertUi: ExpertUiState?, tunnel: TunnelSnapshot, ui: DesktopUiState): WorkspaceStatus {
-    val expertPhase = expertUi?.phase
-    if (expertUi != null && expertPhase != null && expertPhase != ExpertPhase.STOPPED) {
-        val active = expertUi.connections.count { it.active == true }
-        return when (expertPhase) {
-            ExpertPhase.RUNNING, ExpertPhase.APPLYING ->
-                if (expertUi.tunnelHealth == app.lernet.engine.policy.ExpertTunnelHealth.ERROR) {
-                    WorkspaceStatus("Своя схема · сбой выхода", StatusTone.PROBLEM)
-                } else if (expertUi.tunnelHealth == app.lernet.engine.policy.ExpertTunnelHealth.PENDING) {
-                    WorkspaceStatus("Своя схема · проверяем выход", StatusTone.HOLD)
-                } else {
-                    WorkspaceStatus("Своя схема работает · ${connectionCount(active)}", StatusTone.OK)
-                }
-            ExpertPhase.STARTING -> WorkspaceStatus("Своя схема включается…", StatusTone.PROGRESS)
-            ExpertPhase.STOPPING -> WorkspaceStatus("Своя схема выключается…", StatusTone.PROGRESS)
-            ExpertPhase.FAILED -> WorkspaceStatus("Своя схема: сбой", StatusTone.PROBLEM)
-            else -> WorkspaceStatus("")
+    val pult = expertUi?.pultStatus ?: PultStatus.OFF
+    when (pult) {
+        PultStatus.OFF -> Unit
+        PultStatus.WORKING -> {
+            val active = expertUi?.connections.orEmpty().count { it.active == true }
+            return WorkspaceStatus("Своя схема работает · ${connectionCount(active)}", StatusTone.OK)
         }
+        PultStatus.CHECKING -> return WorkspaceStatus("Своя схема · проверяем выход", StatusTone.HOLD)
+        PultStatus.HOLDING -> return WorkspaceStatus("Своя схема · сбой выхода", StatusTone.PROBLEM)
+        PultStatus.STARTING -> return WorkspaceStatus("Своя схема включается…", StatusTone.PROGRESS)
+        PultStatus.APPLYING -> return WorkspaceStatus("Своя схема · применяем изменения", StatusTone.PROGRESS)
+        PultStatus.STOPPING -> return WorkspaceStatus("Своя схема выключается…", StatusTone.PROGRESS)
+        PultStatus.PROBLEM -> return WorkspaceStatus("Своя схема: сбой", StatusTone.PROBLEM)
     }
     val profile = ui.saved.profiles.firstOrNull { it.id == ui.saved.selectedProfileId }?.name
     val vpn = ui.vpnStatus(tunnel)
@@ -565,6 +548,7 @@ private data class ExportSelection(val groupId: String?, val suggestedName: Stri
 @Composable
 internal fun DesktopScreen(controller: DesktopController, onRequestElevation: () -> Unit, onOpenNetwork: () -> Unit,
     preview: DesktopScreenPreview? = null, homeRequest: Int = 0, onHomeShown: (Boolean) -> Unit = {},
+    reducedMotion: Boolean = false, showSidebarBrand: Boolean = true,
     topChrome: @Composable () -> Unit = {}) {
     val liveUi by controller.state.collectAsState()
     val liveTunnel by controller.tunnel.state.collectAsState()
@@ -588,11 +572,10 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     BoxWithConstraints(Modifier.fillMaxSize()) {
     // Windows up to about 1100 px get a narrower config column with one-line rows.
     val compact = maxWidth < 1100.dp
-    // Sidebar to the window top; VPN|Эксперт + page tabs only in the right column (full-width tabs was wrong).
     Row(Modifier.fillMaxSize().background(background)) {
         // Mockup 03: the sidebar is not a menu any more; rules, journal and settings open from the top-right buttons.
         // Mockup 03: folders and configs live in a permanent left column (the desktop twin of the phone drawer).
-        DesktopWorkspaceSidebar(onOpenNetwork, width = if (compact) 248.dp else 316.dp) {
+        DesktopWorkspaceSidebar(onOpenNetwork, width = if (compact) 248.dp else 316.dp, showBrand = showSidebarBrand) {
             ConfigList(ui.saved, tunnel, ui.busy, ui.probes, controller, compact = compact,
                 onImport = { groupId -> importGroupId = groupId; importOpen = true },
                 onGroupRoutes = { groupId -> routeOwnerId = "grp_$groupId"; tab = Tab.ROUTES },
@@ -644,7 +627,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                                 val chosen = tab == item
                                 val fill by animateColorAsState(
                                     if (chosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                    tween(160),
+                                    tween(if (reducedMotion) 0 else 160),
                                 )
                                 Row(
                                     Modifier.height(34.dp).clip(RoundedCornerShape(9.dp)).background(fill)
@@ -695,7 +678,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         tried = ui.tried.takeIf { holding }, diagnostics = diagnostics,
                         onOpenRules = { owner -> routeOwnerId = owner; tab = Tab.ROUTES },
-                        onOpenJournal = { tab = Tab.DIAGNOSTICS }, connectionError = ui.connectionError)
+                        onOpenJournal = { tab = Tab.DIAGNOSTICS }, connectionError = ui.connectionError, reducedMotion = reducedMotion)
                     Tab.ROUTES -> DesktopRoutes(ui.saved, controller, routeOwnerId)
                     Tab.DIAGNOSTICS -> Diagnostics(tunnel, diagnostics, connectionHistory, controller)
                     Tab.SETTINGS -> Settings(ui.saved, controller, onRequestElevation, onOpenNetwork = onOpenNetwork,
@@ -1033,7 +1016,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     controller: DesktopController, onImport: (String?) -> Unit,
     localProxy: LocalProxyAccess?, tried: FailoverReport?, diagnostics: CoreDiagnostics,
     onOpenRules: (String) -> Unit, onOpenJournal: () -> Unit, detail: String? = null,
-    connectionError: ConnectionError? = null) {
+    connectionError: ConnectionError? = null, reducedMotion: Boolean = false) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     LaunchedEffect(selected?.id) { selected?.let { controller.probe(listOf(it.id)) } }
     if (selected == null) {
@@ -1077,7 +1060,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
             Column(Modifier.fillMaxWidth().testTag("home_center"), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // Orange while LerNET holds the tunnel, also when replies are jammed or every server is silent (as the phone).
-                ConnectionPower(vpn, statusTitle) {
+                ConnectionPower(vpn, statusTitle, reducedMotion) {
                     when (vpn.action) {
                         VpnAction.CONNECT -> controller.connect()
                         VpnAction.DISCONNECT -> controller.disconnect()
@@ -1482,48 +1465,22 @@ private fun SegmentedChoice(choices: List<Pair<String, String>>, selected: Strin
 }
 
 @Composable
-private fun ConnectionPower(vpn: VpnStatus, title: String, onClick: () -> Unit) {
-    val accent by animateColorAsState(vpnColor(vpn.tone), tween(250), label = "power-color")
-    val interactions = remember { MutableInteractionSource() }
-    val hovered by interactions.collectIsHoveredAsState()
-    val pressed by interactions.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .90f else if (hovered) .955f else 1f, tween(160), label = "power-depth")
-    val elevation by animateDpAsState(if (pressed) 0.dp else if (hovered) 2.dp else 9.dp, tween(160), label = "power-shadow")
-    val glow by animateFloatAsState(if (pressed) .12f else if (hovered) .20f else .30f, tween(180), label = "power-glow")
-    Column(Modifier.width(130.dp).hoverable(interactions)
-        .clickable(interactionSource = interactions, indication = null, enabled = vpn.action != VpnAction.WAIT, role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = when (vpn.action) {
+private fun ConnectionPower(vpn: VpnStatus, title: String, reducedMotion: Boolean, onClick: () -> Unit) {
+    ConnectionPowerButton(
+        action = when (vpn.action) {
             VpnAction.DISCONNECT -> "Отключить VPN"
             VpnAction.CONNECT -> "Подключить VPN"
             VpnAction.WAIT -> VpnStatus.STOPPING.text
-        }; stateDescription = title },
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(112.dp).graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            translationY = if (pressed) 3.dp.toPx() else if (hovered) 1.dp.toPx() else 0f
-            shadowElevation = elevation.toPx()
-            shape = CircleShape
-        }.clip(CircleShape)
-            .background(Brush.radialGradient(listOf(accent.copy(alpha = glow), Color(0xFF152238), Color(0xFF0D1522)))),
-            contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val center = Offset(size.width / 2f, size.height / 2f)
-                drawCircle(accent.copy(alpha = .17f), radius = size.minDimension * .47f, center = center,
-                    style = Stroke(1.dp.toPx()))
-                drawCircle(accent.copy(alpha = if (hovered) .42f else .65f), radius = size.minDimension * .39f, center = center,
-                    style = Stroke(2.6.dp.toPx()))
-                val radius = 16.dp.toPx()
-                drawArc(accent, startAngle = -45f, sweepAngle = 270f, useCenter = false,
-                    topLeft = Offset(center.x - radius, center.y - radius),
-                    size = androidx.compose.ui.geometry.Size(radius * 2, radius * 2),
-                    style = Stroke(4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-                drawLine(accent, Offset(center.x, center.y - 22.dp.toPx()), Offset(center.x, center.y + 3.dp.toPx()),
-                    strokeWidth = 4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-    }
+        },
+        status = title,
+        signal = vpnColor(vpn.tone),
+        lit = vpn != VpnStatus.OFF,
+        pending = vpn.isAwaitingResult,
+        enabled = vpn.action != VpnAction.WAIT,
+        diameter = 148.dp,
+        reducedMotion = reducedMotion,
+        onClick = onClick,
+    )
 }
 
 @Composable

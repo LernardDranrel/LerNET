@@ -1,5 +1,7 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.LightGuide
+
 import app.lernet.engine.text.EditorWords
 import app.lernet.engine.text.SettingsWords
 import androidx.compose.foundation.clickable
@@ -11,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
@@ -27,8 +28,8 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
 internal enum class EditorPage(val title: String) { LOCAL(EditorWords.LOCAL), REMOTE(EditorWords.REMOTE), JSON(EditorWords.ENGINE) }
-private val editorMuted = Color(0xFFA1AEC4)
-private val editorWarning = Color(0xFFF5C16C)
+private val editorMuted = LightGuide.muted
+private val editorWarning = LightGuide.warning
 
 @Composable
 fun DesktopProfileEditor(
@@ -99,7 +100,7 @@ internal fun DesktopProfileEditor(
 
     val content: @Composable () -> Unit = {
         MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
-            Surface(color = Color(0xFF101724), contentColor = desktopColors.onSurface) {
+            Surface(color = LightGuide.surface, contentColor = desktopColors.onSurface) {
                 Column(Modifier.fillMaxSize().padding(22.dp)) {
                     // As on the phone: the config's own name is the title.
                     Text(profile.name.ifBlank { EditorWords.TITLE }, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)

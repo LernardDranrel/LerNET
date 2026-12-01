@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -22,11 +23,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,11 +87,20 @@ fun DesktopExpert(
     onDeleteFolder: ((String) -> Unit)? = null,
     onRefreshSubscription: ((String) -> Unit)? = null,
     onTemplateChange: suspend (TemplateAction) -> String? = { "Шаблоны доступны в открытой рабочей области." },
+    showSidebarBrand: Boolean = true,
+    overviewRequested: Boolean = false,
+    onOverviewShown: () -> Unit = {},
 ) {
     // G3: the section is remembered for the session (mode switches included); a new launch opens the pult.
     var pageName by rememberSaveable { mutableStateOf(ExpertPage.OVERVIEW.name) }
     val page = ExpertPage.valueOf(pageName)
     val openPage: (ExpertPage) -> Unit = { pageName = it.name }
+    LaunchedEffect(overviewRequested) {
+        if (overviewRequested) {
+            openPage(ExpertPage.OVERVIEW)
+            onOverviewShown()
+        }
+    }
     val pageStates = rememberSaveableStateHolder()
     var confirmation by remember(state.selectedTemplateId) { mutableStateOf<ExpertIntent?>(null) }
     var recordedFlow by remember { mutableStateOf<ExpertConnection?>(null) }
@@ -112,8 +124,8 @@ fun DesktopExpert(
             }
         },
     ) {
-        // m3 / N1, N6: sections in the left column; flush to the window top (same nesting as VPN DesktopScreen).
-        if (page != ExpertPage.ROUTES) DesktopWorkspaceSidebar({ onIntent(ExpertIntent.OpenNetworkObservation) }, expertBrand = true) {
+        // The large routing map uses the same destinations from the local menu.
+        if (page != ExpertPage.ROUTES) DesktopWorkspaceSidebar({ onIntent(ExpertIntent.OpenNetworkObservation) }, showBrand = showSidebarBrand) {
             Column(Modifier.semantics { contentDescription = "Разделы Эксперта" }) {
                 ExpertNavPages.forEach { item ->
                     WorkspaceNavigationItem(item.title, page == item, { openPage(item) }, badge = navBadge(item, state))
@@ -132,7 +144,7 @@ fun DesktopExpert(
         Column(Modifier.weight(1f).fillMaxHeight()) {
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val smallHeader = maxWidth < 735.dp
-                Row(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFF0D1420)).padding(horizontal = 16.dp),
+                Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (page == ExpertPage.ROUTES) {
                         ExpertSectionMenu(page, openPage, configLibrary != null, appSettings != null, smallHeader) {

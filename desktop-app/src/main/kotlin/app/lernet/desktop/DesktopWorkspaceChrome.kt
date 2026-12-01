@@ -1,12 +1,10 @@
 package app.lernet.desktop
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -19,15 +17,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.WorkspaceModeSwitch
 
 /** Global status shown in the window strip on every page (G1): the same words on both platforms. */
 internal data class WorkspaceStatus(val text: String, val tone: StatusTone = StatusTone.NEUTRAL)
@@ -50,53 +48,56 @@ internal fun DesktopModeTabs(
     status: WorkspaceStatus? = null,
     reducedMotion: Boolean = false,
     onStatusClick: (() -> Unit)? = null,
+    showBrand: Boolean = false,
 ) {
-    // N19: one segmented button (M3 / Fluent), the same component as on the phone.
-    Box(Modifier.fillMaxWidth().height(if (expert) 46.dp else 52.dp).padding(horizontal = if (expert) 8.dp else 24.dp),
-        contentAlignment = if (expert) Alignment.CenterStart else Alignment.Center) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Row(Modifier.selectableGroup().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                listOf(false to "VPN", true to "Эксперт").forEach { (mode, title) ->
-                    val selected = mode == expert
-                    val fill by animateColorAsState(
-                        if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        tween(if (reducedMotion) 0 else 160),
-                    )
-                    Box(
-                        Modifier.width(if (expert) 72.dp else 140.dp).height(if (expert) 29.dp else 34.dp)
-                            .clip(RoundedCornerShape(8.dp)).background(fill)
-                            .selectable(selected, role = Role.Tab, onClick = { onSelect(mode) }),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            title, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(52.dp).background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val switchWidth = minOf(maxWidth, 204.dp)
+        val sideWidth = (maxWidth - switchWidth) / 2 - 12.dp
+        if (showBrand && sideWidth >= 98.dp) {
+            WorkspaceBrand(Modifier.align(Alignment.CenterStart))
+        }
+        WorkspaceModeSwitch(
+            expert, "VPN", "Эксперт", "Режим работы", onSelect,
+            modifier = Modifier.width(switchWidth),
+            reducedMotion = reducedMotion,
+        )
+        if (status != null && status.text.isNotBlank() && sideWidth >= 84.dp) {
+            val color = when (status.tone) {
+                StatusTone.OK -> LightGuide.success
+                StatusTone.PROGRESS -> LightGuide.accent
+                StatusTone.PROBLEM -> LightGuide.problem
+                StatusTone.HOLD -> LightGuide.hold
+                StatusTone.NEUTRAL -> LightGuide.muted
+            }
+            Row(
+                Modifier.align(Alignment.CenterEnd).widthIn(max = minOf(300.dp, sideWidth))
+                    .then(if (onStatusClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onStatusClick) else Modifier)
+                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(Modifier.size(7.dp).background(color, CircleShape))
+                Text(status.text, color = color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (status != null && status.text.isNotBlank()) {
-            val color = when (status.tone) {
-                StatusTone.OK -> MaterialTheme.colorScheme.secondary
-                StatusTone.PROGRESS -> androidx.compose.ui.graphics.Color(0xFFFFD27B)
-                StatusTone.PROBLEM -> MaterialTheme.colorScheme.error
-                StatusTone.HOLD -> androidx.compose.ui.graphics.Color(0xFFF1CC80)
-                StatusTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Box(Modifier.fillMaxWidth().padding(start = if (expert) 160.dp else 0.dp), contentAlignment = Alignment.CenterEnd) {
-            Text(
-                "● ${status.text}",
-                Modifier.widthIn(max = 300.dp)
-                    .then(if (onStatusClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onStatusClick) else Modifier)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                color = color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            }
+    }
+}
+
+@Composable
+private fun WorkspaceBrand(modifier: Modifier = Modifier, title: String = "LerNET", subtitle: Boolean = false) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Box(
+            Modifier.size(29.dp).background(LightGuide.background, RoundedCornerShape(7.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Text("L", color = LightGuide.ink, fontSize = 17.sp, fontWeight = FontWeight.Black) }
+        Column {
+            Text(title, color = LightGuide.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle) Text("для Windows", color = LightGuide.muted, fontSize = 12.sp)
         }
     }
 }
@@ -106,30 +107,17 @@ internal fun DesktopWorkspaceSidebar(
     onOpenNetwork: () -> Unit,
     width: androidx.compose.ui.unit.Dp = 196.dp,
     title: String = "LerNET",
-    expertBrand: Boolean = false,
+    showBrand: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
-        // Flush to the window top beside VPN|Эксперт (that strip lives only in the right column).
         Modifier.width(width).fillMaxHeight().background(MaterialTheme.colorScheme.surface)
             .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 24.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(34.dp).background(if (expertBrand) app.lernet.desktop.expert.ExpertColors.blue else androidx.compose.ui.graphics.Color.Black, RoundedCornerShape(9.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("L", color = if (expertBrand) app.lernet.desktop.expert.ExpertColors.background else androidx.compose.ui.graphics.Color.White,
-                    fontSize = 19.sp, fontWeight = FontWeight.Black)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("для Windows", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            }
+        if (showBrand) {
+            WorkspaceBrand(title = title, subtitle = true)
+            Spacer(Modifier.height(20.dp))
         }
-        Spacer(Modifier.height(24.dp))
         Column(Modifier.weight(1f)) { content() }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onOpenNetwork, modifier = Modifier.fillMaxWidth()) { Text("Анализ сети ↗", fontSize = 12.sp) }

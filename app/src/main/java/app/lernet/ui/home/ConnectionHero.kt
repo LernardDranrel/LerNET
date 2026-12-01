@@ -1,26 +1,10 @@
 package app.lernet.ui.home
 
 import android.os.SystemClock
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,153 +14,84 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.engine.policy.VpnAction
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.VpnTone
-import app.lernet.ui.icons.LerNetSymbols
+import app.lernet.ui.controls.ConnectionPowerButton
+import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.layout.rememberCompactMetrics
-import app.lernet.ui.motion.motionTween
 import app.lernet.ui.motion.rememberReduceMotion
-import app.lernet.ui.theme.LerNetOk
-import app.lernet.ui.theme.LerNetHold
 
-/** The connection action stays in the first viewport, with one clear session status. */
 @Composable
 internal fun ConnectionHero(
     vpn: VpnStatus,
     status: String,
     enabled: Boolean,
     onToggle: () -> Unit,
-    // False when a card below already offers the same action («Выключить VPN», «Повторить»): one action, not two.
+    // Holding and failure already offer the action next to their explanation.
     showAction: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val compact = rememberCompactMetrics().compact
-    val reduceMotion = rememberReduceMotion()
-    val connecting = vpn == VpnStatus.STARTING || vpn == VpnStatus.RECONNECTING
-    val active = vpn.action == VpnAction.DISCONNECT
-    val accent by animateColorAsState(
-        when (vpn.tone) {
-            VpnTone.OFF -> scheme.onSurfaceVariant
-            VpnTone.PROGRESS -> scheme.primary
-            VpnTone.WARNING -> LerNetHold
-            VpnTone.GOOD -> LerNetOk
-            VpnTone.BAD -> scheme.error
-        },
-        animationSpec = motionTween(reduceMotion, 240),
-        label = "power-accent",
-    )
+    val signal = when (vpn.tone) {
+        VpnTone.OFF -> LightGuide.muted
+        VpnTone.PROGRESS -> LightGuide.accent
+        VpnTone.WARNING -> LightGuide.hold
+        VpnTone.GOOD -> LightGuide.success
+        VpnTone.BAD -> LightGuide.problem
+    }
     val action = when (vpn.action) {
         VpnAction.CONNECT -> stringResource(R.string.connect)
         VpnAction.DISCONNECT -> stringResource(R.string.disconnect)
         VpnAction.WAIT -> vpn.text
     }
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val hovered by interaction.collectIsHoveredAsState()
-    val focused by interaction.collectIsFocusedAsState()
-    val depth by animateFloatAsState(
-        targetValue = if (!enabled) 0f else if (pressed) 1f else if (hovered) 0.45f else 0f,
-        animationSpec = motionTween(reduceMotion, 160),
-        label = "power-depth",
-    )
+    val compact = rememberCompactMetrics().compact
     var lockedUntil by remember { mutableLongStateOf(0L) }
-    // Audit H1/H2 (mockup m1): no frame and no «Ваше подключение» caption; rules are in the config line.
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            Modifier.size(if (compact) 166.dp else 190.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(Modifier.matchParentSize()) {
-                drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.17f), Color.Transparent)))
-                drawCircle(accent.copy(alpha = 0.09f), radius = size.minDimension * 0.46f, style = Stroke(1.dp.toPx()))
-                drawCircle(scheme.background.copy(alpha = 0.7f), radius = size.minDimension * 0.41f)
-            }
-            Box(
-                modifier = Modifier
-                    .size(if (compact) 124.dp else 142.dp)
-                    .graphicsLayer {
-                        scaleX = 1f - depth * 0.065f
-                        scaleY = 1f - depth * 0.065f
-                        translationY = depth * 3.dp.toPx()
-                    }
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                if (active) accent.copy(alpha = 0.18f) else scheme.surfaceContainerHigh,
-                                scheme.surfaceContainerLowest,
-                            ),
-                        ),
-                    )
-                    .border(
-                        if (focused) 3.dp else 2.dp,
-                        accent.copy(alpha = if (enabled) 0.7f - depth * 0.2f else 0.2f),
-                        CircleShape,
-                    )
-                    .hoverable(interaction, enabled = enabled)
-                    .clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        enabled = enabled,
-                        role = Role.Button,
-                        onClick = {
-                            val now = SystemClock.uptimeMillis()
-                            if (now >= lockedUntil) {
-                                lockedUntil = now + 320
-                                onToggle()
-                            }
-                        },
-                    )
-                    .semantics {
-                        contentDescription = action
-                        stateDescription = status
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    LerNetSymbols.power(), contentDescription = null, modifier = Modifier.size(52.dp),
-                    tint = if (enabled) accent else scheme.onSurfaceVariant,
-                )
-            }
-            if (connecting) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(if (compact) 140.dp else 158.dp),
-                    color = accent,
-                    strokeWidth = 2.dp,
-                    trackColor = Color.Transparent,
-                )
-            }
-        }
+        ConnectionPowerButton(
+            action = action,
+            status = status,
+            signal = signal,
+            lit = vpn != VpnStatus.OFF,
+            pending = vpn.isAwaitingResult,
+            enabled = enabled,
+            diameter = if (compact) 166.dp else 190.dp,
+            reducedMotion = rememberReduceMotion(),
+            onClick = {
+                val now = SystemClock.uptimeMillis()
+                if (now >= lockedUntil) {
+                    lockedUntil = now + 320
+                    onToggle()
+                }
+            },
+        )
         Text(
             status,
             style = MaterialTheme.typography.headlineMedium,
-            color = if (vpn == VpnStatus.OFF) scheme.onSurface else accent,
+            color = if (vpn == VpnStatus.OFF) scheme.onSurface else signal,
             textAlign = TextAlign.Center,
         )
-        if (showAction || !enabled) Text(
-            if (!enabled) stringResource(R.string.home_choose_before_connect)
-            else stringResource(if (active) R.string.home_tap_disconnect else R.string.home_tap_connect),
-            style = MaterialTheme.typography.bodyMedium,
-            color = scheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        val hint = when {
+            vpn.action == VpnAction.WAIT -> null
+            !enabled -> R.string.home_choose_before_connect
+            !showAction -> null
+            vpn.action == VpnAction.DISCONNECT -> R.string.home_tap_disconnect
+            else -> R.string.home_tap_connect
+        }
+        hint?.let {
+            Text(
+                stringResource(it),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }

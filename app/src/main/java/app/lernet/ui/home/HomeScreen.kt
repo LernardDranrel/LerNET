@@ -134,7 +134,7 @@ fun HomeScreen(
                 // Audit N19 (mockup m1): the mode switch is a segmented button, not folder tabs.
                 onOpenExpert?.let {
                     app.lernet.ui.expert.AppModeTabs(false, {}, it,
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("home_mode_switch"))
+                        Modifier.testTag("home_mode_switch"))
                 }
                 if (expertActive && onOpenExpert != null) TextButton(onClick = onOpenExpert, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.expert_active_on_simple))

@@ -16,6 +16,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.lernet.ui.home.HomeScreen
+import app.lernet.ui.home.HomeUiState
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.engine.policy.ExpertSessionPhase
@@ -105,6 +107,36 @@ class ExpertChromeTest {
             assertThat(diag).isEqualTo(1)
             assertThat(settings).isEqualTo(1)
         }
+    }
+
+    @Test
+    fun modeSelectorKeepsItsPositionBetweenVpnAndExpert() {
+        var expert by mutableStateOf(false)
+        rule.setContent {
+            LerNetTheme {
+                if (expert) {
+                    ExpertScreen(
+                        state = ExpertUiState(runtime = null, inventory = null),
+                        snackbar = remember { SnackbarHostState() },
+                        onVpn = { expert = false },
+                        onIntent = {}, onStart = {}, onExport = {}, onAndroidSettings = {},
+                        permissionDenied = false,
+                    )
+                } else {
+                    HomeScreen(
+                        state = HomeUiState(loading = false, engineAvailable = true),
+                        onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
+                        onOpenRoutes = {}, onRefreshHop = {}, onOpenExpert = { expert = true },
+                    )
+                }
+            }
+        }
+        val vpnPosition = rule.onNodeWithTag("home_mode_switch").fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithText("Эксперт", substring = false).performClick()
+        val expertPosition = rule.onNodeWithTag("expert_mode_switch").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertThat(expertPosition).isEqualTo(vpnPosition)
+        rule.onNodeWithText("VPN", substring = false).performClick()
+        rule.onNodeWithTag("home_mode_switch").assertIsDisplayed()
     }
 
     @Test
