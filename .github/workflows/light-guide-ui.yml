@@ -24,11 +24,16 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -d "$ANDROID_HOME/build-tools/36.0.0" ]]; then
             sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
           fi
-      - name: Run the Home and Expert UI fixtures
+      - name: Render the Home, Expert, settings and network UI fixtures
         run: >-
           bash gradlew :app:testDebugUnitTest
           --tests app.lernet.ui.home.ConnectionHeroTest
+          --tests app.lernet.ui.home.HomeStatesScreenshotTest
           --tests app.lernet.ui.expert.ExpertChromeTest
+          --tests app.lernet.ui.expert.ExpertReviewShotsTest
+          --tests app.lernet.ui.expert.ExpertBranchNavigationTest
+          --tests app.lernet.ui.settings.SettingsProxyScreenshotTest
+          --tests app.lernet.ui.network.NetworkObservationScreenTest
           --configure-on-demand --max-workers=3 --console=plain
       - uses: actions/upload-artifact@v4
         if: always()
