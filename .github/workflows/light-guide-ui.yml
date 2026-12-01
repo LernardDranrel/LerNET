@@ -1,0 +1,41 @@
+name: Light Guide Android UI
+on:
+  push:
+    branches: [codex/light-guide-android-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  android-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Make Android SDK components available
+        shell: bash
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -d "$ANDROID_HOME/build-tools/36.0.0" ]]; then
+            sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          fi
+      - name: Run the Home and Expert UI fixtures
+        run: >-
+          bash gradlew :app:testDebugUnitTest
+          --tests app.lernet.ui.home.ConnectionHeroTest
+          --tests app.lernet.ui.expert.ExpertChromeTest
+          --configure-on-demand --max-workers=3 --console=plain
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: light-guide-android-ui
+          path: |
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
+            app/build/reports/ui
+          if-no-files-found: warn
+          retention-days: 7
