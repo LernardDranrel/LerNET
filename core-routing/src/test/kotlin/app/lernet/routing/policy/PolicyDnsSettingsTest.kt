@@ -28,4 +28,13 @@ class PolicyDnsSettingsTest {
         assertTrue(PolicyDnsSettings().isValid())
         assertTrue(PolicyDnsSettings(PolicyDnsMode.CUSTOM, "10.20.30.250").isValid())
     }
+
+    @Test fun `field guidance follows the same bounds as the policy`() {
+        assertTrue(PolicyDnsSettings.validServer("1.0.0.0"))
+        assertTrue(PolicyDnsSettings.validServer("223.255.255.255"))
+        assertEquals(DnsIpv4PartIssue.RANGE, PolicyDnsSettings.serverPartIssue("224", first = true))
+        assertEquals(DnsIpv4PartIssue.RANGE, PolicyDnsSettings.serverPartIssue("256", first = false))
+        assertEquals(DnsIpv4PartIssue.LEADING_ZERO, PolicyDnsSettings.serverPartIssue("01", first = false))
+        assertEquals(DnsIpv4PartIssue.DIGITS, PolicyDnsSettings.serverPartIssue("3:53", first = false))
+    }
 }

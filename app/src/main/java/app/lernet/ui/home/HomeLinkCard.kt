@@ -36,6 +36,7 @@ import app.lernet.engine.ConnectionState
 import app.lernet.engine.TrafficDisplay
 import app.lernet.engine.policy.VpnTone
 import app.lernet.engine.text.HomeWords
+import app.lernet.ui.controls.LightGuideKey
 import app.lernet.ui.controls.ProfileSelector
 import app.lernet.ui.status.HopPathLine
 import app.lernet.ui.theme.LerNetOk
@@ -93,11 +94,12 @@ internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSna
         var fullConfirm by rememberSaveable { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.home_link_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            TextButton(
+            LightGuideKey(
+                label = if (running) stringResource(R.string.home_latency_checking) else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL,
                 onClick = { profileId?.let { onIntent(HomeIntent.ProbeProfiles(listOf(it))) } },
                 enabled = profileId != null && !running,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("home_link_check"),
-            ) { Text(if (running) stringResource(R.string.home_latency_checking) else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL) }
+                modifier = Modifier.testTag("home_link_check"),
+            )
             TextButton(
                 onClick = { fullConfirm = true },
                 enabled = profileId != null && !running && !connected,

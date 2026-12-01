@@ -11,11 +11,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import app.lernet.config.policy.PolicyWorkspace
 import app.lernet.ui.home.HomeScreen
 import app.lernet.ui.home.HomeUiState
@@ -24,6 +30,8 @@ import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.engine.policy.ExpertSessionPhase
 import app.lernet.engine.policy.TunIdentity
 import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.routing.policy.PolicyDnsMode
+import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -33,6 +41,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class, qualifiers = "w390dp-h844dp-xxhdpi")
@@ -155,6 +164,47 @@ class ExpertChromeTest {
     }
 
     @Test
+    fun expertDnsPastesAnAddressAndKeepsTheFormOpenOnFailedSave() {
+        val original = PolicyDnsSettings(PolicyDnsMode.SYSTEM, "10.20.30.53")
+        val policy = NetworkPolicy(dns = original)
+        val submissions = mutableListOf<PolicyDnsSettings>()
+        rule.setContent {
+            LerNetTheme {
+                ExpertScreen(
+                    state = ExpertUiState(runtime = ExpertRuntimeState(saved = policy), inventory = bundle),
+                    snackbar = remember { SnackbarHostState() },
+                    onVpn = {}, onIntent = {}, onStart = {}, onExport = {}, onAndroidSettings = {},
+                    permissionDenied = false,
+                    onSaveDns = { before, next ->
+                        assertThat(before).isEqualTo(original)
+                        submissions += next
+                        "Не удалось сохранить черновик"
+                    },
+                )
+            }
+        }
+        rule.onNodeWithTag("expert_pult_dns").performScrollTo().performClick()
+        rule.onNodeWithTag("expert_dns_path_target").assertTextEquals("DNS сети")
+        rule.onNodeWithText("Свой сервер").performClick().assertIsSelected()
+        capture("android-dns-form.png", dialog = true)
+
+        rule.onNodeWithTag("dns_ipv4_0").performClick().performTextInput("224.21.30.54")
+        rule.onNodeWithTag("dns_ipv4_hint").assertTextEquals("Первая часть должна быть от 1 до 223.")
+        rule.onNodeWithTag("expert_dns_save").assertIsNotEnabled()
+        rule.runOnIdle { assertThat(submissions).isEmpty() }
+        capture("android-dns-invalid.png", dialog = true)
+
+        rule.onNodeWithTag("dns_ipv4_0").performTextReplacement("172")
+        rule.onNodeWithTag("expert_dns_path_target").assertTextEquals("172.21.30.54")
+        rule.onNodeWithTag("expert_dns_save").assertIsEnabled().performClick()
+        rule.onNodeWithText("Не удалось сохранить черновик").assertIsDisplayed()
+        rule.onNodeWithTag("expert_dns_save").assertIsEnabled()
+        rule.runOnIdle {
+            assertThat(submissions).containsExactly(PolicyDnsSettings(PolicyDnsMode.CUSTOM, "172.21.30.54"))
+        }
+    }
+
+    @Test
     fun splashShowsOnlyOnFirstEntry() {
         val context: Context = rule.activity.applicationContext
         context.getSharedPreferences("lernet_ui", Context.MODE_PRIVATE).edit().clear().commit()
@@ -177,12 +227,13 @@ class ExpertChromeTest {
         assertThat(ExpertSplashMemory.seen(context)).isTrue()
     }
 
-    private fun capture(name: String) {
+    private fun capture(name: String, dialog: Boolean = false) {
         val file = File("build/reports/ui/$name")
         file.parentFile?.mkdirs()
         rule.waitForIdle()
         rule.runOnUiThread {
-            val view = rule.activity.window.decorView
+            val view = if (dialog) requireNotNull(ShadowDialog.getLatestDialog()?.window).decorView
+                else rule.activity.window.decorView
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

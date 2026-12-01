@@ -10,6 +10,7 @@ import app.lernet.engine.policy.PultStatus
 
 import app.lernet.ui.controls.ConnectionPowerButton
 import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.LightGuideKey
 import app.lernet.ui.controls.ProfileSelector
 import app.lernet.engine.text.HomeWords
 import app.lernet.engine.text.ImportWords
@@ -1221,9 +1222,10 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
     Panel(Modifier.fillMaxWidth().testTag("home_link_card"), compact = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(HomeWords.LINK_TITLE, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { controller.probe(listOf(selected.id)) }, enabled = !checking, modifier = Modifier.testTag("home_link_check")) {
-                Text(if (checking) HomeWords.CHECKING_BUTTON else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL)
-            }
+            LightGuideKey(
+                if (checking) HomeWords.CHECKING_BUTTON else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL,
+                { controller.probe(listOf(selected.id)) }, Modifier.testTag("home_link_check"), enabled = !checking,
+            )
             TextButton(
                 onClick = { fullConfirm = true }, enabled = !checking && !running,
                 modifier = Modifier.testTag("home_link_check_full"),
