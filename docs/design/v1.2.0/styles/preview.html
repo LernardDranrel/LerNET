@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru"><head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Окно LerNET</title><link rel="icon" href="lernet.png">
+  <link rel="stylesheet" href="ui.css">
+  <script defer src="catalog.js"></script><script defer src="session.js"></script><script defer src="hardware.js"></script><script defer src="preview.js"></script>
+</head><body data-theme="stock">
+  <div class="window">
+    <header class="titlebar">
+      <button class="tool mobile-only" data-op="profiles" aria-label="Конфиги" title="Конфиги"><span class="ico ico-menu"></span></button>
+      <div class="brand"><img src="lernet.png" alt="" width="24" height="24"><strong>LerNET</strong></div>
+      <div id="modes" class="mode-tabs segment" role="group" aria-label="Режим работы"></div>
+      <div class="title-tools">
+        <button class="tool" data-page="network" aria-label="Анализ сети" title="Анализ сети"><span class="ico ico-network"></span></button>
+        <button class="tool" data-page="settings" aria-label="Настройки" title="Настройки"><span class="ico ico-settings"></span></button>
+      </div>
+    </header>
+    <aside id="sidebar" class="sidebar" aria-label="Рабочая область"></aside>
+    <main>
+      <nav id="commandbar" class="commandbar" aria-label="Разделы режима"></nav>
+      <div id="work" class="work" tabindex="-1"></div>
+    </main>
+    <footer id="statusbar" class="statusbar"></footer>
+  </div>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <header><span id="detail-kind"></span><button class="tool close" type="button" data-op="close" aria-label="Закрыть">×</button></header>
+    <h2 id="detail-title"></h2><div id="detail-body"></div>
+  </dialog>
+  <div id="notice" role="status" aria-live="polite"></div>
+</body></html>

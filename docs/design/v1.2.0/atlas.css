@@ -8,6 +8,7 @@ button { cursor:pointer; } :focus-visible { outline:2px solid var(--green);outli
 .layout { display:grid;grid-template-columns:230px minmax(0,1fr);flex:1;min-height:0; }
 .layout.hide-outline { grid-template-columns:minmax(0,1fr); }.layout.hide-outline aside { display:none; }
 #outline { border-right:1px solid var(--edge);padding:16px 13px;overflow:auto; } #outline>label { font-size:16px;font-weight:620; } #find { width:100%;margin:9px 0; }
+.style-gallery { display:block;margin-bottom:16px;font-size:13px; }
 .group h2 { font-size:13px;font-weight:650;color:var(--green);margin:14px 0 3px; }
 .entry { display:block;width:100%;text-align:left;background:transparent;border:0;color:var(--muted);padding:5px 8px; }
 .entry[aria-current="page"] { color:var(--ink);background:#294139; }.entry:hover {background:#233238;}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru"><head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; frame-src 'self' file:; img-src 'self' file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Варианты оформления LerNET</title><link rel="icon" href="lernet.png">
+  <link rel="stylesheet" href="gallery.css"><script defer src="catalog.js"></script><script defer src="gallery.js"></script>
+</head><body>
+<header class="gallery-head">
+  <a class="brand" href="#" aria-label="Галерея LerNET"><img src="lernet.png" alt="" width="31" height="31"><strong>LerNET</strong><span>Дизайн 1.2.0</span></a>
+  <button type="button" class="head-key" id="compare"><i class="pair-icon" aria-hidden="true"></i>Сравнить два</button>
+</header>
+<main id="gallery">
+  <div class="intro"><div><h1>Варианты оформления</h1><p>Одна компоновка LerNET, десять исполнений кнопки и рубильника. Откройте вариант, чтобы попробовать управление.</p></div><a class="source" href="original.jpg" target="_blank" rel="noopener">Исходный LerNET ↗</a></div>
+  <div class="catalog-bar">
+    <div class="tabs" aria-label="Фильтр галереи"><button id="all" aria-pressed="true">Все варианты <span>10</span></button><button id="short" aria-pressed="false">Отмеченные <span id="count">0</span></button></div>
+    <div class="catalog-controls"><div class="device" id="catalog-screen" role="group" aria-label="Главный экран миниатюр"></div><div class="device" id="catalog-device" role="group" aria-label="Платформа миниатюр"></div></div>
+  </div>
+  <div id="cards" class="cards"></div>
+  <div id="share-picks" hidden><label for="picks-text">Ваш выбор для обсуждения</label><input id="picks-text" readonly></div>
+</main>
+<main id="viewer" hidden>
+  <div class="review-heading"><button id="back" class="back">← Все варианты</button><div class="title-group"><h1 id="review-title"></h1><p id="review-note"></p></div><div id="arrows"></div></div>
+  <div class="review-bar"><div class="device" id="review-device" role="group" aria-label="Платформа макета"></div>
+    <label>Экран <select id="screen"></select></label><label>Состояние <select id="state"></select></label>
+  </div>
+  <div class="frames" id="frames"></div>
+</main>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>
