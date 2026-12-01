@@ -141,6 +141,51 @@ async function connectionWorkspace(p,platform){
   await p.locator('#work-tabs [data-nav="profile"]').click();
   assert.match(await p.locator(".cartridge").innerText(),/Задержка при выборе[\s\S]*Выход · Рабочий VPN/);
 }
+async function tactileControls(p,platform){
+  await load(p,platform,"expert-dns","draft");
+  const first=p.locator("#expert-part-0"), last=p.locator("#expert-part-3");
+  await last.press("End");
+  assert.equal(await last.inputValue(),"255");
+  assert.equal(await p.locator('[data-octet="3"] .prev').textContent(),"254");
+  await last.press("ArrowUp");
+  assert.equal(await last.inputValue(),"255");
+  await last.press("ArrowDown");
+  assert.equal(await last.inputValue(),"254");
+  await first.fill("192.0.2.53");
+  assert.equal(await first.inputValue(),"192");
+  assert.equal(await last.inputValue(),"53");
+  await first.press("End");
+  assert.equal(await first.inputValue(),"223");
+  assert.equal(await first.getAttribute("aria-valuemax"),"223");
+  const lamp=p.locator(".session .status-lamp");
+  const colors=new Set();
+  for(const phase of ["disconnected","starting","ready","timeout"]){
+    await load(p,platform,"profile",phase);
+    colors.add(await lamp.evaluate(node=>getComputedStyle(node).getPropertyValue("--lamp-color")));
+  }
+  assert.equal(colors.size,4);
+  await load(p,platform,"export");
+  await p.emulateMedia({reducedMotion:"no-preference"});
+  const moved=await p.locator("#x-flows").evaluate(el=>{
+    const actuator=el.nextElementSibling.firstChild;
+    const initial=getComputedStyle(actuator).transform;
+    el.click();
+    const motion=actuator.getAnimations().find(animation=>animation.transitionProperty==="transform");
+    if(!motion)return false;
+    motion.finish();
+    return el.checked&&getComputedStyle(actuator).transform!==initial;
+  });
+  assert.equal(moved,true);
+  await p.emulateMedia({reducedMotion:"reduce"});
+  await load(p,platform,"targets");
+  const direct=p.locator('.patch-jack[data-id="direct"]');
+  await direct.focus();await p.keyboard.press("Space");
+  assert.equal(await direct.getAttribute("aria-pressed"),"true");
+  assert.equal(await p.locator("body").getAttribute("data-screen"),"targets");
+  assert.match(await p.locator("#session-rev").textContent(),/12$/);
+  await p.locator('#changes [data-op="discard"]').click();
+  assert.equal(await p.locator('.patch-jack[data-id="vpn"]').getAttribute("aria-pressed"),"true");
+}
 async function editingJourney(p,platform) {
   await load(p,platform,"conditions");
   await p.locator("#x-kind").selectOption("IP-сеть");
@@ -176,8 +221,8 @@ async function editingJourney(p,platform) {
 async function sizes(p,platform) {
   for(const width of (platform==="android"?[320,360,600]:[768,1024,1600])) {
     await p.setViewportSize({width,height:800});
-    for(const id of ["profile","folder-policy","rule-editor","config-preview","graph","packets","stop","export"]){
-      await load(p,platform,id);await invariant(p,platform+"/"+width+"/"+id);
+    for(const id of ["profile","folder-policy","rule-editor","config-preview","graph","packets","stop","export","expert-dns"]){
+      await load(p,platform,id,id==="expert-dns"?"draft":undefined);await invariant(p,platform+"/"+width+"/"+id);
     }
   }
 }
@@ -250,7 +295,7 @@ async function run(platform,browser){
     assert.match(await p.locator("#inspector").innerText(),/Решение в 09:42:16/);
     await p.goBack();await p.locator('[data-op="recorded-rule"]').waitFor({state:"visible"});
   }
-  await platformSettings(p,platform);await connectionWorkspace(p,platform);await sizes(p,platform);
+  await platformSettings(p,platform);await connectionWorkspace(p,platform);await tactileControls(p,platform);await sizes(p,platform);
   await ctx.close();return count;
 }
 (async()=>{
@@ -268,6 +313,6 @@ async function run(platform,browser){
     await p.frameLocator("iframe").locator("#inspector").getByRole("heading",{name:"Только счётчики"}).waitFor();
     await p.close();
     assert.deepEqual(consoleErrors,[]);assert.deepEqual(attemptedHttp,[]);assert.deepEqual(failures,[]);
-    console.log(JSON.stringify({screens:pages.length,windows:counts[0],android:counts[1],additionalLayoutChecks:48,httpRequests:attemptedHttp.length,errors:failures.length}));
+    console.log(JSON.stringify({screens:pages.length,windows:counts[0],android:counts[1],additionalLayoutChecks:54,httpRequests:attemptedHttp.length,errors:failures.length}));
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);if(failures.length)console.error(failures.slice(0,20));if(consoleErrors.length)console.error(consoleErrors.slice(0,4));process.exitCode=1;});

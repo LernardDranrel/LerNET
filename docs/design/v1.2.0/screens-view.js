@@ -1,5 +1,5 @@
 function createDesignViews(ctx) {
-  const { state, html, btn, details, block, notice, show, render, changes, platform } = ctx;
+  const { state, html, btn, details, block, toggle, switchPosition, restoreControl, patchBay, notice, show, render, changes, platform } = ctx;
   const { flows, targets, simulate, effectivePort } = reviewModel;
   const values = () => state.drafts.properties;
   const transient = {};
@@ -70,7 +70,7 @@ function createDesignViews(ctx) {
     return fields.filter(f => visible(id,f)).map(f => {
       const key = "x-" + f.id, value = read(id,f);
       const attrs = 'id="' + key + '" data-property="' + f.id + '"';
-      if (f.type === "checkbox") return '<label class="toggle"><input ' + attrs + ' type="checkbox"' + (value ? " checked" : "") + '><span>' + html(f.label) + '</span></label>';
+      if (f.type === "checkbox") return toggle(attrs,value,f.label);
       let ctl;
       if (f.type === "select") {
         const options = id === "external" && f.id === "type" && platform() === "android" ? f.options.filter(v => v !== "Системный интерфейс") : f.options;
@@ -146,8 +146,7 @@ function createDesignViews(ctx) {
     if (name === "config") {
       return table(id,configRows())+'<details class="config-json"><summary>Фрагмент DNS в формате JSON</summary><pre>'+html(JSON.stringify({dns:{servers:state.drafts.dns.map(d=>({type:d.transport,server:d.host,server_port:Number(effectivePort(d))||null}))}},null,2))+'</pre></details>';
     }
-    if (name === "targets") return '<div class="choices">' + Object.entries(targets).map(([v,n]) =>
-      btn("set-target",n,"minor" + (state.drafts.rules.find(r=>r.id===state.selected.routes)?.target===v ? " marked" : ""),v)).join("") + '</div>';
+    if (name === "targets") return patchBay.markup(selectedRule());
     if(name==="integration")return details([["Поверхность",platform()==="windows"?"Трей LerNET":"Уведомление LerNET"],["Состояние сеанса",document.getElementById("session-state").textContent]]);
     if(name==="proxy")return details([["Адрес слушателя","127.0.0.1:2080"],["Источник","Задаёт реализация локального прокси 1.1.12"]]);
     if (name === "apps" || name==="vpn-apps") {
@@ -281,15 +280,17 @@ function createDesignViews(ctx) {
         render();document.getElementById("x-prefix")?.focus({preventScroll:true});return true;
       }
     }
-    const recompose=field.type==="select" || field.type==="checkbox";
-    if ((recompose && kind!=="change") || (!recompose && kind!=="input")) return true;
+    const discrete=field.type==="select" || field.type==="checkbox";
+    if(kind!==(discrete?"change":"input"))return true;
+    const recompose=field.type==="select" || field.type==="checkbox" && screenContent[state.extra].fields.some(item=>item.when?.[0]===field.id);
+    const position=recompose?switchPosition(el):null;
     write(state.extra,field,field.type==="checkbox" ? el.checked : el.value);
     if(state.extra==="appearance") {
       const p=screenContent.appearance.fields;
       document.documentElement.dataset.motion=read("appearance",p[0])==="Сократить"?"reduce":"system";
       document.documentElement.dataset.size=read("appearance",p[1])==="Увеличенный"?"large":"regular";
     }
-    if(recompose){render();document.getElementById(el.id)?.focus({preventScroll:true});}
+    if(recompose){render();restoreControl(el.id,position);}
     else {refreshFields();changes();}
     return true;
   }
@@ -302,7 +303,14 @@ function createDesignViews(ctx) {
       case "sample-review": state.importText=importExample;render();return true;
       case "parse-import": show("import-review");return true;
       case "add-import": {const info=imported();if(info.error){notice(info.error);return true;}ctx.addImport(info.rows[0][1]);return true;}
-      case "set-target": {const rule=state.drafts.rules.find(r=>r.id===state.selected.routes);if(rule && targets[id]) rule.target=id;show("rule-editor");return true;}
+      case "set-target": {
+        const rule=selectedRule();
+        if(rule && Object.hasOwn(targets,id) && rule.target!==id){
+          rule.target=id;render();
+          document.querySelector('.patch-jack[aria-pressed="true"]')?.focus({preventScroll:true});
+        }
+        return true;
+      }
       case "copy-template": {const n=read("templates",screenContent.templates.fields[0]);if(!n.trim()){notice("Введите название");return true;}state.templateNames.push(n);render();notice("Копия создана в примере");return true;}
       case "archive-demo": state.archiveReview=true;render();return true;
       case "grant": ctx.grant();return true;

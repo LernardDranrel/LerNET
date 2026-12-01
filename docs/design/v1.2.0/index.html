@@ -16,6 +16,8 @@
   <script defer src="screens-view.js"></script>
   <script defer src="library-view.js"></script>
   <script defer src="connection-view.js"></script>
+  <script defer src="ipv4-dials.js"></script>
+  <script defer src="patch-bay.js"></script>
   <script defer src="workspace.js"></script>
 </head>
 <body>
@@ -31,7 +33,7 @@
         <button type="button" data-op="screen" data-id="expert" data-mode="expert">Эксперт</button>
       </div>
       <div class="top-tools">
-        <span class="session"><i aria-hidden="true"></i><span id="session-state" role="status"></span></span>
+        <span class="session"><i class="status-lamp" aria-hidden="true"></i><span id="session-state" role="status"></span></span>
         <button type="button" class="pane-key inspector-key" id="toggle-inspector" data-op="pane" data-id="right"
           aria-label="Сведения" aria-controls="inspector" aria-expanded="false" title="Сведения"><i aria-hidden="true"></i></button>
         <button type="button" class="pane-key network-key" data-nav="network" aria-label="Анализ сети"

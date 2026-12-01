@@ -135,6 +135,21 @@ def copy_design_item(raw, name):
         encode(image, CATALOG / name)
 
 
+def copy_animation(raw, animation):
+    target = CATALOG / animation["image"]
+    source = raw / Path(animation["image"]).relative_to("images").with_suffix("")
+    images = []
+    for frame in sorted(source.glob("*.png")):
+        with Image.open(frame) as image:
+            images.append(image.convert("RGB"))
+    assert len(images) >= 5 and len({image.size for image in images}) == 1, source
+    durations = [animation["intervalMs"]] * (len(images) - 1) + [1050]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    images[0].save(target, "WEBP", save_all=True, append_images=images[1:], duration=durations, loop=0, quality=89, method=4)
+    with Image.open(target) as animation_image:
+        assert animation_image.is_animated, target
+
+
 def add_native(data, zip_path):
     with ZipFile(zip_path) as android:
         for platform, entries in (("windows", windows_entries()), ("android", android_entries())):
@@ -222,8 +237,12 @@ def library_detail(raw):
     encode(board, CATALOG / "library.webp")
 
 
+def frames(data):
+    return [frame for item in data["items"] for state in item["variants"] for frame in state["frames"]]
+
+
 def image_names(data):
-    return [frame["image"] for item in data["items"] for state in item["variants"] for frame in state["frames"]]
+    return [name for frame in frames(data) for name in (frame["image"], frame.get("animation", {}).get("image")) if name]
 
 
 def remove_obsolete_images(data):
@@ -241,7 +260,7 @@ def remove_obsolete_images(data):
 def package(data, destination):
     files = [
         "index.html", "workspace.css", "light-guide.css", "map.js", "model.js", "screen-content.js",
-        "screens-view.js", "library-view.js", "connection-view.js", "workspace.js", "lernet.png",
+        "screens-view.js", "library-view.js", "connection-view.js", "ipv4-dials.js", "patch-bay.js", "workspace.js", "lernet.png",
         "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
         "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp",
     ]
@@ -273,17 +292,20 @@ def main():
     assert data["http"] == 0
     for platform in ("windows", "android"):
         assert sum(item["platform"] == platform and item["type"] != "Действие" for item in data["items"]) == data["screens"]
-    names = image_names(data)
+    names = [frame["image"] for frame in frames(data)]
     assert len(names) == len(set(names)) == data["frameCount"]
+    animations = [frame["animation"] for frame in frames(data) if "animation" in frame]
     with ThreadPoolExecutor(max_workers=4) as workers:
         list(workers.map(lambda name: copy_design_item(args.raw, name), names))
+        list(workers.map(lambda animation: copy_animation(args.raw, animation), animations))
     add_native(data, args.android_zip)
     overview(args.raw)
     library_detail(args.raw)
     remove_obsolete_images(data)
     (CATALOG / "frames.js").write_text("const renderCatalog = " + json.dumps(data, ensure_ascii=False) + ";\n", encoding="utf-8")
-    all_images = package(data, args.bundle)
-    print(json.dumps({"design": data["frameCount"], "compose": all_images - data["frameCount"], "all": all_images,
+    package(data, args.bundle)
+    all_frames = len(frames(data))
+    print(json.dumps({"design": data["frameCount"], "compose": all_frames - data["frameCount"], "all": all_frames,"animations":len(animations),
                       "archiveBytes": args.bundle.stat().st_size}))
 
 

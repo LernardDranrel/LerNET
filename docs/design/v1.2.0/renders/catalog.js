@@ -125,6 +125,16 @@
       button(value.label,()=>select({variant:value.id,frame:0}),value.id===state.variant)));
     $("frame").src=current.image;
     $("frame").alt=item.title+" · "+variant.label+" · "+current.label;
+    const play=$("play-motion");
+    $("motion-control").hidden=!current.animation;
+    play.textContent="Показать движение";
+    play.setAttribute("aria-pressed","false");
+    play.onclick=current.animation?()=>{
+      const playing=play.getAttribute("aria-pressed")==="true";
+      $("frame").src=playing?current.image:current.animation.image;
+      play.textContent=playing?"Показать движение":"Остановить движение";
+      play.setAttribute("aria-pressed",String(!playing));
+    }:null;
     $("position").textContent=(state.frame+1)+" / "+variant.frames.length+" · "+current.label;
     $("prev").disabled=state.frame===0;
     $("next").disabled=state.frame===variant.frames.length-1;

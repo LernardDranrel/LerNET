@@ -12,6 +12,8 @@
   const primary = $("#primary-content"), inspector = $("#inspector");
   const section = $(".primary"), rail = $("#library-pane");
   const compactLibrary=matchMedia("(max-width:760px)"), compactInspector=matchMedia("(max-width:1139px)");
+  const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
+  const allowMotion=()=>!reducedMotion.matches && document.documentElement.dataset.motion!=="reduce";
   let pane=null, pinnedInspector=true;
   const historyKey = String(performance.timeOrigin);
   const historyViews = new Map();
@@ -35,6 +37,18 @@
   const input = (id, label, value, attrs = "") => field('<label for="' + id + '">' + html(label) + '</label>',
     '<input id="' + id + '" value="' + html(value) + '" ' + attrs + '>');
   const btn = (op, label, css = "minor", value = "") => '<button type="button" class="' + css + '" data-op="' + op + '" data-id="' + html(value) + '">' + html(label) + '</button>';
+  const toggle = (attributes, on, label) => '<label class="toggle"><input '+attributes+' type="checkbox" role="switch"'+(on?' checked':'')+
+    '><span class="switch-well" aria-hidden="true"><i></i></span><span>'+html(label)+'</span></label>';
+  const switchPosition = el => el.type==="checkbox" && el.nextElementSibling?.classList.contains("switch-well") && allowMotion() ?
+    getComputedStyle(el.nextElementSibling.firstChild).transform : null;
+  function restoreControl(id,position){
+    const el=document.getElementById(id);
+    el?.focus({preventScroll:true});
+    if(position && el && allowMotion()){
+      const actuator=el.nextElementSibling.firstChild, end=getComputedStyle(actuator).transform;
+      if(position!==end)actuator.animate([{transform:position},{transform:end}],{duration:185,easing:"cubic-bezier(.21,.76,.26,1)"});
+    }
+  }
   const details = pairs => '<dl>' + pairs.map(([key, val]) => '<dt>' + html(key) + '</dt><dd>' + html(val) + '</dd>').join("") + '</dl>';
   const block = (title, body) => '<section class="block"><h3>' + html(title) + '</h3>' + body + '</section>';
   const selectedId = () => state.selected[state.page];
@@ -69,8 +83,9 @@
   const impactLabel=()=>({hot:"Новые соединения после подтверждения ядра",restart:"Для этой правки нужен новый сеанс",next:"При следующем подключении"})[applyMode()];
   let connectionTimer;
   const library=createLibraryView({state,html,btn,block,pick,show:showScreen,render,notice,choose:chooseConfig,useFor:schemeUsage});
-  const connection=createConnectionView({state,html,btn,library,powerControl});
-  const views = createDesignViews({state, html, btn, details, block, notice, show:showScreen, render, changes:renderChanges,
+  const connection=createConnectionView({state,html,btn,library,powerControl,allowMotion});
+  const patchBay=createPatchBay(primary,{html,targets});
+  const views = createDesignViews({state, html, btn, details, block, toggle, switchPosition, restoreControl, patchBay, notice, show:showScreen, render, changes:renderChanges,
     platform:currentPlatform, inspectorHeading, impactLabel, openDetail, addImport, grant, stop:() => startTransition(false)});
   function addImport(detail){
     const config=library.addImported(detail);
@@ -300,6 +315,7 @@
     return {rules,active,label:active?"Активный выход":rules.length?"В схеме":""};
   }
   function setSource(source){
+    connection.beginExchange();
     state.vpnSource=source;state.vpnConfig=source.kind==="profile"?source.id:null;state.folderOutcome=null;
   }
   function chooseConfig(id,kind="profile"){
@@ -403,11 +419,21 @@
   }
   const dnsDraft=()=>state.drafts.properties["expert-dns"]||{source:"network",address:"10.20.30.53"};
   const dnsParts=()=>Array.from({length:4},(_,i)=>dnsDraft().address.split(".")[i]||"");
+  const dnsRange=i=>i?{min:0,max:255}:{min:1,max:223};
+  function storeDnsParts(parts){
+    state.drafts.properties["expert-dns"]={...dnsDraft(),address:parts.slice(0,4).join(".")};
+    primary.querySelectorAll("[data-expert-octet]").forEach((input,i)=>{
+      if(input.value!==(parts[i]||""))input.value=parts[i]||"";
+    });
+    refreshExpertDns();renderChanges();
+  }
+  const dials=createIpv4Dials(primary,{html,read:dnsParts,range:dnsRange,commit:storeDnsParts});
   function dnsIssue(part,i){
     if(!part)return "Заполни все четыре части адреса.";
     if(!/^\d+$/.test(part))return "В части "+(i+1)+" нужны только цифры.";
     if(/^0\d/.test(part))return "Убери ведущий ноль в части "+(i+1)+".";
-    if(Number(part)<(i?0:1)||Number(part)>(i?255:223))
+    const {min,max}=dnsRange(i);
+    if(Number(part)<min||Number(part)>max)
       return i?"Часть "+(i+1)+" должна быть от 0 до 255.":"Первая часть должна быть от 1 до 223.";
     return "";
   }
@@ -416,13 +442,10 @@
     const d=dnsDraft(), custom=d.source==="custom";
     const sources=[["network","Исходная сеть"],["custom","Свой сервер"]].map(([value,label])=>
       '<button data-op="expert-dns-source" data-id="'+value+'" aria-pressed="'+(value===d.source)+'">'+label+'</button>').join("");
-    const slots=dnsParts().map((part,i)=>(i?'<span aria-hidden="true">·</span>':"")+
-      '<input id="expert-part-'+i+'" aria-label="Часть IPv4 '+(i+1)+' из 4" inputmode="numeric"'+
-      ' data-expert-octet="'+i+'" value="'+html(part)+'" aria-describedby="expert-ipv4-error">').join("");
     return '<div class="dns-source-band" role="group" aria-label="Источник DNS">'+sources+'</div>'+
       '<div class="dns-route" id="dns-route"><div><small>Предпросмотр</small><b>Прямой DNS</b></div><i aria-hidden="true"></i>'+
       '<div><small>Сервер</small><b class="mono" id="expert-dns-target"></b></div></div>'+
-      (custom?'<div class="ipv4-field"><span>Адрес DNS-сервера <strong>IPv4</strong></span><div class="ipv4-cells">'+slots+
+      (custom?'<div class="ipv4-field"><span>Адрес DNS-сервера <strong>IPv4</strong></span><div class="ipv4-cells">'+dials.markup()+
       '</div><small id="expert-ipv4-error" aria-live="polite"></small></div>':
       '<div class="card pad">Настройки текущей сети<br><small>Источник обновится при смене подключения.</small></div>')+
       '<details class="config-json"><summary>Какие запросы изменятся</summary><p class="sub">Защищённые ветки используют DNS своего выхода. Адрес VPN-сервера разрешается через исходную сеть.</p></details>'+
@@ -435,7 +458,8 @@
     $("#expert-dns-target").textContent=custom?(invalid?"Проверь адрес":dnsDraft().address):"DNS сети";
     const parts=dnsParts();
     primary.querySelectorAll("[data-expert-octet]").forEach((el,i)=>el.setAttribute("aria-invalid",String(Boolean(parts[i]&&dnsIssue(parts[i],i)))));
-    if($("#expert-ipv4-error"))$("#expert-ipv4-error").textContent=parts.map(dnsIssue).find(Boolean)||"Четыре числа. Можно вставить адрес целиком.";
+    if($("#expert-ipv4-error"))$("#expert-ipv4-error").textContent=parts.map(dnsIssue).find(Boolean)||"Поверните кольцо или введите число. IPv4 можно вставить целиком.";
+    dials.refresh();
   }
   function renderPrimary() {
     const meta=designMap.byId[state.screenId];
@@ -531,7 +555,7 @@
       if(!rule.conditions?.kind || rule.conditions.kind==="Домен")panel += pick("rule-kind", "Условие домена", { exact: "Точный домен", suffix: "Домен и поддомены" }, rule.kind) +
         input("rule-host", "Имя домена", rule.host, 'autocomplete="off" spellcheck="false" aria-describedby="field-error"');
       else panel+=block("Условие",details([["Совпадение",ruleDescription(rule)]]));
-      panel+='<label class="toggle"><input type="checkbox" class="check" id="rule-enabled"' + (rule.enabled ? ' checked' : '') + '>Правило включено</label>';
+      panel+=toggle('id="rule-enabled"',rule.enabled,"Правило включено");
     }
     panel += pick("rule-target", "Куда направить", targets, rule.target) +
       '<p id="field-error" class="error-text" aria-live="polite"></p>' +
@@ -649,7 +673,7 @@
     const [label,tone]=sessionLabels[sessionPhase()];
     $(".session").dataset.tone=tone;$("#session-state").textContent=(otherOwner()?ownerName()+" · ":"")+label;
     renderPrimary(); renderInspector(); renderChanges();modal();library.refresh();library.renderShelf();syncPanes();
-    observeMechanism();paintLayout();if(state.extra)views.refreshFields();
+    connection.syncExchange(primary);observeMechanism();paintLayout();patchBay.draw();if(state.extra)views.refreshFields();
   }
   function renderTabs(parts){
     const expert=state.mode==="expert";
@@ -666,9 +690,9 @@
     row.innerHTML=tabs.map(([id,label])=>'<button type="button" data-nav="'+id+
       '"'+(id===active?' aria-current="page"':'')+'>'+label+'</button>').join("");
   }
-  function refreshedEditor(id) {
+  function refreshedEditor(id,position) {
     renderPrimary(); renderInspector(); renderChanges();
-    document.getElementById(id)?.focus({ preventScroll: true });
+    restoreControl(id,position);
   }
   document.addEventListener("input", event => {
     const el = event.target;
@@ -676,9 +700,7 @@
     if(el.matches("[data-expert-octet]")){
       const parts=el.value.includes(".")?el.value.split("."):dnsParts();
       if(!el.value.includes("."))parts[Number(el.dataset.expertOctet)]=el.value;
-      state.drafts.properties["expert-dns"]={source:"custom",address:parts.slice(0,4).join(".")};
-      primary.querySelectorAll("[data-expert-octet]").forEach((field,i)=>{if(field!==el || el.value.includes("."))field.value=parts[i]||"";});
-      refreshExpertDns();renderChanges();return;
+      storeDnsParts(parts);return;
     }
     if(views.handleInput(el,"input"))return;
     if (el.id === "flow-query" || el.id === "report-query") {
@@ -706,7 +728,7 @@
       case "dns-inherit": activeDns(id).inheritPort = el.value === "yes"; break;
       default: return;
     }
-    refreshedEditor(el.id);
+    refreshedEditor(el.id,switchPosition(el));
   });
   document.addEventListener("click", event => {
     const button = event.target.closest("button"); if (!button || button.disabled) return;
@@ -724,6 +746,8 @@
       case "screen": showScreen(id);return;
       case "pane": togglePane(id);return;
       case "close-pane": closePane();return;
+      case "patch-plug": primary.querySelector('.patch-jack[aria-pressed="true"]')?.focus();return;
+      case "patch-rule": state.selected.routes=id;showScreen("targets");return;
       case "choose-shelf":
         state.vpnPick=!state.vpnPick;
         if(compactLibrary.matches && state.vpnPick)togglePane("left");
@@ -792,7 +816,7 @@
   let edgeSwipe=null, suppressSwipeClick=false;
   document.addEventListener("pointerdown",event=>{
     if(event.pointerType!=="touch" || !compactLibrary.matches || $("#decision-dialog").open ||
-      event.target.closest("input,textarea,select,[data-mechanism],[data-grip],[data-library-grip],[data-canvas-node]"))return;
+      event.target.closest("input,textarea,select,[data-mechanism],[data-grip],[data-library-grip],[data-canvas-node],.octet-dial,.patch-plug"))return;
     const x=event.clientX, distanceRight=innerWidth-x;
     const from=pane==="left" && rail.contains(event.target)?"close-left":
       pane==="right" && inspector.contains(event.target)?"close-right":
@@ -844,8 +868,14 @@
   function renderRouteWorkspace() {
     const graph=state.screenId==="graph";
     const move=(r,i)=>r.kind==="default"?"":'<span class="move-actions"><button title="Переместить выше" aria-label="Переместить выше: '+html(r.name)+'" data-op="move-up" data-id="'+r.id+'"'+(i===0?" disabled":"")+'>↑</button><button title="Переместить ниже" aria-label="Переместить ниже: '+html(r.name)+'" data-op="move-down" data-id="'+r.id+'"'+(i>=state.drafts.rules.length-2?" disabled":"")+'>↓</button></span>';
+    function exit(rule){
+      const label=html(rule.enabled?targets[rule.target]:"Выключено");
+      return graph?'<button class="node-target module-port" type="button" data-op="patch-rule" data-id="'+rule.id+
+        '" aria-label="Выход правила '+html(rule.name)+' · '+label+'"><i aria-hidden="true"></i>'+label+'</button>':
+        '<span class="node-target">'+label+'</span>';
+    }
     const rules=state.drafts.rules.map((r,i)=>'<div class="rule-line" data-rule="'+r.id+'">'+(r.kind==="default"?'<span class="grip fixed">└</span>':'<button class="grip" data-grip="'+r.id+'" aria-label="Перенести '+html(r.name)+'" title="Перетащите правило. Alt + стрелка меняет приоритет">⠿</button>')+
-      '<button class="node" data-op="select" data-id="'+r.id+'"><b>'+html(r.name)+'</b><small>'+html(ruleDescription(r))+'</small></button><span class="node-target">'+html(r.enabled?targets[r.target]:"Выключено")+'</span>'+move(r,i)+'</div>').join("");
+      '<button class="node" data-op="select" data-id="'+r.id+'"><b>'+html(r.name)+'</b><small>'+html(ruleDescription(r))+'</small></button>'+exit(r)+move(r,i)+'</div>').join("");
     return '<div class="seg">'+btn("screen","Список",graph?"minor":"minor marked","routes")+btn("screen","Схема",graph?"minor marked":"minor","graph")+
       btn("screen","Расположение","minor","graph-layout")+'</div>'+
       '<div class="route-tree '+(graph?"as-graph":"")+'">'+(graph?'<div class="tree-root">Трафик устройства</div>':'')+rules+'</div>'+
@@ -879,13 +909,15 @@
     const scale=Math.min(devicePixelRatio||1,2);
     canvas.width=width*scale;canvas.height=height*scale;
     const g=canvas.getContext("2d");g.scale(scale,scale);
-    g.lineWidth=1.5;g.strokeStyle="#798bbd";g.lineJoin="round";
+    g.lineJoin="round";g.lineCap="round";
     const [x,y]=layoutPoints.root;
     for(const [id,p] of Object.entries(layoutPoints)){
       if(id==="root")continue;
       g.beginPath();g.moveTo(x*width,y*height);
-      g.lineTo(x*width,(y+.14)*height);
-      g.lineTo(p[0]*width,(y+.14)*height);g.lineTo(p[0]*width,p[1]*height);g.stroke();
+      const bus=Math.min(height-8,(y+.14)*height);
+      g.lineTo(x*width,bus);g.lineTo(p[0]*width,bus);g.lineTo(p[0]*width,p[1]*height);
+      g.lineWidth=5;g.strokeStyle="#0b1425";g.stroke();
+      g.lineWidth=2;g.strokeStyle="#8ca6d4";g.stroke();
     }
   }
   function moveCanvasNode(node,x,y){
@@ -949,12 +981,18 @@
     if(!drag)return;
     if(!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
     if(!drag.moved){drag.moved=true;drag.source.classList.add("drag-source");document.body.append(drag.label);}
-    drag.label.style.left=Math.max(6,Math.min(e.clientX+10,innerWidth-drag.label.offsetWidth-7))+"px";
-    drag.label.style.top=Math.max(6,Math.min(e.clientY+12,innerHeight-drag.label.offsetHeight-7))+"px";
     drag.target?.classList.remove("drop-target");
     const target=dropRow(e,drag);
     drag.target=canUse(targetKey(target,drag),drag)?target:null;
     drag.target?.classList.add("drop-target");
+    const cartridge=drag.target?.dataset.libraryDrop==="vpn-source";
+    if(cartridge!==drag.label.classList.contains("cassette-preview")){
+      drag.label.classList.toggle("cassette-preview",cartridge);
+      if(cartridge)drag.label.innerHTML=connection.dragFace(drag.id.split("/")[0],drag.source.dataset.label);
+      else drag.label.textContent=drag.source.dataset.label||drag.source.querySelector(".node b").textContent;
+    }
+    drag.label.style.left=Math.max(6,Math.min(e.clientX+10,innerWidth-drag.label.offsetWidth-7))+"px";
+    drag.label.style.top=Math.max(6,Math.min(e.clientY+12,innerHeight-drag.label.offsetHeight-7))+"px";
   });
   surface.addEventListener("pointerup",e=>{
     if(nodeDrag){nodeDrag.node.classList.remove("moving");nodeDrag=null;return;}

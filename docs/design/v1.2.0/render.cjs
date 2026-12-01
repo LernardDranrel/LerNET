@@ -29,12 +29,12 @@ async function open(page,platform,id,state="ready") {
   else await page.goto(destination);
   await page.waitForFunction(([id,state])=>document.body.dataset.screen===id && document.body.dataset.variant===state,[id,state]);
 }
-async function still(page,name) {
+async function still(page,name,options={}) {
   assert.ok(!filenames.has(name),name);
   filenames.add(name);
   const file=shot(name);
   fs.mkdirSync(path.dirname(file),{recursive:true});
-  await page.screenshot({path:file,animations:"disabled",caret:"hide"});
+  await page.screenshot({path:file,animations:"disabled",caret:"hide",...options});
   return "images/"+name+".webp";
 }
 async function settled(page) {
@@ -197,12 +197,53 @@ async function point(page,selector) {
   assert.ok(box,selector);
   return {x:box.x+box.width/2,y:box.y+box.height/2};
 }
+async function recordCassette(page,key,mode){
+  const dock=page.locator('.source-dock[data-exchange="'+mode+'"]');
+  const duration=await dock.evaluate(el=>{
+    const animations=el.getAnimations({subtree:true}).filter(animation=>animation.id.startsWith("cassette-"));
+    for(const animation of animations)animation.pause();
+    return animations[0]?.effect.getTiming().duration;
+  });
+  assert.ok(duration>=600);
+  assert.equal(await dock.locator(".departing").count(),mode==="replace"?1:0);
+  const readout=page.locator(".session-readout");
+  await readout.evaluate(el=>{el.style.visibility="hidden";});
+  const box=await dock.boundingBox(), viewport=page.viewportSize();
+  const x=Math.max(0,Math.floor(box.x-46)), y=Math.max(0,Math.floor(box.y-43));
+  const clip={x,y,width:Math.min(viewport.width,Math.ceil(box.x+box.width+46))-x,
+    height:Math.min(viewport.height,Math.ceil(box.y+box.height+13))-y};
+  const seek=time=>dock.evaluate((el,time)=>{
+    for(const animation of el.getAnimations({subtree:true}))if(animation.id.startsWith("cassette-"))animation.currentTime=time;
+  },time);
+  await seek(duration*.24);
+  const angles=await dock.locator(".slot-lock>i").evaluateAll(locks=>locks.map(lock=>getComputedStyle(lock).transform));
+  assert.ok(angles.length===2 && angles.every(angle=>angle!=="none" && angle!=="matrix(1, 0, 0, 1, 0, 0)"));
+  if(mode==="replace"){
+    await seek(duration*.51);
+    for(const cassette of await dock.locator(".cartridge").all())assert.equal(await cassette.evaluate(el=>getComputedStyle(el).opacity),"0");
+  }
+  await seek(duration*.98);
+  const image=await still(page,key,{clip,animations:"allow"});
+  const animationKey=key+"-motion", folder=path.join(output,animationKey), intervalMs=32;
+  fs.mkdirSync(folder,{recursive:true});
+  const count=Math.ceil(duration/intervalMs)+1;
+  for(let i=0;i<count;i++){
+    await seek(Math.min(i*intervalMs,duration-.1));
+    await page.screenshot({path:path.join(folder,String(i).padStart(3,"0")+".png"),clip,animations:"allow",caret:"hide"});
+  }
+  await dock.evaluate(el=>el.getAnimations({subtree:true}).filter(animation=>animation.id.startsWith("cassette-")).forEach(animation=>animation.finish()));
+  await page.locator('.source-dock:not([data-exchange])').waitFor();
+  await readout.evaluate(el=>{el.style.removeProperty("visibility");});
+  return {image,animation:{image:"images/"+animationKey+".webp",intervalMs}};
+}
 async function track(page,platform,screen,id,title,steps,options={}) {
   await open(page,platform,screen,options.state);
   const frames=[], names=[];
-  const capture=async (label)=>{
+  const capture=async (label,exchange)=>{
     names.push(...await controls(page));
-    frames.push({label,image:await still(page,platform+"/gestures/"+id+"-"+(frames.length+1))});
+    const key=platform+"/gestures/"+id+"-"+(frames.length+1);
+    const visual=exchange?await recordCassette(page,key,exchange):{image:await still(page,key)};
+    frames.push({label,...visual});
   };
   await steps(capture);
   return catalogItem(platform,map.byId[screen],{
@@ -501,6 +542,77 @@ async function interactions(page,platform) {
     await page.locator("#folder-region").selectOption("only");
     await capture("Политика папки · только та же страна");
   },{state:"disconnected"});
+  await add("profile","cassette-insert","Первая кассета в гнезде",async capture=>{
+    await capture("Пустое гнездо принимает файл конфига");
+    await page.locator("#import-text").fill("vless://00000000-0000-4000-8000-000000000001@gateway.example:443");
+    await page.locator("#first-review").click();
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.locator('[data-op="add-import"]').click();
+    await capture("Кассета входит в гнездо. Фиксаторы поворачиваются","insert");
+    assert.equal(await page.locator("#session-state").innerText(),"Отключено");
+    await capture("Конфиг установлен и готов к подключению");
+    await page.emulateMedia({reducedMotion:"reduce"});
+  },{state:"empty"});
+  await add("profile","cassette-swap","Замена кассеты",async capture=>{
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    if(platform==="windows"){
+      const source=await point(page,shelf('[data-library-grip="folder/work"]'));
+      const socket=await point(page,central('.source-dock'));
+      await gesture(page,platform,source,socket,async()=>{
+        await page.locator('.cassette-preview').waitFor();
+        await capture("Кассета папки подведена к гнезду");
+      });
+    }else{
+      await page.locator('button.cartridge').tap();
+      await capture("Выбор кассеты в левой панели");
+      await page.locator(shelf('[data-op="shelf-folder"][data-id="work"]')).tap();
+    }
+    await capture("Фиксаторы открываются. Старая кассета выходит, новая встаёт на её место","replace");
+    assert.match(await page.locator('button.cartridge').innerText(),/Папка[\s\S]*Работа/);
+    await capture("Кассета папки закреплена в гнезде");
+    await page.emulateMedia({reducedMotion:"reduce"});
+  },{state:"disconnected"});
+  await add("export","physical-switch","Тумблер настройки",async capture=>{
+    const field=page.locator('#x-flows');
+    await field.focus();
+    assert.equal(await field.isChecked(),false);
+    await capture("Сведения о соединениях выключены");
+    await page.keyboard.press("Space");
+    assert.equal(await field.isChecked(),true);
+    await capture("Тумблер удерживает включённое положение");
+  });
+  await add("expert-dns","ipv4-dials","Поворот колец IPv4",async capture=>{
+    const field=page.locator('#expert-part-3');
+    await field.fill("253");
+    await capture("На кольце видны соседние значения");
+    const dial=page.locator('.octet-dial[data-octet="3"]');
+    await dial.scrollIntoViewIfNeeded();
+    const box=await dial.boundingBox(), x=box.x+box.width/2, y=box.y+box.height/2, r=box.width*.44;
+    await gesture(page,platform,{x:x+r,y},{x:x+r*.86,y:y+r*.50},async()=>{
+      assert.equal(await field.inputValue(),"255");
+      assert.equal(await dial.locator(".prev").textContent(),"254");
+      assert.equal(await dial.locator(".next").textContent(),"");
+      await capture("Кольцо упёрлось в 255. Сверху видна грань 254");
+    });
+    await page.locator("#expert-part-0").fill("192.0.2.254");
+    assert.equal(await field.inputValue(),"254");
+    await capture("Адрес можно ввести целиком");
+  },{state:"draft"});
+  await add("graph","patch-cable","Переподключение кабеля правила",async capture=>{
+    await capture("У каждого модуля есть выход");
+    await page.locator('[data-op="patch-rule"][data-id="office"]').click();
+    const plug=await point(page,".patch-plug");
+    const direct=await point(page,'.patch-jack[data-id="direct"] i');
+    await capture("Кабель ведёт от правила к рабочему VPN");
+    await gesture(page,platform,plug,direct,async()=>{
+      await page.locator('.patch-jack[data-id="direct"].jack-hover').waitFor();
+      assert.equal(await page.locator('.patch-jack[data-id="vpn"]').getAttribute("aria-pressed"),"true");
+      await capture("Штекер подведён к прямому выходу");
+    });
+    assert.equal(await page.locator('.patch-jack[data-id="direct"]').getAttribute("aria-pressed"),"true");
+    assert.equal(await page.locator('#changes [data-op="save"]').count(),1);
+    await capture("Новая связь видна на схеме и сохранится в черновике");
+  });
   return frames;
 }
 async function platformFrames(browser,platform) {

@@ -16,6 +16,7 @@ for (const item of manifest.items) {
     delete variant.href;
     for (const frame of variant.frames) {
       frame.image = dataUrl(frame.image,"image/webp");
+      if(frame.animation)frame.animation.image=dataUrl(frame.animation.image,"image/webp");
       frames++;
     }
   }

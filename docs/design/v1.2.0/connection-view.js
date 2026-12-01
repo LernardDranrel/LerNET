@@ -1,21 +1,90 @@
-function createConnectionView({state, html, btn, library, powerControl}) {
+function createConnectionView({state, html, btn, library, powerControl, allowMotion}) {
   const sourceName=source=>source?.kind==="folder"?library.folderLabel(source.id):library.profile(source?.id)?.name||"Выберите источник";
+  let exchange=null;
+
+  function cassetteInfo(){
+    const source=state.vpnSource, active=library.profile(state.vpnConfig);
+    if(!source)return null;
+    const folder=source.kind==="folder";
+    return {
+      kind:source.kind,name:sourceName(source),label:folder?"Папка · "+folderStrategies[library.policy(source.id).strategy]:"Конфиг",
+      detail:folder?(state.connected?(active?"Выход · "+active.name:"Выход не подтверждён"):"Выбор при подключении"):
+        (active?library.folderLabel(active.group)+" · "+active.detail:"Из библиотеки")
+    };
+  }
+  const emblem=kind=>kind==="folder"?libraryGlyphs.folder:libraryGlyphs.config;
+  const face=info=>'<span class="cartridge-emblem">'+emblem(info.kind)+'</span><span class="cartridge-name"><small>'+html(info.label)+
+    '</small><strong>'+html(info.name)+'</strong><span>'+html(info.detail)+'</span></span><i class="cartridge-ribs" aria-hidden="true"></i>';
+  const cam=side=>'<span class="slot-lock" data-side="'+side+'" aria-hidden="true"><i></i></span>';
+
+  function sourceSlot(empty=false){
+    const current=empty?null:cassetteInfo();
+    if(exchange && performance.now()-exchange.at>=exchange.duration)exchange=null;
+    const change=!empty&&current?exchange:null;
+    const old=change?.outgoing;
+    return '<div class="source-dock"'+(current?' data-library-drop="vpn-source"':' data-empty="true"')+
+      (change?' data-exchange="'+(old?'replace':'insert')+'"':'')+'><span class="slot-mouth" aria-hidden="true"><i></i></span>'+
+      (old?'<span class="cartridge departing" aria-hidden="true" data-kind="'+old.kind+'">'+face(old)+'</span>':"")+
+      (current?'<button class="config-key cartridge" type="button" data-op="choose-shelf" data-kind="'+current.kind+
+        '" aria-label="Выбрать источник VPN" aria-pressed="'+state.vpnPick+'" title="'+html(current.name)+'">'+face(current)+'</button>':
+        '<label class="slot-file"><b>Выбрать файл</b><small>JSON или текстовый файл</small><input type="file" id="import-file" aria-label="Выбрать файл конфига" accept=".json,.txt,application/json,text/plain"></label>')+
+      cam("left")+cam("right")+'</div>';
+  }
+  function beginExchange(){
+    if(!allowMotion()){exchange=null;return;}
+    const outgoing=cassetteInfo();
+    exchange={outgoing,at:performance.now(),duration:outgoing?920:660};
+  }
+  function syncExchange(root){
+    const deck=root.querySelector(".source-dock[data-exchange]");
+    if(!deck || !exchange)return;
+    const change=exchange, elapsed=performance.now()-change.at;
+    const seated="translate(0, 0) scale(1)", lifted="translate(0, -18px) scale(1.025)";
+    const flyOut="translate(-13%, -30px) scale(1.04) rotate(-2deg)";
+    const flyIn="translate(10%, -30px) scale(1.04) rotate(2deg)";
+    const soft="cubic-bezier(.22,.74,.28,1)";
+    const animations=[];
+    function animate(element,id,keyframes){
+      const animation=element.animate(keyframes,{duration:change.duration,fill:"both"});
+      animation.id=id;
+      animation.currentTime=elapsed;
+      animations.push(animation);
+    }
+    const outgoing=deck.querySelector(".departing");
+    if(outgoing)animate(outgoing,"cassette-out",[
+      {transform:seated,opacity:1,offset:0},{transform:seated,opacity:1,offset:.21,easing:soft},
+      {transform:lifted,opacity:1,offset:.36},{transform:flyOut,opacity:0,offset:.50},{transform:flyOut,opacity:0,offset:1}
+    ]);
+    const arrival=outgoing ? .52 : .04;
+    animate(deck.querySelector("button.cartridge"),"cassette-in",[
+      {transform:flyIn,opacity:0,offset:0},{transform:flyIn,opacity:0,offset:arrival},
+      {transform:lifted,opacity:1,offset:outgoing ? .68 : .34,easing:soft},
+      {transform:"translate(0, 2px) scale(.997)",opacity:1,offset:.83},
+      {transform:seated,opacity:1,offset:.9},{transform:seated,opacity:1,offset:1}
+    ]);
+    for(const rotor of deck.querySelectorAll(".slot-lock i"))animate(rotor,"cassette-lock",[
+      {transform:outgoing?"rotate(0deg)":"rotate(-95deg)",offset:0,easing:soft},
+      {transform:"rotate(-95deg)",offset:.22},{transform:"rotate(-95deg)",offset:.84,easing:soft},
+      {transform:"rotate(3deg)",offset:.97},{transform:"rotate(0deg)",offset:1}
+    ]);
+    Promise.allSettled(animations.map(animation=>animation.finished)).then(()=>{
+      if(exchange!==change || !deck.isConnected)return;
+      delete deck.dataset.exchange;
+      outgoing?.remove();
+      for(const animation of animations)animation.cancel();
+      exchange=null;
+    });
+  }
+  function dragFace(kind,name){
+    return emblem(kind)+'<b>'+html(name)+'</b><i class="cartridge-ribs" aria-hidden="true"></i>';
+  }
   function firstRun(){
     return '<div class="first-run"><section class="import-well"><header>'+libraryGlyphs.config+
       '<div><h2>Первый конфиг</h2><p>Вставьте ссылку или JSON. Перед добавлением можно проверить содержимое.</p></div></header>'+
+      sourceSlot(true)+
       '<label for="import-text">Ссылка или JSON</label><textarea rows="3" id="import-text" placeholder="vless://…">'+html(state.importText)+'</textarea>'+
-      '<div class="control-set"><label class="minor file">Выбрать файл<input type="file" id="import-file" accept=".json,.txt,application/json,text/plain"></label>'+
-      '<button class="action" type="button" data-op="parse-import" id="first-review"'+(!state.importText.trim()?" disabled":"")+'>Проверить</button></div></section>'+
+      '<button class="action" type="button" data-op="parse-import" id="first-review"'+(!state.importText.trim()?" disabled":"")+'>Проверить</button></section>'+
       '<div class="first-options">'+btn("folder-new","Создать папку","object-link")+btn("screen","Восстановить из архива","object-link","archive")+'</div></div>';
-  }
-  function sourceSlot(){
-    const source=state.vpnSource, group=source?.kind==="folder", active=library.profile(state.vpnConfig);
-    const label=group?"Папка · "+folderStrategies[library.policy(source.id).strategy]:"Конфиг";
-    const detail=group?state.connected?(active?"Выход · "+active.name:"Выход не подтверждён"):
-      "Выбор при подключении":active?library.folderLabel(active.group)+" · "+active.detail:"Из библиотеки";
-    return '<div class="source-dock" data-library-drop="vpn-source"><button class="config-key cartridge" type="button" data-op="choose-shelf" aria-label="Выбрать источник VPN" aria-pressed="'+state.vpnPick+'">'+
-      '<span class="cartridge-emblem">'+(group?libraryGlyphs.folder:libraryGlyphs.config)+'</span><span class="cartridge-name"><small>'+html(label)+
-      '</small><strong>'+html(sourceName(source))+'</strong><span>'+html(detail)+'</span></span><i class="cartridge-grip" aria-hidden="true"></i></button></div>';
   }
   function pult(phase,status,tone,other){
     const hint={disconnected:"Нажмите, чтобы подключить",starting:"Запуск туннеля",checking:"Ждём ответ через VPN",ready:"Нажмите, чтобы отключить",
@@ -34,7 +103,7 @@ function createConnectionView({state, html, btn, library, powerControl}) {
       ["Трафик через VPN",traffic[phase]||"Нет измерения",phase==="ready"?"good":["timeout","folderBlocked"].includes(phase)?"failed":phase==="checking"?"pending":"off",phase==="ready"?"flow":null]
     ];
     const steps=rows.map(([stage,value,tone,target])=>{
-      const body='<span class="probe-dot" aria-hidden="true"></span><span><b>'+html(stage)+'</b><small>'+html(value)+'</small></span>';
+      const body='<span class="probe-dot status-lamp" aria-hidden="true"></span><span><b>'+html(stage)+'</b><small>'+html(value)+'</small></span>';
       return '<li data-tone="'+tone+'">'+(target?'<button class="probe-step" data-op="screen" data-id="'+target+'">'+body+'<i aria-hidden="true"></i></button>':
         '<div class="probe-step">'+body+'</div>')+'</li>';
     }).join("");
@@ -46,5 +115,5 @@ function createConnectionView({state, html, btn, library, powerControl}) {
       (phase==="disconnected"?'<p class="muted">Измерения появятся после подключения.</p>':'<ol class="probe-path">'+steps+'</ol>'+events+history)+
       '</div><footer class="path-footer">'+(measured||netDown?btn("screen","Журнал сеанса","object-link","events"):"")+'</footer></section>';
   }
-  return {firstRun,pult,pathPanel,sourceName};
+  return {firstRun,pult,pathPanel,sourceName,beginExchange,syncExchange,dragFace};
 }

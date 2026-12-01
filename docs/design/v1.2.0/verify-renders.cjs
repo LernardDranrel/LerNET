@@ -20,23 +20,25 @@ const design=data.items.filter(entry=>entry.source==="design" && entry.type!=="�
 const ids=platform=>design.filter(entry=>entry.platform===platform).map(entry=>entry.id).sort();
 assert.equal(ids("windows").length,data.screens);
 assert.deepEqual(ids("windows"),ids("android"));
-const files=new Set();
-for(const item of data.items)for(const state of item.variants)for(const frame of state.frames){
-  assert.match(frame.image,/^images\/(windows|android)\/(?:[A-Za-z0-9-]+\/)*[A-Za-z0-9-]+\.webp$/);
-  assert.ok(!files.has(frame.image));
-  assert.ok(fs.statSync(path.join(catalog,frame.image)).size>500);
-  files.add(frame.image);
+const framesOf=catalogData=>catalogData.items.flatMap(item=>item.variants.flatMap(variant=>variant.frames));
+const assetsOf=frames=>frames.flatMap(frame=>[frame.image,frame.animation?.image].filter(Boolean));
+const frames=framesOf(data), files=new Set();
+for(const name of assetsOf(frames)){
+  assert.match(name,/^images\/(windows|android)\/(?:[A-Za-z0-9-]+\/)*[A-Za-z0-9-]+\.webp$/);
+  assert.ok(!files.has(name));
+  assert.ok(fs.statSync(path.join(catalog,name)).size>500);
+  files.add(name);
 }
 if(standalone){
   const html=fs.readFileSync(target,"utf8");
   const block=html.match(/<script id="catalog-data" type="application\/json">([^]*?)<\/script>/);
   assert.ok(block,"В HTML нет встроенного каталога");
   const embedded=JSON.parse(block[1]);
-  const frames=embedded.items.flatMap(item=>item.variants.flatMap(variant=>variant.frames));
-  assert.equal(frames.length,files.size);
+  const embeddedAssets=assetsOf(framesOf(embedded));
+  assert.equal(embeddedAssets.length,files.size);
   const prefix="data:image/webp;base64,";
   for(const [index,name] of [...files].entries()){
-    const source=frames[index].image;
+    const source=embeddedAssets[index];
     assert.ok(source.startsWith(prefix),name);
     assert.ok(Buffer.from(source.slice(prefix.length),"base64").equals(fs.readFileSync(path.join(catalog,name))),name);
   }
@@ -119,6 +121,24 @@ async function image(page) {
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/Журнал остаётся на месте/);
     await image(page);
+    await page.getByRole("button",{name:"Замена кассеты",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    await image(page);
+    const picture=page.locator("#frame"), poster=await picture.getAttribute("src");
+    const play=page.getByRole("button",{name:"Показать движение"});
+    await play.click();
+    assert.ok(await picture.getAttribute("src")!==poster);
+    await image(page);
+    await page.getByRole("button",{name:"Остановить движение"}).click();
+    assert.ok(await picture.getAttribute("src")===poster);
+    await page.getByRole("button",{name:"Поворот колец IPv4",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/255.*254/);
+    await image(page);
+    await page.getByRole("button",{name:"Переподключение кабеля правила",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/Кабель ведёт от правила/);
+    await image(page);
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Compose",exact:true}).click();
     await page.getByRole("button",{name:"DNS Эксперта",exact:true}).click();
@@ -126,7 +146,7 @@ async function image(page) {
     await image(page);
     assert.deepEqual(errors,[]);
     assert.deepEqual(unexpected,[]);
-    console.log(JSON.stringify({standalone,screensPerPlatform:data.screens,images:files.size,http:0}));
+    console.log(JSON.stringify({standalone,screensPerPlatform:data.screens,images:frames.length,animations:files.size-frames.length,http:0}));
     await ctx.close();
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
