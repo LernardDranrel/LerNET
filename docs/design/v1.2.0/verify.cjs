@@ -36,6 +36,8 @@ async function invariant(p,label) {
     }
     if([...document.images].some(i=>i.complete && !i.naturalWidth))problems.push("missing local image");
     if(!document.getElementById("page-title").textContent?.trim())problems.push("empty title");
+    const board=document.querySelector(".layout-plane");
+    if(board && board.clientHeight<200)problems.push("collapsed route board");
     if(!document.querySelector("dialog[open]") && !document.getElementById("primary-content").textContent.trim())problems.push("empty content");
     const ids=[...document.querySelectorAll("[id]")].map(e=>e.id);
     if(new Set(ids).size!==ids.length)problems.push("duplicate control id");
@@ -141,7 +143,8 @@ async function connectionWorkspace(p,platform){
   assert.match(await p.locator(".policy-preview").innerText(),/Рабочий · Нидерланды/);
   await p.locator('[data-op="folder-policy-save"]').click();
   await p.locator('#work-tabs [data-nav="profile"]').click();
-  assert.match(await p.locator(".cartridge").innerText(),/Задержка при выборе[\s\S]*Выход · Рабочий VPN/);
+  assert.match(await p.locator(".cartridge-name").innerText(),/Задержка при выборе/);
+  assert.match(await p.locator(".cartridge .cassette-meter").last().innerText(),/Рабочий VPN/);
 }
 async function tactileControls(p,platform){
   await load(p,platform,"profile-edit");
@@ -336,9 +339,108 @@ async function springActions(p,platform){
     assert.match(await p.locator("#notice").textContent(),/Перемещение сохранено/);
   }finally{if(touch)await touch.detach();}
 }
+async function consolePages(p,platform){
+  await load(p,platform,"expert","stopping");
+  const lever=p.locator("[data-mechanism=lever]");
+  assert.ok(await lever.isDisabled());
+  assert.deepEqual(await lever.evaluate(el=>[getComputedStyle(el).opacity,getComputedStyle(el.firstChild).opacity]),["1","1"]);
+  await load(p,platform,"profile","timeout");
+  assert.doesNotMatch(await p.locator(".cartridge-name").innerText(),/мс|таймаут/i);
+  assert.match(await p.locator(".cassette-meter").innerText(),/24 мс/);
+  await load(p,platform,"profile-actions");
+  await p.locator(".bench-label").click();
+  assert.equal(await p.locator("#profile-name").inputValue(),"Рабочий резерв");
+  await load(p,platform,"routes");
+  const left=id=>p.locator('[data-rule="'+id+'"] .node').evaluate(e=>e.getBoundingClientRect().left);
+  assert.ok(await left("guest-admin")-await left("guest")>=16);
+  assert.equal(await left("office"),await left("fallback"));
+  assert.ok(await p.locator('[data-id="office"][data-op="move-up"]').isDisabled());
+  await load(p,platform,"graph-layout");
+  const outlet=p.locator('.canvas-node[data-role="block"]');
+  assert.equal(await outlet.getAttribute("data-parent"),"guest-admin");
+  const home=await outlet.getAttribute("style");await outlet.press("ArrowLeft");
+  assert.notEqual(await outlet.getAttribute("style"),home);
+  await p.locator('[data-op="layout-reset"]').click();assert.equal(await outlet.getAttribute("style"),home);
+  await load(p,platform,"conditions","compound");
+  const strip=p.locator(".logic-chip");
+  assert.equal(await strip.count(),2);
+  assert.match(await strip.first().innerText(),/office\.example.*или.*studio\.example/s);
+  await strip.nth(1).click();await p.locator('[data-op="add-value"]').click();
+  await p.locator("#x-prefix").fill("512");
+  assert.ok(await p.locator('#changes [data-op="save"]').isDisabled());
+  await strip.first().click();
+  assert.ok(await p.locator('#changes [data-op="save"]').isDisabled());
+  await strip.nth(1).click();await p.locator('[data-op="condition-value"][data-id="1"]').click();
+  await p.locator('[data-op="remove-value"]').click();
+  await p.locator("#x-join").selectOption("Любой (ИЛИ)");
+  await p.locator('[data-op="add-block"]').click();assert.equal(await strip.count(),3);
+  await p.locator("#x-kind").selectOption("Страна");
+  await p.locator('[data-op="remove-block"]').click();assert.equal(await strip.count(),2);
+  await p.locator('#changes [data-op="discard"]').click();
+  assert.equal(await p.locator("#x-join").inputValue(),"Все (И)");
+  const routing=await p.evaluate(()=>{
+    const policy=reviewModel.copy(reviewModel.initial);
+    const guest=(host,ip)=>reviewModel.simulate(policy,{host,ip}).rule?.id;
+    const paths=[guest("admin.guest.example","10.77.0.4"),guest("admin.guest.example","192.0.2.1")];
+    const r=policy.rules[0],expr=ruleConditions.edit(r);
+    expr.blocks.push(ruleConditions.block("Страна"));
+    expr.join=ruleConditions.any;
+    const yes=reviewModel.simulate(policy,reviewModel.flows[0]).rule?.id;
+    expr.join=ruleConditions.all;
+    const unknown=reviewModel.simulate(policy,reviewModel.flows[0]).label;
+    return [...paths,yes,unknown];
+  });
+  assert.deepEqual(routing,["guest-admin","fallback","office","Не хватает страны назначения"]);
+  await load(p,platform,"targets","targetScale");
+  const rack=p.locator(".patch-jacks"),source=p.locator(".patch-source"),query=p.locator("[data-rack-search]");
+  assert.ok(await rack.locator("button").count()>360);
+  const railKey=await p.locator(".rack-scroll").boundingBox(), firstJack=await rack.locator("button").first().boundingBox();
+  assert.ok(railKey.x>=firstJack.x+firstJack.width,"Scrollbar must clear the sockets");
+  await rack.scrollIntoViewIfNeeded();
+  const plugBox=await p.locator(".patch-plug").boundingBox(),rackBox=await rack.boundingBox();
+  const from={x:plugBox.x+plugBox.width/2,y:plugBox.y+plugBox.height/2};
+  const edge={x:rackBox.x+rackBox.width*.5,y:rackBox.y+rackBox.height-10};
+  const touch=platform==="android"?await p.context().newCDPSession(p):null;
+  try{
+    if(touch){
+      await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{...from,id:1}]});
+      await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...edge,id:1}]});
+    }else{
+      await p.mouse.move(from.x,from.y);await p.mouse.down();await p.mouse.move(edge.x,edge.y,{steps:10});
+    }
+    await p.waitForFunction(()=>document.querySelector(".patch-jacks").scrollTop>65);
+    if(touch)await touch.send("Input.dispatchTouchEvent",{type:"touchCancel",touchPoints:[]});
+    else {await p.keyboard.press("Escape");await p.mouse.up();}
+    assert.equal(await p.locator(".patch-bay[data-plug]").count(),0);
+    assert.equal(await p.locator("#changes").isVisible(),false);
+  }finally{if(touch)await touch.detach();}
+  const before=await source.boundingBox();
+  await rack.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await p.locator('.rack-index[data-edge="above"]').waitFor({state:"visible"});
+  assert.deepEqual(await source.boundingBox(),before);
+  await p.locator(".rack-index").click();
+  assert.equal(await p.locator('.patch-jack:focus').getAttribute("data-id"),"vpn");
+  await query.fill("ничего подобного");assert.ok(await p.locator(".rack-empty").isVisible());
+  assert.equal(await p.locator("#changes").isVisible(),false);
+  await query.fill("360");await p.locator(".patch-jack:visible").press("Enter");
+  assert.match(await p.locator('.patch-jack[aria-pressed=true]').innerText(),/360/);
+  await query.fill("");await p.locator('.rack-index[data-edge="below"]').click();
+  await p.locator('#changes [data-op="discard"]').click();
+  assert.equal(await p.locator('.patch-jack[aria-pressed=true]').getAttribute("data-id"),"vpn");
+  await load(p,platform,"network");
+  await p.locator("#tab-findings").press("ArrowRight");
+  assert.equal(await p.locator("#tab-path").getAttribute("aria-selected"),"true");
+  await p.locator('#report-sheet [data-id="adapters@1"]').click();await p.goBack();
+  await p.locator("#tab-path").waitFor();
+  assert.equal(await p.locator("#tab-path").getAttribute("aria-selected"),"true");
+  await p.locator("#report-query").fill("резервный DNS");
+  assert.ok(await p.locator('#rows [data-id="dns"]').isVisible());
+  await p.locator("#report-query").fill("");
+  assert.equal(await p.locator("#tab-path").getAttribute("aria-selected"),"true");
+}
 async function sizes(p,platform) {
   let count=0;
-  const surfaces=["profile","expert","switch-profile","profile-edit","folder-policy","rule-editor","routes","config-preview","graph","graph-layout","packets","stop","export","expert-dns","defaults","dns-editor","folder-form","folder-move","library"];
+  const surfaces=["profile","expert","switch-profile","profile-edit","profile-actions","conditions","targets","network","folder-policy","rule-editor","routes","config-preview","graph","graph-layout","packets","stop","export","expert-dns","defaults","dns-editor","folder-form","folder-move","library"];
   for(const width of (platform==="android"?[320,360,600,760]:[761,768,1024,1139,1140,1471,1600])) {
     await p.setViewportSize({width,height:800});
     const screens=width===320 || width===1140?pages.map(page=>page.id):surfaces;
@@ -463,7 +565,7 @@ async function run(platform,browser){
   await load(p,platform,"stop");
   assert.equal(await p.locator("dialog").isVisible(),true);await p.keyboard.press("Escape");assert.equal(await p.locator("dialog").isVisible(),false);
   await load(p,platform,"simulate","partial");assert.match(await p.locator("#primary-content").innerText(),/Не хватает домена/);
-  await applicationJourney(p,platform);await editingJourney(p,platform);
+  await applicationJourney(p,platform);await editingJourney(p,platform);await consolePages(p,platform);
   if(mobile){
     await load(p,platform,"traffic");await p.locator('[data-op="select"][data-id="web"]').tap();await p.locator('[data-op="recorded-rule"]').tap();
     assert.match(await p.locator("#inspector").innerText(),/Решение в 09:42:16/);

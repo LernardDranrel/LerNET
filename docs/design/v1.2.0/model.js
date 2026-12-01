@@ -6,6 +6,9 @@ const reviewModel = (() => {
     rules: [
       { id: "office", name: "Внутренние сайты", kind: "suffix", host: "office.example", target: "vpn", enabled: true },
       { id: "updates", name: "Обновления", kind: "exact", host: "updates.example", target: "direct", enabled: true },
+      { id: "guest", name: "Гостевая сеть", kind:"condition", enabled:true,
+        conditions:{join:ruleConditions.all,blocks:[{kind:"IP-сеть",values:[{ip:"10.77.0.0",prefix:"16",include:"Включить"}]}]},
+        children:[{id:"guest-admin",name:"Адрес управления",kind:"exact",host:"admin.guest.example",target:"block",enabled:true}] },
       { id: "fallback", name: "Остальной трафик", kind: "default", host: "", target: "vpn", enabled: true }
     ],
     dns: [
@@ -65,29 +68,10 @@ const reviewModel = (() => {
     const shift=BigInt(a.bits-Number(prefix));return (a.n>>shift)===(b.n>>shift);
   }
   function ruleDescription(rule) {
-    if(rule.kind==="default")return "Если предыдущие правила не подошли";
-    const c=rule.conditions || {};
-    let text=rule.host+(rule.kind==="suffix"?" и поддомены":" · точно");
-    if(c.kind==="IP-сеть")text=(c.ip??"192.0.2.0")+"/"+(c.prefix??24);
-    if(c.kind==="Страна")text=c.country??"Финляндия";
-    if(c.kind==="Программа")text=rule.apps?.map(a=>a.split(" · ")[0]).join(", ")||"Программы не выбраны";
-    if(c.include==="Исключить")text="Исключая "+text;
-    return c.second ? text+(c.join==="Любой (ИЛИ)"?" или ":" и ")+(c.proto??"TCP") : text;
+    return ruleConditions.describe(rule);
   }
   function issues(policy) {
-    const result = [];
-    for (const rule of policy.rules) {
-      const c=rule.conditions||{};
-      if (rule.kind !== "default" && (!c.kind || c.kind==="Домен") && (!hostname(rule.host.trim()) || /^[\d.]+$/.test(rule.host.trim()))) {
-        result.push({ id: rule.id, field: "host", message: "Введите имя домена, например office.example." });
-      }
-      if(c.kind==="IP-сеть"){
-        const addr=ipNumber(String(c.ip??"192.0.2.0").trim()),prefix=c.prefix??24;
-        if(!addr)result.push({id:rule.id,field:"ip",message:"Введите адрес IPv4 или IPv6."});
-        else if(!/^\d+$/.test(String(prefix)) || Number(prefix)>addr.bits)result.push({id:rule.id,field:"prefix",message:"Длина префикса должна быть от 0 до "+addr.bits+"."});
-      }
-      if(c.kind==="Программа" && !rule.apps?.length)result.push({id:rule.id,field:"apps",message:"Выберите хотя бы одну программу."});
-    }
+    const result=ruleConditions.branches(policy.rules).flatMap(({rule})=>ruleConditions.problems(rule,{hostname,ipNumber}));
     for (const server of policy.dns) {
       if (!address(server.host.trim())) result.push({ id: server.id, field: "host", message: "Введите IP-адрес или имя сервера без пути." });
       const port = effectivePort(server);
@@ -96,21 +80,19 @@ const reviewModel = (() => {
     return result;
   }
   function simulate(policy, flow) {
-    for (const rule of policy.rules) {
-      if (!rule.enabled) continue;
-      if (rule.kind === "default") return { rule, label: targets[rule.target] };
-      const c=rule.conditions || {}, host=flow.host.toLowerCase(), pattern=rule.host.trim().toLowerCase();
-      let ok=null, missing="домена назначения";
-      if(c.kind==="IP-сеть"){missing="адреса назначения";if(flow.ip)ok=inNetwork(flow.ip,String(c.ip??"192.0.2.0").trim(),c.prefix??24);}
-      else if(c.kind==="Страна"){missing="страны назначения";if(flow.country)ok=flow.country===(c.country??"Финляндия");}
-      else if(c.kind==="Программа"){missing="владельца соединения";if(flow.app && flow.ownerKnown!==false)ok=(rule.apps||[]).some(a=>a.split(" · ")[0]===flow.app);}
-      else if(host)ok=host===pattern || (rule.kind==="suffix" && host.endsWith("."+pattern));
-      if(c.include==="Исключить" && ok!==null)ok=!ok;
-      if(c.second){const match=flow.proto===(c.proto??"TCP");if(c.join==="Любой (ИЛИ)"?match:!match)ok=match;}
-      if(ok===null)return {rule:null,label:"Не хватает "+missing};
-      if(ok)return {rule,label:targets[rule.target]};
+    function walk(rules,parent={ok:true}){
+      for(const rule of rules){
+        if(!rule.enabled)continue;
+        const result=ruleConditions.combine([parent,ruleConditions.evaluate(rule,flow,{inNetwork})],true);
+        if(result.ok===false)continue;
+        if(rule.children?.length){
+          const leaf=walk(rule.children,result);
+          if(leaf)return leaf;
+        }else if(result.ok===null)return {rule:null,label:"Не хватает "+result.missing};
+        else return {rule,label:targets[rule.target]};
+      }
     }
-    return { rule: null, label: "Совпадений нет" };
+    return walk(policy.rules)||{rule:null,label:"Совпадений нет"};
   }
   const copy = value => JSON.parse(JSON.stringify(value));
   return { initial, targets, flows, evidence, ports, issues, simulate, effectivePort, hostname, address, ipNumber, ruleDescription, copy };

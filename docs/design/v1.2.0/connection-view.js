@@ -7,15 +7,18 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
     if(!source)return null;
     const folder=source.kind==="folder";
     const active=library.profile(state.vpnConfig), profile=library.profile(source.id);
-    return {
-      kind:source.kind,name:sourceName(source),label:folder?"Папка · "+folderStrategies[library.policy(source.id).strategy]:"Конфиг",
-      detail:folder?(installed && state.connected?(active?"Выход · "+active.name:"Выход не подтверждён"):"Выбор при подключении"):
-        (profile?library.folderLabel(profile.group)+" · "+profile.detail:"Из библиотеки")
-    };
+    const current=installed && state.owner==="vpn" && state.connected;
+    const server=folder?(current?active:null):profile;
+    const fresh=current && ["ready","timeout"].includes(state.phase);
+    const latency=server?.health?.latency;
+    return {kind:source.kind,name:sourceName(source),label:folder?"Папка":"Конфиг",
+      detail:folder?folderStrategies[library.policy(source.id).strategy]:profile?library.folderLabel(profile.group)+" · "+profile.detail:"Из библиотеки",
+      meter:cassetteMeter(html,fresh?"До сервера":"Посл. замер",latency?latency+" мс":"Нет замера",fresh&&latency?"live":"idle")+
+        (folder?cassetteMeter(html,"Выход",current?(active?.name||"Нет выхода"):"При запуске",isPlaying()&&installed?"live":"idle"):"")};
   }
   const emblem=kind=>kind==="folder"?libraryGlyphs.folder:libraryGlyphs.config;
   const face=info=>'<span class="cartridge-emblem">'+emblem(info.kind)+'</span><span class="cartridge-name paper-label"><small>'+html(info.label)+
-    '</small><strong>'+html(info.name)+'</strong><span>'+html(info.detail)+'</span></span><span class="reel-window" aria-hidden="true"><i class="cassette-reel"></i></span>';
+    '</small><strong>'+html(info.name)+'</strong><span>'+html(info.detail)+'</span></span><span class="cassette-instruments">'+info.meter+'</span><span class="reel-window" aria-hidden="true"><i class="cassette-reel"></i></span>';
   const cam=side=>'<span class="slot-lock" data-side="'+side+'" aria-hidden="true"><i></i></span>';
 
   function sourceSlot(empty=false){
@@ -109,10 +112,10 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
   function pathPanel(phase,source){
     const measured=["ready","timeout","checking","folderBlocked"].includes(phase), netDown=phase==="offline";
     const traffic={ready:"Ответ через VPN · 09:42:16",timeout:"Нет ответа за 15 с",checking:"Проверка выполняется",folderBlocked:"Все разрешённые резервы недоступны"};
-    const latency=library.profile(state.vpnConfig)?.health?.latency||24;
+    const latency=library.profile(state.vpnConfig)?.health?.latency;
     const rows=[
       ["Исходная сеть",netDown?"Утеряна":measured?"Учебный Ethernet":"Нет измерения",netDown?"failed":measured?"good":"off",netDown||measured?"adapters":null],
-      ["Сервер VPN",measured&&phase!=="folderBlocked"?"Ответ получен · "+latency+" мс":"Нет измерения",measured&&phase!=="folderBlocked"?"good":"off",measured&&phase!=="folderBlocked"?"path":null],
+      ["Сервер VPN",measured&&latency&&phase!=="folderBlocked"?"Ответ получен · "+latency+" мс":"Нет измерения",measured&&latency&&phase!=="folderBlocked"?"good":"off",measured&&latency&&phase!=="folderBlocked"?"path":null],
       ["Трафик через VPN",traffic[phase]||"Нет измерения",phase==="ready"?"good":["timeout","folderBlocked"].includes(phase)?"failed":phase==="checking"?"pending":"off",phase==="ready"?"flow":null]
     ];
     const steps=rows.map(([stage,value,tone,target])=>{

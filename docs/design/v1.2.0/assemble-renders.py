@@ -252,6 +252,30 @@ def library_detail(raw, data):
     encode(board, CATALOG / "library.webp", lossless=True)
 
 
+def console_review(raw):
+    """Keep the original CSS-pixel size of each instrument on both platforms."""
+    board = Image.new("RGB", (1100, 1150), "#141c1f")
+    draw = ImageDraw.Draw(board)
+    regular, semibold = board_fonts()
+    draw.text((28, 17), "Световод", fill="#edf1e9", font=ImageFont.truetype(semibold, 38))
+    draw.text((30, 70), "LerNET 1.2.0  ·  Windows и Android", fill="#accec0", font=ImageFont.truetype(regular, 18))
+    draw.line((28, 104, 1072, 104), fill="#44544f")
+    examples = [
+        ("windows/profile-actions/ready", "Сервисная кассета · Windows", (295, 180, 945, 662), (28, 127), 1),
+        ("android/network/reportPath", "Страницы снимка · Android", (24, 418, 726, 1382), (703, 127), 2),
+        ("windows/graph-layout/ready", "Монтажная плата · Windows", (295, 238, 945, 666), (28, 667), 1),
+        ("android/conditions/compound", "Составное правило · Android", (24, 398, 726, 1072), (703, 667), 2),
+    ]
+    for name, caption, bounds, (x, y), scale in examples:
+        draw.text((x, y), caption, fill="#c6d3c8", font=ImageFont.truetype(semibold, 17))
+        with Image.open(raw / (name + ".png")) as screen:
+            crop = screen.crop(bounds).convert("RGB")
+            if scale != 1:
+                crop = crop.resize((crop.width // scale, crop.height // scale), Image.Resampling.LANCZOS)
+        board.paste(crop, (x, y + 27))
+    encode(board, CATALOG / "console-review.webp", lossless=True)
+
+
 def frames(data):
     return [frame for item in data["items"] for state in item["variants"] for frame in state["frames"]]
 
@@ -274,10 +298,10 @@ def remove_obsolete_images(data):
 
 def package(data, destination):
     files = [
-        "index.html", "workspace.css", "light-guide.css", "front-panel.css", "instrument-controls.css", "map.js", "model.js", "screen-content.js",
+        "index.html", "workspace.css", "light-guide.css", "front-panel.css", "instrument-controls.css", "console-pages.css", "map.js", "rule-conditions.js", "model.js", "screen-content.js",
         "screens-view.js", "library-view.js", "connection-view.js", "ipv4-dials.js", "patch-bay.js", "hardware-controls.js", "spring-control.js", "workspace.js", "lernet.png",
         "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
-        "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp",
+        "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp", "renders/console-review.webp",
     ]
     images = image_names(data)
     assert len(set(images)) == len(images)
@@ -316,6 +340,7 @@ def main():
     add_native(data, args.android_zip)
     overview(args.raw)
     library_detail(args.raw, data)
+    console_review(args.raw)
     remove_obsolete_images(data)
     (CATALOG / "frames.js").write_text("const renderCatalog = " + json.dumps(data, ensure_ascii=False) + ";\n", encoding="utf-8")
     package(data, args.bundle)

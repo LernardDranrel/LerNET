@@ -4,46 +4,60 @@ function createDesignViews(ctx) {
   const values = () => state.drafts.properties;
   const transient = {};
   const localScreens = new Set(["import","archive","export","appearance","integration","logging"]);
-  const selectedRule = () => state.drafts.rules.find(r=>r.id===state.selected.routes);
-  function read(id, field) {
+  const selectedRule = () => ruleConditions.branches(state.drafts.rules).find(({rule})=>rule.id===state.selected.routes)?.rule;
+  const cursors=new Map();
+  function selection(edit=false){
+    const rule=selectedRule(), expr=edit?ruleConditions.edit(rule):ruleConditions.read(rule);
+    const cursor=cursors.get(rule.id)||{i:0,j:0};
+    cursor.i=Math.min(cursor.i,expr.blocks.length-1);
+    const block=expr.blocks[cursor.i];
+    cursor.j=Math.min(cursor.j,block.values.length-1);
+    cursors.set(rule.id,cursor);
+    return {expr,cursor,block,value:block.values[cursor.j]};
+  }
+  const appOptions=()=>platform()==="android"?["Браузер · org.example.browser","Синхронизация · org.example.sync","Обновление · org.example.update"]:
+    ["Браузер · browser.exe","Синхронизация · sync.exe","Обновление · updater.exe"];
+  const fieldKey=id=>id==="profile-edit"&&state.profileContext&&state.profileContext!=="main"?id+"/"+state.profileContext:id;
+  function read(id, field, key=fieldKey(id)) {
     if(id==="conditions"){
-      const rule=selectedRule();
-      if(field.id==="domain")return rule.host;
-      if(field.id==="match")return rule.kind==="exact"?"Точно":"Домен и поддомены";
-      return rule.conditions?.[field.id]??field.value;
+      const {expr,block,value}=selection();
+      if(field.id==="join")return expr.join;
+      if(field.id==="kind")return block.kind;
+      return value[field.id]??field.value;
     }
-    return (localScreens.has(id) ? transient : values())[id]?.[field.id] ?? field.value;
+    return (localScreens.has(id) ? transient : values())[key]?.[field.id] ?? field.value;
   }
   const write = (id, field, value) => {
     if(id==="conditions"){
-      const rule=selectedRule();
-      if(field.id==="domain"){rule.host=value;return;}
-      if(field.id==="match"){rule.kind=value==="Точно"?"exact":"suffix";return;}
-      rule.conditions??={};
-      if(String(value)===String(field.value))delete rule.conditions[field.id];else rule.conditions[field.id]=value;
-      if(!Object.keys(rule.conditions).length)delete rule.conditions;
+      const selected=selection(true);
+      if(field.id==="join")selected.expr.join=value;
+      else if(field.id==="kind" && selected.block.kind!==value){
+        selected.expr.blocks[selected.cursor.i]=ruleConditions.block(value);
+        selected.cursor.j=0;
+      }else selected.value[field.id]=value;
       return;
     }
     const target = localScreens.has(id) ? transient : values();
-    target[id] ??= {};
-    if (String(value) === String(field.value)) delete target[id][field.id]; else target[id][field.id] = value;
-    if (!Object.keys(target[id]).length) delete target[id];
+    const key=fieldKey(id);
+    target[key] ??= {};
+    if (String(value) === String(field.value)) delete target[key][field.id]; else target[key][field.id] = value;
+    if (!Object.keys(target[key]).length) delete target[key];
   };
-  function visible(id, field) {
+  function visible(id, field, scope=fieldKey(id)) {
     if(field.platform && field.platform!==platform())return false;
     if (!field.when) return true;
     const [key, expected] = field.when;
     const other = screenContent[id].fields.find(f => f.id === key);
     if (!other) return true;
-    return (Array.isArray(expected) ? expected : [expected]).includes(read(id, other));
+    return (Array.isArray(expected) ? expected : [expected]).includes(read(id, other,scope));
   }
   function bounds(id,field){
     const [min,max]=field.bounds?.[platform()]??[field.min,field.max];
     if(id==="conditions" && field.id==="prefix" && !String(read(id,screenContent[id].fields.find(f=>f.id==="ip"))).includes(":"))return [min,32];
     return [min,max];
   }
-  function problem(id, field) {
-    const value = read(id, field);
+  function problem(id, field, scope=fieldKey(id)) {
+    const value = read(id, field,scope);
     if (field.type === "number") {
       const [min,max]=bounds(id,field);
       const format=field.precision?/^\d+(?:\.\d{1,3})?$/:/^\d+$/;
@@ -66,8 +80,9 @@ function createDesignViews(ctx) {
     return "";
   }
   function invalid() {
-    return Object.entries(state.drafts.properties).some(([id]) =>
-      (screenContent[id]?.fields || []).some(field => visible(id,field) && problem(id,field)));
+    return Object.keys(state.drafts.properties).some(key=>{
+      const id=key.split("/")[0];return (screenContent[id]?.fields||[]).some(field=>visible(id,field,key)&&problem(id,field,key));
+    });
   }
   function controls(id, fields) {
     return fields.filter(f => visible(id,f)).map(f => {
@@ -76,8 +91,9 @@ function createDesignViews(ctx) {
       if (f.type === "checkbox") return toggle(attrs,value,f.label);
       let ctl;
       if (f.type === "select") {
-        const options = id === "external" && f.id === "type" && platform() === "android" ? f.options.filter(v => v !== "Системный интерфейс") : f.options;
-        ctl = hardware.selector(key,f.label,'<select '+attrs+'>'+options.map(o=>'<option'+(o===value?' selected':'')+'>'+html(o)+'</option>').join("")+'</select>');
+        const options = id==="conditions" && f.id==="app"?["",...appOptions()]:
+          id === "external" && f.id === "type" && platform() === "android" ? f.options.filter(v => v !== "Системный интерфейс") : f.options;
+        ctl = hardware.selector(key,f.label,'<select '+attrs+'>'+options.map(o=>'<option value="'+html(o)+'"'+(o===value?' selected':'')+'>'+html(o||"Выберите программу")+'</option>').join("")+'</select>');
       } else if(f.type==="json"){
         ctl='<textarea '+attrs+' rows="4" spellcheck="false" aria-describedby="'+key+'-error">'+html(value)+'</textarea>';
       } else {
@@ -157,10 +173,9 @@ function createDesignViews(ctx) {
     if(name==="integration")return details([["Поверхность",platform()==="windows"?"Трей LerNET":"Уведомление LerNET"],["Состояние сеанса",document.getElementById("session-state").textContent]]);
     if(name==="proxy")return details([["Адрес слушателя","127.0.0.1:2080"],["Источник","Задаёт реализация локального прокси 1.1.12"]]);
     if (name === "apps" || name==="vpn-apps") {
-      const opts = platform() === "android" ? ["Браузер · org.example.browser","Синхронизация · org.example.sync","Обновление · org.example.update"] :
-        ["Браузер · browser.exe","Синхронизация · sync.exe","Обновление · updater.exe"];
+      const opts = appOptions();
       const global=name==="vpn-apps", excluded=state.drafts.properties["vpn-apps"]?.excluded||[];
-      const chosen = global?opts.filter(a=>!excluded.includes(a)):selectedRule().apps || [];
+      const chosen = global?opts.filter(a=>!excluded.includes(a)):appBlock(false)?.values.map(v=>v.app)||[];
       return (global?'<p class="sub">Отмеченные программы входят в VPN. Снятие отметки создаёт исключение для устройства.</p>':'')+'<div class="field"><label for="apps-query">Имя программы</label><input id="apps-query" type="search"></div><div id="app-items">' +
         opts.map(s=>'<label class="toggle app-option"><input type="checkbox" data-app="' + html(s) + '"' +
           (chosen.includes(s) ? " checked" : "") + '><span>' + html(s) + '</span></label>').join("") + '</div>';
@@ -180,8 +195,37 @@ function createDesignViews(ctx) {
         "Горячее применение завершается, когда ядро подтверждает новую ревизию.") + '</p>';
     return "";
   }
-  const issuesForRules = () => reviewModel.issues(state.drafts).some(i=>state.drafts.rules.some(r=>r.id===i.id));
+  const issuesForRules = () => reviewModel.issues(state.drafts).some(i=>ruleConditions.branches(state.drafts.rules).some(({rule})=>rule.id===i.id));
+  function appBlock(edit){
+    const {expr,cursor,block}=selection(edit);
+    let b=block.kind==="Программа"?block:expr.blocks.find(b=>b.kind==="Программа");
+    if(!b && edit){b=ruleConditions.block("Программа");expr.blocks.push(b);cursor.i=expr.blocks.length-1;cursor.j=0;}
+    return b;
+  }
+  function blockStrip(){
+    const {expr,cursor}=selection();
+    return expr.blocks.map((b,i)=>(i?'<span class="logic-joint">'+(expr.join===ruleConditions.all?'И':'ИЛИ')+'</span>':'')+
+      '<button class="logic-chip" data-op="condition-block" data-id="'+i+'" aria-pressed="'+(i===cursor.i)+'"><small>'+html(b.kind)+'</small><b>'+
+      html(b.values.map(v=>ruleConditions.summary(b.kind,v)).join(" или "))+'</b></button>').join("");
+  }
+  function composer(spec){
+    if(selectedRule().kind==="default")return block("Остальной трафик","<p>Срабатывает после проверки остальных ветвей.</p>")+links(["targets","simulate"]);
+    const {expr,cursor,block:b}=selection(), options=b.values.map((v,j)=>'<button data-op="condition-value" data-id="'+j+'" aria-pressed="'+(j===cursor.j)+'">'+
+      html(b.values.length===1?"Значение":String(j+1))+'</button>').join('<span>или</span>');
+    const join=spec.fields.find(f=>f.id==="join");
+    return '<section class="logic-board"><header><b>Условия правила</b>'+btn("add-block","＋ Блок","board-key")+'</header>'+
+      (expr.blocks.length>1?controls("conditions",[join]):'')+'<div class="logic-strip" aria-label="Блоки правила">'+blockStrip()+'</div></section>'+
+      '<section class="block condition-module"><h3>Блок '+(cursor.i+1)+' · '+html(b.kind)+'</h3>'+
+      '<div class="logic-values">'+options+btn("add-value","＋ Значение","board-key")+'</div>'+
+      controls("conditions",spec.fields.filter(f=>f.id!=="join"))+
+      '<footer class="condition-actions">'+(b.values.length>1?btn("remove-value","Снять значение","service-key"):"")+
+      (expr.blocks.length>1?btn("remove-block","Снять блок","service-key"):"")+'</footer></section>'+links(spec.links);
+  }
   function rowsOf(id, spec) {
+    if(id==="path"&&state.profileContext && state.profileContext!=="main"){
+      const p=ctx.profile();
+      return [spec.table[0],...(p?.health?.latency?[["Сервер",p.name,p.health.latency+" мс"]]:[])];
+    }
     if (id === "import-review" && imported().rows) return [["Объект","Состав","Результат"],...imported().rows];
     if (id === "config-preview") return configRows();
     return spec.table;
@@ -193,11 +237,12 @@ function createDesignViews(ctx) {
       if(sample)return block(s.title,details([["Состояние",sample[0]],["Причина",sample[1]],["Для запроса",sample[2]]])+links(["events","health","folder-policy"]));
     }
     if(id==="conditions" && state.variant==="incompatible") return block("Импортированная ветвь",details([["Идентификатор",platform()==="android"?"C:\\Apps\\Office.exe":"org.example.office"],["Действует на",platform()==="android"?"Windows":"Android"],["При сохранении","Ветвь сохраняется в исходной схеме"]])+links(["rule-editor","config-preview"]));
+    if(id==="conditions")return composer(s);
     if(id==="library" && state.variant==="empty") return block("Библиотека пуста",'<p class="sub">Первый профиль можно добавить из ссылки, файла или архива.</p>'+links(["import","archive"]));
     if(id==="system-events" && state.variant==="denied") return block("Журнал событий недоступен",'<p class="sub">Сборщик получил отказ в доступе. Число событий неизвестно.</p>'+links(["sources","changes"]));
     if(id==="stop" && state.variant==="stopping") return block("Останавливаем сеанс",'<p class="sub">Ожидаем подтверждения освобождения туннеля.</p>');
     if(id==="stop" && state.variant==="stopFailed") return block("Исполнитель не подтвердил остановку",'<p class="sub">Владение туннелем проверяется повторно. Новый сеанс пока не запускается.</p>'+btn("stop-demo","Повторить остановку","action"));
-    const items = (s.items || []).map(item=>({...item}));
+    const items = (s.items || []).filter(item=>id!=="profile-details"||!ctx.readonlyProfile()||item.link!=="profile-edit").map(item=>({...item}));
     if(id==="events" && state.folderOutcome)items.unshift({name:state.folderOutcome.title,value:"Источник VPN",note:state.folderOutcome.detail,link:"folder-policy"});
     if(id==="exits" && ["sleeping","error"].includes(state.variant)){
       items[0].value=state.variant==="sleeping"?"Спит":"Ошибка";items[0].note=state.variant==="sleeping"?"Ждёт первого запроса":"Последний запуск не подтверждён";
@@ -207,7 +252,7 @@ function createDesignViews(ctx) {
     if (s.fields) body += controls(id,s.fields);
     if(items.length)body+='<div class="jack-panel">'+items.map(listItem).join("")+'</div>';
     if (s.table) body += '<div class="tools"><input type="search" id="x-table-query" aria-label="Найти в таблице" placeholder="Найти в таблице" value="' +
-      html(state.tableQueries[id] || "") + '"></div><div id="advance-table">' + table(id,s.table,state.tableQueries[id]) + '</div>';
+      html(state.tableQueries[id] || "") + '"></div><div id="advance-table">' + table(id,rowsOf(id,s),state.tableQueries[id]) + '</div>';
     if (!s.fields && !s.items && !s.table && !s.computed && facts(s)) body += details(facts(s));
     if (s.action) body += '<div class="actions action-row">' + (id==="permission" && state.permission ? '<span role="status">Разрешение получено в учебном примере</span>' : btn(s.action[0],s.action[1],"action")) + '</div>';
     if (id==="update-progress" && state.updateStep) body += '<p class="result">Учебный этап ' + state.updateStep + ' из 3</p>';
@@ -222,8 +267,10 @@ function createDesignViews(ctx) {
       body+='<p class="runtime-hint">'+html(context[0])+'</p>';
       availableLinks=[context[1]];
     }
+    const title=["profile-details","profile-edit"].includes(id)?ctx.profile()?.name||s.title:s.title;
     const panel=id==="profile-details"?'<section class="block profile-faceplate"><header class="profile-nameplate">'+libraryGlyphs.config+
-      '<h3>'+html(s.title)+'</h3></header>'+body+'</section>':block(s.title,body);
+      '<h3>'+html(title)+'</h3></header>'+body+'</section>':block(title,body);
+    if(id==="profile-details"&&ctx.readonlyProfile())availableLinks=availableLinks.filter(x=>x!=="profile-edit");
     return panel+links(availableLinks)+(meta.parent?'<div class="compact-context">'+btn("view-context","Сведения об экране","minor")+'</div>':"");
   }
   function side(id) {
@@ -263,6 +310,19 @@ function createDesignViews(ctx) {
       }
     }
     const preview = document.getElementById("x-preview");
+    if(id==="conditions"){
+      const strip=document.querySelector(".logic-strip");
+      if(strip){
+        const {expr,cursor}=selection();
+        const chip=strip.querySelector('[aria-pressed="true"] b'), b=expr.blocks[cursor.i];
+        chip.textContent=b.values.map(v=>ruleConditions.summary(b.kind,v)).join(" или ");
+        const bounds=strip.getBoundingClientRect(),card=chip.parentElement.getBoundingClientRect();
+        if(card.left<bounds.left||card.right>bounds.right)strip.scrollLeft+=card.left-bounds.left-3;
+        if(card.top<bounds.top||card.bottom>bounds.bottom)strip.scrollTop+=card.top-bounds.top-3;
+      }
+      if(preview)preview.innerHTML=details([["Выражение",reviewModel.ruleDescription(selectedRule())],["Расчёт на примере",issuesForRules()?"Исправьте условие":simulate(state.drafts,flows.find(f=>f.id===state.example)).label]]);
+      return;
+    }
     if (preview) preview.innerHTML = details(visibleFields.map(f=>[f.label,f.type==="password" ? "Скрыто" : f.type==="checkbox" ? (read(id,f)?"Вкл.":"Выкл.") : String(read(id,f))]));
   }
   function handleInput(el, kind) {
@@ -279,7 +339,7 @@ function createDesignViews(ctx) {
     }
     if (!state.extra) return false;
     if (el.id==="apps-query") { document.querySelectorAll(".app-option").forEach(l=>{l.hidden=!l.textContent.toLowerCase().includes(el.value.toLowerCase());});return true; }
-    if (el.id==="x-table-query") { state.tableQueries[state.extra]=el.value; document.getElementById("advance-table").innerHTML=table(state.extra,screenContent[state.extra].table,el.value);return true; }
+    if (el.id==="x-table-query") { state.tableQueries[state.extra]=el.value; document.getElementById("advance-table").innerHTML=table(state.extra,rowsOf(state.extra,screenContent[state.extra]),el.value);return true; }
     if (kind==="change" && el.id==="x-flow") {state.example=el.value;render();return true;}
     if (kind==="change" && el.dataset.app) {
       if(state.extra==="vpn-apps"){
@@ -288,9 +348,10 @@ function createDesignViews(ctx) {
         if(excluded.size)values()[key]={excluded:[...excluded]};else delete values()[key];
         changes();return true;
       }
-      const rule=selectedRule(),selected=new Set(rule.apps || []);
-      if(el.checked) selected.add(el.dataset.app); else selected.delete(el.dataset.app);
-      if(selected.size) rule.apps=[...selected]; else delete rule.apps;
+      const b=appBlock(true);
+      b.values=b.values.filter(v=>v.app && v.app!==el.dataset.app);
+      if(el.checked)b.values.push({...ruleConditions.value("Программа"),app:el.dataset.app});
+      if(!b.values.length)b.values.push(ruleConditions.value("Программа"));
       changes();return true;
     }
     const field=screenContent[state.extra]?.fields?.find(f=>f.id===el.dataset.property);
@@ -319,6 +380,20 @@ function createDesignViews(ctx) {
   }
   function action(op,id) {
     switch(op) {
+      case "condition-block": case "condition-value": case "add-block": case "add-value": case "remove-block": case "remove-value": {
+        const viewing=op==="condition-block"||op==="condition-value";
+        const {expr,cursor,block:b}=selection(!viewing);
+        if(op==="condition-block"){cursor.i=Number(id);cursor.j=0;}
+        if(op==="condition-value")cursor.j=Number(id);
+        if(op==="add-block"){expr.blocks.push(ruleConditions.block("IP-сеть"));cursor.i=expr.blocks.length-1;cursor.j=0;}
+        if(op==="remove-block"&&expr.blocks.length>1){expr.blocks.splice(cursor.i,1);cursor.j=0;}
+        if(op==="add-value"){b.values.push(ruleConditions.value(b.kind));cursor.j=b.values.length-1;}
+        if(op==="remove-value"&&b.values.length>1)b.values.splice(cursor.j,1);
+        render();
+        const selected=document.querySelector(op.includes("value")?'.logic-values [aria-pressed="true"]':'.logic-strip [aria-pressed="true"]');
+        selected?.focus({preventScroll:true});selected?.scrollIntoView({block:"nearest",inline:"nearest"});
+        return true;
+      }
       case "reveal-password": {const input=document.getElementById(id);if(input){input.type=input.type==="password"?"text":"password";const b=document.querySelector('[data-op="reveal-password"][data-id="'+id+'"]');b.textContent=input.type==="text"?"Скрыть пароль":"Показать пароль";}return true;}
       case "table-row": ctx.openDetail(Number(id));return true;
       case "view-context": ctx.openDetail(state.extraRow);return true;

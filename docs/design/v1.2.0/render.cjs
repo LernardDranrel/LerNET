@@ -46,7 +46,7 @@ async function controls(page) {
     const roots=dialog?[dialog]:[...document.querySelectorAll(".workspace,#inspector,#library-pane,#work-tabs")].filter(el=>!el.inert);
     const nodes=roots.flatMap(root=>Array.from(root.querySelectorAll("button,input,select,textarea,summary")))
       .filter(el=>el.getClientRects().length && getComputedStyle(el).visibility==="visible");
-    const read=el=>el.labels?.[0]?.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
+    const read=el=>el.matches('.patch-jack[data-id^="profile/lab-"],.patch-jack[data-id^="folder/lab-"]')?"Гнездо выхода из библиотеки":el.labels?.[0]?.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
       el.getAttribute("placeholder") || el.innerText;
     return [...new Set(nodes.map(read).map(x=>x?.trim().replace(/\s+/g," ")).filter(Boolean))].sort();
   });
@@ -316,6 +316,39 @@ async function interactions(page,platform) {
   const central=selector=>"#primary-content "+selector;
   const shelf=selector=>"#library-pane "+selector;
   async function add(screen,id,title,steps,options){frames.push(await track(page,platform,screen,id,title,steps,options));}
+  await add("profile-actions","workbench","Кассета на сервисной панели",async capture=>{
+    await capture("На этикетке имя, в окне прибора последний замер");
+    await page.locator(".bench-label").click();
+    await page.locator("#profile-name").waitFor();
+    await capture("Нажатие на этикетку открывает переименование");
+  });
+  await add("conditions","logic-blocks","Сборка составного условия",async capture=>{
+    await capture("Два домена в первом блоке, сеть во втором");
+    await page.locator('[data-op="condition-block"][data-id="1"]').click();
+    await capture("Второй блок раскрывает адрес и маску");
+    await page.locator("#x-join").selectOption("Любой (ИЛИ)");
+    await capture("ИЛИ между блоками меняет всё выражение");
+  },{state:"compound"});
+  await add("targets","socket-rack","Провод и длинная стойка выходов",async capture=>{
+    const rack=page.locator(".patch-jacks");
+    await capture("Источник закреплён рядом со стойкой");
+    await rack.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    await page.locator('.rack-index[data-edge="above"]').waitFor({state:"visible"});
+    await capture("Указатель ведёт к подключённому гнезду выше окна");
+    await page.locator("[data-rack-search]").fill("360");
+    await page.locator('.patch-jack:visible').click();
+    await capture("Найден последний выход и выбран в черновике");
+    await page.locator("[data-rack-search]").fill("");
+    await page.locator(".rack-index").click();
+    await capture("Подключённое гнездо снова в окне");
+  },{state:"targetScale"});
+  await add("network","report-folder","Закладки отчёта и запись источника",async capture=>{
+    await capture("Выводы по снимку");
+    await page.locator("#tab-path").click();
+    await capture("Сетевой путь с записями интерфейсов");
+    await page.locator('[data-op="snapshot-row"][data-id="adapters@1"]').click();
+    await capture("Источник выбранной записи");
+  });
   await add("library","move-profile","Перетащить конфиг в другую папку",async capture=>{
     const source=await point(page,central('[data-library-grip="profile/reserve"]'));
     const target=await point(page,central('[data-library-drop="folder/personal"]'));
@@ -597,7 +630,7 @@ async function interactions(page,platform) {
     await capture("Папка выбрана. Подключение ещё не началось");
     await page.locator('[data-op="power"]').click();
     await page.waitForFunction(()=>document.querySelector("#session-state").textContent==="Трафик проходит");
-    assert.match(await page.locator(".cartridge").innerText(),/Выход · Рабочий VPN/);
+    assert.match(await page.locator(".cartridge .cassette-meter").last().innerText(),/Рабочий VPN/);
     await capture("Папка остаётся источником. Видно выбранный выход");
     if(platform==="android")await page.locator("#toggle-library").click();
     await page.locator(shelf('[data-op="folder-open"][data-id="work"]')).click();

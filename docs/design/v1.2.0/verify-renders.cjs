@@ -94,6 +94,14 @@ async function image(page) {
     await page.getByRole("button",{name:"Android",exact:true}).click();
     await image(page);
     await page.getByRole("button",{name:"Действия",exact:true}).click();
+    await page.getByRole("button",{name:"Провод и длинная стойка выходов",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/2 \/ 4.*гнезду выше окна/);
+    await image(page);
+    await page.getByRole("button",{name:"Закладки отчёта и запись источника",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/2 \/ 3.*записями интерфейсов/);
+    await image(page);
     await page.getByRole("button",{name:"Перетащить конфиг в другую папку",exact:true}).click();
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/2 \/ 4.*назначения/);

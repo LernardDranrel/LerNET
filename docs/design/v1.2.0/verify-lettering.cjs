@@ -35,7 +35,7 @@ module.exports = function letteringIssues() {
     checkText(key, {left:box.left + inset("left"), right:box.right - inset("right"),
       top:box.top + inset("top"), bottom:box.bottom - inset("bottom")}, 4, 2, 2, true);
   }
-  for (const el of root.querySelectorAll(".session, .session-readout, .lever-copy, .panel-jack, .grid-row, .canvas-node, .patch-jack, .source-ticket, .selector-value, .cartridge-name, .module-port, .dialog-heading, .row-copy")) {
+  for (const el of root.querySelectorAll(".session, .session-readout, .lever-copy, .panel-jack, .grid-row, .canvas-node, .patch-jack, .source-ticket, .selector-value, .cartridge-name, .module-port, .dialog-heading, .row-copy, .bench-label, .cassette-meter, .logic-chip, .board-key, .file-tab, .register-record")) {
     if (visible(el)) checkText(el, el.getBoundingClientRect(), el.matches(".row-copy,.dialog-heading") ? 0 : 2, 1, 1);
   }
   for (const select of root.querySelectorAll(".selector-field select")) {

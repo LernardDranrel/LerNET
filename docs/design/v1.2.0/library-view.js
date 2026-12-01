@@ -8,6 +8,10 @@ const libraryGlyphs = {
 const folderStrategies = {stable:"Стабильность",latency:"Задержка при выборе",order:"Порядок в папке"};
 const defaultFolderPolicy = {strategy:"stable",recover:"switch",region:"prefer",unavailable:"block"};
 
+function cassetteMeter(html, caption, value, tone="idle") {
+  return '<span class="cassette-meter" data-tone="'+tone+'"><small>'+html(caption)+'</small><b>'+html(value)+'</b></span>';
+}
+
 function selectFolderMember(members, policy, {country=null, excluded=[]}={}) {
   let candidates=members.filter(item=>item.health?.latency>0 && !excluded.includes(item.id));
   if(excluded.length && policy.recover==="retry")return null;
@@ -30,9 +34,9 @@ function createLibraryView({state, html, btn, block, pick, hardware, springPair,
       {id:"team",name:"Подписка команды",open:false,readonly:true}
     ],
     profiles:[
-      {id:"main",name:"Рабочий VPN",group:"work",detail:"VLESS · TLS · 24 мс",health:{country:"Германия",latency:24,success:20}},
-      {id:"reserve",name:"Рабочий резерв",group:"work",detail:"VLESS · TLS · 46 мс",health:{country:"Германия",latency:46,success:19}},
-      {id:"home",name:"Домашний VPN",group:"personal",detail:"WireGuard · 35 мс",health:{country:"Финляндия",latency:35,success:18}},
+      {id:"main",name:"Рабочий VPN",group:"work",detail:"VLESS · TLS",health:{country:"Германия",latency:24,success:20}},
+      {id:"reserve",name:"Рабочий резерв",group:"work",detail:"VLESS · TLS",health:{country:"Германия",latency:46,success:19}},
+      {id:"home",name:"Домашний VPN",group:"personal",detail:"WireGuard",health:{country:"Финляндия",latency:35,success:18}},
       {id:"team-a",name:"Команда · основной",group:"team",detail:"VLESS · TLS"},
       {id:"team-b",name:"Команда · резерв",group:"team",detail:"VLESS · TLS"},
       {id:"travel",name:"Дорожный VPN",group:null,detail:"VLESS · XHTTP"}
@@ -57,7 +61,7 @@ function createLibraryView({state, html, btn, block, pick, hardware, springPair,
   }
   function fillFolderExample(){
     if(profile("regional"))return;
-    list.profiles.push({id:"regional",name:"Рабочий · Нидерланды",group:"work",detail:"VLESS · TLS · 18 мс",
+    list.profiles.push({id:"regional",name:"Рабочий · Нидерланды",group:"work",detail:"VLESS · TLS",
       health:{country:"Нидерланды",latency:18,success:17}});
   }
   function strictCountryExample(){
@@ -79,7 +83,7 @@ function createLibraryView({state, html, btn, block, pick, hardware, springPair,
     const action=inRail?"shelf-profile":"open-profile";
     return '<div class="profile-row" data-library-drop="'+key+'" data-label="'+html(item.name)+'" data-highlight="'+highlight+'" data-current-exit="'+active+'">'+
       '<button type="button" class="name" data-op="'+action+'" data-id="'+item.id+'" title="'+html(item.name)+'">'+
-      libraryIcon("config",folder(item.group)?.readonly?null:key)+'<span class="row-copy"><b>'+html(item.name)+'</b><small>'+html(item.detail)+'</small>'+
+      libraryIcon("config",folder(item.group)?.readonly?null:key)+'<span class="row-copy"><b>'+html(item.name)+'</b><small>'+html(item.detail)+(item.health?.latency?' <span class="shelf-reading" title="Последний замер до сервера">'+html(item.health.latency)+' мс</span>':'')+'</small>'+
       (status?'<small class="profile-status">'+html(status)+'</small>':"")+'</span></button>'+
       '<button class="row-menu" data-op="profile-menu" data-id="'+item.id+'" aria-label="Действия с конфигом '+html(item.name)+'">⋯</button></div>';
   }
@@ -202,12 +206,20 @@ function createLibraryView({state, html, btn, block, pick, hardware, springPair,
     const current=profile(profileId)||list.profiles[0]||initial.profiles[0], group=folder(folderId)||initial.folders[0];
     if(id==="folder-policy")return policyView(group);
     if(id==="profile-actions"){
-      const edit=folder(current.group)?.readonly?"":
-        btn("screen","Переименовать","minor","profile-name")+btn("profile-transfer","Переместить в папку")+
-        btn("screen","Удалить","minor","profile-delete");
-      return block(current.name,'<div class="control-set">'+btn("screen","Изменить конфиг","minor","profile-edit")+
-        btn("profile-check","Проверить связь")+btn("profile-copy","Создать копию")+edit+
-        btn("screen","Правила","minor","routes")+btn("screen","Свойства","minor","profile-details")+'</div>');
+      const readonly=Boolean(folder(current.group)?.readonly);
+      const tag='<small>КОНФИГ</small><strong>'+html(current.name)+'</strong><span>'+html(current.detail)+'</span>';
+      const label=readonly?'<div class="paper-label bench-label">'+tag+'</div>':
+        '<button class="paper-label bench-label" data-op="screen" data-id="profile-name" aria-label="Переименовать конфиг">'+tag+'<i aria-hidden="true">✎</i></button>';
+      const location=libraryGlyphs.folder+'<span>'+html(folderLabel(current.group))+'</span>';
+      return '<section class="service-bench"><div class="bench-well"><div class="bench-cartridge">'+label+
+        '<span class="reel-window" data-running="'+(state.owner==="vpn" && state.phase==="ready" && state.vpnConfig===current.id)+'"><i class="cassette-reel" aria-hidden="true"></i></span>'+
+        (readonly?'<span class="bench-location">'+location+'</span>':'<button data-op="profile-transfer" class="bench-location" aria-label="Переместить в папку">'+location+'<i aria-hidden="true">›</i></button>')+
+        '</div></div><div class="bench-tools"><button class="probe-key" data-op="profile-check">'+cassetteMeter(html,"Последний замер",current.health?.latency?current.health.latency+" мс":"Нет замера")+
+        '<span><i aria-hidden="true"></i>Проверить связь</span></button>'+
+        '<div class="bench-ports">'+(readonly?'':btn("screen","Изменить конфиг","bench-port","profile-edit"))+btn("screen","Правила","bench-port","routes")+
+        btn("screen","Свойства","bench-port","profile-details")+'</div></div>'+
+        '<footer class="bench-service">'+btn("profile-copy","Создать копию","service-key")+
+        (readonly?'<small>Кассета подписки</small>':btn("screen","Удалить","service-key eject-key","profile-delete"))+'</footer></section>';
     }
     if(id==="profile-name"){
       const name=state.variant==="error"?"":current.name;
@@ -327,10 +339,10 @@ function createLibraryView({state, html, btn, block, pick, hardware, springPair,
       case "folder-confirm-delete":
         list.profiles.filter(item=>item.group===folderId).forEach(item=>{item.group=null;});
         list.folders=list.folders.filter(item=>item.id!==folderId);folderId=list.folders[0]?.id;show("library");return true;
-      case "open-profile": profileId=id;show("profile-details");return true;
+      case "open-profile": profileId=id;state.profileContext=id;show("profile-details");return true;
       case "shelf-profile": choose(id);return true;
       case "shelf-filter": onlyUsed=id==="used";renderShelf();return true;
-      case "profile-menu": profileId=id;show("profile-actions");return true;
+      case "profile-menu": profileId=id;state.profileContext=id;show("profile-actions");return true;
       case "profile-check": show("path");return true;
       case "profile-transfer": show("folder-move");return true;
       case "profile-copy": {
@@ -355,6 +367,10 @@ function createLibraryView({state, html, btn, block, pick, hardware, springPair,
       default: return false;
     }
   }
-  return {screens, view, input, action, refresh, canDrop, move, renderShelf, populate, profile, folderLabel, folder, count, policy, chooseMember,
+  function routeTargets(){
+    return [...list.folders.filter(f=>f.id!=="work").map(f=>["folder/"+f.id,"Папка «"+f.name+"»"]),
+      ...list.profiles.filter(p=>p.id!=="main").map(p=>["profile/"+p.id,p.name])];
+  }
+  return {screens, view, input, action, refresh, canDrop, move, renderShelf, populate, profile, selectedProfile:()=>profile(profileId), folderLabel, folder, count, policy, chooseMember,routeTargets,
     clear, addImported, fillFolderExample, strictCountryExample};
 }
