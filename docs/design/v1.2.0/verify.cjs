@@ -5,6 +5,7 @@ const os = require("node:os");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
+const letteringIssues = require("./verify-lettering.cjs");
 let playwright;
 try { playwright = require("playwright"); } catch {
   playwright = require(path.join(os.homedir(),".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright"));
@@ -41,6 +42,7 @@ async function invariant(p,label) {
     if(document.body.innerText.includes("[object Object]"))problems.push("unrendered model");
     return problems;
   });
+  issues.push(...await p.evaluate(letteringIssues));
   if(issues.length)failures.push(label+" — "+issues.join(", "));
 }
 async function routeJourney(p,platform) {
@@ -229,12 +231,66 @@ async function editingJourney(p,platform) {
   assert.equal(await p.evaluate(()=>getComputedStyle(document.querySelector("button")).transitionDuration),"0s");
 }
 async function sizes(p,platform) {
-  for(const width of (platform==="android"?[320,360,600]:[768,1024,1600])) {
+  let count=0;
+  for(const width of (platform==="android"?[320,360,600,760]:[761,768,1024,1139,1140,1471,1600])) {
     await p.setViewportSize({width,height:800});
-    for(const id of ["profile","folder-policy","rule-editor","config-preview","graph","packets","stop","export","expert-dns"]){
+    for(const id of ["profile","expert","switch-profile","profile-edit","folder-policy","rule-editor","config-preview","graph","graph-layout","packets","stop","export","expert-dns","library"]){
       await load(p,platform,id,id==="expert-dns"?"draft":undefined);await invariant(p,platform+"/"+width+"/"+id);
+      count++;
     }
   }
+  return count;
+}
+async function longSourceLabel(p,platform) {
+  const narrow=platform==="android";
+  await load(p,platform,"profile-name");
+  const longName="Диспетчерская Северо-Западного региона · Резерв".padEnd(64,"Ж");
+  await p.locator("#profile-name").fill(longName);
+  await p.locator('[data-op="profile-save-name"]').click();
+  await p.locator('#work-tabs [data-nav="profile"]').click();
+  if(narrow)await p.setViewportSize({width:320,height:780});
+  await p.locator('.cartridge').click();
+  await p.locator('#library-pane [data-op="shelf-profile"][data-id="reserve"]').click();
+  const dialog=p.locator("dialog[open]");
+  assert.equal(await dialog.locator(".source-ticket strong").last().innerText(),longName);
+  assert.equal(await dialog.locator('.source-ticket[data-running="false"]').count(),1);
+  await invariant(p,platform+"/64-character source");
+  await dialog.locator('[data-op="confirm-profile"]').click();
+  await p.waitForFunction(()=>document.querySelector(".config-key .cartridge-name strong")?.textContent?.endsWith("Ж"));
+  await invariant(p,platform+"/installed long source");
+  if(narrow)await p.setViewportSize({width:390,height:844});
+}
+async function libraryIconGestures(p,platform) {
+  await load(p,platform,"profile");
+  const mobile=platform==="android", library=p.locator("#library-pane");
+  if(mobile)await p.locator("#toggle-library").tap();
+  const folder=library.locator('[data-op="folder-toggle"][data-id="work"]');
+  const tap=target=>mobile?target.tap():target.click();
+  await tap(folder.locator(".folder-glyph"));
+  assert.equal(await folder.getAttribute("aria-expanded"),"false");
+  await tap(folder.locator(".folder-glyph"));
+  const source=library.locator('[data-library-grip="profile/reserve"]');
+  const center=async el=>{
+    const box=await el.boundingBox();
+    return {x:box.x+box.width/2,y:box.y+box.height/2};
+  };
+  const from=await center(source), outside=await center(library.locator("h2"));
+  if(mobile) {
+    const touch=await p.context().newCDPSession(p);
+    try {
+      for (const [type,point] of [["touchStart",from],["touchMove",outside],["touchEnd",null]]) {
+        await touch.send("Input.dispatchTouchEvent",{type,touchPoints:point?[point]:[]});
+      }
+    } finally { await touch.detach(); }
+  } else {
+    await p.mouse.move(from.x,from.y);await p.mouse.down();
+    await p.mouse.move(outside.x,outside.y,{steps:5});await p.mouse.up();
+  }
+  assert.equal(await p.locator("dialog").isVisible(),false);
+  assert.equal(await p.locator(".config-key strong").innerText(),"Рабочий VPN");
+  await tap(source);
+  assert.equal(await p.locator("dialog .source-ticket strong").last().innerText(),"Рабочий резерв");
+  await p.keyboard.press("Escape");
 }
 async function platformSettings(p,platform) {
   await load(p,platform,"vpn-apps");
@@ -305,8 +361,10 @@ async function run(platform,browser){
     assert.match(await p.locator("#inspector").innerText(),/Решение в 09:42:16/);
     await p.goBack();await p.locator('[data-op="recorded-rule"]').waitFor({state:"visible"});
   }
-  await platformSettings(p,platform);await connectionWorkspace(p,platform);await tactileControls(p,platform);await sizes(p,platform);
-  await ctx.close();return count;
+  await platformSettings(p,platform);await connectionWorkspace(p,platform);await tactileControls(p,platform);
+  await libraryIconGestures(p,platform);await longSourceLabel(p,platform);
+  const layouts=await sizes(p,platform);
+  await ctx.close();return {count,layouts};
 }
 (async()=>{
   const exe=[process.env.LERNET_BROWSER,playwright.chromium.executablePath(),"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe","C:/Program Files/Google/Chrome/Application/chrome.exe"].find(p=>p && fs.existsSync(p));
@@ -323,6 +381,6 @@ async function run(platform,browser){
     await p.frameLocator("iframe").locator("#inspector").getByRole("heading",{name:"Только счётчики"}).waitFor();
     await p.close();
     assert.deepEqual(consoleErrors,[]);assert.deepEqual(attemptedHttp,[]);assert.deepEqual(failures,[]);
-    console.log(JSON.stringify({screens:pages.length,windows:counts[0],android:counts[1],additionalLayoutChecks:54,httpRequests:attemptedHttp.length,errors:failures.length}));
+    console.log(JSON.stringify({screens:pages.length,windows:counts[0].count,android:counts[1].count,additionalLayoutChecks:counts[0].layouts+counts[1].layouts,httpRequests:attemptedHttp.length,errors:failures.length}));
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);if(failures.length)console.error(failures.slice(0,20));if(consoleErrors.length)console.error(consoleErrors.slice(0,4));process.exitCode=1;});

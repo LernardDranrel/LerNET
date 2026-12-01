@@ -204,5 +204,5 @@ button, a, .grid-row { transition:background-color 130ms ease-out, border-color 
   .top-tools { flex-wrap:nowrap; }
 }
 html[data-size="large"] { font-size:18px; }
-html[data-motion="reduce"] *,html[data-motion="reduce"] *::before { animation:none !important;transition:none !important; }
-@media (prefers-reduced-motion: reduce) { *,*::before { animation:none !important;transition:none !important; } }
+html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-motion="reduce"] *::after { animation:none !important;transition:none !important; }
+@media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none !important;transition:none !important; } }

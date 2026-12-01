@@ -384,7 +384,7 @@
       '" aria-label="'+html(text)+'" title="'+html(text)+'"'+(kind==="lever"?' role="switch" aria-checked="'+(phase!=="disconnected")+'"':'')+
       (phase==="stopping"?' disabled':'')+'><canvas aria-hidden="true"></canvas></button>';
   }
-  const hardwareTheme=directions.find(theme=>theme.id==="lightpipe");
+  const hardwareTheme={...directions.find(theme=>theme.id==="lightpipe"),metal:["#1c292f","#48595e","#bfc9bf"],machined:true};
   const hardwareObserver=new ResizeObserver(()=>paintMechanism());
   let hardwareDepth=0, leverPreview=null, leverDrag=null, suppressPower=false;
   const leverPosition=()=>otherOwner() || ["empty","disconnected"].includes(sessionPhase())?0:1;
@@ -477,12 +477,7 @@
       $("#page-title").textContent="Начало работы";
       primary.innerHTML=connection.firstRun();return;
     }
-    if(state.screenId==="switch-profile"){
-      primary.innerHTML=details([["Текущий источник",connection.sourceName(state.vpnSource)],["Новый источник",connection.sourceName(state.pendingSource)]])+
-        (state.pendingSource?.kind==="folder"?'<p class="sub">Папка выберет доступный конфиг по своей политике.</p>':'')+
-        '<p class="sub">Переключение может прервать соединения текущего VPN.</p><div class="actions action-row">'+
-        btn("back","Отмена")+btn("confirm-profile","Переключить","action")+'</div>';return;
-    }
+    if(state.screenId==="switch-profile"){primary.innerHTML=connection.switchPreview();return;}
     if(state.screenId==="graph-layout"){primary.innerHTML=layoutView();return;}
     if(library.screens.has(state.screenId)){primary.innerHTML=library.view(state.screenId);return;}
     if(state.screenId==="system-control"){
@@ -503,14 +498,17 @@
     } else if (state.page === "routes") {
       primary.innerHTML = renderRouteWorkspace();
     } else {
-      const phase=otherOwner()?"disconnected":sessionPhase(), [status,tone]=sessionLabels[phase];
-      primary.innerHTML=connection.pult(phase,status,tone,otherOwner())+
-        (state.vpnSource?.kind==="profile"&&state.vpnConfig?block("DNS-серверы профиля",list(state.drafts.dns.map(d=>
-          row(d.id,[pair(d.name,d.host),d.transport.toUpperCase()+' · '+html(effectivePort(d))])))):"");
+      primary.innerHTML=vpnPanel();
       return;
     }
     const children={routes:["templates","exits","simulate","apply"],traffic:["events","journal"]};
     primary.insertAdjacentHTML("beforeend",state.page==="network"?reportSections():views.links(children[state.page]));
+  }
+  function vpnPanel() {
+    const other=otherOwner(), phase=other?"disconnected":sessionPhase(), [status,tone]=sessionLabels[phase];
+    return connection.pult(phase,status,tone,other)+
+      (state.vpnSource?.kind==="profile"&&state.vpnConfig?block("DNS-серверы профиля",list(state.drafts.dns.map(d=>
+        row(d.id,[pair(d.name,d.host),d.transport.toUpperCase()+' · '+html(effectivePort(d))])))):"");
   }
   function inspectorHeading(name, context) {
     const back = state.back.length ? "← " + titles[state.back[state.back.length - 1].page] : "← К списку";
@@ -737,7 +735,7 @@
   });
   document.addEventListener("click", event => {
     const button = event.target.closest("button"); if (!button || button.disabled) return;
-    if(suppressSwipeClick)return;
+    if(suppressSwipeClick || event.detail>0 && event.pointerId===draggedPointer)return;
     if (button.dataset.nav) {
       rememberView();
       state.scroll[state.page] = section.scrollTop;
@@ -857,7 +855,7 @@
   function modal() {
     const dialog=$("#decision-dialog"), meta=designMap.byId[state.screenId];
     if(meta.type!=="Диалог") {if(dialog.open)dialog.close();$("#dialog-body").replaceChildren();return;}
-    $("#dialog-title").textContent=meta.title;
+    $("#dialog-title").textContent=state.screenId==="switch-profile"?"Сменить источник VPN?":meta.title;
     $("#dialog-owner").textContent=designMap.byId[meta.parent].title;
     $("#dialog-message").innerHTML=variantNotice();
     $("#dialog-body").replaceChildren(...primary.childNodes);
@@ -868,7 +866,14 @@
       $("#dialog-actions").innerHTML=mode==="hot"?btn("apply","Применить к примеру","action"):
         btn("defer","При следующем подключении")+(state.connected?btn("restart","Переподключить учебный сеанс","action"):"");
     }
-    primary.innerHTML=block(designMap.byId[meta.parent].title,"<p class='meta'>"+html(designMap.byId[meta.parent].purpose)+"</p>");
+    const parent=designMap.byId[meta.parent];
+    $("#page-title").textContent=parent.title;
+    if(state.screenId==="switch-profile"){
+      primary.innerHTML=vpnPanel();
+      inspector.innerHTML=connection.pathPanel(sessionPhase(),connection.sourceName(state.vpnSource));
+    }else{
+      primary.innerHTML=block(parent.title,"<p class='meta'>"+html(parent.purpose)+"</p>");
+    }
     if(!dialog.open)dialog.showModal();
   }
   $("#decision-dialog").addEventListener("cancel",e=>{e.preventDefault();goBack();});
@@ -883,7 +888,7 @@
     }
     const rules=state.drafts.rules.map((r,i)=>'<div class="rule-line" data-rule="'+r.id+'">'+(r.kind==="default"?'<span class="grip fixed">└</span>':'<button class="grip" data-grip="'+r.id+'" aria-label="Перенести '+html(r.name)+'" title="Перетащите правило. Alt + стрелка меняет приоритет">⠿</button>')+
       '<button class="node" data-op="select" data-id="'+r.id+'"><b>'+html(r.name)+'</b><small>'+html(ruleDescription(r))+'</small></button>'+exit(r)+move(r,i)+'</div>').join("");
-    return '<div class="seg">'+btn("screen","Список",graph?"minor":"minor marked","routes")+btn("screen","Схема",graph?"minor marked":"minor","graph")+
+    return '<div class="seg route-views">'+btn("screen","Список",graph?"minor":"minor marked","routes")+btn("screen","Схема",graph?"minor marked":"minor","graph")+
       btn("screen","Расположение","minor","graph-layout")+'</div>'+
       '<div class="route-tree '+(graph?"as-graph":"")+'">'+(graph?'<div class="tree-root">Трафик устройства</div>':'')+rules+'</div>'+
       '<p class="meta sub">Приоритет сверху вниз. В сеансе действует ревизия '+state.activeRev+'.</p>';
@@ -899,16 +904,17 @@
   let nodeDrag=null;
   function layoutView(){
     const cards=[["root","Трафик устройства",""],...state.drafts.rules.map(r=>[r.id,r.name,targets[r.target]])];
-    return '<div class="seg">'+btn("screen","Список","minor","routes")+btn("screen","Схема","minor","graph")+
-      btn("screen","Расположение","minor marked","graph-layout")+btn("layout-reset","Сбросить позиции")+'</div>'+
+    return '<div class="seg route-views">'+btn("screen","Список","minor","routes")+btn("screen","Схема","minor","graph")+
+      btn("screen","Расположение","minor marked","graph-layout")+'</div>'+
       '<div class="layout-plane"><canvas aria-hidden="true"></canvas>'+cards.map(([id,name,exit])=>
         '<button class="canvas-node" data-canvas-node="'+id+'" aria-label="Расположение: '+html(name)+'"><b>'+html(name)+
-        '</b>'+(exit?'<small>'+html(exit)+'</small>':"")+'</button>').join("")+'</div>';
+        '</b>'+(exit?'<small>'+html(exit)+'</small>':"")+'</button>').join("")+'</div>'+
+      '<div class="layout-actions">'+btn("layout-reset","Сбросить позиции")+'</div>';
   }
   function paintLayout(){
     const plane=primary.querySelector(".layout-plane");
     if(!plane)return;
-    const canvas=plane.firstChild,{width,height}=plane.getBoundingClientRect();
+    const canvas=plane.firstChild, width=plane.clientWidth, height=plane.clientHeight;
     for (const node of plane.querySelectorAll("[data-canvas-node]")) {
       const [x,y]=layoutPoints[node.dataset.canvasNode];
       node.style.left=x*100+"%";node.style.top=y*100+"%";
@@ -917,14 +923,24 @@
     canvas.width=width*scale;canvas.height=height*scale;
     const g=canvas.getContext("2d");g.scale(scale,scale);
     g.lineJoin="round";g.lineCap="round";
-    const [x,y]=layoutPoints.root;
-    for(const [id,p] of Object.entries(layoutPoints)){
-      if(id==="root")continue;
-      g.beginPath();g.moveTo(x*width,y*height);
-      const bus=Math.min(height-8,(y+.14)*height);
-      g.lineTo(x*width,bus);g.lineTo(p[0]*width,bus);g.lineTo(p[0]*width,p[1]*height);
-      g.lineWidth=5;g.strokeStyle="#0b1425";g.stroke();
-      g.lineWidth=2;g.strokeStyle="#8ca6d4";g.stroke();
+    const root=plane.querySelector('[data-canvas-node="root"]'), [x,y]=layoutPoints.root;
+    const startX=x*width, rootY=y*height, style=getComputedStyle(plane);
+    for(const node of plane.querySelectorAll('[data-canvas-node]:not([data-canvas-node="root"])')){
+      const [nx,ny]=layoutPoints[node.dataset.canvasNode], cx=nx*width, cy=ny*height;
+      const side=Math.sign(startX-cx), vertical=Math.sign(cy-rootY)||1;
+      const sideEntry=Math.abs(startX-cx)>node.offsetWidth/2+8;
+      const endX=sideEntry?cx+side*(node.offsetWidth/2+4):cx;
+      const endY=sideEntry?cy:cy-vertical*(node.offsetHeight/2+3);
+      const startY=rootY+vertical*(root.offsetHeight/2+3);
+      g.beginPath();g.moveTo(startX,startY);
+      if(sideEntry)g.arcTo(startX,endY,endX,endY,Math.min(6,Math.abs(endY-startY)/2,Math.abs(endX-startX)/2));
+      else {const mid=(startY+endY)/2;g.lineTo(startX,mid);g.lineTo(endX,mid);}
+      g.lineTo(endX,endY);
+      g.lineWidth=5;g.strokeStyle="#121c1d";g.stroke();
+      g.lineWidth=2;g.strokeStyle=style.getPropertyValue("--trace");g.stroke();
+      for(const [px,py] of [[startX,startY],[endX,endY]]){
+        g.beginPath();g.arc(px,py,3,0,Math.PI*2);g.fillStyle="#22312c";g.fill();g.lineWidth=1.5;g.stroke();
+      }
     }
   }
   function moveCanvasNode(node,x,y){
@@ -935,7 +951,8 @@
     paintLayout();
   }
   window.addEventListener("resize",paintLayout);
-  let dragging=null;
+  let dragging=null, draggedPointer=null;
+  document.addEventListener("pointerdown",()=>{draggedPointer=null;},true);
   const dropRow=(e,drag)=>{
     const row=document.elementFromPoint(e.clientX,e.clientY)?.closest(drag.inLibrary?"[data-library-drop]":"[data-rule]");
     return row && (drag.surface.contains(row) || drag.inLibrary&&row.dataset.libraryDrop==="vpn-source")?row:null;
@@ -966,12 +983,12 @@
       return;
     }
     const grip=e.target.closest("[data-grip],[data-library-grip]");
-    if(!grip)return;
+    if(!grip || dragging || e.button!==0)return;
     const inLibrary=grip.hasAttribute("data-library-grip"), id=inLibrary?grip.dataset.libraryGrip:grip.dataset.grip;
     const source=grip.closest(inLibrary?"[data-library-drop]":"[data-rule]");
     const label=document.createElement("div");
     label.className="drag-label";label.textContent=source.dataset.label||source.querySelector(".node b").textContent;
-    dragging={id,source,label,inLibrary,surface,x:e.clientX,y:e.clientY,moved:false};grip.setPointerCapture(e.pointerId);
+    dragging={id,source,label,inLibrary,surface,pointer:e.pointerId,x:e.clientX,y:e.clientY,moved:false};grip.setPointerCapture(e.pointerId);
   });
   surface.addEventListener("pointermove",e=>{
     if(nodeDrag){
@@ -985,7 +1002,7 @@
       leverPreview=Math.max(0,Math.min(1,leverDrag.position+dy/60));paintMechanism();
     }
     const drag=dragging;
-    if(!drag)return;
+    if(!drag || drag.pointer!==e.pointerId)return;
     if(!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
     if(!drag.moved){drag.moved=true;drag.source.classList.add("drag-source");document.body.append(drag.label);}
     drag.target?.classList.remove("drop-target");
@@ -1012,8 +1029,16 @@
     }
     leverDrag=null;leverPreview=null;paintMechanism();
     const drag=dragging;
-    if(!drag)return;
+    if(!drag || drag.pointer!==e.pointerId)return;
+    // Touch browsers may suppress the next synthetic click after a drag. Dispatch the
+    // icon's normal button action on a stationary touch and consume its compatibility click.
+    const tappedIcon=drag.inLibrary && !drag.moved && e.pointerType==="touch";
+    if(drag.moved || tappedIcon)draggedPointer=e.pointerId;
     const key=targetKey(dropRow(e,drag),drag);endDrag();
+    if(tappedIcon){
+      if(key===drag.source.dataset.libraryDrop)drag.source.querySelector("button.name")?.click();
+      return;
+    }
     if(!drag.moved || !canUse(key,drag))return;
     if(key==="vpn-source"){
       const [kind,id]=drag.id.split("/");chooseConfig(id,kind);

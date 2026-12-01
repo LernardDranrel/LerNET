@@ -121,27 +121,28 @@ def write_webp(image, destination, **options):
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(".webp.tmp")
     try:
-        image.save(temporary, "WEBP", quality=89, method=4, **options)
+        quality = options.pop("quality", 89)
+        image.save(temporary, "WEBP", quality=quality, method=4, **options)
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
 
 
-def encode(image, destination, max_width=None):
+def encode(image, destination, max_width=None, **options):
     if max_width and image.width > max_width:
         image.thumbnail((max_width, 10000), Image.Resampling.LANCZOS)
     if image.mode == "RGBA":
         background = Image.new("RGBA", image.size, "#111728")
         background.alpha_composite(image)
         image = background
-    write_webp(image.convert("RGB"), destination)
+    write_webp(image.convert("RGB"), destination, **options)
 
 
 def copy_design_item(raw, name):
     relative = Path(name).relative_to("images")
     source = raw / relative.with_suffix(".png")
     with Image.open(source) as image:
-        encode(image, CATALOG / name)
+        encode(image, CATALOG / name, quality=94, lossless=relative.parts[1] == "switch-profile")
 
 
 def copy_animation(raw, animation):
@@ -197,20 +198,20 @@ def board_fonts():
 
 
 def overview(raw):
-    board = Image.new("RGB", (1770, 1337), "#0e1423")
+    board = Image.new("RGB", (1770, 1337), "#141b20")
     draw = ImageDraw.Draw(board)
     regular, semibold = board_fonts()
     draw.text((40, 23), "Световод", fill="#f3f5ff", font=ImageFont.truetype(str(semibold), 50))
-    draw.text((42, 87), "LerNET 1.2.0  ·  Рабочая область", fill="#a9b5ff", font=ImageFont.truetype(str(regular), 24))
-    draw.line((40, 129, 1730, 129), fill="#394765", width=1)
+    draw.text((42, 87), "LerNET 1.2.0  ·  Рабочая область", fill="#a9d8d0", font=ImageFont.truetype(str(regular), 24))
+    draw.line((40, 129, 1730, 129), fill="#465357", width=1)
 
     def panel(name, x, y, width, label):
-        draw.text((x, y), label, fill="#adb9d0", font=ImageFont.truetype(str(semibold), 22))
+        draw.text((x, y), label, fill="#b9c9c4", font=ImageFont.truetype(str(semibold), 22))
         with Image.open(raw / (name + ".png")) as image:
             height = round(image.height * width / image.width)
             photo = image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
             board.paste(photo, (x, y + 34))
-            draw.rectangle((x, y + 34, x + width - 1, y + 33 + height), outline="#394765")
+            draw.rectangle((x, y + 34, x + width - 1, y + 33 + height), outline="#465357")
 
     panel("windows/profile/ready", 40, 151, 824, "Windows · VPN")
     panel("windows/expert/ready", 906, 151, 824, "Windows · Эксперт")
@@ -221,28 +222,34 @@ def overview(raw):
     encode(board, CATALOG / "overview.webp")
 
 
-def library_detail(raw):
-    board = Image.new("RGB", (973, 615), "#0e1423")
+def library_detail(raw, data):
+    examples = {item["platform"]: item["variants"][0]["frames"] for item in data["items"] if item["id"] == "folder-symbols"}
+    panels = []
+    for platform, index, label in (("windows", 0, "Windows · Раскрыто"), ("windows", 1, "Windows · Закрыто"),
+                                   ("android", 0, "Android · Библиотека")):
+        frame = examples[platform][index]
+        with Image.open(raw / Path(frame["image"]).relative_to("images").with_suffix(".png")) as image:
+            photo = image.crop(frame["libraryBounds"]).convert("RGB")
+            if platform == "android":
+                photo = photo.resize((photo.width // 2, photo.height // 2), Image.Resampling.LANCZOS)
+        panels.append((label, photo))
+    margin, gap, top = 28, 19, 135
+    width = 2 * margin + (len(panels) - 1) * gap + sum(photo.width for _, photo in panels)
+    height = top + max(photo.height for _, photo in panels) + margin
+    board = Image.new("RGB", (width, height), "#141b20")
     draw = ImageDraw.Draw(board)
     regular, semibold = board_fonts()
     draw.text((28, 17), "Папки и конфиги", fill="#f3f5ff", font=ImageFont.truetype(semibold, 38))
-    draw.text((29, 68), "LerNET 1.2.0  ·  Световод", fill="#a9b5ff", font=ImageFont.truetype(regular, 18))
-    draw.line((28, 100, 945, 100), fill="#394765")
-    panels = (
-        ("windows", 1, 28, (0, 0, 269, 463), "Windows · Раскрыто"),
-        ("windows", 2, 315, (0, 0, 269, 463), "Windows · Закрыто"),
-        ("android", 1, 602, (0, 176, 686, 1102), "Android · Библиотека"),
-    )
+    draw.text((29, 68), "LerNET 1.2.0  ·  Световод", fill="#a9d8d0", font=ImageFont.truetype(regular, 18))
+    draw.line((margin, 100, width - margin, 100), fill="#465357")
     caption = ImageFont.truetype(semibold, 17)
-    for platform, frame, x, bounds, label in panels:
-        draw.text((x, 109), label, fill="#adb9d0", font=caption)
-        with Image.open(raw / platform / "gestures" / f"folder-symbols-{frame}.png") as image:
-            photo = image.crop(bounds).convert("RGB")
-            if platform == "android":
-                photo = photo.resize((photo.width // 2, photo.height // 2), Image.Resampling.LANCZOS)
-        board.paste(photo, (x, 135))
-        draw.rectangle((x, 135, x + photo.width - 1, 134 + photo.height), outline="#394765")
-    encode(board, CATALOG / "library.webp")
+    x = margin
+    for label, photo in panels:
+        draw.text((x, 109), label, fill="#b9c9c4", font=caption)
+        board.paste(photo, (x, top))
+        draw.rectangle((x, top, x + photo.width - 1, top + photo.height - 1), outline="#465357")
+        x += photo.width + gap
+    encode(board, CATALOG / "library.webp", lossless=True)
 
 
 def frames(data):
@@ -308,7 +315,7 @@ def main():
         list(workers.map(lambda animation: copy_animation(args.raw, animation), animations))
     add_native(data, args.android_zip)
     overview(args.raw)
-    library_detail(args.raw)
+    library_detail(args.raw, data)
     remove_obsolete_images(data)
     (CATALOG / "frames.js").write_text("const renderCatalog = " + json.dumps(data, ensure_ascii=False) + ";\n", encoding="utf-8")
     package(data, args.bundle)

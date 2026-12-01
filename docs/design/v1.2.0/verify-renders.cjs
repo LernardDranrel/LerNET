@@ -83,6 +83,9 @@ async function image(page) {
     }));
     await page.keyboard.press("Escape");
     await large.waitFor({state:"hidden"});
+    await page.locator("#zoom-pixels").click();
+    assert.equal(await large.getAttribute("data-actual"),"true");
+    await page.keyboard.press("Escape");
     await page.locator("#search").fill("Рабочая папка закрыта");
     await page.locator("#screens").getByRole("button",{name:"Папки и конфиги в левой панели",exact:true}).click();
     assert.match(await page.locator("#position").innerText(),/2 \/ 2.*Рабочая папка закрыта/);

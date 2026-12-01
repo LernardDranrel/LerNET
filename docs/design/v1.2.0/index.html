@@ -65,8 +65,8 @@
   </div>
   <button type="button" id="pane-shade" class="pane-shade" aria-label="Закрыть панель" data-op="close-pane" hidden></button>
   <dialog id="decision-dialog" aria-labelledby="dialog-title">
-    <div class="dialog-heading"><div><p class="meta" id="dialog-owner"></p><h2 id="dialog-title"></h2></div>
-      <button class="minor" type="button" data-op="back" aria-label="Закрыть диалог">Закрыть</button></div>
+    <div class="dialog-heading"><div><p class="meta" id="dialog-owner"></p><h2 id="dialog-title" tabindex="-1" autofocus></h2></div>
+      <button class="minor dismiss-key" type="button" data-op="back" aria-label="Закрыть диалог" title="Закрыть"><i aria-hidden="true"></i></button></div>
     <div id="dialog-message"></div><div id="dialog-body"></div><div id="dialog-actions" class="actions"></div>
   </dialog>
 </body>

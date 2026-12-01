@@ -157,14 +157,17 @@
     large.dataset.actual=String(value);
     $("actual-size").setAttribute("aria-pressed",String(value));
   }
-  $("zoom").onclick=()=>{
+  function openLarge(actual){
     const frame=$("frame");
-    actualSize(false);
+    actualSize(actual);
     image.src=frame.src;
+    image.alt=frame.alt;
     $("large-caption").textContent=frame.alt;
     large.showModal();
     image.parentElement.scrollTo(0,0);
-  };
+  }
+  $("zoom").onclick=()=>openLarge(false);
+  $("zoom-pixels").onclick=()=>openLarge(true);
   $("actual-size").onclick=()=>actualSize(large.dataset.actual!=="true");
   $("close-large").onclick=()=>large.close();
   large.addEventListener("close",()=>image.removeAttribute("src"));

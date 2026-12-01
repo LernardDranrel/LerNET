@@ -72,7 +72,8 @@ function paintHardware(canvas,theme,frame) {
     disc(cx,cy,r-1,vertical(cy-r,r*2,[[0,base],[.32,mid],[.59,base],[1,"#070b12"]]));
     ring(cx,cy,r-3,alpha(metal,finish==="brushed"?.8:.46),.9);
     arc(cx,cy,r-4,pi*1.15,pi*1.83,alpha(metal,.62),.8);
-    if(finish==="knurl" || finish==="copper")grooves(cx,cy,r-2,.01,8,finish==="knurl"?106:48);
+    if(theme.machined)grooves(cx,cy,r-2,.01,3.8,120);
+    else if(finish==="knurl" || finish==="copper")grooves(cx,cy,r-2,.01,8,finish==="knurl"?106:48);
     if(finish==="brushed"){
       for(let j=0;j<7;j++)ring(cx,cy,r-3-j*.9,alpha(j%2?edge:"#091120",.32),.58);
     }
@@ -110,9 +111,14 @@ function paintHardware(canvas,theme,frame) {
     const fY=cy+depth*4.0,face=faceR-depth*1.65;
     if(depth<.99){g.save();g.shadowColor="#000c";g.shadowBlur=5-depth*3;g.shadowOffsetY=4-depth*3;disc(cx,fY,face,"#0d1016");g.restore();}
     const top=finish==="stock"?state:finish==="copper"?"#8b6156":edge;
-    disc(cx,fY,face,shade(cx,fY,face,top,finish==="brushed"?.94:finish==="flush"?.44:finish==="stock"?.30:.68));
+    const faceFinish=theme.machined?vertical(fY-face,face*2,[[0,"#657472"],[.25,"#515f60"],[.8,"#303d41"],[1,"#273438"]]):
+      shade(cx,fY,face,top,finish==="brushed"?.94:finish==="flush"?.44:finish==="stock"?.30:.68);
+    disc(cx,fY,face,faceFinish);
+    if(theme.machined){
+      for(let radius=face-2;radius>2;radius-=2.2)ring(cx,fY,radius,alpha(edge,.075),.6);
+    }
     if(finish==="brushed" || finish==="copper" || finish==="collar")brushed(cx,fY,face-.3);
-    if(finish==="enamel" || finish==="light"){
+    if(finish==="enamel" || finish==="light" && !theme.machined){
       const sheen=stops(g.createRadialGradient(cx-17,fY-face*.52,0,cx-17,fY-face*.5,face*.83),
         [[0,alpha("#edf9ff",finish==="enamel"?.32:.19)],[1,alpha("#edf9ff",0)]]);
       g.save();g.beginPath();g.arc(cx,fY,face,0,tau);g.clip();disc(cx,fY-face*.7,face,sheen);g.restore();

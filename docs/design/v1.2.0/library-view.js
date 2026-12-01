@@ -67,7 +67,7 @@ function createLibraryView({state, html, btn, block, pick, hardware, show, rende
   const folderLabel = id => folder(id)?.name || "Без папки";
   const numberGrammar = new Intl.PluralRules("ru");
   const configCount = number => number+" "+({one:"конфиг",few:"конфига",many:"конфигов",other:"конфига"})[numberGrammar.select(number)];
-  const grip = (key, name) => '<button type="button" class="grip" data-library-grip="'+key+'" aria-label="Перетащить '+html(name)+'" title="Перетащить">⠿</button>';
+  const libraryIcon = (kind,key) => '<span class="library-handle"'+(key?' data-library-grip="'+html(key)+'" title="Перетащите за значок"':'')+'>'+libraryGlyphs[kind]+'</span>';
   function profileRow(item, inRail) {
     const key="profile/"+item.id;
     const expert=inRail && state.mode==="expert";
@@ -78,9 +78,8 @@ function createLibraryView({state, html, btn, block, pick, hardware, show, rende
     const active=inRail && (usage ? usage.active : item.id===state.vpnConfig && state.owner==="vpn" && state.phase==="ready");
     const action=inRail?"shelf-profile":"open-profile";
     return '<div class="profile-row" data-library-drop="'+key+'" data-label="'+html(item.name)+'" data-highlight="'+highlight+'" data-current-exit="'+active+'">'+
-      (folder(item.group)?.readonly?'<span></span>':grip(key,item.name))+
       '<button type="button" class="name" data-op="'+action+'" data-id="'+item.id+'" title="'+html(item.name)+'">'+
-      libraryGlyphs.config+'<span class="row-copy"><b>'+html(item.name)+'</b><small>'+html(item.detail)+'</small>'+
+      libraryIcon("config",folder(item.group)?.readonly?null:key)+'<span class="row-copy"><b>'+html(item.name)+'</b><small>'+html(item.detail)+'</small>'+
       (status?'<small class="profile-status">'+html(status)+'</small>':"")+'</span></button>'+
       '<button class="row-menu" data-op="profile-menu" data-id="'+item.id+'" aria-label="Действия с конфигом '+html(item.name)+'">⋯</button></div>';
   }
@@ -101,8 +100,8 @@ function createLibraryView({state, html, btn, block, pick, hardware, show, rende
       const selecting=inRail&&state.mode==="vpn"&&state.vpnPick&&count(item.id)>0;
       const label=selecting?"Выбрать папку "+item.name:"Настройки папки "+item.name;
       return ['<div class="folder-row" data-library-drop="'+key+'" data-label="'+html(item.name)+'" data-highlight="'+selected+'">'+
-        grip(key,item.name)+'<button type="button" class="name" data-op="folder-toggle" data-id="'+item.id+
-        '" title="'+html(item.name)+'" aria-expanded="'+Boolean(expanded)+'">'+libraryGlyphs[item.readonly?"subscription":"folder"]+
+        '<button type="button" class="name" data-op="folder-toggle" data-id="'+item.id+
+        '" title="'+html(item.name)+'" aria-expanded="'+Boolean(expanded)+'">'+libraryIcon(item.readonly?"subscription":"folder",key)+
         '<span class="row-copy"><b>'+html(item.name)+'</b><small>'+(selected?"Источник VPN · ":item.readonly?"Подписка · ":"")+configCount(count(item.id))+
         '</small></span><i class="folder-chevron" aria-hidden="true"></i></button>'+
         '<button class="row-menu'+(selecting?' choose-folder':'')+'" data-op="'+(selecting?"shelf-folder":"folder-open")+'" data-id="'+item.id+'" aria-label="'+html(label)+'" title="'+html(label)+'">'+(selecting?"→":"⋯")+'</button></div>'+
@@ -111,8 +110,8 @@ function createLibraryView({state, html, btn, block, pick, hardware, show, rende
     if(!only) {
       const unfiled=visible.filter(p=>p.group==null&&matches(p.name));
       if(unfiled.length || (!query && !filtered && !inRail)){
-        groups.push('<div class="folder-row" data-library-drop="folder/root"><span></span><span class="name">'+
-          libraryGlyphs.unfiled+'<b>Без папки</b></span><span></span></div>');
+        groups.push('<div class="folder-row" data-library-drop="folder/root"><span class="name">'+
+          libraryIcon("unfiled")+'<b>Без папки</b></span></div>');
         groups.push(...unfiled.map(item=>profileRow(item,inRail)));
       }
     }

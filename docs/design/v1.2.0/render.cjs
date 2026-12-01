@@ -265,7 +265,15 @@ async function track(page,platform,screen,id,title,steps,options={}) {
     names.push(...await controls(page));
     const key=platform+"/gestures/"+id+"-"+(frames.length+1);
     const visual=motion==="reel"?await recordReel(page,key):motion?await recordCassette(page,key,motion):{image:await still(page,key)};
-    frames.push({label,...visual});
+    const frame={label,...visual};
+    if(id==="folder-symbols"){
+      frame.libraryBounds=await page.locator("#library-pane").evaluate(rail=>{
+        const panel=rail.getBoundingClientRect(), rows=rail.querySelector(".folder-list").getBoundingClientRect();
+        const bottom=Math.min(rail.querySelector(".rail-body").getBoundingClientRect().bottom,rows.bottom+8);
+        return [panel.left,panel.top,panel.right,bottom].map(value=>Math.round(value*devicePixelRatio));
+      });
+    }
+    frames.push(frame);
   };
   await steps(capture);
   return catalogItem(platform,map.byId[screen],{
@@ -640,9 +648,18 @@ async function interactions(page,platform) {
     await page.locator(central('.panel-jack[data-id="profile-edit"]')).click();
     const plus=page.locator('.number-key[data-id="x-port"][data-step="1"]');
     if(platform==="windows"){
+      const measure=()=>plus.evaluate(button=>{
+        const range=document.createRange();range.selectNodeContents(button);
+        const {x,y,width,height}=button.getBoundingClientRect();
+        return {target:[x,y,width,height],legend:range.getBoundingClientRect().top};
+      });
+      const atRest=await measure();
       const {x,y}=await point(page,'.number-key[data-id="x-port"][data-step="1"]');
       await page.mouse.move(x,y);await page.mouse.down();
       assert.notEqual(await plus.evaluate(el=>getComputedStyle(el,"::after").transform),"none");
+      const pressed=await measure();
+      assert.deepEqual(pressed.target,atRest.target);
+      assert.ok(Math.abs((pressed.legend-atRest.legend)-2)<.5,"the printed + follows its key");
       await capture("Клавиша утоплена в гнездо, пока её держат");
       await page.mouse.up();
     }else await plus.tap();
@@ -683,7 +700,7 @@ async function platformFrames(browser,platform) {
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe","C:/Program Files/Google/Chrome/Application/chrome.exe"
   ].find(exe=>exe&&fs.existsSync(exe));
   const browser=await playwright.chromium.launch({executablePath,headless:true,
-    args:["--disable-background-networking","--disable-sync","--disable-component-update"]});
+    args:["--disable-background-networking","--disable-sync","--disable-component-update","--disable-lcd-text"]});
   try{
     const items=(await Promise.all(platforms.map(platform=>platformFrames(browser,platform)))).flat();
     assert.deepEqual(failures,[]);assert.deepEqual(http,[]);

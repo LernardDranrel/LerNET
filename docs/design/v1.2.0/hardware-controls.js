@@ -1,7 +1,8 @@
 function createHardwareControls({html,allowMotion}){
   function selector(id,label,select){
     return '<div class="selector-module"><button type="button" class="selector-key" data-op="advance-selector" data-id="'+html(id)+
-      '" aria-label="Следующее положение · '+html(label)+'"><i aria-hidden="true"></i></button>'+select+'</div>';
+      '" aria-label="Следующее положение · '+html(label)+'"><i aria-hidden="true"></i></button>'+
+      '<div class="selector-field"><span class="selector-value" aria-hidden="true"></span>'+select+'</div></div>';
   }
   function number(id,label,input){
     const key=(value,symbol,verb)=>'<button type="button" class="number-key" data-op="step-number" data-id="'+html(id)+'" data-step="'+value+
@@ -14,6 +15,7 @@ function createHardwareControls({html,allowMotion}){
     if(!module)return;
     if(field.matches("select")){
       module.style.setProperty("--detent",detent(field)+"deg");
+      module.querySelector(".selector-value").textContent=field.selectedOptions[0]?.label||"";
       module.querySelector(".selector-key").disabled=field.disabled||Array.from(field.options).filter(option=>!option.disabled).length<2;
     }else if(field.matches('input[type="number"]')){
       const value=field.valueAsNumber;
