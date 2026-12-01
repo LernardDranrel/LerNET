@@ -164,14 +164,19 @@ def add_native(data, zip_path):
                 })
 
 
-def overview(raw):
-    board = Image.new("RGB", (1770, 1337), "#0e1423")
-    draw = ImageDraw.Draw(board)
+def board_fonts():
     ui = Path("C:/Windows/Fonts")
     if not (ui / "segoeui.ttf").is_file():
         ui = Path("/usr/share/fonts/truetype/dejavu")
     regular = ui / ("segoeui.ttf" if (ui / "segoeui.ttf").exists() else "DejaVuSans.ttf")
     semibold = ui / ("seguisb.ttf" if (ui / "seguisb.ttf").exists() else "DejaVuSans-Bold.ttf")
+    return str(regular), str(semibold)
+
+
+def overview(raw):
+    board = Image.new("RGB", (1770, 1337), "#0e1423")
+    draw = ImageDraw.Draw(board)
+    regular, semibold = board_fonts()
     draw.text((40, 23), "Световод", fill="#f3f5ff", font=ImageFont.truetype(str(semibold), 50))
     draw.text((42, 87), "LerNET 1.2.0  ·  Рабочая область", fill="#a9b5ff", font=ImageFont.truetype(str(regular), 24))
     draw.line((40, 129, 1730, 129), fill="#394765", width=1)
@@ -191,6 +196,30 @@ def overview(raw):
     panel("android/gestures/workspace-panes-3", 578, 747, 246, "Android · Сведения")
     panel("windows/gestures/workspace-panes-3", 864, 747, 620, "Windows · Узкое окно")
     encode(board, CATALOG / "overview.webp")
+
+
+def library_detail(raw):
+    board = Image.new("RGB", (973, 590), "#0e1423")
+    draw = ImageDraw.Draw(board)
+    regular, semibold = board_fonts()
+    draw.text((28, 17), "Папки и конфиги", fill="#f3f5ff", font=ImageFont.truetype(semibold, 38))
+    draw.text((29, 68), "LerNET 1.2.0  ·  Световод", fill="#a9b5ff", font=ImageFont.truetype(regular, 18))
+    draw.line((28, 100, 945, 100), fill="#394765")
+    panels = (
+        ("windows", 1, 28, (0, 0, 269, 438), "Windows · Раскрыто"),
+        ("windows", 2, 315, (0, 0, 269, 438), "Windows · Закрыто"),
+        ("android", 1, 602, (0, 176, 686, 1052), "Android · Библиотека"),
+    )
+    caption = ImageFont.truetype(semibold, 17)
+    for platform, frame, x, bounds, label in panels:
+        draw.text((x, 109), label, fill="#adb9d0", font=caption)
+        with Image.open(raw / platform / "gestures" / f"folder-symbols-{frame}.png") as image:
+            photo = image.crop(bounds).convert("RGB")
+            if platform == "android":
+                photo = photo.resize((photo.width // 2, photo.height // 2), Image.Resampling.LANCZOS)
+        board.paste(photo, (x, 135))
+        draw.rectangle((x, 135, x + photo.width - 1, 134 + photo.height), outline="#394765")
+    encode(board, CATALOG / "library.webp")
 
 
 def image_names(data):
@@ -214,7 +243,7 @@ def package(data, destination):
         "index.html", "workspace.css", "light-guide.css", "map.js", "model.js", "screen-content.js",
         "screens-view.js", "library-view.js", "workspace.js", "lernet.png",
         "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
-        "renders/catalog.js", "renders/frames.js", "renders/overview.webp",
+        "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp",
     ]
     images = image_names(data)
     assert len(set(images)) == len(images)
@@ -250,6 +279,7 @@ def main():
         list(workers.map(lambda name: copy_design_item(args.raw, name), names))
     add_native(data, args.android_zip)
     overview(args.raw)
+    library_detail(args.raw)
     remove_obsolete_images(data)
     (CATALOG / "frames.js").write_text("const renderCatalog = " + json.dumps(data, ensure_ascii=False) + ";\n", encoding="utf-8")
     all_images = package(data, args.bundle)

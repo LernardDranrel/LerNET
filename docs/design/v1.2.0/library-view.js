@@ -1,3 +1,10 @@
+const libraryGlyphs = {
+  folder: '<span class="library-glyph folder-glyph" aria-hidden="true"><i></i></span>',
+  subscription: '<span class="library-glyph globe-glyph" aria-hidden="true"><i></i></span>',
+  config: '<span class="library-glyph config-glyph" aria-hidden="true"><i></i></span>',
+  unfiled: '<span class="library-glyph tray-glyph" aria-hidden="true"><i></i></span>',
+};
+
 function createLibraryView({state, html, btn, block, show, render, notice, choose, useFor}) {
   const screens = new Set(["library","folder","profile-actions","profile-name","profile-delete","folder-form","folder-move","folder-delete"]);
   const initial = {
@@ -22,6 +29,8 @@ function createLibraryView({state, html, btn, block, show, render, notice, choos
   const count = id => list.profiles.filter(item=>item.group===id).length;
   const matches = text => text.toLowerCase().includes(query.trim().toLowerCase());
   const folderLabel = id => folder(id)?.name || "Без папки";
+  const numberGrammar = new Intl.PluralRules("ru");
+  const configCount = number => number+" "+({one:"конфиг",few:"конфига",many:"конфигов",other:"конфига"})[numberGrammar.select(number)];
   const grip = (key, name) => '<button type="button" class="grip" data-library-grip="'+key+'" aria-label="Перетащить '+html(name)+'" title="Перетащить">⠿</button>';
   function profileRow(item, inRail) {
     const key="profile/"+item.id;
@@ -34,8 +43,9 @@ function createLibraryView({state, html, btn, block, show, render, notice, choos
     const action=inRail?"shelf-profile":"open-profile";
     return '<div class="profile-row" data-library-drop="'+key+'" data-label="'+html(item.name)+'" data-highlight="'+highlight+'" data-current-exit="'+active+'">'+
       (folder(item.group)?.readonly?'<span></span>':grip(key,item.name))+
-      '<button class="name" data-op="'+action+'" data-id="'+item.id+'"><b>'+html(item.name)+'</b><small>'+html(item.detail)+'</small>'+
-      (status?'<small class="profile-status">'+html(status)+'</small>':"")+'</button>'+
+      '<button type="button" class="name" data-op="'+action+'" data-id="'+item.id+'" title="'+html(item.name)+'">'+
+      libraryGlyphs.config+'<span class="row-copy"><b>'+html(item.name)+'</b><small>'+html(item.detail)+'</small>'+
+      (status?'<small class="profile-status">'+html(status)+'</small>':"")+'</span></button>'+
       '<button class="row-menu" data-op="profile-menu" data-id="'+item.id+'" aria-label="Действия с конфигом '+html(item.name)+'">⋯</button></div>';
   }
   function visibleProfiles(inRail){
@@ -52,18 +62,23 @@ function createLibraryView({state, html, btn, block, show, render, notice, choos
       const expanded=only || item.open || query || filtered;
       const key="folder/"+item.id;
       return ['<div class="folder-row" data-library-drop="'+key+'" data-label="'+html(item.name)+'">'+
-        grip(key,item.name)+'<button class="name" data-op="folder-toggle" data-id="'+item.id+'" aria-expanded="'+Boolean(expanded)+'"><b>'+
-        (expanded?"▾ ":"▸ ")+html(item.name)+'</b><small>'+count(item.id)+' · '+(item.readonly?"Подписка":"Профили")+'</small></button>'+
+        grip(key,item.name)+'<button type="button" class="name" data-op="folder-toggle" data-id="'+item.id+
+        '" title="'+html(item.name)+'" aria-expanded="'+Boolean(expanded)+'">'+libraryGlyphs[item.readonly?"subscription":"folder"]+
+        '<span class="row-copy"><b>'+html(item.name)+'</b><small>'+(item.readonly?"Подписка · ":"")+configCount(count(item.id))+
+        '</small></span><i class="folder-chevron" aria-hidden="true"></i></button>'+
         '<button class="row-menu" data-op="folder-open" data-id="'+item.id+'" aria-label="Настройки папки '+html(item.name)+'">⋯</button></div>'+
         (expanded?profiles.map(item=>profileRow(item,inRail)).join(""):"")];
     });
     if(!only) {
       const unfiled=visible.filter(p=>p.group==null&&matches(p.name));
       if(unfiled.length || (!query && !filtered && !inRail)){
-        groups.push('<div class="folder-row" data-library-drop="folder/root"><span></span><b>Без папки</b><span></span></div>');
+        groups.push('<div class="folder-row" data-library-drop="folder/root"><span></span><span class="name">'+
+          libraryGlyphs.unfiled+'<b>Без папки</b></span><span></span></div>');
         groups.push(...unfiled.map(item=>profileRow(item,inRail)));
       }
-      if(!filtered)groups.push(...state.importedNames.filter(matches).map((name)=>'<div class="profile-row"><span></span>'+btn("screen",name,"name","profile-details")+'<span>Импорт</span></div>'));
+      if(!filtered)groups.push(...state.importedNames.filter(matches).map(name=>'<div class="profile-row"><span></span>'+
+        '<button type="button" class="name" data-op="screen" data-id="profile-details">'+libraryGlyphs.config+
+        '<span class="row-copy"><b>'+html(name)+'</b><small>Импорт</small></span></button><span></span></div>'));
     }
     return groups.join("");
   }
@@ -77,7 +92,7 @@ function createLibraryView({state, html, btn, block, show, render, notice, choos
     body.scrollTop=top;
     const visible=empty?0:visibleProfiles(true).filter(item=>matches(item.name)||matches(folderLabel(item.group))).length;
     const total=empty?0:list.profiles.length;
-    document.getElementById("shelf-count").textContent=visible===total?total+" конфигов":visible+" из "+total;
+    document.getElementById("shelf-count").textContent=visible===total?configCount(total):visible+" из "+total;
   }
   function renderShelf(){
     const tools=document.getElementById("library-tools");

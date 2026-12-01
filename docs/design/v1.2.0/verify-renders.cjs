@@ -12,6 +12,7 @@ try {
 }
 const folder=path.resolve(process.argv[2]||__dirname);
 const catalog=path.join(folder,"renders");
+assert.ok(fs.statSync(path.join(catalog,"library.webp")).size>500);
 const data=vm.runInNewContext(fs.readFileSync(path.join(catalog,"frames.js"),"utf8")+";renderCatalog");
 const design=data.items.filter(entry=>entry.source==="design" && entry.type!=="Действие");
 const ids=platform=>design.filter(entry=>entry.platform===platform).map(entry=>entry.id).sort();
@@ -62,6 +63,10 @@ async function image(page) {
     await page.getByRole("button",{name:"Рабочая область Эксперта и боковые панели",exact:true}).click();
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/Библиотека открылась свайпом/);
+    await image(page);
+    await page.getByRole("button",{name:"Папки и конфиги в левой панели",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/Рабочая папка закрыта/);
     await image(page);
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Compose",exact:true}).click();

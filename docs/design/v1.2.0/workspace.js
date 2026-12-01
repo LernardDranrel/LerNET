@@ -430,7 +430,7 @@
       const chosen=library.profile(state.vpnConfig);
       primary.innerHTML = (phase==="empty"?"":'<div class="connection-stage" data-tone="'+tone+'">'+powerControl(phase)+
         '<h2>'+html(otherOwner()?"Работает Эксперт":status)+'</h2><p>'+html(otherOwner()?"Открыть текущий пульт":state.connected?"Нажмите, чтобы отключить":"Нажмите, чтобы подключить")+'</p></div>')+
-        '<div class="config-seat"><button class="config-key" data-op="choose-shelf" aria-label="Выбрать конфиг"><span class="config-mark" aria-hidden="true">⋮</span>'+
+        '<div class="config-seat"><button class="config-key" data-op="choose-shelf" aria-label="Выбрать конфиг"><span class="config-mark" aria-hidden="true">'+libraryGlyphs.config+'</span>'+
         '<span><strong>'+html(configName(state.vpnConfig))+'</strong><small>'+html(library.folderLabel(chosen?.group))+
         (chosen?' · '+html(chosen.detail):"")+'</small></span><span aria-hidden="true">⌄</span></button>'+
         btn("screen","Правила","minor","routes")+'</div>'+

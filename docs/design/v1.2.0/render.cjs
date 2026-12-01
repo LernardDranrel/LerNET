@@ -414,6 +414,29 @@ async function interactions(page,platform) {
     assert.equal(await page.locator("body").getAttribute("data-screen"),"profile");
     await capture("Конфиг на новом месте");
   });
+  await add("profile","folder-symbols","Папки и конфиги в левой панели",async capture=>{
+    if(platform==="android")await page.locator("#toggle-library").click();
+    const work=page.locator(shelf('[data-op="folder-toggle"][data-id="work"]'));
+    const personal=page.locator(shelf('[data-op="folder-toggle"][data-id="personal"]'));
+    const mark=work.locator(".folder-glyph");
+    const main=page.locator(shelf('[data-library-drop="profile/main"]'));
+    assert.equal(await work.getAttribute("aria-expanded"),"true");
+    assert.equal(await mark.getAttribute("aria-hidden"),"true");
+    await personal.locator(".folder-glyph").click();
+    assert.equal(await personal.getAttribute("aria-expanded"),"false");
+    assert.ok(await main.locator(".config-glyph").isVisible());
+    assert.ok(await page.locator(shelf('[data-library-drop="folder/team"] .globe-glyph')).isVisible());
+    const openShape=await mark.evaluate(el=>getComputedStyle(el,"::after").transform);
+    await capture("Открытая папка, закрытая папка и конфиги");
+    await mark.click();
+    assert.equal(await work.getAttribute("aria-expanded"),"false");
+    assert.equal(await main.count(),0);
+    assert.notEqual(await mark.evaluate(el=>getComputedStyle(el,"::after").transform),openShape);
+    await capture("Рабочая папка закрыта");
+    await mark.click();
+    assert.equal(await work.getAttribute("aria-expanded"),"true");
+    assert.ok(await main.isVisible());
+  });
   return frames;
 }
 async function platformFrames(browser,platform) {
