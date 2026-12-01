@@ -16,11 +16,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.lernet.config.policy.PolicyWorkspace
 import app.lernet.ui.home.HomeScreen
 import app.lernet.ui.home.HomeUiState
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.engine.policy.ExpertSessionPhase
+import app.lernet.engine.policy.TunIdentity
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
@@ -49,10 +51,23 @@ class ExpertChromeTest {
     fun bottomMenuSwitchesSectionsAndFrameIsDrawn() {
         var section by mutableStateOf(ExpertSection.OVERVIEW)
         var settings = 0
+        val policy = NetworkPolicy()
         rule.setContent {
             LerNetTheme {
                 ExpertScreen(
-                    ExpertUiState(ExpertRuntimeState(saved = NetworkPolicy(), phase = ExpertSessionPhase.RUNNING, desiredEnabled = true, runningSinceEpochMs = System.currentTimeMillis() - ((14 * 24 + 6) * 60 + 5) * 60_000L, tun = app.lernet.engine.policy.TunIdentity("tun"), appliedRevision = 0), bundle),
+                    ExpertUiState(
+                        runtime = ExpertRuntimeState(
+                            saved = policy,
+                            appliedPolicy = policy,
+                            appliedRevision = policy.revision,
+                            phase = ExpertSessionPhase.RUNNING,
+                            desiredEnabled = true,
+                            runningSinceEpochMs = System.currentTimeMillis() - ((14 * 24 + 6) * 60 + 5) * 60_000L,
+                            tun = TunIdentity("tun"),
+                        ),
+                        inventory = bundle,
+                        appliedTemplateId = PolicyWorkspace.DEFAULT_TEMPLATE_ID,
+                    ),
                     remember { SnackbarHostState() }, {}, {}, {}, {}, {}, false,
                     selectedSection = section, onSectionChange = { section = it },
                     onSettings = { settings++ },

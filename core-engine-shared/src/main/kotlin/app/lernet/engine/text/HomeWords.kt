@@ -1,5 +1,8 @@
 package app.lernet.engine.text
 
+import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.VpnTone
+
 /**
  * The words of the plain-mode home screen, one copy for both platforms. Android keeps them in string
  * resources (for TalkBack and plurals); `PlatformTextParityTest` checks that every resource below equals
@@ -35,6 +38,7 @@ object HomeWords {
     const val CHECK = "Проверить"
     const val CHECKING_BUTTON = "Проверяем…"
     const val INTERNET = "Интернет через VPN"
+    const val LAST_TUNNEL_CHECK = "Последняя проверка VPN"
     const val SERVER = "Сервер"
     const val SPEED = "Скорость"
     const val TOTAL = "Передано"
@@ -46,6 +50,20 @@ object HomeWords {
     const val PATH_CHECK = "проверить ›"
     fun works(ms: Long) = "работает · $ms мс"
     fun answers(ms: Long) = "отвечает · $ms мс"
+
+    data class TunnelReading(val text: String, val tone: VpnTone = VpnTone.OFF)
+
+    /** A profile probe can supply a duration. The session itself confirms whether traffic passed. */
+    fun tunnelReading(status: VpnStatus, latencyMs: Long?): TunnelReading = when (status) {
+        VpnStatus.ONLINE -> TunnelReading(latencyMs?.let(::works) ?: "работает", VpnTone.GOOD)
+        VpnStatus.NO_REPLY -> TunnelReading(NO_ANSWER, VpnTone.BAD)
+        VpnStatus.OFF, VpnStatus.FAILED -> TunnelReading(WHEN_CONNECTED)
+        VpnStatus.STOPPING -> TunnelReading(status.text)
+        VpnStatus.STARTING, VpnStatus.RECONNECTING, VpnStatus.CHECKING, VpnStatus.RETRYING -> TunnelReading(CHECKING)
+        VpnStatus.WAITING_NETWORK, VpnStatus.NO_CONFIG, VpnStatus.JAMMED, VpnStatus.ALL_SILENT, VpnStatus.STOP_FAILED ->
+            TunnelReading(UNCHECKED)
+    }
+
     fun pathValue(hops: String, country: String?) = listOfNotNull(hops, country?.takeIf(String::isNotBlank)).joinToString(" · ") + " ›"
 
     /** «↑ 2 КБ/с ↓ 50 КБ/с» */
