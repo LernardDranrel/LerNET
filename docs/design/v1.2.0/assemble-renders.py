@@ -274,8 +274,8 @@ def remove_obsolete_images(data):
 
 def package(data, destination):
     files = [
-        "index.html", "workspace.css", "light-guide.css", "front-panel.css", "map.js", "model.js", "screen-content.js",
-        "screens-view.js", "library-view.js", "connection-view.js", "ipv4-dials.js", "patch-bay.js", "hardware-controls.js", "workspace.js", "lernet.png",
+        "index.html", "workspace.css", "light-guide.css", "front-panel.css", "instrument-controls.css", "map.js", "model.js", "screen-content.js",
+        "screens-view.js", "library-view.js", "connection-view.js", "ipv4-dials.js", "patch-bay.js", "hardware-controls.js", "spring-control.js", "workspace.js", "lernet.png",
         "styles/catalog.js", "styles/hardware.js", "renders/index.html", "renders/catalog.css",
         "renders/catalog.js", "renders/frames.js", "renders/overview.webp", "renders/library.webp",
     ]

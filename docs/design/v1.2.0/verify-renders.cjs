@@ -138,6 +138,39 @@ async function image(page) {
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/255.*254/);
     await image(page);
+    await page.getByRole("button",{name:"Пружинный ползунок папки",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/Пружина возвращает/);
+    await play.click();await image(page);
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/Правый контакт выбран/);
+    if(!standalone){
+      const popup=page.waitForEvent("popup");await liveLink.click();
+      const form=await popup;
+      const thumb=form.locator("dialog[open] .spring-thumb");
+      await thumb.waitFor();
+      assert.equal(await thumb.evaluate(el=>getComputedStyle(el).touchAction),"none");
+      await form.locator("#folder-name").fill("Калибровка");
+      await form.locator('.spring-end[data-side="right"]').press("Enter");
+      await form.locator('body[data-screen="library"]').waitFor();
+      assert.match(await form.locator("#library-pane").textContent(),/Калибровка/);
+      await form.close();
+    }
+    await page.getByRole("button",{name:"Маска адреса прямого DNS",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/октет в положении 255/);
+    await image(page);
+    if(!standalone){
+      const popup=page.waitForEvent("popup");await liveLink.click();
+      const dns=await popup;
+      await dns.locator("#x-direct-part-3").press("End");
+      assert.equal(await dns.locator("#x-direct").inputValue(),"192.0.2.255");
+      await dns.close();
+    }
+    await page.getByRole("button",{name:"Клавиша редактора правила",exact:true}).click();
+    await page.getByRole("button",{name:"Следующий кадр"}).click();
+    assert.match(await page.locator("#position").innerText(),/утапливает круглую клавишу/);
+    await image(page);
     await page.getByRole("button",{name:"Переподключение кабеля правила",exact:true}).click();
     await page.getByRole("button",{name:"Следующий кадр"}).click();
     assert.match(await page.locator("#position").innerText(),/Кабель ведёт от правила/);

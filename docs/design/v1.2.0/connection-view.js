@@ -1,4 +1,4 @@
-function createConnectionView({state, html, btn, library, powerControl, allowMotion}) {
+function createConnectionView({state, html, btn, library, powerControl, allowMotion, springPair}) {
   const sourceName=source=>source?.kind==="folder"?library.folderLabel(source.id):library.profile(source?.id)?.name||"Выберите источник";
   let exchange=null;
 
@@ -14,7 +14,7 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
     };
   }
   const emblem=kind=>kind==="folder"?libraryGlyphs.folder:libraryGlyphs.config;
-  const face=info=>'<span class="cartridge-emblem">'+emblem(info.kind)+'</span><span class="cartridge-name"><small>'+html(info.label)+
+  const face=info=>'<span class="cartridge-emblem">'+emblem(info.kind)+'</span><span class="cartridge-name paper-label"><small>'+html(info.label)+
     '</small><strong>'+html(info.name)+'</strong><span>'+html(info.detail)+'</span></span><span class="reel-window" aria-hidden="true"><i class="cassette-reel"></i></span>';
   const cam=side=>'<span class="slot-lock" data-side="'+side+'" aria-hidden="true"><i></i></span>';
 
@@ -77,7 +77,7 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
     });
   }
   function dragFace(kind,name){
-    return emblem(kind)+'<b>'+html(name)+'</b><i class="cartridge-ribs" aria-hidden="true"></i>';
+    return emblem(kind)+'<b class="paper-label">'+html(name)+'</b><i class="cartridge-ribs" aria-hidden="true"></i>';
   }
   function switchPreview(){
     function ticket(info, caption, playing){
@@ -89,7 +89,7 @@ function createConnectionView({state, html, btn, library, powerControl, allowMot
     return '<dl class="exchange-tray">'+ticket(current,"Текущий источник",isPlaying())+ticket(next,"Новый источник",false)+'</dl>'+
       '<p class="exchange-note">Соединения через текущий VPN могут прерваться.'+
       (next.kind==="folder"?' Папка выберет доступный конфиг по своей политике.':'')+'</p>'+
-      '<div class="actions action-row">'+btn("back","Отмена")+btn("confirm-profile","Переключить","action")+'</div>';
+      springPair("confirm-profile","Переключить");
   }
   function firstRun(){
     return '<div class="first-run"><section class="import-well"><header>'+libraryGlyphs.config+

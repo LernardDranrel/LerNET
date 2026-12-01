@@ -21,7 +21,7 @@ function selectFolderMember(members, policy, {country=null, excluded=[]}={}) {
   return candidates[0]||null;
 }
 
-function createLibraryView({state, html, btn, block, pick, hardware, show, render, notice, choose, useFor}) {
+function createLibraryView({state, html, btn, block, pick, hardware, springPair, show, render, notice, choose, useFor}) {
   const screens = new Set(["library","folder","profile-actions","profile-name","profile-delete","folder-form","folder-move","folder-delete","folder-policy"]);
   const initial = {
     folders:[
@@ -213,7 +213,7 @@ function createLibraryView({state, html, btn, block, pick, hardware, show, rende
       const name=state.variant==="error"?"":current.name;
       return '<div class="field"><label for="profile-name">Название</label><input id="profile-name" value="'+html(name)+
         '" maxlength="64" autocomplete="off" aria-describedby="profile-name-error"><small id="profile-name-error" class="error-text"></small></div>'+
-        '<div class="control-set">'+btn("back","Отмена")+btn("profile-save-name","Сохранить","action")+'</div>';
+        springPair("profile-save-name","Сохранить");
     }
     if(id==="profile-delete")return block(current.name,
       '<p class="sub">Конфиг будет удалён из библиотеки. В схеме проверьте правила, которые на него ссылаются.</p>'+
@@ -222,7 +222,7 @@ function createLibraryView({state, html, btn, block, pick, hardware, show, rende
       const name = state.variant==="new"?"":state.variant==="error"?"Личное":group.name;
       return '<div class="field"><label for="folder-name">Название</label><input id="folder-name" value="'+html(name)+
         '" maxlength="64" autocomplete="off" aria-describedby="folder-name-error"><small id="folder-name-error" class="error-text"></small></div>'+
-        '<div class="control-set">'+btn("back","Отмена")+btn("folder-save",state.variant==="new"?"Создать папку":"Сохранить","action")+'</div>';
+        springPair("folder-save",state.variant==="new"?"Создать папку":"Сохранить");
     }
     if(id==="folder-delete")return block(group.name,'<p class="sub">'+count(group.id)+
       ' конфига будут перенесены в «Без папки».</p><div class="control-set">'+btn("back","Отмена")+btn("folder-confirm-delete","Удалить папку","action")+'</div>');
@@ -231,8 +231,7 @@ function createLibraryView({state, html, btn, block, pick, hardware, show, rende
     return block(current.name,'<p class="meta">Из папки «'+html(folderLabel(current.group))+'»</p>'+
       '<div class="field"><label for="folder-destination">Место назначения</label>'+hardware.selector("folder-destination","Место назначения",'<select id="folder-destination">'+targets.map(item=>
         '<option value="'+item.id+'"'+(item.id===shown?" selected":"")+'>'+html(item.name+(item.readonly?" · подписка":""))+'</option>').join("")+'</select>')+
-      '<small id="folder-move-status" class="error-text"></small></div><div class="control-set">'+btn("back","Отмена")+
-      btn("folder-confirm-move","Переместить","action")+'</div>');
+      '<small id="folder-move-status" class="error-text"></small></div>'+springPair("folder-confirm-move","Переместить"));
   }
   function refresh() {
     const name=document.getElementById("folder-name");

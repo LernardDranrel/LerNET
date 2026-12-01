@@ -167,8 +167,13 @@ async function tactileControls(p,platform){
   assert.equal(await first.inputValue(),"192");
   assert.equal(await last.inputValue(),"53");
   await first.press("End");
-  assert.equal(await first.inputValue(),"223");
-  assert.equal(await first.getAttribute("aria-valuemax"),"223");
+  assert.equal(await first.inputValue(),"255");
+  assert.equal(await first.getAttribute("aria-valuemax"),"255");
+  assert.equal(await first.getAttribute("aria-invalid"),"true");
+  assert.match(await p.locator("#expert-ipv4-error").innerText(),/от 1 до 223/);
+  assert.equal(await p.locator('#changes [data-op="save"]').isDisabled(),true);
+  await first.fill("223");
+  assert.equal(await first.getAttribute("aria-invalid"),"false");
   const lamp=p.locator(".session .status-lamp");
   const colors=new Set();
   for(const phase of ["disconnected","starting","ready","timeout"]){
@@ -201,6 +206,7 @@ async function tactileControls(p,platform){
 async function editingJourney(p,platform) {
   await load(p,platform,"conditions");
   await p.locator("#x-kind").selectOption("IP-сеть");
+  await p.locator(".address-mode").click();
   await p.locator("#x-ip").fill("2001:db8::/129");
   assert.equal(await p.locator("#x-ip").inputValue(),"2001:db8::");
   assert.equal(await p.locator("#x-prefix").getAttribute("aria-invalid"),"true");
@@ -230,11 +236,113 @@ async function editingJourney(p,platform) {
   const data=JSON.parse(Buffer.concat(parts));assert.ok(data.flows.length && data.findings.length);assert.equal(data.routes,undefined);
   assert.equal(await p.evaluate(()=>getComputedStyle(document.querySelector("button")).transitionDuration),"0s");
 }
+async function addressMechanics(p,platform){
+  await load(p,platform,"defaults");
+  const field=p.locator("#x-direct"), faces=p.locator('.address-module input[role="spinbutton"]');
+  assert.equal(await faces.count(),4);
+  for(const key of ["Home","End"]){
+    for(const face of await faces.all())await face.press(key);
+    const byte=key==="Home"?"0":"255";
+    assert.equal(await field.inputValue(),Array(4).fill(byte).join("."));
+  }
+  const paste=(input,value)=>input.evaluate((el,text)=>{
+    const data=new DataTransfer();
+    data.setData("text/plain",text);
+    el.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data}));
+  },value);
+  await paste(faces.nth(1),"192.0.2.254");
+  assert.equal(await field.inputValue(),"192.0.2.254");
+  await faces.last().press("Shift+ArrowUp");
+  assert.equal(await faces.last().inputValue(),"255");
+  await p.locator(".address-mode").click();
+  assert.equal(await field.isVisible(),true);assert.equal(await field.inputValue(),"192.0.2.255");
+  await load(p,platform,"profile-edit");
+  const server=p.locator("#x-server"), mode=p.locator(".address-mode");
+  const original=await server.inputValue();
+  await mode.click();
+  assert.match(await p.locator(".address-original").innerText(),/gateway\.example/);
+  await mode.click();
+  assert.equal(await server.inputValue(),original);
+  await mode.click();await paste(p.locator("#x-server-part-0"),"2001:db8::8");
+  assert.equal(await server.isVisible(),true);
+  assert.equal(await server.getAttribute("aria-invalid"),"false");
+  assert.equal(await server.inputValue(),"2001:db8::8");
+  await mode.click();await paste(p.locator("#x-server-part-2"),"localhost");
+  assert.equal(await server.inputValue(),"localhost");
+  assert.equal(await server.getAttribute("aria-invalid"),"false");
+  await load(p,platform,"conditions");
+  await p.locator("#x-kind").selectOption("IP-сеть");
+  if(!await p.locator("#x-ip-part-3").isVisible())await mode.click();
+  await paste(p.locator("#x-ip-part-3"),"198.51.100.0/25");
+  assert.equal(await p.locator("#x-ip").inputValue(),"198.51.100.0");
+  assert.equal(await p.locator("#x-prefix").inputValue(),"25");
+  await load(p,platform,"expert-dns","draft");
+  await paste(p.locator("#expert-part-2"),"1.2.3.4.5");
+  assert.equal(await p.locator("#expert").inputValue(),"1.2.3.4.5");
+  assert.equal(await p.locator("#expert").getAttribute("aria-invalid"),"true");
+}
+async function springActions(p,platform){
+  await load(p,platform,"folder-form","error");
+  const unit=p.locator(".spring-unit"), thumb=unit.locator(".spring-thumb"), name=p.locator("#folder-name");
+  const touch=platform==="android"?await p.context().newCDPSession(p):null;
+  const touchEvent=(type,point)=>touch.send("Input.dispatchTouchEvent",{type,touchPoints:point?[{...point,id:1}]:[]});
+  async function pull(fraction,cancel=false,armed="",dy=0){
+    await thumb.scrollIntoViewIfNeeded();
+    const box=await thumb.boundingBox(), track=await unit.locator(".spring-track").boundingBox();
+    const from={x:box.x+box.width/2,y:box.y+box.height/2};
+    const to={x:from.x+fraction*(track.width-box.width)/2,y:from.y+dy};
+    if(touch){await touchEvent("touchStart",from);await touchEvent("touchMove",to);}
+    else {await p.mouse.move(from.x,from.y);await p.mouse.down();await p.mouse.move(to.x,to.y,{steps:5});}
+    assert.equal(await unit.getAttribute("data-armed"),armed);
+    if(touch)await touchEvent(cancel?"touchCancel":"touchEnd");
+    else {if(cancel)await p.keyboard.press("Escape");await p.mouse.up();}
+  }
+  try{
+    await p.emulateMedia({reducedMotion:"no-preference"});
+    const neutral=await thumb.boundingBox();
+    const atRest=async()=>{
+      await p.waitForFunction(()=>!document.querySelector(".spring-thumb")?.getAnimations().length);
+      assert.equal(await p.locator("dialog").isVisible(),true);
+      assert.deepEqual(await thumb.boundingBox(),neutral);
+    };
+    assert.equal(await unit.locator('[data-side="right"]').isDisabled(),true);
+    await pull(.99);await atRest();
+    await name.fill("Студия");
+    assert.deepEqual(await thumb.boundingBox(),neutral);
+    await pull(.52);await atRest();
+    await pull(.99,false,"",52);await atRest();
+    await pull(-.97,true,"left");await atRest();
+    await p.evaluate(()=>document.addEventListener("click",event=>{
+      if(event.target.closest('[data-op="folder-save"]'))document.documentElement.dataset.savedGestures=String(1+Number(document.documentElement.dataset.savedGestures||0));
+    },true));
+    await pull(.96,false,"right");
+    await p.locator('body[data-screen="library"]').waitFor();
+    assert.equal(await p.locator("html").getAttribute("data-saved-gestures"),"1");
+    assert.match(await p.locator("#library-pane").textContent(),/Студия/);
+    await p.emulateMedia({reducedMotion:"reduce"});
+    await load(p,platform,"profile-name");
+    await p.locator("#profile-name").fill("Только черновик");
+    await pull(-.99,false,"left");
+    await p.locator("dialog").waitFor({state:"hidden"});
+    assert.doesNotMatch(await p.locator("#library-pane").textContent(),/Только черновик/);
+    await load(p,platform,"folder-form","new");
+    await name.fill("Архив");await name.press("Enter");
+    await p.locator('body[data-screen="folder"]').waitFor();
+    assert.match(await p.locator("#library-pane").textContent(),/Архив/);
+    await load(p,platform,"folder-move");
+    await p.locator("#folder-destination").selectOption("root");
+    await pull(.97,false,"right");
+    await p.locator('body[data-screen="library"]').waitFor();
+    assert.match(await p.locator("#notice").textContent(),/Перемещение сохранено/);
+  }finally{if(touch)await touch.detach();}
+}
 async function sizes(p,platform) {
   let count=0;
+  const surfaces=["profile","expert","switch-profile","profile-edit","folder-policy","rule-editor","routes","config-preview","graph","graph-layout","packets","stop","export","expert-dns","defaults","dns-editor","folder-form","folder-move","library"];
   for(const width of (platform==="android"?[320,360,600,760]:[761,768,1024,1139,1140,1471,1600])) {
     await p.setViewportSize({width,height:800});
-    for(const id of ["profile","expert","switch-profile","profile-edit","folder-policy","rule-editor","config-preview","graph","graph-layout","packets","stop","export","expert-dns","library"]){
+    const screens=width===320 || width===1140?pages.map(page=>page.id):surfaces;
+    for(const id of screens){
       await load(p,platform,id,id==="expert-dns"?"draft":undefined);await invariant(p,platform+"/"+width+"/"+id);
       count++;
     }
@@ -363,6 +471,7 @@ async function run(platform,browser){
   }
   await platformSettings(p,platform);await connectionWorkspace(p,platform);await tactileControls(p,platform);
   await libraryIconGestures(p,platform);await longSourceLabel(p,platform);
+  await addressMechanics(p,platform);await springActions(p,platform);
   const layouts=await sizes(p,platform);
   await ctx.close();return {count,layouts};
 }

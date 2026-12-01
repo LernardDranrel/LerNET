@@ -3,7 +3,7 @@ module.exports = function letteringIssues() {
   const issues = [];
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible" && !el.closest("[inert]");
   const root = document.querySelector("dialog[open]") || document.body;
-  const keys = root.querySelectorAll(".action,.minor,.seg button,.work-tabs button,.app-mode button,.number-key,.library-filter button,.dns-source-band button");
+  const keys = root.querySelectorAll(".action,.minor,.seg button,.work-tabs button,.app-mode button,.number-key,.library-filter button,.dns-source-band button,.panel-command,.spring-end,.address-mode");
   function checkText(el, box, gutterX, gutterTop, gutterBottom, checkWords=false) {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
@@ -43,7 +43,23 @@ module.exports = function letteringIssues() {
       issues.push("selector label " + select.id);
     }
   }
-  for (const el of root.querySelectorAll(".topbar,.dialog-heading,.work-tabs")) {
+  for(const key of root.querySelectorAll(".panel-command")){
+    if(!visible(key))continue;
+    const box=key.getBoundingClientRect();
+    for(const [sibling,before] of [[key.previousElementSibling,true],[key.nextElementSibling,false]]){
+      if(!sibling || !visible(sibling))continue;
+      const bounds=sibling.getBoundingClientRect();
+      if((before?box.top-bounds.bottom:bounds.top-box.bottom)<11)issues.push("отступ у «"+key.textContent+"»");
+    }
+  }
+  for(const wheel of root.querySelectorAll(".octet-dial")){
+    if(!visible(wheel))continue;
+    const field=wheel.querySelector("input"), upper=wheel.querySelector(".prev"), lower=wheel.querySelector(".next");
+    const box=field.getBoundingClientRect();
+    if(upper.getBoundingClientRect().bottom>box.top || lower.getBoundingClientRect().top<box.bottom)issues.push("перекрытие граней "+field.id);
+    if(field.value.length<=3 && field.scrollWidth>field.clientWidth+1)issues.push("цифры не помещаются "+field.id);
+  }
+  for (const el of root.querySelectorAll(".topbar,.dialog-heading,.work-tabs,.spring-unit,.address-tools")) {
     if (!visible(el)) continue;
     const children = [...el.children].filter(visible).map(child => ({child, box:child.getBoundingClientRect()}));
     for (let i=0; i<children.length; i++) for (const other of children.slice(i+1)) {

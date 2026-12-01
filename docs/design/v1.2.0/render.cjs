@@ -169,11 +169,18 @@ async function visualCases(page,platform) {
   }
   return items;
 }
-async function gesture(page,platform,source,destination,onHold) {
+async function gesture(page,platform,source,destination,onHold,onStep) {
+  const sweep=async move=>{
+    for(let i=1;i<=8;i++){
+      const progress=i/8;
+      await move({x:source.x+(destination.x-source.x)*progress,y:source.y+(destination.y-source.y)*progress});
+      if(onStep)await onStep();
+    }
+  };
   if(platform==="windows"){
     await page.mouse.move(source.x,source.y);
     await page.mouse.down();
-    await page.mouse.move(destination.x,destination.y,{steps:10});
+    if(onStep)await sweep(({x,y})=>page.mouse.move(x,y));else await page.mouse.move(destination.x,destination.y,{steps:10});
     await onHold();
     await page.mouse.up();
     return;
@@ -183,9 +190,7 @@ async function gesture(page,platform,source,destination,onHold) {
   try{
     await emit("touchStart",source);
     await page.waitForTimeout(360);
-    for(let i=1;i<=8;i++){
-      await emit("touchMove",{x:source.x+(destination.x-source.x)*i/8,y:source.y+(destination.y-source.y)*i/8});
-    }
+    await sweep(point=>emit("touchMove",point));
     await onHold();
     await emit("touchEnd");
   }finally{await touch.detach();}
@@ -258,13 +263,39 @@ async function recordReel(page,key){
   const clip=paddedClip(page,await page.locator(".source-dock").boundingBox(),{inline:10,top:7,bottom:12});
   return motionFrames(page,key,clip,duration,seek,.3,32);
 }
+async function recordSpring(page,key,platform){
+  const thumb=page.locator(".spring-thumb"), start=await point(page,".spring-thumb");
+  const travel=await thumb.evaluate(el=>(el.parentElement.clientWidth-el.offsetWidth)/2);
+  const clip=paddedClip(page,await page.locator("dialog[open]").boundingBox(),{inline:7,top:7,bottom:9});
+  const folder=path.join(output,key+"-motion"), intervalMs=32;
+  fs.mkdirSync(folder,{recursive:true});
+  let index=0, image;
+  const frame=()=>page.screenshot({path:path.join(folder,String(index++).padStart(3,"0")+".png"),clip,animations:"allow",caret:"hide"});
+  await frame();
+  await gesture(page,platform,start,{x:start.x+travel*.65,y:start.y},async()=>{
+    image=await still(page,key,{clip,animations:"allow"});
+    await page.evaluate(()=>document.addEventListener("pointerup",()=>{
+      const spring=document.querySelector(".spring-thumb").getAnimations().find(animation=>animation.id==="spring-return");
+      spring.pause();spring.currentTime=0;
+    },{once:true}));
+  },frame);
+  const duration=await thumb.evaluate(el=>el.getAnimations()[0].effect.getTiming().duration);
+  for(let t=0;t<duration;t+=intervalMs){
+    await thumb.evaluate((el,t)=>{el.getAnimations()[0].currentTime=t;},t);
+    await frame();
+  }
+  await thumb.evaluate(el=>el.getAnimations()[0].finish());
+  await frame();
+  return {image,animation:{image:"images/"+key+"-motion.webp",intervalMs,holdMs:700}};
+}
 async function track(page,platform,screen,id,title,steps,options={}) {
   await open(page,platform,screen,options.state);
   const frames=[], names=[];
   const capture=async (label,motion)=>{
     names.push(...await controls(page));
     const key=platform+"/gestures/"+id+"-"+(frames.length+1);
-    const visual=motion==="reel"?await recordReel(page,key):motion?await recordCassette(page,key,motion):{image:await still(page,key)};
+    const visual=motion==="spring"?await recordSpring(page,key,platform):motion==="reel"?await recordReel(page,key):
+      motion?await recordCassette(page,key,motion):{image:await still(page,key)};
     const frame={label,...visual};
     if(id==="folder-symbols"){
       frame.libraryBounds=await page.locator("#library-pane").evaluate(rail=>{
@@ -398,10 +429,12 @@ async function interactions(page,platform) {
   });
   await add("conditions","network-mask","Ввод сети и длины префикса",async capture=>{
     await page.locator("#x-kind").selectOption("IP-сеть");
-    await focus(page,"#x-ip");await capture("Поле адреса сети");
+    await focus(page,"#x-ip-part-0");await capture("Четыре октета и отдельная длина префикса");
+    await page.locator('.address-mode').click();
     await page.locator("#x-ip").fill("2001:db8::/129");
     await focus(page,"#x-prefix");await capture("Предел IPv6-префикса");
-    await page.locator("#x-ip").fill("192.0.2.0/24");await capture("Адрес и длина IPv4-префикса");
+    await page.locator("#x-ip").fill("192.0.2.0/24");
+    await page.locator('.address-mode').click();await capture("Адрес и длина IPv4-префикса");
   });
   await add("expert","workspace-panes","Рабочая область Эксперта и боковые панели",async capture=>{
     const source=page.locator(shelf('[data-op="shelf-profile"][data-id="main"]'));
@@ -628,6 +661,32 @@ async function interactions(page,platform) {
     assert.equal(await field.inputValue(),"254");
     await capture("Адрес можно ввести целиком");
   },{state:"draft"});
+  await add("folder-form","spring-command","Пружинный ползунок папки",async capture=>{
+    await page.locator("#folder-name").fill("Студия");
+    await capture("Рукоятка в центре. Слева отмена, справа сохранение");
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await capture("Короткий ход. Пружина возвращает рукоятку в центр","spring");
+    const start=await point(page,".spring-thumb"), track=await page.locator(".spring-track").boundingBox();
+    await gesture(page,platform,start,{x:track.x+track.width-22,y:start.y},async()=>{
+      assert.equal(await page.locator(".spring-unit").getAttribute("data-armed"),"right");
+      await capture("Правый контакт выбран. Отпустите, чтобы сохранить");
+    });
+    await page.locator('body[data-screen="library"]').waitFor();await capture("Имя папки сохранено в библиотеке");
+    await page.emulateMedia({reducedMotion:"reduce"});
+  });
+  await add("defaults","vpn-address","Маска адреса прямого DNS",async capture=>{
+    await focus(page,"#x-direct-part-3");await capture("Четыре колеса прямого DNS");
+    await page.keyboard.press("End");await capture("Последний октет в положении 255");
+    await page.locator(".address-mode").click();await capture("Та же запись целиком для копирования и вставки");
+  });
+  await add("routes","rule-plunger","Клавиша редактора правила",async capture=>{
+    await page.locator('#primary-content [data-op="select"][data-id="office"]').click();
+    const cap=await point(page,'[data-op="edit-rule"]');
+    await capture("Клавиша на отдельной планке под сведениями о правиле");
+    await gesture(page,platform,cap,cap,()=>capture("Нажатие на планку утапливает круглую клавишу"));
+    await page.locator("#rule-kind").waitFor();
+    await capture("Открыты свойства выбранного правила");
+  });
   await add("graph","patch-cable","Переподключение кабеля правила",async capture=>{
     await capture("У каждого модуля есть выход");
     await page.locator('[data-op="patch-rule"][data-id="office"]').click();

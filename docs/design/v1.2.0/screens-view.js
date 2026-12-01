@@ -1,5 +1,5 @@
 function createDesignViews(ctx) {
-  const { state, html, btn, details, block, hardware, toggle, switchPosition, restoreControl, patchBay, notice, show, render, changes, platform } = ctx;
+  const { state, html, btn, details, block, hardware, dials, toggle, switchPosition, restoreControl, patchBay, notice, show, render, changes, platform } = ctx;
   const { flows, targets, simulate, effectivePort } = reviewModel;
   const values = () => state.drafts.properties;
   const transient = {};
@@ -86,6 +86,7 @@ function createDesignViews(ctx) {
         ctl = '<input ' + attrs + ' type="' + type + '" value="' + html(value) + '" autocomplete="off" spellcheck="false"' +
           (type === "number" ? ' min="'+min+'" max="'+max+'" step="'+(f.precision?"0.001":"1")+'"' : '') + ' aria-describedby="' + key + '-error">';
         if(type==="number")ctl=hardware.number(key,f.label,ctl);
+        if(["ipv4","ip","address"].includes(f.type))ctl=dials.editor(key,f.label,String(value),ctl,{scope:id+"/"+f.id});
         if(f.type==="password")ctl+=btn("reveal-password","Показать пароль","minor",key);
       }
       return '<div class="field"><label for="' + key + '">' + html(f.label) + (f.unit ? ' · ' + html(f.unit) : '') +

@@ -31,15 +31,20 @@
   const html = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const hardware=createHardwareControls({html,allowMotion});
+  const dials=createIpv4Dials({html});
+  const springPair=createSpringControl({html,allowMotion});
   const field = (label, control) => '<div class="field">' + label + control + '</div>';
   const pick = (id, label, options, value, disabled=false) => field('<label for="' + id + '">' + html(label) + '</label>',
     hardware.selector(id,label,'<select id="' + id + '"'+(disabled?' disabled':'')+'>' + Object.entries(options).map(([v, title]) =>
       '<option value="' + html(v) + '"' + (v === value ? ' selected' : '') + '>' + html(title) + '</option>').join("") + '</select>'));
-  function input(id,label,value,attrs=""){
+  function input(id,label,value,attrs="",addressOptions){
     const element='<input id="'+id+'" value="'+html(value)+'" '+attrs+'>';
-    return field('<label for="'+id+'">'+html(label)+'</label>',attrs.includes('type="number"')?hardware.number(id,label,element):element);
+    const control=addressOptions?dials.editor(id,label,value,element,addressOptions):
+      attrs.includes('type="number"')?hardware.number(id,label,element):element;
+    return field('<label for="'+id+'">'+html(label)+'</label>',control);
   }
   const btn = (op, label, css = "minor", value = "") => '<button type="button" class="' + css + '" data-op="' + op + '" data-id="' + html(value) + '">' + html(label) + '</button>';
+  const panelCommand=(op,label,id="")=>btn(op,label,"panel-command",id);
   const toggle = (attributes, on, label) => '<label class="toggle"><input '+attributes+' type="checkbox" role="switch"'+(on?' checked':'')+
     '><span class="switch-well" aria-hidden="true"><i></i></span><span>'+html(label)+'</span></label>';
   const switchPosition = el => el.type==="checkbox" && el.nextElementSibling?.classList.contains("switch-well") && allowMotion() ?
@@ -85,10 +90,10 @@
   }
   const impactLabel=()=>({hot:"Новые соединения после подтверждения ядра",restart:"Для этой правки нужен новый сеанс",next:"При следующем подключении"})[applyMode()];
   let connectionTimer;
-  const library=createLibraryView({state,html,btn,block,pick,hardware,show:showScreen,render,notice,choose:chooseConfig,useFor:schemeUsage});
-  const connection=createConnectionView({state,html,btn,library,powerControl,allowMotion});
+  const library=createLibraryView({state,html,btn,block,pick,hardware,springPair,show:showScreen,render,notice,choose:chooseConfig,useFor:schemeUsage});
+  const connection=createConnectionView({state,html,btn,library,powerControl,allowMotion,springPair});
   const patchBay=createPatchBay(primary,{html,targets});
-  const views = createDesignViews({state, html, btn, details, block, hardware, toggle, switchPosition, restoreControl, patchBay, notice, show:showScreen, render, changes:renderChanges,
+  const views = createDesignViews({state, html, btn, details, block, hardware, dials, toggle, switchPosition, restoreControl, patchBay, notice, show:showScreen, render, changes:renderChanges,
     platform:currentPlatform, inspectorHeading, impactLabel, openDetail, addImport, grant, stop:() => startTransition(false)});
   function addImport(detail){
     const config=library.addImported(detail);
@@ -421,26 +426,14 @@
       block("Правила устройства",renderRouteWorkspace());
   }
   const dnsDraft=()=>state.drafts.properties["expert-dns"]||{source:"network",address:"10.20.30.53"};
-  const dnsParts=()=>Array.from({length:4},(_,i)=>dnsDraft().address.split(".")[i]||"");
-  const dnsRange=i=>i?{min:0,max:255}:{min:1,max:223};
-  function storeDnsParts(parts){
-    state.drafts.properties["expert-dns"]={...dnsDraft(),address:parts.slice(0,4).join(".")};
-    primary.querySelectorAll("[data-expert-octet]").forEach((input,i)=>{
-      if(input.value!==(parts[i]||""))input.value=parts[i]||"";
-    });
-    refreshExpertDns();renderChanges();
-  }
-  const dials=createIpv4Dials(primary,{html,read:dnsParts,range:dnsRange,commit:storeDnsParts});
-  function dnsIssue(part,i){
-    if(!part)return "Заполни все четыре части адреса.";
-    if(!/^\d+$/.test(part))return "В части "+(i+1)+" нужны только цифры.";
-    if(/^0\d/.test(part))return "Убери ведущий ноль в части "+(i+1)+".";
-    const {min,max}=dnsRange(i);
-    if(Number(part)<min||Number(part)>max)
-      return i?"Часть "+(i+1)+" должна быть от 0 до 255.":"Первая часть должна быть от 1 до 223.";
+  function expertDnsIssue(){
+    const address=dnsDraft().address, parts=address.split(".");
+    if(parts.length!==4 || parts.includes(""))return "Введите четыре части IPv4-адреса.";
+    if(reviewModel.ipNumber(address)?.bits!==32)return "В каждой части нужно число от 0 до 255 без ведущих нулей.";
+    if(+parts[0]<1 || +parts[0]>223)return "Для этого DNS-сервера первая часть должна быть от 1 до 223.";
     return "";
   }
-  const invalidDns=()=>dnsDraft().source==="custom" && dnsParts().some(dnsIssue);
+  const invalidDns=()=>dnsDraft().source==="custom" && Boolean(expertDnsIssue());
   function expertDns(){
     const d=dnsDraft(), custom=d.source==="custom";
     const sources=[["network","Исходная сеть"],["custom","Свой сервер"]].map(([value,label])=>
@@ -448,8 +441,8 @@
     return '<div class="dns-source-band" role="group" aria-label="Источник DNS">'+sources+'</div>'+
       '<div class="dns-route" id="dns-route"><div><small>Предпросмотр</small><b>Прямой DNS</b></div><i aria-hidden="true"></i>'+
       '<div><small>Сервер</small><b class="mono" id="expert-dns-target"></b></div></div>'+
-      (custom?'<div class="ipv4-field"><span>Адрес DNS-сервера <strong>IPv4</strong></span><div class="ipv4-cells">'+dials.markup()+
-      '</div><small id="expert-ipv4-error" aria-live="polite"></small></div>':
+      (custom?input("expert","Адрес DNS-сервера",d.address,'autocomplete="off" spellcheck="false" aria-describedby="expert-ipv4-error"',
+        {error:"expert-ipv4-error",unicast:true})+'<small id="expert-ipv4-error" aria-live="polite"></small>':
       '<div class="card pad">Настройки текущей сети<br><small>Источник обновится при смене подключения.</small></div>')+
       '<details class="config-json"><summary>Какие запросы изменятся</summary><p class="sub">Защищённые ветки используют DNS своего выхода. Адрес VPN-сервера разрешается через исходную сеть.</p></details>'+
       '<p class="sub">Правки попадут в черновик и вступят в силу после применения схемы.</p>';
@@ -459,10 +452,10 @@
     const custom=dnsDraft().source==="custom", invalid=invalidDns();
     $("#dns-route").dataset.valid=String(!invalid);
     $("#expert-dns-target").textContent=custom?(invalid?"Проверь адрес":dnsDraft().address):"DNS сети";
-    const parts=dnsParts();
-    primary.querySelectorAll("[data-expert-octet]").forEach((el,i)=>el.setAttribute("aria-invalid",String(Boolean(parts[i]&&dnsIssue(parts[i],i)))));
-    if($("#expert-ipv4-error"))$("#expert-ipv4-error").textContent=parts.map(dnsIssue).find(Boolean)||"Поверните кольцо или введите число. IPv4 можно вставить целиком.";
-    dials.refresh();
+    if($("#expert-ipv4-error")){
+      $("#expert").setAttribute("aria-invalid",String(invalid));
+      $("#expert-ipv4-error").textContent=expertDnsIssue()||"Поверните кольцо, нажмите на цифру для ввода или вставьте адрес целиком.";
+    }
   }
   function renderPrimary() {
     const meta=designMap.byId[state.screenId];
@@ -550,7 +543,7 @@
     if (!state.editor) {
       const current = state.active.rules.find(r => r.id === rule.id);
       panel += block("Действует в сеансе · ревизия " + state.activeRev, details([["Условие", ruleDescription(current)], ["Выход", targets[current.target]], ["Правило", current.enabled ? "Включено" : "Выключено"]]));
-      return panel + btn("edit-rule", "Изменить правило", "action") + views.links(["conditions","targets","redirect"]);
+      return panel + panelCommand("edit-rule","Изменить правило") + views.links(["conditions","targets","redirect"]);
     }
     if (rule.kind !== "default") {
       if(!rule.conditions?.kind || rule.conditions.kind==="Домен")panel += pick("rule-kind", "Условие домена", { exact: "Точный домен", suffix: "Домен и поддомены" }, rule.kind) +
@@ -567,7 +560,8 @@
   function renderDns(dns) {
     let panel = inspectorHeading(dns.name, "Рабочий профиль · DNS");
     panel += pick("dns-transport", "Транспорт", { udp: "UDP", tcp: "TCP", tls: "DNS over TLS", https: "DNS over HTTPS" }, dns.transport) +
-      input("dns-host", "Имя или IP-адрес", dns.host, 'spellcheck="false" autocomplete="off" aria-describedby="field-error"') +
+      input("dns-host", "Имя или IP-адрес", dns.host, 'spellcheck="false" autocomplete="off" aria-describedby="field-error"',
+        {scope:"dns-host/"+dns.id,error:"field-error"}) +
       pick("dns-inherit", "Откуда взять порт", { yes: "Стандартный для транспорта", no: "Задать в профиле" }, dns.inheritPort ? "yes" : "no") +
       input("dns-port", "Порт", effectivePort(dns), 'type="number" inputmode="numeric" min="1" max="65535" step="1" aria-describedby="field-error"' + (dns.inheritPort ? ' disabled' : '')) +
       '<p id="field-error" class="error-text" aria-live="polite"></p><div class="result" id="prediction" aria-live="polite"></div>';
@@ -577,10 +571,10 @@
     const head = inspectorHeading(item.title, item.section + " · " + item.kind);
     if (!state.reportSource) return head + '<p>' + html(item.summary) + '</p>' +
       '<div class="result"><p>Источник · ' + html(item.source) + '</p><p class="meta">' + html(item.time) + '</p></div>' +
-      btn("source", "Показать запись источника", "action", item.id);
+      panelCommand("source","Показать запись источника",item.id);
     return head + block(item.source, details([["Время", item.time], ...item.fields])) +
-      (item.relatedFlow ? btn("related-flow", "Открыть это соединение", "minor", item.relatedFlow) : "") +
-      (item.relatedDns ? btn("related-dns", "Открыть этот DNS-сервер", "minor", item.relatedDns) : "");
+      (item.relatedFlow ? panelCommand("related-flow","Открыть это соединение",item.relatedFlow) : "") +
+      (item.relatedDns ? panelCommand("related-dns","Открыть этот DNS-сервер",item.relatedDns) : "");
   }
   function renderInspector() {
     inspector.hidden = false;
@@ -675,7 +669,7 @@
     $(".session").dataset.tone=tone;$("#session-state").textContent=(otherOwner()?ownerName()+" · ":"")+label;
     renderPrimary(); renderInspector(); renderChanges();modal();library.refresh();library.renderShelf();syncPanes();
     connection.syncExchange(primary);observeMechanism();paintLayout();patchBay.draw();if(state.extra)views.refreshFields();
-    hardware.refresh();
+    hardware.refresh();dials.refresh();
   }
   function renderTabs(parts){
     const expert=state.mode==="expert";
@@ -694,16 +688,15 @@
   }
   function refreshedEditor(id,position) {
     renderPrimary(); renderInspector(); renderChanges();
-    hardware.refresh();
+    hardware.refresh();dials.refresh();
     restoreControl(id,position);
   }
   document.addEventListener("input", event => {
     const el = event.target;
     if(library.input(el))return;
-    if(el.matches("[data-expert-octet]")){
-      const parts=el.value.includes(".")?el.value.split("."):dnsParts();
-      if(!el.value.includes("."))parts[Number(el.dataset.expertOctet)]=el.value;
-      storeDnsParts(parts);return;
+    if(el.id==="expert"){
+      state.drafts.properties["expert-dns"]={...dnsDraft(),address:el.value};
+      refreshExpertDns();renderChanges();return;
     }
     if(views.handleInput(el,"input"))return;
     if (el.id === "flow-query" || el.id === "report-query") {
