@@ -127,6 +127,7 @@
     $("gallery").hidden=!listing;$("viewer").hidden=listing;$("compare").hidden=view.mode==="pair";
     if(listing){$("frames").replaceChildren();devices("catalog-device");covers();cards();document.title="Варианты оформления LerNET";return;}
     const solo=view.mode==="one",d=byId[view.left];
+    $("compose-preview").hidden=!solo || d.id!=="lightpipe";
     $("review-title").textContent=solo?name(d.id):"Сравнение вариантов";
     $("review-note").textContent=solo?d.note:"Экран и состояние переключаются одновременно в двух макетах.";
     $("arrows").replaceChildren();

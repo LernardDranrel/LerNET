@@ -63,7 +63,7 @@ function paintHardware(canvas,theme,frame) {
   function power(){
     const cx=112,cy=96,metal=finish==="copper"?"#c59167":edge;
     const r=finish==="collar"?79:74;
-    if(lit)glow(cx,cy+2,100,state,finish==="light"?.26:finish==="flush"?.07:.15);
+    if(lit)glow(cx,cy+2,100,state,finish==="light"?.17:finish==="flush"?.07:.15);
     g.save();g.shadowColor="#000b";g.shadowBlur=finish==="flush"?3:17;g.shadowOffsetY=finish==="flush"?1:8;
     if(finish==="graphite")rect(cx-82,cy-80,164,162,28,"#111217",alpha(edge,.34));else disc(cx,cy+4,r+4,"#070a12");
     g.restore();
@@ -84,9 +84,10 @@ function paintHardware(canvas,theme,frame) {
     if(finish==="segments"){
       for(let i=0;i<4;i++){const a=i*pi/2+.11;arc(cx,cy,signalR,a,a+pi/2-.22,alpha(state,lit?.95:.42),3);arc(cx,cy,signalR-3,a,a+pi/2-.22,alpha(state,.18));}
     } else if(finish==="light"){
-      ring(cx,cy,signalR,alpha(state,lit?.15:.06),10);
-      ring(cx,cy,signalR,alpha(state,lit?.78:.4),4.6);
-      arc(cx,cy,signalR,pi*1.17,pi*1.75,alpha("#e8faff",lit?.83:.25),1.6);
+      ring(cx,cy,signalR,"#080c18",8);
+      ring(cx,cy,signalR,alpha(state,lit?.28:.10),7);
+      ring(cx,cy,signalR,alpha(state,lit?.92:.44),3.2);
+      arc(cx,cy,signalR+.55,pi*1.194,pi*1.828,alpha("#cfdafa",lit?.73:.32),1);
     } else if(finish==="graphite"){
       ring(cx,cy,signalR,alpha(edge,.24));arc(cx,cy,signalR,pi*1.40,pi*1.60,ambient,3.5);
     } else if(finish==="flush"){
@@ -97,7 +98,11 @@ function paintHardware(canvas,theme,frame) {
       ring(cx,cy,signalR,ambient,finish==="stock"?2.3:1.75);
       if(finish==="stock" || finish==="enamel")ring(cx,cy,signalR+4,alpha(state,lit?.17:.09),.8);
     }
-    if(phase==="starting" || phase==="stopping"){
+    if(finish==="light" && frame.lightSweep!==null){
+      const progress=frame.lightSweep, easing=progress*progress*(3-2*progress);
+      const a=(-127+328*easing)*pi/180;
+      arc(cx,cy,r+4,a,a+pi/4,alpha(state,.91),1.8);
+    }else if(finish!=="light" && (phase==="starting" || phase==="stopping")){
       const a=frame.progress-.55*pi;
       arc(cx,cy,r+4,a,a+pi*.43,alpha(state,.88),2);
     }

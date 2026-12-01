@@ -52,7 +52,8 @@
   const work = $("work");
   const modal = $("detail");
   let noticeTimer, frameId;
-  let shown = {position:status[readPhase(params.get("state"))].position, depth:0, progress:0};
+  let shown = {position:status[readPhase(params.get("state"))].position, depth:0};
+  let lightSweep = {phase:null, since:0};
   let press = null, hovered = false, skipClick = false, keyPressed = false;
   const motionDuration = 225;
   const colors = {muted:"#a0adc0", progress:"#abc5ff", warn:"#f0c780", ok:"#87ddbd", bad:"#ff9b9b"};
@@ -320,17 +321,22 @@
     if(!control)return;
     const canvas=control.querySelector("canvas"), kind=control.classList.contains("lever")?"lever":"power";
     const isOther=Boolean(otherOwner()), start=performance.now();
+    const phase=current().phase, light=theme.finish==="light";
+    const pending=light && kind==="power" && !isOther && ["starting","checking","stopping"].includes(phase) ? phase : null;
+    if(lightSweep.phase!==pending)lightSweep={phase:pending,since:start};
     const position=press?.preview ?? (isOther?0:facts().position);
     const depth=press||keyPressed?1:(hovered?.34:0);
     const before={...shown}, animate=animated&&!reduced();
     function tick(now){
       const elapsed=Math.max(0,now-start);
       const t=animate?1-Math.pow(1-Math.min(elapsed/motionDuration,1),3):1;
-      shown={position:before.position+(position-before.position)*t,depth:before.depth+(depth-before.depth)*t,progress:now/420};
-      const spin=animate && kind==="power" && busy() && !isOther && elapsed<1350;
-      paintHardware(canvas,theme,{kind,position:shown.position,depth:shown.depth,phase:current().phase,
-        color:colors[isOther?"muted":facts().tone],lit:!isOther&&current().phase!=="off",focus:control.matches(":focus-visible"),progress:reduced()?0:shown.progress});
-      if(t<1||spin)frameId=requestAnimationFrame(tick);
+      shown={position:before.position+(position-before.position)*t,depth:before.depth+(depth-before.depth)*t};
+      const progress=!pending ? null : reduced() ? 0 : Math.min(Math.max(0,now-lightSweep.since)/700,1);
+      const spin=!light && animate && kind==="power" && busy() && !isOther && elapsed<1350;
+      paintHardware(canvas,theme,{kind,position:shown.position,depth:shown.depth,phase,
+        color:colors[isOther?"muted":facts().tone],lit:!isOther&&phase!=="off",focus:control.matches(":focus-visible"),
+        progress:reduced()?0:now/420, lightSweep:progress});
+      if(t<1||spin||(progress!==null && progress<1 && !reduced()))frameId=requestAnimationFrame(tick);
     }
     frameId=requestAnimationFrame(tick);
   }

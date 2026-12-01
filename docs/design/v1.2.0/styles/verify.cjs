@@ -226,7 +226,15 @@ async function galleryCases(page) {
   await page.locator("#back").click();await page.locator("#all").click();await page.locator("#card-collar").click();
   await page.getByRole("button",{name:"Следующий вариант"}).click();assert.match(await page.locator("#review-title").innerText(),/01 · Штатный/);
   await page.setViewportSize({width:360,height:740});await page.locator('#review-device [data-device="android"]').click();
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.locator("#back").click();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  const compose=page.locator("#compose-preview");
+  assert.equal(await compose.isVisible(),false);
+  await page.goto(gallery+"#v=lightpipe&device=android");
+  await compose.waitFor({state:"visible"});
+  const imagePath=path.join(__dirname,await compose.getAttribute("href"));
+  assert.ok(fs.statSync(imagePath).size>0,"the Compose board is packaged with the gallery");
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.locator("#back").click();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 }
 async function motionCases(page) {
@@ -249,6 +257,17 @@ async function motionCases(page) {
   await page.mouse.up();await page.waitForTimeout(255);
   assert.equal(await page.locator("body").getAttribute("data-phase"),"off");
   assert.equal(await image(),down,"release inside the dead band returns the grip to its stop");
+  await load(page,"lightpipe","connection","checking");await paintReady(page);
+  const sweepStart=await image();await page.waitForTimeout(260);
+  assert.notEqual(await image(),sweepStart,"the light sweep runs while the tunnel is being checked");
+  await page.waitForTimeout(530);
+  const sweepEnd=await image();await page.waitForTimeout(140);
+  assert.equal(await image(),sweepEnd,"the sweep settles while the status remains visible");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await load(page,"lightpipe","connection","checking");await paintReady(page);
+  const staticSweep=await image();await page.waitForTimeout(180);
+  assert.equal(await image(),staticSweep,"reduced motion keeps the guide still");
+  await page.emulateMedia({reducedMotion:"no-preference"});
   await selectFixture(page,"expert","timeout");await page.waitForTimeout(255);
   const lampIsRed=await page.locator("#mechanism canvas").evaluate(canvas=>{
     const {width:w,height:h}=canvas,s=Math.min(w/158,h/170);
