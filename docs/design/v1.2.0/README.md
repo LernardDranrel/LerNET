@@ -2,6 +2,8 @@
 
 ## Атлас «Световода»
 
+PDF для телефона открывается с оглавления по Android и Windows. В нём есть все 833 кадра, алфавитный указатель полей и команд и восемь анимаций, разложенных на фазы. [Скачать PDF](../../../output/pdf/LerNET-v1.2.0-light-guide-atlas.pdf)
+
 Сохраните HTML и откройте его в браузере. В файле 833 кадра, включая 75 снимков Compose, и восемь роликов движения. Доступно по 75 экранов Windows и Android с диалогами, состояниями, продолжениями прокрутки и условными полями. «Поля и команды» открывает указатель элементов выбранной платформы. Клавиша «1:1» под кадром показывает исходные пиксели. [Автономный HTML](../LerNET-v1.2.0-light-guide-atlas.html) · [Архив с интерактивным прототипом](../LerNET-v1.2.0-light-guide-atlas.zip) · [Общий вид](renders/overview.webp) · [Папки и конфиги крупным планом](renders/library.webp)
 
 На сервисной панели можно выбрать этикетку кассеты для переименования и ярлык папки для переноса. На монтажной плате видны типы модулей и связи до выходов. В отчёте закладки открывают записи снимка. В стойке с 385 гнёздами провод указывает на выбранный выход даже после прокрутки. [Четыре экрана крупным планом](renders/console-review.webp) · [Составное условие](renders/index.html#platform=android&collection=design&screen=conditions&variant=compound&frame=0) · [Стойка выходов](renders/index.html#platform=windows&collection=gesture&screen=socket-rack&variant=steps&frame=0) · [Закладки отчёта](renders/index.html#platform=android&collection=gesture&screen=report-folder&variant=steps&frame=0)
