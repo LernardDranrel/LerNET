@@ -19,6 +19,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
@@ -242,7 +244,10 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                 },
             )
           }
-          Box(Modifier.fillMaxSize().then(if (secondary) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
+          val showSections = !expertMode && homeState.profiles.isNotEmpty() && vpnSections.any { it.route == route }
+          Box(Modifier.weight(1f).fillMaxWidth()
+              .then(if (showSections) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)
+              .then(if (secondary) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
             CompositionLocalProvider(LocalAppSnackbar provides snackbar) {
             AppNavHost(
                 navController = navController,
@@ -259,7 +264,8 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                 showCrashBanner = homeState.offerLastLogs && !crashDialogOpen,
                 onRestore = { importFile.launch(arrayOf("*/*")) },
                 onAddConfig = {
-                    pendingImportGroupId = homeState.groups.singleOrNull { it.subscriptionUrl == null }?.id
+                    pendingImportGroupId = homeState.groups.firstOrNull { it.id == homeState.settings.selectedFolderId && it.subscriptionUrl == null }?.id
+                        ?: homeState.groups.singleOrNull { it.subscriptionUrl == null }?.id
                     navController.navigate(Dest.Import.route)
                 },
             )
@@ -273,6 +279,7 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                     .padding(bottom = 16.dp),
             )
           }
+          if (showSections) entry?.let { VpnSections(navController, it, homeState) }
         }
         }
     }

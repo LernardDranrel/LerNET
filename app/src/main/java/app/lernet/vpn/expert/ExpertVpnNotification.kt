@@ -31,7 +31,7 @@ internal object ExpertVpnNotification {
             .setContentTitle(StatusWords.chrome(StatusWords.EXPERT))
             .setContentText(service.getString(message))
             .setContentIntent(openApp)
-            .addAction(R.drawable.ic_status_l, "Статус", app.lernet.vpn.QuickPanelActivity.pending(service, false))
+            .addAction(R.drawable.ic_status_l, "Статус", app.lernet.vpn.QuickPanelActivity.pending(service, false, expert = true))
             .addAction(R.drawable.ic_status_l, "Выходы схемы", app.lernet.vpn.QuickPanelActivity.expertExits(service))
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)

@@ -177,9 +177,10 @@ private fun HomeBody(
     // As on Windows: no configs — no power button and no link card, only what to add and the button that adds it.
     val vpn = snapshot.vpnStatus
     val selectedFolder = state.groups.firstOrNull { it.id == state.settings.selectedFolderId }
-    if (state.profiles.isEmpty() && vpn.action == VpnAction.CONNECT) {
+    val emptyFolder = selectedFolder?.takeIf { folder -> folder.subscriptionUrl == null && state.profiles.none { it.id in folder.profileIds } }
+    if ((state.profiles.isEmpty() || emptyFolder != null) && vpn.action == VpnAction.CONNECT) {
         app.lernet.ui.controls.FirstProfilePanel(onFirstImport, { onIntent(HomeIntent.CreateGroup(it)) }, onRestore,
-            modifier, folderName = state.groups.singleOrNull { it.subscriptionUrl == null }?.name)
+            modifier, folderName = (emptyFolder ?: state.groups.singleOrNull { it.subscriptionUrl == null })?.name)
         return
     }
     val context = LocalContext.current
@@ -229,7 +230,8 @@ private fun HomeBody(
             proxyMode = state.effectiveMode == RunMode.PROXY,
             sourceId = selectedFolder?.let { "folder/${it.id}" } ?: "profile/${state.activeProfile?.id.orEmpty()}",
             folderSource = selectedFolder != null,
-            latencyMs = state.probes[state.activeProfile?.id]?.tcpMs,
+            latencyMs = snapshot.serverTcpMs?.takeIf { snapshot.activeProfileId == state.activeProfile?.id && isSessionActive(snapshot.state) }
+                ?: state.probes[state.activeProfile?.id]?.tcpMs,
             verified = vpn == VpnStatus.ONLINE && snapshot.activeProfileId == state.activeProfile?.id,
             activeExit = state.profiles.firstOrNull { it.id == snapshot.activeProfileId && isSessionActive(snapshot.state) }?.name,
         )

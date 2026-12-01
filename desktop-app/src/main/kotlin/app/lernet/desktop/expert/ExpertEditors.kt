@@ -266,7 +266,7 @@ internal fun ExpertTargetEditor(
                 .forEach { add("channel:${it.id}" to "Канал: ${it.name}") }
         }
     }
-    val key = app.lernet.ui.controls.portId(target).replaceFirst('/', ':')
+    val key = app.lernet.ui.controls.portId(target)
     var patching by remember { mutableStateOf(false) }
     Text("Куда направить", color = ExpertColors.muted, fontSize = 12.sp)
     app.lernet.ui.controls.LightGuideKey(options.firstOrNull { it.first == key }?.second ?: "Выбрать выход",

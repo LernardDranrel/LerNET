@@ -351,7 +351,7 @@ class HomeViewModel @Inject constructor(
         overlay,
     ) { snapshot, settings, profiles, groups, extra ->
         val directory = groups.firstOrNull { it.id == settings.selectedFolderId }
-        val eligible = if (directory != null) profiles.filter { it.id in directory.profileIds } else profiles
+        val eligible = if (settings.selectedFolderId != null) profiles.filter { directory?.profileIds?.contains(it.id) == true } else profiles
         val active = eligible.firstOrNull { it.id == settings.activeProfileId } ?: eligible.firstOrNull()
         HomeUiState(
             snapshot = snapshot,
@@ -469,6 +469,9 @@ class HomeViewModel @Inject constructor(
                 is HomeIntent.DeleteGroup -> {
                     val url = repository.groups.first().firstOrNull { it.id == intent.id }?.subscriptionUrl
                     repository.deleteGroup(intent.id)
+                    val settings = settingsStore.settings.first()
+                    if (settings.selectedFolderId == intent.id) settingsStore.setActiveProfile(
+                        settings.activeProfileId?.takeIf { id -> repository.profiles.first().any { it.id == id } })
                     if (SubscriptionFolders.owned(url)) subscriptions.forget(url!!)
                 }
                 is HomeIntent.RefreshSubscription -> subscriptions.refresh(intent.url)
@@ -764,8 +767,15 @@ class HomeViewModel @Inject constructor(
         val settings = settingsStore.settings.first()
         val profiles = repository.profiles.first()
         val folder = repository.groups.first().firstOrNull { it.id == settings.selectedFolderId }
+        if (settings.selectedFolderId != null && folder == null) {
+            transferMessages.emit("Выбранная папка удалена. Выберите другой источник VPN.")
+            return null
+        }
         val member = if (folder == null) profileId else {
-            profileId?.takeIf { it in folder.profileIds } ?: folderMember(folder, profiles) ?: return null
+            profileId?.takeIf { it in folder.profileIds } ?: folderMember(folder, profiles) ?: run {
+                transferMessages.emit("В папке «${folder.name}» нет доступных конфигов.")
+                return null
+            }
         }
         return homeConnectionRequest(settings, profiles, member)
     }

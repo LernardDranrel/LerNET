@@ -5,7 +5,7 @@
     <string name="expert_active_on_simple">Сетью управляет экспертная схема · открыть</string>
     <string name="expert_section_overview">Пульт</string>
     <string name="expert_section_schema">Схема</string>
-    <string name="expert_section_exits">Конфиги</string>
+    <string name="expert_section_exits">Выходы</string>
     <string name="expert_section_safety">Защита и DNS</string>
     <string name="expert_section_activity">Запросы</string>
     <string name="expert_section_journal">События</string>

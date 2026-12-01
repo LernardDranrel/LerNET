@@ -4,8 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
@@ -66,9 +65,14 @@ class HomeStatesScreenshotTest {
     private fun render(name: String, state: HomeUiState) {
         rule.setContent {
             LerNetTheme {
-                // As in the app (LerNetAppRoot passes it): the VPN | Эксперт switch is on the home, as on Windows.
-                HomeScreen(state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                    onOpenRoutes = {}, onRefreshHop = {}, onOpenExpert = {})
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
+                        HomeScreen(state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
+                            onOpenRoutes = {}, onRefreshHop = {}, onOpenExpert = {})
+                    }
+                    if (state.profiles.isNotEmpty()) app.lernet.ui.nav.VpnSectionBar(app.lernet.ui.nav.Dest.Home,
+                        canOpenRules = homeRouteOwnerId(state) != null) {}
+                }
             }
         }
         save(name)

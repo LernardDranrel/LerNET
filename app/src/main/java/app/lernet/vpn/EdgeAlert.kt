@@ -7,7 +7,7 @@ import android.os.Bundle
 import android.app.KeyguardManager
 import android.content.*
 import android.graphics.*
-import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Drawable
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.*
@@ -58,8 +58,14 @@ class EdgeAlert @Inject constructor(@ApplicationContext private val context: Con
                     addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
                 }
                 ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-                try {
+                val watchingPermission = try {
                     ops.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, context.packageName, permission)
+                    true
+                } catch (denied: SecurityException) {
+                    LerNetLog.w("LerNet.Edge", "overlay permission observer unavailable", denied)
+                    false
+                }
+                try {
                     combine(controller.snapshot, ExpertNotificationFeed.status) { simple, expert ->
                         if (ExpertVpnSession.isOwned) {
                             if (expertNeedsAttention(expert)) context.getString(ExpertVpnNotification.label(expert)) else null
@@ -68,7 +74,8 @@ class EdgeAlert @Inject constructor(@ApplicationContext private val context: Con
                 } finally {
                     current = null
                     remove()
-                    ops.stopWatchingMode(permission)
+                    if (watchingPermission) runCatching { ops.stopWatchingMode(permission) }
+                        .onFailure { LerNetLog.w("LerNet.Edge", "overlay permission observer cleanup", it) }
                     context.unregisterReceiver(receiver)
                 }
             }
@@ -103,16 +110,34 @@ class EdgeAlert @Inject constructor(@ApplicationContext private val context: Con
 
 internal fun edgeMarker(context: Context, status: String, onOpen: () -> Unit): TextView =
     TextView(context).apply {
-            val dp = context.resources.displayMetrics.density
-            val radius = 22 * dp
-            text = "!"; textSize = 23f; gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(Color.rgb(255, 215, 164))
-            contentDescription = "LerNET · $status"
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xE66B7C7A.toInt(), 0xEB263A3B.toInt(), 0xE8132227.toInt())).apply {
-                cornerRadii = floatArrayOf(0f,0f,radius,radius,radius,radius,0f,0f)
-                setStroke(dp.toInt().coerceAtLeast(1), 0xC0C7DED6.toInt())
-            }
-            setOnClickListener { onOpen() }
+        text = "!"; textSize = 23f; gravity = Gravity.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        setTextColor(Color.rgb(255, 215, 164))
+        contentDescription = "LerNET · $status"
+        background = EdgeLensDrawable()
+        setOnClickListener { onOpen() }
     }
+
+private class EdgeLensDrawable : Drawable() {
+    private val rim = androidx.core.graphics.PathParser.createPathFromPathData(app.lernet.ui.controls.EdgeGlass.body)!!
+    private val body = Path(rim).apply { close() }
+    private val upper = androidx.core.graphics.PathParser.createPathFromPathData(app.lernet.ui.controls.EdgeGlass.highlight)!!
+    private val lower = androidx.core.graphics.PathParser.createPathFromPathData(app.lernet.ui.controls.EdgeGlass.inner)!!
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(1f, 4f, 43f, 52f, app.lernet.ui.controls.EdgeGlass.colors, null, Shader.TileMode.CLAMP)
+    }
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    override fun draw(canvas: Canvas) {
+        val saved = canvas.save()
+        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+        canvas.scale(bounds.width() / 48f, bounds.height() / 58f)
+        canvas.drawPath(body, fill)
+        border.strokeWidth = 1.15f; border.color = 0xCDB1C9C1.toInt(); canvas.drawPath(rim, border)
+        border.color = 0xA6FFFFFF.toInt(); canvas.drawPath(upper, border)
+        border.strokeWidth = .9f; border.color = 0x519DDACF; canvas.drawPath(lower, border)
+        canvas.restoreToCount(saved)
+    }
+    override fun setAlpha(alpha: Int) { fill.alpha = alpha; invalidateSelf() }
+    override fun setColorFilter(filter: ColorFilter?) { fill.colorFilter = filter; invalidateSelf() }
+    @Deprecated("Deprecated in Android") override fun getOpacity() = PixelFormat.TRANSLUCENT
+}

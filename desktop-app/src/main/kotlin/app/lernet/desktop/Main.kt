@@ -491,25 +491,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
             }
         }
     }
-    if (networkWindowOpen) DesktopNetworkWindow(
-        readDiagnosticLog = { controller.tunnel.state.value.logs },
-        onClose = { networkWindowOpen = false },
-        // Same route as LerNET's other requests: through VPN when it is on, refused while it recovers.
-        useLerNetProxy = {
-            when (val route = app.lernet.config.net.AppTraffic.route) {
-                is app.lernet.config.net.AppTraffic.Route.Through -> route.access
-                app.lernet.config.net.AppTraffic.Route.Closed -> throw app.lernet.config.net.AppTraffic.ClosedException()
-                app.lernet.config.net.AppTraffic.Route.Direct -> null
-            }
-        },
-        readClientContext = {
-            val saved = controller.state.value.saved
-            val profile = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
-            val outbound = profile?.outbounds?.firstOrNull { it.id == profile.selectedOutboundId }
-            val endpoint = runCatching { outbound?.singBoxJson?.let { kotlinx.serialization.json.Json.parseToJsonElement(it).jsonObject["server"]?.jsonPrimitive?.content } }.getOrNull().orEmpty()
-            app.lernet.desktop.observation.ClientObservationContext(profile?.name.orEmpty(), endpoint, outbound?.type.orEmpty(), profile?.modeOverride ?: saved.mode, controller.tunnel.state.value.status.name, controller.tunnel.state.value.message, APP_VERSION)
-        },
-    )
+    if (networkWindowOpen) DesktopNetworkWorkspace(controller) { networkWindowOpen = false }
 }
 
 /** One status line for the window strip; the words match the phone's status strip. */
@@ -550,8 +532,31 @@ internal fun connectionCount(n: Int): String {
     return "$n $word"
 }
 
+@Composable
+private fun DesktopNetworkWorkspace(controller: DesktopController, onClose: (() -> Unit)? = null) {
+    DesktopNetworkWindow(
+        readDiagnosticLog = { controller.tunnel.state.value.logs },
+        onClose = onClose,
+        // Same route as LerNET's other requests: through VPN when it is on, refused while it recovers.
+        useLerNetProxy = {
+            when (val route = app.lernet.config.net.AppTraffic.route) {
+                is app.lernet.config.net.AppTraffic.Route.Through -> route.access
+                app.lernet.config.net.AppTraffic.Route.Closed -> throw app.lernet.config.net.AppTraffic.ClosedException()
+                app.lernet.config.net.AppTraffic.Route.Direct -> null
+            }
+        },
+        readClientContext = {
+            val saved = controller.state.value.saved
+            val profile = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
+            val outbound = profile?.outbounds?.firstOrNull { it.id == profile.selectedOutboundId }
+            val endpoint = runCatching { outbound?.singBoxJson?.let { kotlinx.serialization.json.Json.parseToJsonElement(it).jsonObject["server"]?.jsonPrimitive?.content } }.getOrNull().orEmpty()
+            app.lernet.desktop.observation.ClientObservationContext(profile?.name.orEmpty(), endpoint, outbound?.type.orEmpty(), profile?.modeOverride ?: saved.mode, controller.tunnel.state.value.status.name, controller.tunnel.state.value.message, APP_VERSION)
+        },
+    )
+}
+
 private enum class Tab(val label: String) {
-    PROFILES("Главная"), ROUTES("Правила"), DIAGNOSTICS("Журнал запросов"), SETTINGS("Настройки")
+    PROFILES("Главная"), ROUTES("Правила"), DIAGNOSTICS("Журнал запросов"), NETWORK("Сеть"), SETTINGS("Настройки")
 }
 /** Fixed state for screenshot tests: [page] is a page name (PROFILES, ROUTES, DIAGNOSTICS, SETTINGS). */
 internal data class DesktopScreenPreview(
@@ -630,36 +635,19 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 Column(Modifier.weight(1f)) { topChrome() }
                 if (showInspector && !dockInspector) TextButton({ inspectorOpen = true }) { Text("Сведения") }
             }
-            Column(Modifier.weight(1f).fillMaxWidth().padding(22.dp)) {
-                val holding = ui.tried != null && tunnel.status != TunnelStatus.STOPPED
-                val statusLine = if (holding) "Нет связи · VPN держим" else (if (tunnel.status == TunnelStatus.RUNNING) ui.healthMessage else tunnel.message)
-                    .ifBlank { "Готово к подключению" }
-                val progress = ui.changingConnection || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RECONNECTING)
-                // A connection error is told once, in the InfoBar below; the line here is for other news.
-                if (ui.message.isNotBlank() && ui.message != statusLine && ui.message !in plainStates && !(tab == Tab.PROFILES && progress) &&
-                    ui.connectionError == null
-                ) {
-                    Text(ui.message, color = muted, maxLines = 2)
-                }
-                if (ui.networkWarning.isNotBlank()) Text(ui.networkWarning, color = Color(0xFFF1CC80), fontSize = 12.sp, maxLines = 3)
-                ui.guardProblem?.let { Text(it, color = desktopColors.error, fontSize = 12.sp, maxLines = 3) }
-                // Audit N15: a failure is the same card as on the phone, in the home's attention zone (ProfileHome).
-                // Audit N14: deleting a config can be undone, as on the phone.
-                val deleted by controller.deleted.collectAsState()
-                deleted?.let { item ->
-                    LaunchedEffect(item) { delay(10_000); controller.dismissDeleted() }
-                    Spacer(Modifier.height(10.dp))
-                    InfoBar("Конфиг «${item.profile.name}» удалён", null, muted, Modifier.testTag("deleted_bar")) {
-                        TextButton(onClick = controller::undoDelete, modifier = Modifier.testTag("undo_delete")) { Text("Отменить") }
-                        TextButton(onClick = controller::dismissDeleted) { Text("Закрыть") }
-                    }
-                }
-                // Secondary pages: no page title — tight gap under the buttons (journal had a large empty band).
+            val holding = ui.tried != null && tunnel.status != TunnelStatus.STOPPED
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+              Column(Modifier.fillMaxSize().padding(22.dp)) {
                 Spacer(Modifier.height(if (tab == Tab.PROFILES) 18.dp else 8.dp))
                 when (tab) {
                     Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.vpnStatus(tunnel), ui.probes, ui.tunnelLatencyMs, trace, controller,
                         dockTarget = dockTarget, onDockBounds = { dockBounds = it },
-                        onFirstImport = { raw -> importDraft = raw; importGroupId = ui.saved.groups.singleOrNull { it.subscriptionUrl == null }?.id; importOpen = true },
+                        onFirstImport = { raw ->
+                            importDraft = raw
+                            importGroupId = ui.saved.groups.firstOrNull { it.id == ui.saved.selectedFolderId && it.subscriptionUrl == null }?.id
+                                ?: ui.saved.groups.singleOrNull { it.subscriptionUrl == null }?.id
+                            importOpen = true
+                        },
                         onFirstFolder = { controller.addGroup(it) },
                         onRestore = { chooseTransferFile(false)?.let(controller::importFrom) },
                         detail = homeDetail(ui, tunnel, holding),
@@ -668,12 +656,15 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                         tried = ui.tried.takeIf { holding }, diagnostics = diagnostics,
                         onOpenRules = { owner -> routeOwnerId = owner; tab = Tab.ROUTES },
                         onOpenJournal = { tab = Tab.DIAGNOSTICS }, connectionError = ui.connectionError, reducedMotion = reducedMotion)
+                    Tab.NETWORK -> DesktopNetworkWorkspace(controller)
                     Tab.ROUTES -> DesktopRoutes(ui.saved, controller, routeOwnerId)
                     Tab.DIAGNOSTICS -> Diagnostics(tunnel, diagnostics, connectionHistory, controller)
                     Tab.SETTINGS -> Settings(ui.saved, controller, onRequestElevation, onOpenNetwork = onOpenNetwork,
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         locked = ui.busy || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RECONNECTING))
                 }
+              }
+              DesktopNotices(ui, tunnel, holding, tab, controller, Modifier.align(Alignment.BottomCenter))
             }
             app.lernet.ui.controls.InstrumentTabs(Tab.entries, tab, { it.label }, { tab = it },
                 tag = { "top_${it.name.lowercase()}" })
@@ -684,7 +675,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 add(app.lernet.ui.controls.InspectorReading("Соединение", vpn.text, vpnColor(vpn.tone)))
                 val member = ui.saved.profiles.firstOrNull { it.id == ui.saved.selectedProfileId }
                 val measured = ui.probes[member?.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs
-                add(app.lernet.ui.controls.InspectorReading("Сервер", measured?.let { "$it мс · TCP" } ?: "Нет измерения"))
+                add(app.lernet.ui.controls.InspectorReading("Сервер", measured?.let { "$it мс" } ?: "Нет измерения"))
                 add(app.lernet.ui.controls.InspectorReading("Через VPN", ui.tunnelLatencyMs?.let { "$it мс" } ?: "Нет измерения"))
                 ui.connectionError?.let { add(app.lernet.ui.controls.InspectorReading("Причина", it.message, LightGuide.problem)) }
             }
@@ -710,6 +701,38 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
             }) { Text("Сохранить архив") } },
             dismissButton = { TextButton(onClick = { exportRequest = null }) { Text("Отмена") } },
         )
+    }
+}
+
+@Composable
+private fun DesktopNotices(ui: DesktopUiState, tunnel: TunnelSnapshot, holding: Boolean, tab: Tab,
+    controller: DesktopController, modifier: Modifier) {
+    val status = if (holding) "Нет связи · VPN держим" else
+        (if (tunnel.status == TunnelStatus.RUNNING) ui.healthMessage else tunnel.message).ifBlank { "Готово к подключению" }
+    val progress = ui.changingConnection || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RECONNECTING)
+    val message = ui.message.takeIf { it.isNotBlank() && it != status && it !in plainStates &&
+        !(tab == Tab.PROFILES && progress) && ui.connectionError == null }
+    val deleted by controller.deleted.collectAsState()
+    LaunchedEffect(deleted) {
+        if (deleted != null) { delay(10_000); controller.dismissDeleted() }
+    }
+    val notice = listOfNotNull(ui.guardProblem, ui.networkWarning.takeIf(String::isNotBlank), message).distinct().joinToString("\n")
+    var dismissed by remember(notice) { mutableStateOf(false) }
+    if ((notice.isBlank() || dismissed) && deleted == null) return
+    Surface(modifier.padding(12.dp).widthIn(max = 590.dp), color = LightGuide.panel,
+        shape = RoundedCornerShape(8.dp), shadowElevation = 6.dp) {
+        Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (notice.isNotBlank() && !dismissed) InfoBar(notice, null,
+                if (ui.guardProblem != null) desktopColors.error else if (ui.networkWarning.isNotBlank()) LightGuide.problem else muted) {
+                TextButton({ dismissed = true }) { Text("Закрыть") }
+            }
+            deleted?.let { item ->
+                InfoBar("Конфиг «${item.profile.name}» удалён", null, muted, Modifier.testTag("deleted_bar")) {
+                    TextButton(onClick = controller::undoDelete, modifier = Modifier.testTag("undo_delete")) { Text("Отменить") }
+                    TextButton(onClick = controller::dismissDeleted) { Text("Закрыть") }
+                }
+            }
+        }
     }
 }
 
@@ -1012,7 +1035,8 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     LaunchedEffect(selected?.id) { selected?.let { controller.probe(listOf(it.id)) } }
     if (selected == null) {
-        val folder = saved.groups.singleOrNull { it.subscriptionUrl == null }
+        val folder = saved.groups.firstOrNull { it.id == saved.selectedFolderId && it.subscriptionUrl == null }
+            ?: saved.groups.singleOrNull { it.subscriptionUrl == null }
         app.lernet.ui.controls.FirstProfilePanel(onFirstImport ?: { onImport(folder?.id) },
             onFirstFolder ?: { controller.addGroup(it); Unit }, onRestore ?: { chooseTransferFile(false)?.let(controller::importFrom); Unit },
             folderName = folder?.name)

@@ -24,6 +24,17 @@ class QuickPanelRenderTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val dir = File("build/reports/ui/quick").apply { mkdirs() }
 
+    @Test fun notificationButtonsRetainTheirOwnOperationAndSession() {
+        val context = rule.activity
+        val buttons = listOf(QuickPanelActivity.pending(context, false), QuickPanelActivity.pending(context, true),
+            QuickPanelActivity.pending(context, false, expert = true), QuickPanelActivity.expertExits(context))
+        assertEquals(4, buttons.toSet().size)
+        assertTrue(buttons.all { it.isImmutable })
+        val targets = buttons.map { org.robolectric.Shadows.shadowOf(it).savedIntent }
+        assertEquals(3, targets.take(3).map { it.action }.toSet().size)
+        assertEquals(app.lernet.MainActivity.OPEN_EXPERT_EXITS, targets.last().action)
+    }
+
     @Test fun panelShowsTheLiveStateAndSelectsAnExitFromHundreds() {
         val sources = (1..300).map { QuickSource("profile-$it", "Дежурный резерв · регион $it", group = "Производственная сеть") }
         var selected: QuickSource? = null
@@ -34,11 +45,14 @@ class QuickPanelRenderTest {
             }
         }
         rule.onNodeWithText("Нет ответа через VPN").assertIsDisplayed()
+        val panel = rule.onNodeWithTag("quick_panel").fetchSemanticsNode().boundsInWindow
         rule.runOnIdle {
             val view = rule.activity.window.decorView
             val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(image))
-            dir.resolve("android-quick-library.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val cropped = Bitmap.createBitmap(image, panel.left.toInt(), panel.top.toInt(), panel.width.toInt(), panel.height.toInt())
+            dir.resolve("android-quick-library.png").outputStream().use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (cropped !== image) cropped.recycle()
             image.recycle()
         }
         rule.onNodeWithText("Конфиг или папка").performTextInput("300")

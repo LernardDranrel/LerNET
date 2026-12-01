@@ -26,9 +26,9 @@ fun portId(target: PolicyTarget): String = when (target) {
     PolicyTarget.Direct -> "direct"
     PolicyTarget.Block -> "block"
     PolicyTarget.CurrentExit -> "current"
-    is PolicyTarget.Profile -> "profile/${target.id}"
-    is PolicyTarget.Folder -> "folder/${target.id}"
-    is PolicyTarget.Channel -> "channel/${target.id}"
+    is PolicyTarget.Profile -> "profile:${target.id}"
+    is PolicyTarget.Folder -> "folder:${target.id}"
+    is PolicyTarget.Channel -> "channel:${target.id}"
 }
 
 /** Both the jack and the whole destination row select the same policy target. A cancelled drag does nothing. */

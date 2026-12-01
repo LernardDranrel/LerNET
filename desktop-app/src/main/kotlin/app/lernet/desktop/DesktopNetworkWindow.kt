@@ -34,7 +34,7 @@ import kotlinx.serialization.json.Json
 
 /** This window never owns the VPN controller. Closing it only cancels its own observation work. */
 @Composable
-internal fun DesktopNetworkWindow(onClose: () -> Unit, useLerNetProxy: () -> LocalProxyAccess?, readClientContext: () -> ClientObservationContext, readDiagnosticLog: () -> List<String> = { emptyList() }) {
+internal fun DesktopNetworkWindow(onClose: (() -> Unit)?, useLerNetProxy: () -> LocalProxyAccess?, readClientContext: () -> ClientObservationContext, readDiagnosticLog: () -> List<String> = { emptyList() }) {
     val scope = rememberCoroutineScope()
     var history by remember { mutableStateOf(ObservationSnapshotHistory()) }
     val snapshot = history.report
@@ -80,16 +80,14 @@ internal fun DesktopNetworkWindow(onClose: () -> Unit, useLerNetProxy: () -> Loc
             history = history.recorded(events)
         }
     }
-    Window(onCloseRequest = onClose, title = "Анализ сети · LerNET", icon = painterResource("lernet-icon.png"),
-        state = rememberWindowState(size = DpSize(1220.dp, 840.dp))) {
-        LaunchedEffect(window) { WindowsTitleBar.dark(window) }
+    val report: @Composable (java.awt.Frame?) -> Unit = { owner ->
         MaterialTheme(colorScheme = desktopColors, typography = desktopTypography,
             shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(18.dp))) {
             DesktopNetworkObservation(snapshot, history.comparisonBaseline, busy, error, refresh,
                 onExport = {
                     val current = history.exportReport(readDiagnosticLog())
                     if (current != null) {
-                        val dialog = FileDialog(window, "Сохранить локальный отчёт сети", FileDialog.SAVE)
+                        val dialog = FileDialog(owner, "Сохранить локальный отчёт сети", FileDialog.SAVE)
                         dialog.file = "LerNET-network-${current.finishedAt}.json"
                         dialog.isVisible = true
                         val path = dialog.file?.let { java.nio.file.Path.of(dialog.directory, it) }
@@ -132,6 +130,13 @@ internal fun DesktopNetworkWindow(onClose: () -> Unit, useLerNetProxy: () -> Loc
                 baselinePinned = history.anchor != null,
                 traceStatus = traceState.title + " · " + traceState.detail + (traceState.file?.let { "\n${it.absolutePath}" } ?: ""),
             )
+        }
+    }
+    if (onClose == null) report(null) else {
+        Window(onCloseRequest = onClose, title = "Анализ сети · LerNET", icon = painterResource("lernet-icon.png"),
+        state = rememberWindowState(size = DpSize(1220.dp, 840.dp))) {
+            LaunchedEffect(window) { WindowsTitleBar.dark(window) }
+            report(window)
         }
     }
 }

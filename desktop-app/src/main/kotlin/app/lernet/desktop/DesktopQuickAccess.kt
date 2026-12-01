@@ -54,11 +54,9 @@ internal fun DesktopQuickAccess(ui: DesktopUiState, tunnel: TunnelSnapshot, cont
 
 @Composable
 internal fun EdgeMarker(status: String, open: () -> Unit) {
-    val shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp)
-    Box(Modifier.size(48.dp, 58.dp).clip(shape).background(Brush.linearGradient(listOf(
-        LightGuide.bevel.copy(alpha = .92f), LightGuide.elevated.copy(alpha = .94f), LightGuide.well.copy(alpha = .90f))))
-        .border(1.dp, LightGuide.metal, shape).semantics { contentDescription = "LerNET · $status" }
+    Box(Modifier.size(48.dp, 58.dp).semantics { contentDescription = "LerNET · $status" }
         .clickable(role = Role.Button, onClick = open), contentAlignment = Alignment.Center) {
+        GlassLens(Modifier.matchParentSize())
         Text("!", color = LightGuide.warning, style = MaterialTheme.typography.headlineMedium)
     }
 }
