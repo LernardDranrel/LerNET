@@ -22,6 +22,9 @@ object LightGuide {
     val problem = Color(0xFFFFABA6)
     val errorContainer = Color(0xFF8C1D18)
     val onErrorContainer = Color(0xFFFFDAD6)
+    val well = Color(0xFF0D1424)
+    val rim = Color(0xFF32405E)
+    val bevel = Color(0xFF425272)
 
     val scheme = darkColorScheme(
         primary = accent,

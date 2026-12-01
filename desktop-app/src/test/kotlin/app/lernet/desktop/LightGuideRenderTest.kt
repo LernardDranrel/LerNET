@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -28,20 +30,26 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lernet.desktop.expert.ExpertPhase
 import app.lernet.desktop.expert.ExpertUiState
 import app.lernet.desktop.expert.DesktopExpert
+import app.lernet.desktop.expert.ExpertDnsSettings
+import app.lernet.desktop.expert.ExpertIntent
 import app.lernet.engine.policy.ExpertTunnelHealth
 import app.lernet.engine.policy.VpnAction
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.routing.policy.PolicyDnsMode
+import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.ui.controls.ConnectionPowerButton
 import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.NetworkLever
@@ -248,6 +256,63 @@ class LightGuideRenderTest {
         }
     }
 
+    @Test
+    fun expertDnsShowsTheInvalidPartAndWaitsForDraftAcknowledgement() {
+        val settings = PolicyDnsSettings(PolicyDnsMode.SYSTEM, "10.20.30.53")
+        val initial = ExpertUiState(saved = NetworkPolicy(dns = settings), reducedMotion = true)
+        val state = mutableStateOf(initial)
+        val intended = mutableListOf<ExpertIntent>()
+        var dismissals = 0
+        val desktop = scene(1080, 665) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(Modifier.fillMaxSize()) {
+                    DesktopModeTabs(true, {}, reducedMotion = true, showBrand = true)
+                    Box(Modifier.weight(1f)) {
+                        DesktopExpert(state.value, {}, showSidebarBrand = false)
+                    }
+                }
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .46f)))
+                CompositionLocalProvider(LocalInspectionMode provides true) {
+                    ExpertDnsSettings(state.value, intended::add) { dismissals++ }
+                }
+            }
+        }
+        try {
+            val output = File("build/light-guide-preview").apply { mkdirs() }
+            output.resolve("windows-dns-system.png").writeBytes(capture(desktop, 0))
+            val custom = nodes(desktop).first {
+                it.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { label -> label.text == "Свой сервер" } == true
+            }
+            custom.config[SemanticsActions.OnClick].action!!.invoke()
+            output.resolve("windows-dns-form.png").writeBytes(capture(desktop, 650))
+            val first = tag(desktop, "dns_ipv4_0")
+            first.config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("224.20.30.53"))
+            output.resolve("windows-dns-invalid.png").writeBytes(capture(desktop, 1300))
+            val error = tag(desktop, "dns_ipv4_hint").config.getOrNull(SemanticsProperties.Text)
+            assertThat(error?.single()?.text).isEqualTo("Первая часть должна быть от 1 до 223.")
+            assertThat(tag(desktop, "expert_dns_save").config.getOrNull(SemanticsProperties.Disabled)).isNotNull()
+            assertThat(intended).isEmpty()
+
+            tag(desktop, "dns_ipv4_0").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("172"))
+            capture(desktop, 1950)
+            assertThat(tag(desktop, "expert_dns_path_target").config.getOrNull(SemanticsProperties.Text)?.single()?.text)
+                .isEqualTo("172.20.30.53")
+            tag(desktop, "expert_dns_save").config[SemanticsActions.OnClick].action!!.invoke()
+            capture(desktop, 2600)
+            val policy = (intended.single() as ExpertIntent.EditPolicy).policy
+            assertThat(policy.dns).isEqualTo(PolicyDnsSettings(PolicyDnsMode.CUSTOM, "172.20.30.53"))
+            assertThat(state.value.saved).isEqualTo(initial.saved)
+            assertThat(dismissals).isEqualTo(0)
+            assertThat(tag(desktop, "expert_dns_save").config.getOrNull(SemanticsProperties.Disabled)).isNotNull()
+            state.value = state.value.copy(draft = policy)
+            capture(desktop, 3250)
+            assertThat(dismissals).isEqualTo(1)
+        } finally {
+            desktop.close()
+        }
+    }
+
     private fun scene(width: Int, height: Int, content: @Composable () -> Unit) =
         ImageComposeScene(width, height, Density(1f)) {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
@@ -282,6 +347,9 @@ class LightGuideRenderTest {
     private fun node(scene: ImageComposeScene, label: String) = nodes(scene).first {
         label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
     }
+
+    private fun tag(scene: ImageComposeScene, name: String) =
+        nodes(scene).first { it.config.getOrNull(SemanticsProperties.TestTag) == name }
 }
 
 @Composable

@@ -27,6 +27,8 @@ data class NetworkPolicy(
 @Serializable
 enum class PolicyDnsMode { SYSTEM, CUSTOM }
 
+enum class DnsIpv4PartIssue { MISSING, DIGITS, LEADING_ZERO, RANGE }
+
 @Serializable
 data class PolicyDnsSettings(
     val mode: PolicyDnsMode = PolicyDnsMode.SYSTEM,
@@ -38,14 +40,18 @@ data class PolicyDnsSettings(
     companion object {
         fun validServer(value: String): Boolean {
             val parts = value.split('.')
-            return parts.size == 4 &&
-                parts.all {
-                    it.isNotEmpty() &&
-                        it.length <= 3 &&
-                        it.all { char -> char in '0'..'9' } &&
-                        it.toIntOrNull()?.let { number -> number in 0..255 && number.toString() == it } == true
-                } &&
-                parts.first().toIntOrNull()?.let { it in 1..223 } == true
+            return parts.size == 4 && parts.withIndex().all { (index, part) ->
+                serverPartIssue(part, first = index == 0) == null
+            }
+        }
+
+        fun serverPartIssue(part: String, first: Boolean): DnsIpv4PartIssue? {
+            if (part.isEmpty()) return DnsIpv4PartIssue.MISSING
+            if (part.any { it !in '0'..'9' }) return DnsIpv4PartIssue.DIGITS
+            if (part.length > 1 && part[0] == '0') return DnsIpv4PartIssue.LEADING_ZERO
+            val range = if (first) 1..223 else 0..255
+            val number = part.toIntOrNull()
+            return if (part.length > 3 || number == null || number !in range) DnsIpv4PartIssue.RANGE else null
         }
     }
 }
