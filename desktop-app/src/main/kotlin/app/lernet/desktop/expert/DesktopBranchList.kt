@@ -1,5 +1,8 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.BranchGlyph
+import app.lernet.ui.controls.BranchIcon
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -91,11 +94,7 @@ internal fun DesktopBranchList(
                 null
             }
             val count = branches.children[node.id].orEmpty().size
-            val kind = when {
-                count > 0 -> BranchGlyph.BRANCH
-                node.target == PolicyTarget.Block -> BranchGlyph.BLOCK
-                else -> BranchGlyph.EXIT
-            }
+            val kind = BranchGlyph.forNode(node.target, count > 0)
             val drag = if (reorder == null || node.otherwise) {
                 Modifier
             } else {
@@ -131,6 +130,7 @@ internal fun DesktopBranchList(
                 ) {
                     val iconColor = when {
                         reason != null -> ExpertColors.muted
+                        kind == BranchGlyph.BLOCK -> kind.signal
                         kind == BranchGlyph.EXIT -> ExpertColors.green
                         else -> ExpertColors.blue
                     }

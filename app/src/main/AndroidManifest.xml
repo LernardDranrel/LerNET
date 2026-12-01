@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- «Включать VPN после перезагрузки»: bring back a VPN the user left on. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Network analysis: Wi-Fi signal and frequency. The Wi-Fi name additionally needs location access,
@@ -43,6 +44,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity android:name=".vpn.QuickPanelActivity" android:exported="false"
+            android:excludeFromRecents="true" android:taskAffinity="app.lernet.quickpanel"
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

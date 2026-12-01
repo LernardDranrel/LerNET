@@ -629,7 +629,7 @@ private fun ProxyLine(label: String, value: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwitchConfirmSheet(name: String, onIntent: (HomeIntent) -> Unit) {
+internal fun SwitchConfirmSheet(name: String, onIntent: (HomeIntent) -> Unit) {
     ModalBottomSheet(
         onDismissRequest = { onIntent(HomeIntent.DismissSwitch) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -833,4 +833,3 @@ private fun ProxyModeNote() {
         )
     }
 }
-

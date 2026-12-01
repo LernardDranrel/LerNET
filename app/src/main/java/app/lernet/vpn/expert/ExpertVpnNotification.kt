@@ -23,15 +23,7 @@ internal object ExpertVpnNotification {
             Intent(service, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val message = when (status) {
-            ExpertNotificationStatus.ACTIVE -> R.string.expert_platform_notification_text
-            ExpertNotificationStatus.OFFLINE -> R.string.expert_notification_waiting
-            ExpertNotificationStatus.RECOVERING -> R.string.expert_notification_recovering
-            ExpertNotificationStatus.STOPPING -> R.string.expert_notification_stopping
-            ExpertNotificationStatus.FAILED -> R.string.expert_notification_failed
-            ExpertNotificationStatus.STOPPED -> R.string.state_disconnected
-            ExpertNotificationStatus.STARTING -> R.string.expert_platform_notification_starting
-        }
+        val message = label(status)
         val attention = expertNeedsAttention(status)
         return NotificationCompat.Builder(service, channelId)
             .setSmallIcon(if (attention) R.drawable.ic_status_l_alert else R.drawable.ic_status_l)
@@ -39,6 +31,8 @@ internal object ExpertVpnNotification {
             .setContentTitle(StatusWords.chrome(StatusWords.EXPERT))
             .setContentText(service.getString(message))
             .setContentIntent(openApp)
+            .addAction(R.drawable.ic_status_l, "Статус", app.lernet.vpn.QuickPanelActivity.pending(service, false))
+            .addAction(R.drawable.ic_status_l, "Выходы схемы", app.lernet.vpn.QuickPanelActivity.expertExits(service))
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -47,6 +41,15 @@ internal object ExpertVpnNotification {
             .build()
     }
 
+    fun label(status: ExpertNotificationStatus): Int = when (status) {
+            ExpertNotificationStatus.ACTIVE -> R.string.expert_platform_notification_text
+            ExpertNotificationStatus.OFFLINE -> R.string.expert_notification_waiting
+            ExpertNotificationStatus.RECOVERING -> R.string.expert_notification_recovering
+            ExpertNotificationStatus.STOPPING -> R.string.expert_notification_stopping
+            ExpertNotificationStatus.FAILED -> R.string.expert_notification_failed
+            ExpertNotificationStatus.STOPPED -> R.string.state_disconnected
+            ExpertNotificationStatus.STARTING -> R.string.expert_platform_notification_starting
+        }
     private val ALERT_COLOR = Color.rgb(211, 47, 47)
     private val NORMAL_COLOR = Color.rgb(35, 153, 137)
 }

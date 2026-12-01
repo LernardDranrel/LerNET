@@ -56,7 +56,6 @@ import app.lernet.ui.controls.ExpertTemplatePicker
 import app.lernet.ui.controls.TemplateAction
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 
 internal enum class ExpertPage(val title: String) {
     OVERVIEW("Пульт"),
@@ -90,11 +89,13 @@ fun DesktopExpert(
     showSidebarBrand: Boolean = true,
     overviewRequested: Boolean = false,
     onOverviewShown: () -> Unit = {},
+    exitsRequested: Boolean = false, onExitsShown: () -> Unit = {},
 ) {
     // G3: the section is remembered for the session (mode switches included); a new launch opens the pult.
     var pageName by rememberSaveable { mutableStateOf(ExpertPage.OVERVIEW.name) }
     val page = ExpertPage.valueOf(pageName)
     val openPage: (ExpertPage) -> Unit = { pageName = it.name }
+    LaunchedEffect(exitsRequested) { if (exitsRequested) { openPage(ExpertPage.EXITS); onExitsShown() } }
     LaunchedEffect(overviewRequested) {
         if (overviewRequested) {
             openPage(ExpertPage.OVERVIEW)

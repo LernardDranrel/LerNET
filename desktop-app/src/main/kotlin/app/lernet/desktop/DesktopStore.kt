@@ -121,6 +121,7 @@ data class StoredState(
     /** Audit R3: programs (chrome.exe) that go past the VPN in VPN mode, chosen in «Программы через VPN». */
     val bypassApps: List<String> = emptyList(),
     val selectedFolderId: String? = null,
+    val edgeAlert: Boolean = false,
 )
 
 /** One place that turns stored preferences into assembler defaults (VPN, Expert and probes alike). */

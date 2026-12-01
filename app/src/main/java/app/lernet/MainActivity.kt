@@ -14,6 +14,7 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    private val openExits = androidx.compose.runtime.mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashTrail.mark("MainActivity.onCreate")
@@ -24,7 +25,7 @@ class MainActivity : ComponentActivity() {
         CrashTrail.mark("MainActivity.setContent")
         setContent {
             LerNetTheme {
-                LerNetAppRoot()
+                LerNetAppRoot(openExits.value) { openExits.value = false }
             }
         }
         CrashTrail.mark("MainActivity.onCreate done")
@@ -37,9 +38,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLaunchAction(intent: Intent?) {
+        if (intent?.action == OPEN_EXPERT_EXITS) {
+            intent.action = Intent.ACTION_MAIN
+            openExits.value = true
+        }
         if (intent?.action == AlwaysOnOffer.ACTION_CONNECT_LAST) {
             intent.action = Intent.ACTION_MAIN
             AlwaysOnOffer.onTapped(this)
         }
     }
+
+    companion object { const val OPEN_EXPERT_EXITS = "app.lernet.action.VIEW_EXPERT_EXITS" }
 }

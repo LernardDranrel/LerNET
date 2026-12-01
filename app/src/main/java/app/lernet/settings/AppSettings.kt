@@ -24,4 +24,5 @@ data class AppSettings(
     val proxyUsername: String = "",
     val proxyPassword: String = "",
     val selectedFolderId: String? = null,
+    val edgeAlert: Boolean = false,
 )

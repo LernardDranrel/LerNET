@@ -1,5 +1,9 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.BranchGlyph
+import app.lernet.ui.controls.BranchIcon
+import app.lernet.ui.controls.LightGuide
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -163,12 +167,7 @@ internal fun RuleBranchMap(
                     RouteEditorPositioned(rect.topLeft, transform, if (key == dragging) 1f else 0f) {
                         val isOrigin = key == rootKey
                         val open = if (isOrigin) !collapsedOrigin else id in expanded
-                        BranchCard(title, subtitle, kind = when {
-                            node == null -> BranchGlyph.DEVICE
-                            kids.isNotEmpty() -> BranchGlyph.BRANCH
-                            node.target == PolicyTarget.Block -> BranchGlyph.BLOCK
-                            else -> BranchGlyph.EXIT
-                        }, selected = key == selectedKey, origin = isOrigin, inactive = inactive != null,
+                        BranchCard(title, subtitle, kind = BranchGlyph.forNode(node?.target, kids.isNotEmpty()), selected = key == selectedKey, origin = isOrigin, inactive = inactive != null,
                             select = { select(node) }, fold = if (kids.isEmpty()) null else ({
                                 revealChild = if (open) null else PolicyCanvasKeys.node(kids.first().id)
                                 fold(id)
@@ -193,27 +192,20 @@ internal fun RuleBranchMap(
     }
 }
 
-internal enum class BranchGlyph { DEVICE, BRANCH, EXIT, BLOCK }
-
 @Composable
 private fun BranchCard(
     title: String, subtitle: String, kind: BranchGlyph, selected: Boolean, origin: Boolean, inactive: Boolean,
     select: () -> Unit, fold: (() -> Unit)?, open: Boolean, drag: Modifier,
 ) {
-    val tone = when {
-        inactive -> ExpertColors.muted
-        kind == BranchGlyph.BLOCK -> app.lernet.ui.controls.LightGuide.problem
-        kind == BranchGlyph.EXIT -> ExpertColors.green
-        else -> ExpertColors.blue
-    }
+    val tone = if (inactive) ExpertColors.muted else kind.signal
     val fill = when {
-        selected -> Color(0xFF253650)
-        origin -> Color(0xFF24364A)
-        kind == BranchGlyph.BRANCH -> Color(0xFF1B2839)
-        else -> Color(0xFF182532)
+        selected -> LightGuide.selection
+        origin -> LightGuide.elevated
+        kind == BranchGlyph.BRANCH -> LightGuide.panel
+        else -> LightGuide.surface
     }
     Surface(Modifier.size(cardWidth.dp, cardHeight.dp), color = fill, shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(if (selected) 1.7.dp else 1.dp, if (selected) ExpertColors.blue else Color(0xFF43566C))) {
+        border = BorderStroke(if (selected) 1.7.dp else 1.dp, if (selected) ExpertColors.blue else LightGuide.rim)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).fillMaxHeight().then(drag).selectable(selected, role = Role.Button, onClick = select)
                 .padding(start = 8.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically,
@@ -227,40 +219,9 @@ private fun BranchCard(
                 }
             }
             if (fold != null) Box(Modifier.padding(end = 7.dp).size(26.dp).clip(RoundedCornerShape(5.dp))
-                .background(Color(0xFF304158)).clickable(role = Role.Button, onClick = fold)
+                .background(LightGuide.elevated).clickable(role = Role.Button, onClick = fold)
                 .semantics { contentDescription = (if (open) "Свернуть" else "Раскрыть") + " · " + title },
                 contentAlignment = Alignment.Center) { Text(if (open) "−" else "+", color = ExpertColors.blue, fontSize = 16.sp) }
-        }
-    }
-}
-
-@Composable
-internal fun BranchIcon(kind: BranchGlyph, tone: Color) {
-    Box(Modifier.size(28.dp).background(tone.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(15.dp)) {
-            val u = size.width / 16f
-            fun at(x: Int, y: Int) = Offset(x * u, y * u)
-            val stroke = Stroke(1.3f * u)
-            when (kind) {
-                BranchGlyph.DEVICE -> {
-                    drawRect(tone, at(1, 2), Size(14 * u, 10 * u), style = stroke)
-                    drawLine(tone, at(8, 12), at(8, 15), stroke.width)
-                    drawLine(tone, at(5, 15), at(11, 15), stroke.width)
-                }
-                BranchGlyph.BRANCH -> {
-                    drawLine(tone, at(4, 3), at(4, 13), stroke.width)
-                    drawLine(tone, at(4, 8), at(12, 3), stroke.width)
-                    listOf(at(4, 3), at(4, 13), at(12, 3)).forEach { drawCircle(tone, 2*u, it) }
-                }
-                BranchGlyph.EXIT -> listOf(2, 9).forEach { y ->
-                    drawRect(tone, at(1, y), Size(14*u, 5*u), style = stroke)
-                    drawCircle(tone, u, at(12, y + 2))
-                }
-                BranchGlyph.BLOCK -> {
-                    drawCircle(tone, 6.5f*u, center, style = stroke)
-                    drawLine(tone, at(3, 13), at(13, 3), stroke.width)
-                }
-            }
         }
     }
 }

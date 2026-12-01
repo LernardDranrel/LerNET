@@ -18,6 +18,7 @@ class LerNetApp : Application() {
     @Inject lateinit var expertCoordinator: ExpertCoordinator
     @Inject lateinit var simpleSessionCoordinator: app.lernet.vpn.SimpleSessionCoordinator
     @Inject lateinit var subscriptions: app.lernet.subscription.SubscriptionAutoRefresh
+    @Inject lateinit var edgeAlert: app.lernet.vpn.EdgeAlert
     private val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     lateinit var logStore: AppLogStore
         private set
@@ -44,6 +45,7 @@ class LerNetApp : Application() {
         CrashTrail.mark("application onCreate warmup scheduled")
         // Subscriptions refresh on their own schedule while LerNET runs (with the VPN on, the service keeps it running).
         subscriptions.start(appScope)
+        edgeAlert.observe(appScope)
     }
 
     companion object {

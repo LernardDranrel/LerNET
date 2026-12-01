@@ -25,6 +25,8 @@ enum class VpnStatus(val text: String, val tone: VpnTone, val action: VpnAction)
     STOP_FAILED("Не удалось остановить VPN", VpnTone.BAD, VpnAction.DISCONNECT),
     FAILED(StatusWords.FAILED, VpnTone.BAD, VpnAction.CONNECT);
 
+    val needsAttention: Boolean get() = tone == VpnTone.BAD || this == RECONNECTING || (tone == VpnTone.WARNING && this != CHECKING)
+
     val isAwaitingResult: Boolean
         get() = tone == VpnTone.PROGRESS || this == CHECKING || this == RETRYING
 

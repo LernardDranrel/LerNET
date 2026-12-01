@@ -32,6 +32,15 @@ class DesktopTransferTest {
         assertEquals(100f, bundle.rules.first { it.id == "group-rule" }.position!!.x)
     }
 
+    @Test fun folderSourceIsRestoredWithNewMemberIdsAndNeverReplacesAnExistingSelection() {
+        val archive = DesktopTransfer.export(saved.copy(selectedFolderId = group.id), group.id)
+        val fresh = DesktopTransfer.merge(StoredState(), archive)
+        assertEquals(fresh.groups.single().id, fresh.selectedFolderId)
+        assertEquals(fresh.profiles.single().id, fresh.selectedProfileId)
+        assertEquals(fresh.selectedFolderId, fresh.profiles.single().groupId)
+        assertEquals(null, DesktopTransfer.merge(saved, archive).selectedFolderId)
+    }
+
     @Test fun `import adds copies without replacing existing profiles or rules`() {
         val archive = DesktopTransfer.export(saved, group.id)
         assertTrue(TransferCodec.isTransfer(archive))

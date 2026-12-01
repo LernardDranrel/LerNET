@@ -93,7 +93,7 @@ import kotlinx.coroutines.launch
 private data class ExportRequest(val groupId: String?, val fileName: String)
 
 @Composable
-fun LerNetAppRoot() {
+fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
     app.lernet.ui.settings.AndroidUpdatePrompt()
     val navController = rememberNavController()
     val entry by navController.currentBackStackEntryAsState()
@@ -106,6 +106,13 @@ fun LerNetAppRoot() {
     // Audit N4: ☰ always opens the configs and folders, in both modes; Expert sections live in its bottom menu.
     // Audit G3: the Expert section is remembered for the whole session, a mode change does not reset it.
     var expertSection by rememberSaveable { mutableStateOf(ExpertSection.OVERVIEW) }
+    LaunchedEffect(openExits, entry != null) {
+        if (openExits && entry != null) {
+            expertSection = ExpertSection.EXITS
+            navController.navigate(Dest.Expert.route) { launchSingleTop = true }
+            handled()
+        }
+    }
     LaunchedEffect(expertMode) { expertContext = expertMode }
     val expertNow = androidx.compose.runtime.rememberUpdatedState(expertMode)
     val homeViewModel: HomeViewModel = hiltViewModel()
@@ -313,7 +320,7 @@ private fun PendingCrashDialog(
 }
 
 @Composable
-private fun ObserveVpnPermission(homeViewModel: HomeViewModel) {
+internal fun ObserveVpnPermission(homeViewModel: HomeViewModel) {
     val context = LocalContext.current
     val vpnLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),

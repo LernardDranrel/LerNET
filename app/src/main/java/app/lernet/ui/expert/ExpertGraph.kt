@@ -171,7 +171,7 @@ internal fun ExpertGraph(
                 SchemaNodeSurface(Modifier.fillMaxWidth().weight(1f)) {
                     // The same face as on Windows: «Весь трафик · Начало схемы · Проверка условий → ИНАЧЕ»;
                     // the scope is named in the picker above.
-                    Text(app.lernet.engine.text.SchemaWords.ROOT_TITLE, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    ChipTitle(app.lernet.ui.controls.BranchGlyph.DEVICE, app.lernet.engine.text.SchemaWords.ROOT_TITLE)
                     Text(app.lernet.engine.text.SchemaWords.ROOT_SUBTITLE, style = MaterialTheme.typography.bodySmall)
                     Text(stringResource(R.string.expert_branching_root), style = MaterialTheme.typography.bodySmall)
                 }
@@ -204,10 +204,8 @@ internal fun ExpertGraph(
                         } else {
                             node.title.ifBlank { stringResource(R.string.expert_rule_unnamed) }
                         }
-                        Text(
-                            nodeTitle,
-                            style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
+                        ChipTitle(app.lernet.ui.controls.BranchGlyph.forNode(node.target, tree.nodes.any {
+                            it.parentId == node.id && !it.detached }), nodeTitle, inactiveNode)
                         Text(
                             if (tree.nodes.any { it.parentId == node.id && !it.detached }) {
                                 stringResource(R.string.expert_branching_root)
@@ -247,10 +245,7 @@ internal fun ExpertGraph(
                     border = if (channel.id in highlightedChannels) BorderStroke(2.dp, pathColor) else null,
                 ) {
                     SchemaNodeSurface(Modifier.fillMaxWidth().weight(1f), containerColor = MaterialTheme.colorScheme.tertiaryContainer) {
-                        Text(
-                            stringResource(R.string.expert_channel, channel.name),
-                            style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
+                        ChipTitle(app.lernet.ui.controls.BranchGlyph.CHANNEL, stringResource(R.string.expert_channel, channel.name))
                         Text(
                             targetTitle(channel.target, bundle, policy), style = MaterialTheme.typography.bodySmall,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -385,6 +380,15 @@ internal fun ExpertGraph(
 }
 
 /** Top-down layout centers each parent over its children; root and channels have their own rows. */
+@Composable
+private fun ChipTitle(kind: app.lernet.ui.controls.BranchGlyph, title: String, inactive: Boolean = false) {
+    androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+        app.lernet.ui.controls.BranchIcon(kind, if (inactive) app.lernet.ui.controls.LightGuide.muted else kind.signal)
+        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 private fun graphPositions(tree: PolicyTree, nodeHeight: Float): Map<String, Offset> {
     val children = tree.nodes.groupBy { it.parentId }
     val result = linkedMapOf<String, Offset>()

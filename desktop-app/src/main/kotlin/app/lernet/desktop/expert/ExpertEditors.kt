@@ -266,15 +266,14 @@ internal fun ExpertTargetEditor(
                 .forEach { add("channel:${it.id}" to "Канал: ${it.name}") }
         }
     }
-    val key = when (target) {
-        PolicyTarget.Direct -> "direct"
-        PolicyTarget.Block -> "block"
-        PolicyTarget.CurrentExit -> "current"
-        is PolicyTarget.Profile -> "profile:${target.id}"
-        is PolicyTarget.Folder -> "folder:${target.id}"
-        is PolicyTarget.Channel -> "channel:${target.id}"
-    }
-    ExpertSelect("Куда направить", options, key, disabledOptions = if (protected) setOf("direct") else emptySet()) { value ->
+    val key = app.lernet.ui.controls.portId(target).replaceFirst('/', ':')
+    var patching by remember { mutableStateOf(false) }
+    Text("Куда направить", color = ExpertColors.muted, fontSize = 12.sp)
+    app.lernet.ui.controls.LightGuideKey(options.firstOrNull { it.first == key }?.second ?: "Выбрать выход",
+        { patching = true }, Modifier.fillMaxWidth())
+    if (patching) app.lernet.ui.controls.PatchBayDialog("Куда направить", options, key,
+        { !protected || it != "direct" }, { patching = false }) { value ->
+        patching = false
         onChange(
             when {
                 value == "direct" -> PolicyTarget.Direct

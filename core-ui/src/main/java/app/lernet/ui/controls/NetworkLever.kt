@@ -83,7 +83,7 @@ fun NetworkLever(
     val travelPx = with(LocalDensity.current) { 44.dp.toPx() }
     val lampColor by animateColorAsState(
         when (lamp) {
-            NetworkLeverLamp.OFF -> Color(0xFF667597)
+            NetworkLeverLamp.OFF -> LightGuide.bevel
             NetworkLeverLamp.PENDING -> LightGuide.warning
             NetworkLeverLamp.HEALTHY -> LightGuide.success
             NetworkLeverLamp.ERROR -> LightGuide.problem
@@ -172,7 +172,7 @@ private fun DrawScope.drawLever(position: Float, depth: Float, lamp: Color, lit:
     fun area(w: Float, h: Float) = Size(w * sx, h * sy)
     fun rect(color: Color, x: Float, y: Float, w: Float, h: Float, r: Float = 3f) =
         drawRoundRect(color, point(x, y), area(w, h), CornerRadius(r * sx))
-    val dark = Color(0xFF0A1020)
+    val dark = LightGuide.well
     val copper = Color(0xFFD79C70)
     val copperLight = Color(0xFFFFD4AC)
     val copperDark = Color(0xFF77533C)
@@ -180,19 +180,19 @@ private fun DrawScope.drawLever(position: Float, depth: Float, lamp: Color, lit:
     val panelSize = area(102f, 109f)
     drawRoundRect(dark.copy(alpha = .6f), point(7f, 9f), panelSize, CornerRadius(12f * sx))
     drawRoundRect(
-        Brush.verticalGradient(listOf(Color(0xFF38486B), LightGuide.surface)),
+        Brush.verticalGradient(listOf(LightGuide.elevated, LightGuide.surface)),
         panel, panelSize, CornerRadius(12f * sx),
     )
-    drawRoundRect(Color(0xFF596B96), panel, panelSize, CornerRadius(12f * sx), style = Stroke(sx))
-    drawLine(Color(0xFF9BAACF).copy(alpha = .33f), point(20f, 7f), point(96f, 7f), sx)
+    drawRoundRect(LightGuide.bevel, panel, panelSize, CornerRadius(12f * sx), style = Stroke(sx))
+    drawLine(LightGuide.metal.copy(alpha = .33f), point(20f, 7f), point(96f, 7f), sx)
     listOf(16f to 15f, 100f to 15f, 16f to 106f, 100f to 106f).forEach { (x, y) ->
         drawCircle(dark, 3.7f * sx, point(x, y + 1f))
-        drawCircle(Color(0xFF687B93), 2.8f * sx, point(x, y))
-        drawLine(Color(0xFF223044), point(x - 1.3f, y + 1.3f), point(x + 1.3f, y - 1.3f), sx)
+        drawCircle(LightGuide.bevel, 2.8f * sx, point(x, y))
+        drawLine(LightGuide.well, point(x - 1.3f, y + 1.3f), point(x + 1.3f, y - 1.3f), sx)
     }
     // The diffuser follows feedback from the engine. Moving the grip only previews its position.
     rect(dark, 42f, 13f, 32f, 12f, 6f)
-    drawRoundRect(Color(0xFF7384AF), point(43f, 13f), area(30f, 11f), CornerRadius(5.5f * sx),
+    drawRoundRect(LightGuide.bevel, point(43f, 13f), area(30f, 11f), CornerRadius(5.5f * sx),
         style = Stroke(.7f * sx))
     if (lit) {
         drawRoundRect(
@@ -212,8 +212,8 @@ private fun DrawScope.drawLever(position: Float, depth: Float, lamp: Color, lit:
     // Vertical guide slots and end stops make the travel direction explicit.
     listOf(19f, 97f).forEach { x ->
         rect(dark, x - 2f, 38f, 4f, 57f, 2f)
-        drawLine(Color(0xFF52637B), point(x - 4f, 37f), point(x + 4f, 37f), sx)
-        drawLine(Color(0xFF52637B), point(x - 4f, 96f), point(x + 4f, 96f), sx)
+        drawLine(LightGuide.rim, point(x - 4f, 37f), point(x + 4f, 37f), sx)
+        drawLine(LightGuide.rim, point(x - 4f, 96f), point(x + 4f, 96f), sx)
     }
     val barY = 89f - 44f * position + depth
     listOf(34f, 58f, 82f).forEach { x ->
@@ -232,22 +232,22 @@ private fun DrawScope.drawLever(position: Float, depth: Float, lamp: Color, lit:
     }
     rect(dark.copy(alpha = .65f), 23f, barY + 2f, 74f, 11f, 4f)
     drawRoundRect(
-        Brush.verticalGradient(listOf(Color(0xFFA8B5D3), Color(0xFF53648B), Color(0xFF283550))),
+        Brush.verticalGradient(listOf(LightGuide.metal, LightGuide.bevel, LightGuide.panel)),
         point(22f, barY - 2f), area(72f, 9f), CornerRadius(3f * sx),
     )
-    drawLine(Color(0xFFC2CDDB), point(26f, barY - 1f), point(90f, barY - 1f), sx)
+    drawLine(LightGuide.ink, point(26f, barY - 1f), point(90f, barY - 1f), sx)
     // A broad, bevelled grip rather than a small icon: the entire control is draggable.
     rect(dark, 29f, barY - 12f + depth, 58f, 21f, 6f)
     drawRoundRect(
-        Brush.verticalGradient(listOf(Color(0xFF687BA8), Color(0xFF2E4064), Color(0xFF141E37))),
+        Brush.verticalGradient(listOf(LightGuide.bevel, LightGuide.elevated, LightGuide.well)),
         point(29f, barY - 14f + depth), area(58f, 21f), CornerRadius(6f * sx),
     )
     drawRoundRect(
-        Color(0xFF8496C0), point(29f, barY - 14f + depth), area(58f, 21f), CornerRadius(6f * sx), style = Stroke(sx),
+        LightGuide.bevel, point(29f, barY - 14f + depth), area(58f, 21f), CornerRadius(6f * sx), style = Stroke(sx),
     )
-    drawLine(Color(0xFF9AACBE).copy(alpha = .6f), point(35f, barY - 12f + depth), point(81f, barY - 12f + depth), sx)
+    drawLine(LightGuide.metal.copy(alpha = .6f), point(35f, barY - 12f + depth), point(81f, barY - 12f + depth), sx)
     listOf(48f, 53f, 58f, 63f, 68f).forEach { x ->
         drawLine(dark.copy(alpha = .7f), point(x, barY - 7f + depth), point(x, barY + 1f + depth), sx)
-        drawLine(Color(0xFF677D99).copy(alpha = .6f), point(x + 1f, barY - 7f + depth), point(x + 1f, barY + depth), sx)
+        drawLine(LightGuide.bevel.copy(alpha = .6f), point(x + 1f, barY - 7f + depth), point(x + 1f, barY + depth), sx)
     }
 }

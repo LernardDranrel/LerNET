@@ -148,24 +148,9 @@ internal fun ExpertTargetSelector(
             bundle.profiles.forEach { add(PolicyTarget.Profile(it.id, PolicyMigration.effectiveScope(bundle, it.id))) }
             if (includeChannels) policy.channels.filter { it.owner == scope }.forEach { add(PolicyTarget.Channel(it.id)) }
         }
-        AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text(stringResource(R.string.expert_path)) },
-            text = {
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    choices.forEach { choice ->
-                        TextButton(
-                            onClick = {
-                                onChange(choice)
-                                open = false
-                            },
-                            enabled = !protected || choice != PolicyTarget.Direct,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(targetTitle(choice, bundle, policy), Modifier.fillMaxWidth().padding(vertical = 4.dp)) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.cancel)) } },
-        )
+        app.lernet.ui.controls.PatchBayDialog(stringResource(R.string.expert_path),
+            choices.map { it to targetTitle(it, bundle, policy) }, choices.firstOrNull {
+                app.lernet.ui.controls.portId(it) == app.lernet.ui.controls.portId(target) },
+            { !protected || it != PolicyTarget.Direct }, { open = false }) { onChange(it); open = false }
     }
 }

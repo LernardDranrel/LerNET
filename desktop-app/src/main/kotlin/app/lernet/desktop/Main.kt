@@ -216,6 +216,8 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     var expertTab by rememberSaveable { mutableStateOf(false) }
     var homeRequest by remember { mutableIntStateOf(0) }
     var expertHomeRequested by remember { mutableStateOf(false) }
+    var expertExitsRequested by remember { mutableStateOf(false) }
+    var quick by remember { mutableStateOf<Boolean?>(null) }
     // G1 as on the phone: the strip is for the other pages; the basic home says the state under its button.
     var basicHome by remember { mutableStateOf(true) }
     var expertConfirm by remember { mutableStateOf<ExpertIntent?>(null) }
@@ -234,12 +236,20 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
         ui.vpnStatus(tunnel),
     )
     val icon = painterResource(chrome.icon)
+    val expertOwns = expertUi?.phase?.let { it != ExpertPhase.STOPPED } == true
+    val showExits = { quick = null; visible = true; expertTab = true; expertExitsRequested = true }
+    val linkTrouble = if (expertOwns) expertUi?.phase == ExpertPhase.FAILED ||
+        expertUi?.tunnelHealth == app.lernet.engine.policy.ExpertTunnelHealth.ERROR else ui.vpnStatus(tunnel).needsAttention
+    DesktopQuickAccess(ui, tunnel, controller, chrome.tooltip, expertOwns, linkTrouble, quick,
+        { quick = false }, { quick = null }, showExits)
     Tray(
         icon = icon,
         tooltip = chrome.tooltip,
         onAction = { visible = true },
         menu = {
             Item("Открыть", onClick = { visible = true })
+            Item(chrome.tooltip, onClick = { quick = false })
+            Item(if (expertOwns) "Выходы схемы" else "Сменить конфиг", onClick = { if (expertOwns) showExits() else quick = true })
             Item("Анализ сети", onClick = { networkWindowOpen = true })
             // Audit G7: «Подключить» or «Отключить» by the state, like the phone's notification.
             val expertOn = expertUi?.phase in setOf(ExpertPhase.RUNNING, ExpertPhase.STARTING, ExpertPhase.APPLYING, ExpertPhase.FAILED)
@@ -309,6 +319,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                     showSidebarBrand = false,
                                     overviewRequested = expertHomeRequested,
                                     onOverviewShown = { expertHomeRequested = false },
+                                    exitsRequested = expertExitsRequested, onExitsShown = { expertExitsRequested = false },
                                     onIntent = { intent ->
                                     when (intent) {
                                         ExpertIntent.OpenNetworkObservation -> networkWindowOpen = true
@@ -703,42 +714,6 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
 }
 
 @Composable
-private fun NavSymbol(tab: Tab, selected: Boolean) {
-    val color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-    Canvas(Modifier.size(19.dp)) {
-        val stroke = 1.8.dp.toPx()
-        when (tab) {
-            Tab.PROFILES -> {
-                drawRoundRect(color, topLeft = Offset(size.width * .12f, size.height * .12f),
-                    size = androidx.compose.ui.geometry.Size(size.width * .76f, size.height * .65f),
-                    cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(stroke))
-                drawLine(color, Offset(size.width * .3f, size.height * .86f), Offset(size.width * .78f, size.height * .86f), stroke)
-            }
-            Tab.ROUTES -> {
-                drawLine(color, Offset(size.width * .24f, size.height * .2f), Offset(size.width * .7f, size.height * .38f), stroke)
-                drawLine(color, Offset(size.width * .24f, size.height * .2f), Offset(size.width * .7f, size.height * .79f), stroke)
-                listOf(Offset(.24f, .2f), Offset(.7f, .38f), Offset(.7f, .79f)).forEach { p ->
-                    drawCircle(color, radius = 2.8.dp.toPx(), center = Offset(size.width * p.x, size.height * p.y))
-                }
-            }
-            Tab.DIAGNOSTICS -> {
-                // Audit N8: the request journal is a list, not a chart (the same symbol as on the phone).
-                listOf(.25f, .5f, .75f).forEach { y ->
-                    drawCircle(color, radius = 1.6.dp.toPx(), center = Offset(size.width * .14f, size.height * y))
-                    drawLine(color, Offset(size.width * .32f, size.height * y), Offset(size.width * .9f, size.height * y), stroke)
-                }
-            }
-            Tab.SETTINGS -> {
-                drawLine(color, Offset(size.width * .12f, size.height * .3f), Offset(size.width * .88f, size.height * .3f), stroke)
-                drawLine(color, Offset(size.width * .12f, size.height * .7f), Offset(size.width * .88f, size.height * .7f), stroke)
-                drawCircle(color, radius = 3.dp.toPx(), center = Offset(size.width * .4f, size.height * .3f))
-                drawCircle(color, radius = 3.dp.toPx(), center = Offset(size.width * .65f, size.height * .7f))
-            }
-        }
-    }
-}
-
-@Composable
 internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolean, probes: Map<String, ProbeResult>,
     controller: DesktopController, compact: Boolean = false, onImport: (String?) -> Unit, onGroupRoutes: (String) -> Unit,
     onExportGroup: (StoredGroup) -> Unit, onSelect: (String) -> Unit, onProfileRoutes: (String) -> Unit = {},
@@ -1039,7 +1014,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     if (selected == null) {
         val folder = saved.groups.singleOrNull { it.subscriptionUrl == null }
         app.lernet.ui.controls.FirstProfilePanel(onFirstImport ?: { onImport(folder?.id) },
-            onFirstFolder ?: { controller.addGroup(it) }, onRestore ?: { chooseTransferFile(false)?.let(controller::importFrom) },
+            onFirstFolder ?: { controller.addGroup(it); Unit }, onRestore ?: { chooseTransferFile(false)?.let(controller::importFrom); Unit },
             folderName = folder?.name)
         return
     }
@@ -1136,7 +1111,7 @@ private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: 
 }
 
 @Composable
-private fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapshot, onSelect: (String) -> Unit, folder: Boolean = false): (String) -> Unit {
+internal fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapshot, onSelect: (String) -> Unit, folder: Boolean = false): (String) -> Unit {
     var pendingSwitchId by remember { mutableStateOf<String?>(null) }
     pendingSwitchId?.let { id ->
         val name = (if (folder) saved.groups.firstOrNull { it.id == id }?.name else saved.profiles.firstOrNull { it.id == id }?.name) ?: return@let
@@ -2147,6 +2122,8 @@ internal fun Settings(saved: StoredState, controller: DesktopController, onReque
                 tag = "settings_apps", onClick = { onOpenApps?.invoke() ?: run { appsPage = true } })
             HorizontalDivider(color = desktopColors.outlineVariant)
             SettingsSwitch(SettingsWords.BOOT, SettingsWords.BOOT_HINT, saved.autostart, controller::setAutostart)
+            SettingsSwitch("Поверх экрана: beta", "При потере связи у края экрана появится знак для быстрой проверки и смены конфига.",
+                saved.edgeAlert, controller::setEdgeAlert)
             HorizontalDivider(color = desktopColors.outlineVariant)
             Text(SettingsWords.DNS, fontWeight = FontWeight.SemiBold)
             SegmentedChoice(listOf("TUNNEL" to SettingsWords.DNS_TUNNEL_SHORT, "UNDERLAY" to SettingsWords.DNS_DIRECT_SHORT,

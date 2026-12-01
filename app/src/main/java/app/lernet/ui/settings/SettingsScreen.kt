@@ -165,6 +165,8 @@ private fun SettingsList(
             HorizontalDivider()
             BootRestoreRow()
             HorizontalDivider()
+            EdgeAlertSetting(state.settings.edgeAlert) { onIntent(SettingsIntent.SetEdgeAlert(it)) }
+            HorizontalDivider()
             LinkRow(stringResource(R.string.settings_dns_row), stringResource(when (state.settings.defaultDnsPolicy) {
                 DnsPolicy.TUNNEL -> R.string.settings_dns_tunnel_short
                 DnsPolicy.UNDERLAY -> R.string.settings_dns_system_short

@@ -137,6 +137,8 @@ internal class ConnectionNotification(
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(details))
             .setContentIntent(openApp)
+            .addAction(R.drawable.ic_status_l, "Статус", QuickPanelActivity.pending(service, false))
+            .addAction(R.drawable.ic_status_l, "Сменить конфиг", QuickPanelActivity.pending(service, true))
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

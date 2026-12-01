@@ -24,6 +24,7 @@ class SettingsStore(private val context: Context) {
     val settings: Flow<AppSettings> = context.dataStore.data.map { it.toSettings() }
 
     suspend fun setMode(mode: RunMode) = edit { it[MODE] = mode.name }
+    suspend fun setEdgeAlert(enabled: Boolean) = edit { it[EDGE_ALERT] = enabled }
 
     suspend fun setActiveProfile(id: String?, folderId: String? = null) = edit {
         if (id == null) it.remove(ACTIVE_PROFILE) else it[ACTIVE_PROFILE] = id
@@ -122,6 +123,7 @@ class SettingsStore(private val context: Context) {
             defaultDnsPolicy = DnsPolicy.fromStorage(this[DEFAULT_DNS_POLICY] ?: DnsPolicy.DEFAULT.name),
             lockdownHintDismissed = this[LOCKDOWN_HINT_DISMISSED] ?: false,
             notificationsAsked = this[NOTIFICATIONS_ASKED] ?: false,
+            edgeAlert = this[EDGE_ALERT] ?: false,
             notificationHintDismissed = this[NOTIFICATION_HINT_DISMISSED] ?: false,
             proxyUsername = this[PROXY_USERNAME].orEmpty(),
             proxyPassword = this[PROXY_PASSWORD].orEmpty(),
@@ -151,6 +153,7 @@ class SettingsStore(private val context: Context) {
         val LOCKDOWN_HINT_DISMISSED = booleanPreferencesKey("lockdown_hint_dismissed")
         val PROXY_USERNAME = stringPreferencesKey("proxy_username")
         val NOTIFICATIONS_ASKED = booleanPreferencesKey("notifications_asked")
+        val EDGE_ALERT = booleanPreferencesKey("edge_alert")
         val NOTIFICATION_HINT_DISMISSED = booleanPreferencesKey("notification_hint_dismissed")
         val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
     }

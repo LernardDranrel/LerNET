@@ -10,8 +10,7 @@ internal data class ConnectionNotificationState(
     val state: ConnectionState,
     val vpn: VpnStatus,
 ) {
-    val needsAttention get() = vpn.tone == VpnTone.BAD || vpn == VpnStatus.RECONNECTING ||
-        (vpn.tone == VpnTone.WARNING && vpn != VpnStatus.CHECKING)
+    val needsAttention get() = vpn.needsAttention
 }
 
 internal fun notificationState(snapshot: ConnectionSnapshot, mode: RunMode): ConnectionNotificationState {

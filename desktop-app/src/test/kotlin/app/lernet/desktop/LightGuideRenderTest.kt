@@ -326,6 +326,20 @@ class LightGuideRenderTest {
             }
         }
 
+    @Test fun quickPanelAndEdgeRenderAtTheirActualWindowSizes() {
+        val dir = java.io.File("build/reports/ui/quick").apply { mkdirs() }
+        val sources = (1..300).map { app.lernet.ui.controls.QuickSource("p$it", "Дежурный резерв · регион $it", group = "Производственная сеть") }
+        val panel = scene(370, 500) { app.lernet.ui.controls.QuickConnectionPanel("Нет ответа через VPN",
+            "До сервера · 24 мс", sources.first().name, sources, true, true, {}, {}) }
+        try { dir.resolve("windows-quick-library.png").writeBytes(capture(panel, 0)) } finally { panel.close() }
+        for ((name, background) in listOf("light" to Color(0xFFF1EFEA), "dark" to LightGuide.background)) {
+            val marker = scene(96, 116) {
+                Box(Modifier.fillMaxSize().background(background), contentAlignment = Alignment.CenterStart) { EdgeMarker("Нет ответа") {} }
+            }
+            try { dir.resolve("windows-edge-$name.png").writeBytes(capture(marker, 0)) } finally { marker.close() }
+        }
+    }
+
     private fun capture(scene: ImageComposeScene, startMs: Long): ByteArray {
         repeat(3) { scene.render((startMs + it * 150) * 1_000_000).close() }
         return scene.render((startMs + 450) * 1_000_000).use { image ->

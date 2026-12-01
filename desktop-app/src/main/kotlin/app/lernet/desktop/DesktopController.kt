@@ -1030,6 +1030,7 @@ class DesktopController(
 
     /** «Запускать при входе в систему»; Windows' task follows the setting, a refusal is said on screen. */
     fun setAutostart(enabled: Boolean) = setAutostartForTest(enabled) { WindowsAutostart.sync(it) }
+    fun setEdgeAlert(enabled: Boolean) { change { it.copy(edgeAlert = enabled) } }
 
     internal fun setAutostartForTest(enabled: Boolean, sync: (Boolean) -> WindowsAutostart.Outcome) {
         if (!change { it.copy(autostart = enabled) }) return
