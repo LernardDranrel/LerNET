@@ -284,8 +284,14 @@ class LightGuideRenderTest {
                 it.config.getOrNull(SemanticsActions.OnClick) != null &&
                     it.config.getOrNull(SemanticsProperties.Text)?.any { label -> label.text == "Свой сервер" } == true
             }
+            val sourcePosition = custom.boundsInRoot
             custom.config[SemanticsActions.OnClick].action!!.invoke()
             output.resolve("windows-dns-form.png").writeBytes(capture(desktop, 650))
+            val currentSourcePosition = nodes(desktop).first {
+                it.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { label -> label.text == "Свой сервер" } == true
+            }.boundsInRoot
+            assertThat(currentSourcePosition.top).isWithin(2f).of(sourcePosition.top)
             val first = tag(desktop, "dns_ipv4_0")
             first.config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("224.20.30.53"))
             output.resolve("windows-dns-invalid.png").writeBytes(capture(desktop, 1300))

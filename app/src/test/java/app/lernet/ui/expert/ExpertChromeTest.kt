@@ -185,7 +185,10 @@ class ExpertChromeTest {
         }
         rule.onNodeWithTag("expert_pult_dns").performScrollTo().performClick()
         rule.onNodeWithTag("expert_dns_path_target").assertTextEquals("DNS сети")
+        val panel = rule.onNodeWithTag("expert_dns_panel")
+        val height = panel.fetchSemanticsNode().boundsInRoot.height
         rule.onNodeWithText("Свой сервер").performClick().assertIsSelected()
+        assertThat(panel.fetchSemanticsNode().boundsInRoot.height).isWithin(6f).of(height)
         capture("android-dns-form.png", dialog = true)
 
         rule.onNodeWithTag("dns_ipv4_0").performClick().performTextInput("224.21.30.54")
