@@ -220,6 +220,10 @@ private fun HomeBody(
             onChange = onOpenDrawer,
             onRules = homeRouteOwnerId(state)?.let { ownerId -> { onOpenRoutes(ownerId) } },
             proxyMode = state.effectiveMode == RunMode.PROXY,
+            sourceId = state.activeProfile?.id.orEmpty(),
+            latencyMs = state.probes[state.activeProfile?.id]?.tcpMs,
+            verified = vpn == VpnStatus.ONLINE && snapshot.activeProfileId == state.activeProfile?.id,
+            activeExit = state.profiles.firstOrNull { it.id == snapshot.activeProfileId && isSessionActive(snapshot.state) }?.name,
         )
         // Audit H7: one zone, most important first; the rest fold behind «Ещё N».
         val attention = buildList<@Composable ColumnScope.() -> Unit> {

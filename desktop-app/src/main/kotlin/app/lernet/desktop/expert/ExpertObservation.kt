@@ -37,6 +37,8 @@ internal fun ExpertExits(
     onRenameFolder: ((String, String) -> Unit)? = null,
     onDeleteFolder: ((String) -> Unit)? = null,
     onRefreshSubscription: ((String) -> Unit)? = null,
+    inspectObject: LibraryObject? = null,
+    onInspected: () -> Unit = {},
 ) {
     var selected by remember { mutableStateOf<String?>(null) }
     var sleepingOnly by remember { mutableStateOf(false) }
@@ -48,6 +50,12 @@ internal fun ExpertExits(
     var editingExternal by remember { mutableStateOf<ExpertExternalProfile?>(null) }
     var externalDetails by remember { mutableStateOf<ExpertExternalProfile?>(null) }
     var importedInterfaceDetails by remember { mutableStateOf<ExpertProfile?>(null) }
+    LaunchedEffect(inspectObject) {
+        inspectObject?.let {
+            if (it.folder) editingFolder = it.id else editingProfile = it.id
+            onInspected()
+        }
+    }
     fun closeEditors() {
         editingChannel = null
         editingProfile = null

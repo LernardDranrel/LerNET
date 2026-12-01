@@ -5,6 +5,30 @@ import app.lernet.engine.policy.RetryBackoff
 import app.lernet.engine.policy.SilentNetworkBackoff
 import kotlin.random.Random
 
+/** At most one delayed command per connection intent. A late timer cannot consume its replacement. */
+internal class RecoveryTimer {
+    class Ticket(val generation: Long, val dueAt: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(Long.MAX_VALUE))
+    @Volatile var pending: Ticket? = null
+        private set
+
+    @Synchronized fun reserve(generation: Long): Ticket? {
+        if (pending?.let { it.generation >= generation } == true) return null
+        cancel()
+        return Ticket(generation).also { pending = it }
+    }
+
+    @Synchronized fun consume(ticket: Ticket): Boolean {
+        if (pending !== ticket) return false
+        pending = null
+        return true
+    }
+
+    @Synchronized fun cancel() {
+        pending?.dueAt?.set(0)
+        pending = null
+    }
+}
+
 /**
  * What the simple VPN on Windows does after its tunnel failed while the user still wants it on.
  *

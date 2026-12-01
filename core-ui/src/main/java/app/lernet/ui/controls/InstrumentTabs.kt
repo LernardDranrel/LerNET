@@ -1,0 +1,52 @@
+package app.lernet.ui.controls
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+/** Equal-size keys stay anchored while the document above them scrolls. Narrow panels can pan the bank. */
+@Composable
+fun <T> InstrumentTabs(
+    items: List<T>, selected: T, title: (T) -> String, onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier, tag: (T) -> String = { title(it) },
+) {
+    if (items.isEmpty()) return
+    val shape = RoundedCornerShape(4.dp)
+    BoxWithConstraints(modifier.fillMaxWidth().background(LightGuide.surface).padding(4.dp)) {
+        val gap = 3.dp
+        val width = maxOf(66.dp, (maxWidth - gap * (items.size - 1)) / items.size)
+        Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(gap)) {
+            items.forEach { item ->
+                val active = item == selected
+                val face = if (active) LightGuide.selection else LightGuide.panel
+                Box(Modifier.width(width).heightIn(min = 45.dp).clip(shape)
+                    .background(Brush.verticalGradient(listOf(if (active) LightGuide.bevel else LightGuide.rim, face, face)))
+                    .border(1.dp, if (active) LightGuide.bevel else LightGuide.rim, shape)
+                    .selectable(active, role = Role.Tab) { onSelect(item) }.testTag(tag(item))
+                    .padding(horizontal = 3.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                    if (active) Spacer(Modifier.align(Alignment.TopCenter).width(17.dp).height(2.dp)
+                        .background(LightGuide.accent, shape))
+                    Text(title(item), Modifier.padding(top = 3.dp), style = MaterialTheme.typography.labelMedium,
+                        color = if (active) LightGuide.ink else LightGuide.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}

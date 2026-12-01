@@ -107,6 +107,7 @@ fun DesktopExpert(
     var recordedPathOnly by remember { mutableStateOf(false) }
     var previewRequest by remember { mutableStateOf(0L) }
     var requestedDeviceRule by remember(state.selectedTemplateId) { mutableStateOf<String?>(null) }
+    var inspectObject by remember(state.selectedTemplateId) { mutableStateOf<LibraryObject?>(null) }
     val validation = remember(state.draft, state.profiles, state.folders) { ExpertPolicyEditing.validation(state) }
     Row(
         modifier.fillMaxSize().background(ExpertColors.background).onPreviewKeyEvent { event ->
@@ -124,32 +125,16 @@ fun DesktopExpert(
             }
         },
     ) {
-        // The large routing map uses the same destinations from the local menu.
-        if (page != ExpertPage.ROUTES) DesktopWorkspaceSidebar({ onIntent(ExpertIntent.OpenNetworkObservation) }, showBrand = showSidebarBrand) {
-            Column(Modifier.semantics { contentDescription = "Разделы Эксперта" }) {
-                ExpertNavPages.forEach { item ->
-                    WorkspaceNavigationItem(item.title, page == item, { openPage(item) }, badge = navBadge(item, state))
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            WorkspaceNavigationHeader("Настройки")
-            WorkspaceNavigationItem(ExpertPage.PROTECTION.title, page == ExpertPage.PROTECTION, { openPage(ExpertPage.PROTECTION) })
-            if (configLibrary != null) {
-                WorkspaceNavigationItem(ExpertPage.LIBRARY.title, page == ExpertPage.LIBRARY, { openPage(ExpertPage.LIBRARY) })
-            }
-            if (appSettings != null) {
-                WorkspaceNavigationItem(ExpertPage.APP_SETTINGS.title, page == ExpertPage.APP_SETTINGS, { openPage(ExpertPage.APP_SETTINGS) })
-            }
+        DesktopWorkspaceSidebar({ onIntent(ExpertIntent.OpenNetworkObservation) }, width = 242.dp, showBrand = showSidebarBrand) {
+            ExpertLibraryRail(state) { item -> inspectObject = item; openPage(ExpertPage.EXITS) }
         }
         Column(Modifier.weight(1f).fillMaxHeight()) {
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val smallHeader = maxWidth < 735.dp
                 Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (page == ExpertPage.ROUTES) {
-                        ExpertSectionMenu(page, openPage, configLibrary != null, appSettings != null, smallHeader) {
-                            onIntent(ExpertIntent.OpenNetworkObservation)
-                        }
+                    ExpertSectionMenu(page, openPage, configLibrary != null, appSettings != null, smallHeader) {
+                        onIntent(ExpertIntent.OpenNetworkObservation)
                     }
                     Box(Modifier.weight(1f).clipToBounds()) { topChrome() }
                     if (state.workspaceReady) {
@@ -162,7 +147,7 @@ fun DesktopExpert(
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = ExpertColors.border)
-            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (page != ExpertPage.ROUTES && state.workspaceReady) {
                     Text(page.title, color = ExpertColors.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -216,6 +201,7 @@ fun DesktopExpert(
                         )
                         ExpertPage.EXITS -> ExpertExits(
                             state, onIntent, Modifier.weight(1f),
+                            inspectObject = inspectObject, onInspected = { inspectObject = null },
                             openRoutes = { openPage(ExpertPage.ROUTES) },
                             onCopyProfile = onCopyProfile,
                             onRenameFolder = onRenameFolder,
@@ -243,6 +229,7 @@ fun DesktopExpert(
                     }
                 }
             }
+            app.lernet.ui.controls.InstrumentTabs(ExpertNavPages, page, { it.title }, openPage)
         }
     }
     when (confirmation) {

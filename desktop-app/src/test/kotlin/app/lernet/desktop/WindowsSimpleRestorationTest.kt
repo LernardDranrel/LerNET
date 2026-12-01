@@ -212,23 +212,27 @@ class WindowsSimpleRestorationTest {
     }
 
     @Test
-    fun repeatedCoreExitsKeepRetryingUntilManualStop() = runBlocking {
+    fun processExitIsReportedOnceAndOnlyAnExplicitNewAttemptCanReopenIt() = runBlocking {
         val launches = AtomicInteger()
         val recovered = FakeProcess()
         val tunnel = WindowsBoxProcess(
             Files.createTempDirectory("lernet-offline-retry"), { _, _ ->
-                if (launches.incrementAndGet() <= 5) FakeProcess().also { it.exit() } else recovered
+                if (launches.incrementAndGet() == 1) FakeProcess().also { it.exit() } else recovered
             }, { _, args -> if (args.first() == "version") WindowsBoxProcess.PINNED_CORE_VERSION else "" },
-            0, retryDelayMs = { 0 },
+            0,
         )
         try {
             tunnel.start(launch)
-            withTimeout(10_000) { tunnel.state.first { it.status == TunnelStatus.RUNNING && it.reconnectAttempt >= 5 } }
-            assertThat(launches.get()).isEqualTo(6)
+            val exited = withTimeout(10_000) { tunnel.state.first { it.status == TunnelStatus.FAILED } }
+            assertThat(launches.get()).isEqualTo(1)
+            assertThat(tunnel.captureRunningLaunch()).isNull()
+            tunnel.start(launch)
+            val reopened = withTimeout(10_000) { tunnel.state.first { it.status == TunnelStatus.RUNNING } }
+            assertThat(reopened.attemptId).isGreaterThan(exited.attemptId)
             assertThat(tunnel.captureRunningLaunch()).isSameInstanceAs(launch)
             assertThat(tunnel.stop(waitForExit = true)).isTrue()
             assertThat(tunnel.state.value.status).isEqualTo(TunnelStatus.STOPPED)
-            assertThat(launches.get()).isEqualTo(6)
+            assertThat(launches.get()).isEqualTo(2)
         } finally {
             recovered.exit()
             tunnel.stop(waitForExit = true)

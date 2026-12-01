@@ -45,23 +45,23 @@ fun LightGuideKey(
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(11.dp)
+    val shape = RoundedCornerShape(5.dp)
     val rim = when {
         focused -> LightGuide.accent
-        primary && enabled -> if (hovered) Color(0xFFCBD5FF) else Color(0xFF99ACF1)
+        primary && enabled -> if (hovered) LightGuide.paper else LightGuide.paperShade
         else -> LightGuide.rim
     }
     val finish = when {
         !enabled -> listOf(LightGuide.surface, LightGuide.well)
-        primary && pressed -> listOf(Color(0xFF7F93E7), Color(0xFF9CAEF6))
-        primary -> listOf(Color(0xFFB7C7FF), Color(0xFF8499EF))
+        primary && pressed -> listOf(LightGuide.paperShade, LightGuide.paper)
+        primary -> listOf(LightGuide.paper, LightGuide.paperShade)
         hovered -> listOf(LightGuide.elevated, LightGuide.panel)
         pressed -> listOf(LightGuide.well, LightGuide.surface)
         else -> listOf(LightGuide.panel, LightGuide.surface)
     }
     val ink = when {
         !enabled -> LightGuide.muted.copy(alpha = .46f)
-        primary -> Color(0xFF101A3B)
+        primary -> LightGuide.paperInk
         else -> LightGuide.ink
     }
     Box(

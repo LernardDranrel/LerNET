@@ -1,5 +1,22 @@
 package app.lernet.ui.controls
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import kotlin.math.roundToInt
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -88,7 +105,7 @@ internal fun DnsIpv4Field(server: String, onChange: (String) -> Unit, enabled: B
             }
         }
         Text(
-            visibleError?.value ?: "Четыре числа. Можно вставить адрес целиком.",
+            visibleError?.value ?: "Поверните кольцо вверх или вниз. Нажмите на число для ввода или вставки адреса.",
             color = if (visibleError == null) LightGuide.muted else LightGuide.problem,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("dns_ipv4_hint"),
@@ -113,7 +130,7 @@ private fun Ipv4Part(
     val value = remembered.takeIf { it.text == part } ?: TextFieldValue(part, TextRange(part.length))
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(8.dp)
+    val shape = CircleShape
     val rim = when {
         problem != null -> LightGuide.problem
         focused -> LightGuide.accent
@@ -125,6 +142,20 @@ private fun Ipv4Part(
         else -> listOf(LightGuide.well, LightGuide.surface)
     }
     val ink = if (problem != null) LightGuide.problem else LightGuide.ink
+    val currentPart by rememberUpdatedState(part.toIntOrNull()?.coerceIn(0, 255) ?: 0)
+    val changePart by rememberUpdatedState(onPartChange)
+    var dialValue by remember { mutableStateOf(0) }
+    var remainder by remember { mutableStateOf(0f) }
+    val stepPx = with(LocalDensity.current) { 7.dp.toPx() }
+    val drag = rememberDraggableState { delta ->
+        remainder -= delta
+        val steps = (remainder / stepPx).toInt()
+        if (steps != 0) {
+            remainder -= steps * stepPx
+            dialValue = (dialValue + steps).coerceIn(0, 255)
+            changePart(dialValue.toString())
+        }
+    }
     BasicTextField(
         value = value,
         onValueChange = { edit ->
@@ -145,14 +176,20 @@ private fun Ipv4Part(
                 }
             }
         },
-        modifier = modifier.heightIn(min = 49.dp).focusRequester(requester)
+        modifier = modifier.heightIn(min = 62.dp).focusRequester(requester)
+            .draggable(drag, Orientation.Vertical, enabled = enabled, onDragStarted = { dialValue = currentPart; remainder = 0f })
             .testTag("dns_ipv4_$index").semantics {
                 contentDescription = "Часть IPv4 ${index + 1} из 4"
+                progressBarRangeInfo = ProgressBarRangeInfo(currentPart.toFloat(), 0f..255f, 254)
+                if (enabled) setProgress { requested -> changePart(requested.roundToInt().coerceIn(0, 255).toString()); true }
                 if (problem != null) error(problem)
             }
             .onPreviewKeyEvent { event ->
                 if (enabled && event.type == KeyEventType.KeyDown && event.key == Key.Backspace && part.isEmpty() && previous != null) {
                     previous()
+                    true
+                } else if (enabled && event.type == KeyEventType.KeyDown && event.key in listOf(Key.DirectionUp, Key.DirectionDown)) {
+                    changePart((currentPart + if (event.key == Key.DirectionUp) 1 else -1).coerceIn(0, 255).toString())
                     true
                 } else false
             },
@@ -170,16 +207,36 @@ private fun Ipv4Part(
         ),
         keyboardActions = KeyboardActions(onNext = { next() }, onDone = { next() }),
         decorationBox = { inner ->
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 49.dp).background(Brush.verticalGradient(finish), shape)
-                    .border(if (focused) 2.dp else 1.dp, rim, shape).padding(horizontal = 4.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (part.isEmpty()) Text("–", color = LightGuide.muted.copy(alpha = .62f), fontFamily = FontFamily.Monospace, fontSize = 20.sp)
-                Box(Modifier.fillMaxWidth()) { inner() }
+            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 62.dp), contentAlignment = Alignment.Center) {
+                val diameter = minOf(maxWidth, 82.dp)
+                Box(Modifier.size(diameter).background(Brush.verticalGradient(listOf(LightGuide.metal, LightGuide.rim)), shape)
+                    .border(if (focused) 2.dp else 1.dp, rim, shape), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.matchParentSize()) {
+                        val radius = size.minDimension / 2f
+                        repeat(40) { tick -> rotate(9f * tick + currentPart % 9) {
+                            drawLine(LightGuide.well, Offset(center.x, center.y - radius * .94f),
+                                Offset(center.x, center.y - radius * .83f), 1.dp.toPx())
+                        } }
+                    }
+                    Column(Modifier.size(diameter * .78f).background(Brush.verticalGradient(finish), CircleShape),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        if (diameter >= 50.dp) DialFacet((currentPart + 1).takeIf { it <= 255 && part.isNotBlank() })
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            if (part.isEmpty()) Text("–", color = LightGuide.muted, fontSize = 18.sp)
+                            inner()
+                        }
+                        if (diameter >= 50.dp) DialFacet((currentPart - 1).takeIf { it >= 0 && part.isNotBlank() })
+                    }
+                }
             }
         },
     )
+}
+
+@Composable
+private fun DialFacet(value: Int?) {
+    Text(value?.toString() ?: " ", color = LightGuide.muted, fontFamily = FontFamily.Monospace,
+        fontSize = 9.sp, lineHeight = 10.sp, maxLines = 1)
 }
 
 /** Use the inserted range so pasting after a digit still replaces the whole address. */

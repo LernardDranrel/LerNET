@@ -609,47 +609,6 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 val holding = ui.tried != null && tunnel.status != TunnelStatus.STOPPED
                 val statusLine = if (holding) "Нет связи · VPN держим" else (if (tunnel.status == TunnelStatus.RUNNING) ui.healthMessage else tunnel.message)
                     .ifBlank { "Готово к подключению" }
-                // Audit G1/H: the open page is named once, by its highlighted button (no page title repeating it);
-                // the connection state is the strip on top, as on the phone's secondary screens.
-                // Centered segmented tabs (same chrome as VPN|Эксперт), not left-aligned loose OutlinedButtons.
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        // Audit N10/G5: ordinary navigation; the open page is not a toggle and «Правила» keeps the chosen owner.
-                        Row(
-                            Modifier.selectableGroup().padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Tab.entries.forEach { item ->
-                                val chosen = tab == item
-                                val fill by animateColorAsState(
-                                    if (chosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                    tween(if (reducedMotion) 0 else 160),
-                                )
-                                Row(
-                                    Modifier.height(34.dp).clip(RoundedCornerShape(9.dp)).background(fill)
-                                        .selectable(chosen, role = Role.Tab, onClick = { if (!chosen) tab = item })
-                                        .testTag("top_${item.name.lowercase()}")
-                                        .padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    NavSymbol(item, chosen)
-                                    Text(
-                                        item.label,
-                                        fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
                 val progress = ui.changingConnection || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RECONNECTING)
                 // A connection error is told once, in the InfoBar below; the line here is for other news.
                 if (ui.message.isNotBlank() && ui.message != statusLine && ui.message !in plainStates && !(tab == Tab.PROFILES && progress) &&
@@ -687,6 +646,8 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                         locked = ui.busy || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RECONNECTING))
                 }
             }
+            app.lernet.ui.controls.InstrumentTabs(Tab.entries, tab, { it.label }, { tab = it },
+                tag = { "top_${it.name.lowercase()}" })
         }
     }
     }
@@ -1078,6 +1039,8 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 }
             }
             HomeProfileLine(saved, selected, group, proxyMode, confirmedProfileSelection(saved, tunnel, controller::select),
+                latencyMs = probes[selected.id]?.latencyMs, activeExit = selected.name.takeIf { tunnel.status == TunnelStatus.RUNNING },
+                verified = vpn == VpnStatus.ONLINE, reducedMotion = reducedMotion,
                 onRules = { onOpenRules(routeOwner(selected)) })
             if (attention.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().testTag("home_attention"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1101,7 +1064,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
 
 @Composable
 private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: StoredGroup?, proxyMode: Boolean,
-    onSelect: (String) -> Unit, onRules: () -> Unit) {
+    onSelect: (String) -> Unit, latencyMs: Long?, activeExit: String?, verified: Boolean, reducedMotion: Boolean, onRules: () -> Unit) {
     var change by remember { mutableStateOf(false) }
     Box {
         ProfileSelector(
@@ -1110,6 +1073,7 @@ private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: 
             changeLabel = HomeWords.CHANGE, rulesLabel = HomeWords.RULES,
             onChoose = if (saved.profiles.size > 1) ({ change = true }) else null,
             onRules = onRules,
+            sourceId = selected.id, activeExit = activeExit, latencyMs = latencyMs, verified = verified, reducedMotion = reducedMotion,
         )
         ConfigChoiceMenu(change, saved, exclude = selected.id, onDismiss = { change = false }, onPick = onSelect)
     }
@@ -1547,7 +1511,7 @@ private fun PingGlyph(color: Color) {
 }
 
 @Composable
-private fun FolderChevron(expanded: Boolean) {
+internal fun FolderChevron(expanded: Boolean) {
     Canvas(Modifier.size(12.dp)) {
         val stroke = 1.6.dp.toPx()
         if (expanded) {
@@ -1565,7 +1529,7 @@ private fun FolderChevron(expanded: Boolean) {
 }
 
 @Composable
-private fun FolderGlyph() {
+internal fun FolderGlyph() {
     Canvas(Modifier.size(24.dp)) {
         drawRoundRect(blue, topLeft = Offset(size.width * .08f, size.height * .32f),
             size = androidx.compose.ui.geometry.Size(size.width * .84f, size.height * .58f),
@@ -1577,7 +1541,7 @@ private fun FolderGlyph() {
 }
 
 @Composable
-private fun ProfileGlyph() {
+internal fun ProfileGlyph() {
     Canvas(Modifier.size(21.dp)) {
         drawRoundRect(blue, topLeft = Offset(size.width * .12f, size.height * .1f),
             size = androidx.compose.ui.geometry.Size(size.width * .76f, size.height * .62f),

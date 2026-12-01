@@ -28,6 +28,7 @@ data class TunnelSnapshot(
     val logs: List<String> = emptyList(),
     val reconnectAttempt: Int = 0,
     val failure: TunnelFailure? = null,
+    val attemptId: Long = 0,
 )
 
 interface TunnelLifecycle {
@@ -44,7 +45,6 @@ class WindowsBoxProcess internal constructor(
     private val launchRun: (Path, Path) -> Process,
     private val checkCommand: ((Path, List<String>) -> String)?,
     private val readinessDelayMs: Long,
-    private val retryDelayMs: (Int) -> Long = { (it.coerceAtMost(15) * 2_000L).coerceAtMost(30_000L) },
 ) : AutoCloseable {
     /** Raw core log lines for passive checks (the block detector). Never blocks the reader. */
     @Volatile var lineListener: ((String) -> Unit)? = null
@@ -79,7 +79,7 @@ class WindowsBoxProcess internal constructor(
         check(stop(waitForExit = true)) { "Предыдущее ядро ещё не завершилось. Новый туннель не запущен." }
         val ticket = generation.incrementAndGet()
         desired = true
-        mutable.value = TunnelSnapshot(TunnelStatus.STARTING, "Проверяем конфигурацию")
+        mutable.value = TunnelSnapshot(TunnelStatus.STARTING, "Проверяем конфигурацию", attemptId = ticket)
         thread(name = "lernet-windows-engine", isDaemon = true) {
             var configFile: Path? = null
             var lastProcess: Process? = null
@@ -96,98 +96,89 @@ class WindowsBoxProcess internal constructor(
                 val checked = commandOutput(launch.executable, "check", "-c", activeFile.toString())
                 check(!checked.contains("FATAL", ignoreCase = true)) { checked }
                 if (generation.get() != ticket) return@thread
-                var attempt = 0
-                while (desired && generation.get() == ticket) {
-                    // Stop invalidates the ticket under the same lock used for actual process creation.
-                    val running = synchronized(processLock) {
-                        if (!desired || generation.get() != ticket) return@thread
+                // Stop invalidates the ticket under the same lock used for actual process creation.
+                val running = synchronized(processLock) {
+                    if (!desired || generation.get() != ticket) return@thread
+                    mutable.update {
+                        it.copy(
+                            status = TunnelStatus.STARTING,
+                            message = "Запускаем туннель"
+                        )
+                    }
+                    launchRun(launch.executable, activeFile).also {
+                        process = it
+                        lastProcess = it
+                        runningLaunch = launch
+                    }
+                }
+                val lastFatal = AtomicReference<String?>(null)
+                if (!desired || generation.get() != ticket) {
+                    running.destroy()
+                    clearProcess(running)
+                    return@thread
+                }
+                val logReader = thread(name = "lernet-windows-log", isDaemon = true) {
+                    running.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            if (line.contains("FATAL", ignoreCase = true)) lastFatal.set(line)
+                            if (generation.get() == ticket) runCatching { lineListener?.invoke(line) }
+                            val safeLine = SecretRedactor.redact(line)
+                            mutable.update { if (it.attemptId == ticket) it.copy(logs = (it.logs + safeLine).takeLast(400)) else it }
+                            runCatching { appendJournal(safeLine) }
+                        }
+                    }
+                }
+                if (readinessDelayMs > 0) Thread.sleep(readinessDelayMs)
+                synchronized(processLock) {
+                    if (running.isAlive && desired && generation.get() == ticket && process === running) {
+                        mutable.update {
+                            it.copy(status = TunnelStatus.RUNNING, message = "Ядро запущено")
+                        }
+                        lifecycle?.let { listener -> runCatching { listener.coreRunning() } }
+                    }
+                }
+                val code = running.waitFor()
+                logReader.join(1_000)
+                synchronized(processLock) {
+                    val lateStop = process === running && !desired && mutable.value.failure == TunnelFailure.STOP_UNCONFIRMED
+                    clearProcess(running)
+                    if (lateStop) {
+                        mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", failure = null) }
+                        admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "cleanup", "code" to "ok", "stage" to "late_exit")
+                    }
+                    if (!desired || generation.get() != ticket) return@thread
+                    if (isTunPermissionFailure(lastFatal.get())) {
+                        admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(), "session" to ticket.toString())
+                        admit(DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "permission", "session" to ticket.toString())
                         mutable.update {
                             it.copy(
-                                status = if (attempt == 0) TunnelStatus.STARTING else TunnelStatus.RECONNECTING,
-                                message = if (attempt == 0) "Запускаем туннель" else "VPN включён · восстановление, попытка $attempt",
-                                reconnectAttempt = attempt
+                                status = TunnelStatus.FAILED,
+                                message = "Windows не дала включить VPN. Запустите LerNET от имени администратора " +
+                                    "или выберите режим «Прокси» в настройках.",
+                                failure = TunnelFailure.TUN_PERMISSION
                             )
                         }
-                        launchRun(launch.executable, activeFile).also {
-                            process = it
-                            lastProcess = it
-                            runningLaunch = launch
-                        }
-                    }
-                    val lastFatal = AtomicReference<String?>(null)
-                    if (!desired || generation.get() != ticket) {
-                        running.destroy()
-                        clearProcess(running)
+                        desired = false
+                        lifecycle?.let { listener -> runCatching { listener.tunnelFailed() } }
                         return@thread
                     }
-                    val logReader = thread(name = "lernet-windows-log", isDaemon = true) {
-                        running.inputStream.bufferedReader().useLines { lines ->
-                            lines.forEach { line ->
-                                if (line.contains("FATAL", ignoreCase = true)) lastFatal.set(line)
-                                runCatching { lineListener?.invoke(line) }
-                                val safeLine = SecretRedactor.redact(line)
-                                mutable.update { it.copy(logs = (it.logs + safeLine).takeLast(400)) }
-                                runCatching { appendJournal(safeLine) }
-                            }
-                        }
+                    val runId = runCatching {
+                        val started = running.info().startInstant().orElse(null)?.toEpochMilli()
+                        val pid = running.pid()
+                        if (started == null) pid.toString() else "$pid:$started"
+                    }.getOrNull()
+                    admit(
+                        DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(),
+                        "run" to runId, "session" to ticket.toString(),
+                    )
+                    // Plain words as on the phone; the raw core line and exit code stay in the technical journal.
+                    val reason = lastFatal.get()?.let { " · " + app.lernet.engine.text.CoreFailureWords.title(it) }.orEmpty()
+                    logDiagnostic("core exited (code $code)" + lastFatal.get()?.let { ": " + SecretRedactor.redact(it).take(180) }.orEmpty())
+                    desired = false
+                    mutable.update {
+                        it.copy(status = TunnelStatus.FAILED, message = "Ядро завершило работу$reason")
                     }
-                    if (readinessDelayMs > 0) Thread.sleep(readinessDelayMs)
-                    synchronized(processLock) {
-                        if (running.isAlive && desired && generation.get() == ticket && process === running) {
-                            mutable.update {
-                                it.copy(status = TunnelStatus.RUNNING, message = "Ядро запущено", reconnectAttempt = attempt)
-                            }
-                            lifecycle?.let { listener -> runCatching { listener.coreRunning() } }
-                        }
-                    }
-                    val code = running.waitFor()
-                    logReader.join(1_000)
-                    synchronized(processLock) {
-                        val lateStop = process === running && !desired && mutable.value.failure == TunnelFailure.STOP_UNCONFIRMED
-                        clearProcess(running)
-                        if (lateStop) {
-                            mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", failure = null) }
-                            admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "cleanup", "code" to "ok", "stage" to "late_exit")
-                        }
-                        if (!desired || generation.get() != ticket) return@thread
-                        if (isTunPermissionFailure(lastFatal.get())) {
-                            admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(), "session" to ticket.toString())
-                            admit(DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "permission", "session" to ticket.toString())
-                            mutable.update {
-                                it.copy(
-                                    status = TunnelStatus.FAILED,
-                                    message = "Windows не дала включить VPN. Запустите LerNET от имени администратора " +
-                                        "или выберите режим «Прокси» в настройках.",
-                                    failure = TunnelFailure.TUN_PERMISSION
-                                )
-                            }
-                            desired = false
-                            lifecycle?.let { listener -> runCatching { listener.tunnelFailed() } }
-                            return@thread
-                        }
-                        attempt++
-        val runId = runCatching {
-            val started = running.info().startInstant().orElse(null)?.toEpochMilli()
-            val pid = running.pid()
-            if (started == null) pid.toString() else "$pid:$started"
-        }.getOrNull()
-                        admit(
-                            DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(),
-                            "run" to runId, "session" to ticket.toString(),
-                        )
-                        admit(
-                            DiagEvent.CORE_RECONNECT, DiagKind.EDGE, "outcome" to "again",
-                            "attempt" to attempt.toString(), "run" to runId, "session" to ticket.toString(),
-                        )
-                        // Plain words as on the phone; the raw core line and exit code stay in the technical journal.
-                        val reason = lastFatal.get()?.let { " · " + app.lernet.engine.text.CoreFailureWords.title(it) }.orEmpty()
-                        logDiagnostic("core exited (code $code)" + lastFatal.get()?.let { ": " + SecretRedactor.redact(it).take(180) }.orEmpty())
-                        mutable.update {
-                            it.copy(status = TunnelStatus.RECONNECTING,
-                                message = "VPN включён · подключение прервалось, восстанавливаем$reason")
-                        }
-                    }
-                    Thread.sleep(retryDelayMs(attempt))
+                    lifecycle?.let { listener -> runCatching { listener.tunnelFailed() } }
                 }
             } catch (error: Exception) {
                 synchronized(processLock) {

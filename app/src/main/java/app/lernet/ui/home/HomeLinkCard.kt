@@ -50,6 +50,11 @@ internal fun ProfileLine(
     onChange: () -> Unit,
     onRules: (() -> Unit)?,
     proxyMode: Boolean = false,
+    sourceId: String = name.orEmpty(),
+    folderSource: Boolean = false,
+    activeExit: String? = null,
+    latencyMs: Long? = null,
+    verified: Boolean = false,
 ) {
     val subtitle = when {
         empty -> stringResource(R.string.empty_profiles_body)
@@ -67,6 +72,8 @@ internal fun ProfileLine(
         rulesLabel = stringResource(R.string.home_profile_rules),
         onChoose = onChange,
         onRules = onRules,
+        sourceId = sourceId, folder = folderSource, activeExit = activeExit,
+        latencyMs = latencyMs, verified = verified, reducedMotion = app.lernet.ui.motion.rememberReduceMotion(),
     )
 }
 

@@ -211,7 +211,7 @@ class DesktopController(
     @Volatile private var lastRestartAt = 0L
 
     /** When the pending recovery retry starts; a network change brings it forward. */
-    @Volatile private var pendingRecoveryDue: java.util.concurrent.atomic.AtomicLong? = null
+    private val recoveryTimer = RecoveryTimer()
 
     /** Asks the monitor loop for one tunnel check (within its cooldown). */
     private val hintRequest = AtomicBoolean(false)
@@ -233,6 +233,7 @@ class DesktopController(
     private val backupChecking = AtomicBoolean(false)
     private val monitorThread = thread(name = "lernet-windows-diagnostics", isDaemon = true) {
         var lastStatus = TunnelStatus.STOPPED
+        var handledFailureAttempt = -1L
         // Checks only with a reason (start, network change, unanswered traffic); no fixed beat.
         var schedule = TunnelProbeSchedule()
         val traffic = ProxiedTraffic()
@@ -241,7 +242,8 @@ class DesktopController(
         var lastNetworkScanAt = 0L
         var lastReplies = 0L
         while (monitorOpen) {
-            val status = tunnel.state.value.status
+            val observedTunnel = tunnel.state.value
+            val status = observedTunnel.status
             // Also while a wanted connection is down and waits for its retry: a new network cuts that pause.
             var networkMoved = false
             val scanAt = System.currentTimeMillis()
@@ -366,11 +368,12 @@ class DesktopController(
                 mutableDiagnostics.value = CoreDiagnostics()
                 recordConnections(emptyList())
             }
-            if (status == TunnelStatus.FAILED && lastStatus != TunnelStatus.FAILED) {
-                val permissionFailure = tunnel.state.value.failure == TunnelFailure.TUN_PERMISSION
+            if (status == TunnelStatus.FAILED && observedTunnel.attemptId != handledFailureAttempt) {
+                handledFailureAttempt = observedTunnel.attemptId
+                val permissionFailure = observedTunnel.failure == TunnelFailure.TUN_PERMISSION
                 if (permissionFailure) desiredConnection = false
-                val failure = tunnel.state.value.failure
-                val failMessage = tunnel.state.value.message
+                val failure = observedTunnel.failure
+                val failMessage = observedTunnel.message
                 val failedId = state.value.saved.selectedProfileId
                 val ticket = connectGeneration.get()
                 val search = search@ {
@@ -1338,6 +1341,7 @@ class DesktopController(
     /** Retries the wanted connection after a growing random pause; the guard (if on) keeps the network closed meanwhile. */
     private fun scheduleRecovery(reason: String, ticket: Long) {
         if (!wantsSession(ticket)) return
+        val timer = recoveryTimer.reserve(ticket) ?: return
         val attempt = recoveryAttempt.incrementAndGet()
         val rounds = silentRounds.get()
         val pause = SimpleRecovery.pauseMs(attempt, rounds, activeBudgetWait())
@@ -1351,19 +1355,17 @@ class DesktopController(
                 hold = hold, recoveryPending = true,
             )
         }
-        val due = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis() + pause)
-        pendingRecoveryDue = due
+        timer.dueAt.updateAndGet { minOf(it, System.currentTimeMillis() + pause) }
         thread(name = "lernet-windows-retry", isDaemon = true) {
             // Sleeps in short steps: a network change may bring the retry forward (see onNetworkChanged).
-            while (System.currentTimeMillis() < due.get()) {
+            while (wantsSession(ticket) && System.currentTimeMillis() < timer.dueAt.get()) {
                 try {
-                    Thread.sleep((due.get() - System.currentTimeMillis()).coerceIn(1L, 500L))
+                    Thread.sleep((timer.dueAt.get() - System.currentTimeMillis()).coerceIn(1L, 500L))
                 } catch (_: InterruptedException) {
                     return@thread
                 }
             }
-            if (pendingRecoveryDue === due) pendingRecoveryDue = null
-            if (desiredConnection && !expertReserved.get() && connectGeneration.get() == ticket &&
+            if (recoveryTimer.consume(timer) && wantsSession(ticket) &&
                 tunnel.state.value.status in setOf(TunnelStatus.FAILED, TunnelStatus.STOPPED)) {
                 connectInternal(resetFailover = false, holdOnError = true, expectedGeneration = ticket)
             }
@@ -1421,7 +1423,7 @@ class DesktopController(
         synchronized(blockingDetector) { blockingDetector.reset() }
         silentRounds.set(0)
         mutable.update { it.copy(hold = null, waitingForNetwork = false) }
-        val due = pendingRecoveryDue ?: return
+        val due = recoveryTimer.pending?.dueAt ?: return
         if (running) return
         due.updateAndGet { minOf(it, now + NETWORK_RETURN_RETRY_MS) }
         mutable.update { it.copy(message = "Сеть изменилась · переподключаемся") }
@@ -1705,7 +1707,7 @@ class DesktopController(
         synchronized(connectLock) {
             desiredConnection = false
             connectGeneration.incrementAndGet()
-            pendingRecoveryDue?.set(0L)
+            recoveryTimer.cancel()
             tunnel.stop()
             // Stop means normal connectivity right away, with nothing left blocked.
             releaseGuard()
