@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -90,6 +91,7 @@ class LightGuideRenderTest {
     }
 
     @Test
+    @OptIn(InternalComposeUiApi::class)
     fun draggingGripDoesNotChangeTheAcknowledgedLamp() {
         val requests = mutableListOf<Boolean>()
         val focus = FocusRequester()

@@ -22,6 +22,7 @@ import app.lernet.config.model.ProfileSource
 import app.lernet.engine.ConnectionCause
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
+import app.lernet.engine.policy.TunnelReachability
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -109,6 +110,7 @@ class HomeStatesScreenshotTest {
     @Test
     fun connected() = render("phone-connected", base(
         ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
+            reachability = TunnelReachability.VERIFIED,
             uplinkBps = 2048, downlinkBps = 51_200, uplinkTotal = 120_000, downlinkTotal = 2_400_000),
         mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true)),
     ))
@@ -116,7 +118,8 @@ class HomeStatesScreenshotTest {
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
     fun connectedWholeScroll() = render("phone-connected-full", base(
-        ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38),
+        ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
+            reachability = TunnelReachability.VERIFIED),
         good,
     ))
 

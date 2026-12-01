@@ -1090,7 +1090,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 }
             }
             // While LerNET holds the tunnel the report says what was tried; the checks would only repeat it.
-            if (!holding) HomeLinkPanel(selected, endpoint, tunnel, probes[selected.id], tunnelLatencyMs, diagnostics, trace, controller)
+            if (!holding) HomeLinkPanel(selected, endpoint, tunnel, vpn, probes[selected.id], tunnelLatencyMs, diagnostics, trace, controller)
             OutlinedButton(onClick = onOpenJournal, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("home_journal_row")) {
                 Text(HomeWords.JOURNAL_ROW)
             }
@@ -1211,7 +1211,7 @@ private fun HomeNote(text: String) {
 /** Audit H1/H6 (mockup 1): one «Связь» card — internet through the VPN, server, speed, total, and the path as a row. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.compile.OwnedOutbound?, tunnel: TunnelSnapshot,
+private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.compile.OwnedOutbound?, tunnel: TunnelSnapshot, vpn: VpnStatus,
     probe: ProbeResult?, tunnelLatencyMs: Long?, diagnostics: CoreDiagnostics, trace: TraceSnapshot, controller: DesktopController) {
     var pathOpen by remember { mutableStateOf(false) }
     var fullConfirm by remember { mutableStateOf(false) }
@@ -1246,15 +1246,13 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
         probe?.budgetWaitMs?.let { wait ->
             Text(app.lernet.engine.policy.BudgetNotice.full(wait, expert = false), color = muted, fontSize = 12.sp)
         }
-        val channel = if (running) tunnelLatencyMs ?: probe?.tunnelLatencyMs else null
-        val tunnelChecked = probe != null && !checking && probe.tunnelFailed
-        HomeLinkRow(HomeWords.INTERNET, when {
-            !running -> HomeWords.WHEN_CONNECTED
-            checking -> HomeWords.CHECKING
-            channel != null -> HomeWords.works(channel)
-            tunnelChecked -> HomeWords.NO_ANSWER
-            else -> HomeWords.UNCHECKED
-        }, good = channel != null && !checking, bad = running && !checking && channel == null && tunnelChecked)
+        val latency = tunnelLatencyMs ?: probe?.takeUnless { checking }?.tunnelLatencyMs
+        val reading = HomeWords.tunnelReading(vpn, latency)
+        HomeLinkRow(HomeWords.INTERNET, reading.text, good = reading.tone == VpnTone.GOOD, bad = reading.tone == VpnTone.BAD)
+        if (reading.tone == VpnTone.GOOD && probe?.tunnelFailed == true) {
+            HorizontalDivider(color = desktopColors.outlineVariant)
+            HomeLinkRow(HomeWords.LAST_TUNNEL_CHECK, HomeWords.NO_ANSWER, bad = true)
+        }
         HorizontalDivider(color = desktopColors.outlineVariant)
         HomeLinkRow(HomeWords.SERVER, when {
             checking -> HomeWords.CHECKING

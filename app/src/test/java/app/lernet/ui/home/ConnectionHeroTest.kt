@@ -6,6 +6,9 @@ import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -110,6 +113,8 @@ class ConnectionHeroTest {
     @Test
     fun mobileHomeShowsServerAndTunnelLatency() {
         var openedOwner: String? = null
+        var reachability by mutableStateOf(TunnelReachability.VERIFIED)
+        var probeLatency by mutableStateOf<Long?>(147L)
         val profile = Profile(
             id = "selected",
             name = "Amsterdam · основной",
@@ -129,11 +134,12 @@ class ConnectionHeroTest {
                             state = ConnectionState.CONNECTED,
                             activeProfileId = profile.id,
                             serverTcpMs = 46,
+                            reachability = reachability,
                         ),
                         activeProfile = profile,
                         profiles = listOf(profile),
                         engineAvailable = true,
-                        probes = mapOf(profile.id to ProfileProbe(tcpMs = 46, reachable = true, tunnelMs = 147, tunnelChecked = true)),
+                        probes = mapOf(profile.id to ProfileProbe(tcpMs = 46, reachable = true, tunnelMs = probeLatency, tunnelChecked = true)),
                     ),
                     onIntent = {},
                     onOpenDrawer = {},
@@ -141,6 +147,7 @@ class ConnectionHeroTest {
                     onOpenDiag = {},
                     onOpenRoutes = { openedOwner = it },
                     onRefreshHop = {},
+                    onOpenExpert = {},
                 )
             }
         }
@@ -164,6 +171,24 @@ class ConnectionHeroTest {
             }
             bitmap.recycle()
         }
+        rule.runOnIdle { reachability = TunnelReachability.UNCHECKED }
+        rule.onNodeWithText("Проверяем соединение…").assertExists()
+        rule.onNodeWithText("проверяем…").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("работает · 147 мс").assertDoesNotExist()
+
+        rule.runOnIdle { reachability = TunnelReachability.NO_REPLY }
+        rule.onNodeWithText("Нет ответа через VPN").assertExists()
+        rule.onNodeWithText("нет ответа").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("отвечает · 46 мс").assertIsDisplayed()
+        rule.onNodeWithText("работает · 147 мс").assertDoesNotExist()
+
+        rule.runOnIdle {
+            reachability = TunnelReachability.VERIFIED
+            probeLatency = null
+        }
+        rule.onNodeWithText("Последняя проверка VPN").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("работает").assertIsDisplayed()
+        rule.onNodeWithText("нет ответа").assertIsDisplayed()
     }
 
     @Test

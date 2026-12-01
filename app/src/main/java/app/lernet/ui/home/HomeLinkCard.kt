@@ -34,6 +34,8 @@ import app.lernet.config.model.Group
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.TrafficDisplay
+import app.lernet.engine.policy.VpnTone
+import app.lernet.engine.text.HomeWords
 import app.lernet.ui.controls.ProfileSelector
 import app.lernet.ui.status.HopPathLine
 import app.lernet.ui.theme.LerNetOk
@@ -81,7 +83,8 @@ internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSna
     val running = probe?.running == true
     val liveServerMs = snapshot.serverTcpMs.takeIf { profileId != null && snapshot.activeProfileId == profileId }
     val serverMs = if (probe != null && !probe.running) probe.tcpMs else liveServerMs
-    val tunnelMs = probe?.tunnelMs.takeIf { connected && snapshot.activeProfileId == profileId }
+    val tunnelMs = probe?.tunnelMs.takeIf { connected && !running && snapshot.activeProfileId == profileId }
+    val tunnel = HomeWords.tunnelReading(snapshot.vpnStatus, tunnelMs)
     var pathSheet by rememberSaveable { mutableStateOf(false) }
     androidx.compose.material3.Surface(
         Modifier.fillMaxWidth().testTag("home_link_card"), shape = MaterialTheme.shapes.large,
@@ -126,15 +129,15 @@ internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSna
         }
         LinkRow(
             stringResource(R.string.home_link_internet),
-            when {
-                !connected -> stringResource(R.string.home_link_when_connected)
-                running -> stringResource(R.string.home_link_checking)
-                tunnelMs != null -> stringResource(R.string.home_link_works, tunnelMs)
-                probe?.tunnelChecked == true -> stringResource(R.string.home_link_no_answer)
-                else -> stringResource(R.string.home_link_unchecked)
-            },
-            good = tunnelMs != null && !running, bad = connected && probe?.tunnelChecked == true && tunnelMs == null && !running,
+            tunnel.text,
+            good = tunnel.tone == VpnTone.GOOD, bad = tunnel.tone == VpnTone.BAD,
         )
+        if (tunnel.tone == VpnTone.GOOD && snapshot.activeProfileId == profileId && !running &&
+            probe?.tunnelChecked == true && tunnelMs == null
+        ) {
+            HorizontalDivider()
+            LinkRow(HomeWords.LAST_TUNNEL_CHECK, HomeWords.NO_ANSWER, bad = true)
+        }
         HorizontalDivider()
         LinkRow(
             stringResource(R.string.home_link_server),
