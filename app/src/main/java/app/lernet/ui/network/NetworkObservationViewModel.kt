@@ -112,8 +112,24 @@ class NetworkObservationViewModel @JvmOverloads constructor(
         }
     }
 
+    private var preparedReport: NetworkSnapshot? = null
+
+    fun prepareExport(contents: ReportContents): Long? {
+        val state = mutable.value
+        val current = state.snapshot ?: return null
+        val report = current.copy(baseline = state.previous, changes = observationChanges(state.previous, current))
+        preparedReport = contents.select(report)
+        return current.finishedAt
+    }
+
+    fun cancelExport() { preparedReport = null }
+
     fun export(uri: Uri) {
-        val snapshot = mutable.value.snapshot ?: return
+        val snapshot = preparedReport ?: run {
+            mutable.value = mutable.value.copy(notice = "Снимок обновился. Выберите состав отчёта ещё раз.")
+            return
+        }
+        preparedReport = null
         if (exportJob?.isActive == true) return
         exportJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching {

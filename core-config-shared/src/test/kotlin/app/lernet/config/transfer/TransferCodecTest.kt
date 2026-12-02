@@ -13,6 +13,16 @@ class TransferCodecTest {
         rules = listOf(TransferRule("rule", "grp_folder", sortIndex = 0, action = "direct", geoip = listOf("ru"))),
     )
 
+    @Test fun profilePropertiesSurviveArchivesAndManagedFieldsAreRejected() {
+        val metadata = """{"experiment":{"level":2},"route":{"rules":[]}}"""
+        val original = sample.profiles.single()
+        val bundle = sample.copy(profiles = listOf(original.copy(extensionsJson = metadata)))
+        assertEquals(metadata, TransferCodec.decode(TransferCodec.encode(bundle)).profiles.single().extensionsJson)
+        assertThrows(IllegalArgumentException::class.java) {
+            TransferCodec.encode(sample.copy(profiles = listOf(original.copy(extensionsJson = """{"dns":{}}"""))))
+        }
+    }
+
     @Test fun `round trip preserves folder routing and settings`() {
         assertEquals(sample, TransferCodec.decode(TransferCodec.encode(sample)))
     }

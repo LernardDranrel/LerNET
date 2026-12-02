@@ -36,14 +36,13 @@ class DesktopBasicV2RenderTest {
         }
         try {
             screenshot(scene, "windows-basic-v2-home")
-            listOf("Правила", "Журнал запросов", "Настройки", "Анализ сети ↗").forEach { word ->
+            listOf("Правила", "Журнал", "Анализ сети ↗").forEach { word ->
                 assertThat(nodes(scene).any { texts(it).any { t -> t == word } }).isTrue()
             }
             click(scene, "Настройки")
             screenshot(scene, "windows-basic-v2-settings")
             assertThat(nodes(scene).any { SettingsWords.MTU_TITLE in texts(it) }).isFalse()
-            // S1: the advanced knobs are a separate «Для опытных» page.
-            click(scene, "Для опытных")
+            click(scene, "Параметры ядра по умолчанию")
             screenshot(scene, "windows-basic-v2-settings-advanced")
             assertThat(nodes(scene).any { SettingsWords.MTU_TITLE in texts(it) }).isTrue()
         } finally {
@@ -86,6 +85,8 @@ class DesktopBasicV2RenderTest {
         try {
             screenshot(scene, "vpn-branch-home")
             click(scene, "Правила")
+            screenshot(scene, "vpn-branch-list")
+            click(scene, "Схема")
             screenshot(scene, "vpn-branch-map")
             assertThat(nodes(scene).any { "Схема правил" in texts(it) }).isTrue()
             val fold = awaitNode(scene, "Раскрыть · Рабочие сервисы") { "Раскрыть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
@@ -147,7 +148,9 @@ class DesktopBasicV2RenderTest {
             node.config.getOrNull(SemanticsActions.OnClick) != null -> node
             else -> owner(node.parent)
         }
-        val node = owner(awaitNode(scene, title) { title in texts(it) })!!
+        val node = owner(awaitNode(scene, title) {
+            title in texts(it) || title in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        })!!
         node.config[SemanticsActions.OnClick].action!!.invoke()
         scene.render(nextFrame()).close()
     }

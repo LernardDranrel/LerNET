@@ -1,5 +1,8 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,7 +31,7 @@ internal fun ExpertLibraryRail(state: ExpertUiState, inspect: (LibraryObject) ->
     val grouped = remember(state.profiles) { state.profiles.groupBy { it.folderId } }
     val search = query.trim()
     Text("Конфиги", style = MaterialTheme.typography.titleMedium)
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 7.dp), singleLine = true,
+    InstrumentField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 7.dp), singleLine = true,
         label = { Text("Поиск по библиотеке") })
     LazyColumn(Modifier.fillMaxSize()) {
         state.folders.forEach { directory ->
@@ -49,7 +52,7 @@ internal fun ExpertLibraryRail(state: ExpertUiState, inspect: (LibraryObject) ->
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        IconButton({ collapsed[directory.id] = expanded }, Modifier.semantics {
+                        InstrumentIconKey({ collapsed[directory.id] = expanded }, Modifier.semantics {
                             contentDescription = if (expanded) "Свернуть папку" else "Раскрыть папку"
                         }, enabled = search.isEmpty()) { FolderChevron(expanded) }
                     }

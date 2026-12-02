@@ -1,5 +1,15 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.ReportContentsDialog
+import app.lernet.ui.controls.ReportSearch
+import app.lernet.ui.controls.ReportTabs
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentSwitch
+
 import app.lernet.engine.net.observation.NetworkTable
 import app.lernet.engine.net.observation.NetworkParamSection
 import androidx.compose.animation.animateColorAsState
@@ -63,11 +73,18 @@ private enum class ObservationPage(val title: String, val mark: String, val help
     ALL(app.lernet.engine.text.NetworkWords.ALL, "⋮", app.lernet.engine.text.NetworkWords.ALL_HELP),
 }
 
+private val reportPages = mapOf(
+    "Выводы" to listOf(ObservationPage.OVERVIEW),
+    "Сетевой путь" to listOf(ObservationPage.ADAPTERS, ObservationPage.ROUTES, ObservationPage.DNS, ObservationPage.FILTERS),
+    "Устройство" to listOf(ObservationPage.APPS, ObservationPage.SYSTEM, ObservationPage.EVENTS),
+    "История" to listOf(ObservationPage.CHANGES, ObservationPage.ALL),
+)
+
 /** A read-only view: all operating-system work belongs to the caller. */
 @Composable
 internal fun DesktopNetworkObservation(
     snapshot: NetworkSnapshot?, previous: NetworkSnapshot?, busy: Boolean, error: String?,
-    onRefresh: () -> Unit, onExport: () -> Unit, onProbe: () -> Unit, probeResult: String?,
+    onRefresh: () -> Unit, onExport: (ReportContents) -> Unit, onProbe: () -> Unit, probeResult: String?,
     onStartTrace: () -> Unit, onStopTrace: () -> Unit, traceRunning: Boolean, traceStatus: String,
     onCancel: (() -> Unit)? = null,
     onPinBaseline: (() -> Unit)? = null,
@@ -78,12 +95,17 @@ internal fun DesktopNetworkObservation(
     val sectionListState = remember(page) { LazyListState() }
     var query by remember { mutableStateOf("") }
     var reducedMotion by remember { mutableStateOf(false) }
+    var chooseExport by remember { mutableStateOf(false) }
     var confirmProbe by remember { mutableStateOf(false) }
     var findingFilter by remember { mutableStateOf<FindingKind?>(null) }
     var confirmTrace by remember { mutableStateOf(false) }
     val sources = snapshot?.sources.orEmpty()
     val changes = remember(previous, comparisonSnapshot) {
         if (previous != null && comparisonSnapshot != null) NetworkObservationAnalysis.compare(previous, comparisonSnapshot) else emptyList()
+    }
+    if (chooseExport) ReportContentsDialog({ chooseExport = false }) {
+        chooseExport = false
+        onExport(it)
     }
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -99,26 +121,28 @@ internal fun DesktopNetworkObservation(
                     }
                     if (snapshot != null) {
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                        OutlinedButton({
+                        InstrumentKey({
                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(NetworkTable.copyText(snapshot, NetworkTable.build(snapshot),
                                 "Анализ сети · ${snapshot.platform} · снимок ${observationTime(snapshot.finishedAt)}")))
                         }, modifier = Modifier.testTag("network-copy-all")) { Text("Скопировать всё") }
                     }
-                    if (!compact) OutlinedButton(onExport, enabled = snapshot != null && !busy) { Text("Сохранить полный разбор") }
-                    if (busy && onCancel != null) TextButton(onCancel) { Text("Отменить") }
-                    Button(onRefresh, enabled = !busy) { Text(if (busy) "Читаем…" else if (snapshot == null) "Исследовать" else "Обновить") }
+                    if (!compact) InstrumentKey({ chooseExport = true }, enabled = snapshot != null && !busy) { Text("Состав отчёта") }
+                    if (busy && onCancel != null) InstrumentAuxKey(onCancel) { Text("Отменить") }
+                    InstrumentCommand(onRefresh, enabled = !busy) { Text(if (busy) "Читаем…" else if (snapshot == null) "Исследовать" else "Обновить") }
                 }
                 Spacer(Modifier.height(18.dp))
-                app.lernet.ui.controls.ReportTabs(ObservationPage.entries, page, { it.title }, { page = it; query = "" },
+                val chapter = reportPages.entries.first { page in it.value }
+                ReportTabs(reportPages.keys.toList(), chapter.key, { it }, { page = reportPages.getValue(it).first(); query = "" })
+                if (chapter.value.size > 1) ReportTabs(chapter.value, page, { it.title }, { page = it; query = "" },
                     tag = { "network-nav-${it.name}" })
                 Spacer(Modifier.height(6.dp))
-                snapshot?.let { app.lernet.ui.controls.ReportSearch(it) }
+                snapshot?.let { ReportSearch(it) }
                 run {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (compact) TextButton(onExport, enabled = snapshot != null && !busy) { Text("Сохранить полный разбор") }
+                        if (compact) InstrumentAuxKey({ chooseExport = true }, enabled = snapshot != null && !busy) { Text("Состав отчёта") }
                         Spacer(Modifier.weight(1f))
                         Text(app.lernet.engine.text.NetworkWords.LESS_MOTION, fontSize = 12.sp)
-                        Switch(reducedMotion, { reducedMotion = it }, Modifier.semantics { contentDescription = app.lernet.engine.text.NetworkWords.LESS_MOTION })
+                        InstrumentSwitch(reducedMotion, { reducedMotion = it }, Modifier.semantics { contentDescription = app.lernet.engine.text.NetworkWords.LESS_MOTION })
                     }
                 }
                 if (busy) {
@@ -136,11 +160,10 @@ internal fun DesktopNetworkObservation(
                     EmptyObservation(busy)
                 } else when (page) {
                     ObservationPage.OVERVIEW -> LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        item { DesktopNetworkTable(snapshot, compact) }
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Внешний адрес", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                OutlinedButton({ confirmProbe = true }, enabled = !busy) { Text("Узнать мой IP") }
+                                InstrumentKey({ confirmProbe = true }, enabled = !busy) { Text("Узнать мой IP") }
                             }
                             Text("Адрес снаружи виден только внешнему сервису. Проверка запускается отдельно от снимка.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
@@ -165,11 +188,12 @@ internal fun DesktopNetworkObservation(
                             Text("Снимок описывает настройки на момент чтения. Он не доказывает, что пакеты дошли до интернета.", fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                         }
+                        item { DesktopNetworkTable(snapshot, compact) }
                     }
                     ObservationPage.CHANGES -> {
                         Column(Modifier.fillMaxWidth()) {
                             Notice("До и после отключения VPN", "1. Снимите состояние с работающим VPN и зафиксируйте «до». 2. Штатно отключите другой клиент, когда безопасно потерять сеть. 3. Нажмите «Обновить». 4. Сохраните полный разбор: оба снимка, изменения и журнал LerNET останутся в одном JSON-файле.")
-                            if (onPinBaseline != null) OutlinedButton(onPinBaseline, enabled = !busy) {
+                            if (onPinBaseline != null) InstrumentKey(onPinBaseline, enabled = !busy) {
                                 Text(if (baselinePinned) "Перезаписать снимок «до»" else "Зафиксировать текущий снимок «до»")
                             }
                             if (baselinePinned && previous != null) Text("Снимок «до» закреплён: ${observationTime(previous.finishedAt)}. Обновления его не заменяют.", fontSize = 12.sp)
@@ -184,8 +208,8 @@ internal fun DesktopNetworkObservation(
                         }
                     }
                     else -> {
-                        OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Найти в этом разделе") },
-                            modifier = Modifier.fillMaxWidth(), trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("Сбросить") } })
+                        InstrumentField(query, { query = it }, singleLine = true, label = { Text("Найти в этом разделе") },
+                            modifier = Modifier.fillMaxWidth(), trailingIcon = { if (query.isNotEmpty()) InstrumentAuxKey({ query = "" }) { Text("Сбросить") } })
                         Spacer(Modifier.height(12.dp))
                         val selected = sources.filter { sourceMatches(page, it.id) }.filter { source ->
                             query.isBlank() || source.id.contains(query, true) || source.title.contains(query, true) ||
@@ -205,14 +229,14 @@ internal fun DesktopNetworkObservation(
         }
     }
     }
-    if (confirmProbe) AlertDialog(onDismissRequest = { confirmProbe = false }, title = { Text(SecurityTexts.IP_CHECK_TITLE) },
+    if (confirmProbe) InstrumentDialog(onDismissRequest = { confirmProbe = false }, title = { Text(SecurityTexts.IP_CHECK_TITLE) },
         text = { Text(SecurityTexts.IP_CHECK_BODY) },
-        confirmButton = { Button({ confirmProbe = false; onProbe() }) { Text("Проверить") } },
-        dismissButton = { TextButton({ confirmProbe = false }) { Text("Отмена") } })
-    if (confirmTrace) AlertDialog(onDismissRequest = { confirmTrace = false }, title = { Text("Разобрать сбой") },
+        confirmButton = { InstrumentCommand({ confirmProbe = false; onProbe() }) { Text("Проверить") } },
+        dismissButton = { InstrumentAuxKey({ confirmProbe = false }) { Text("Отмена") } })
+    if (confirmTrace) InstrumentDialog(onDismissRequest = { confirmTrace = false }, title = { Text("Разобрать сбой") },
         text = { Text("Запишем системные события TCP/IP в течение 45 секунд, до 32 МБ на устройстве. Запись общая для компьютера, а не только для выбранной программы. После старта воспроизведите сбой обычным способом. Эта кнопка не включает VPN. Содержимое пакетов и расшифровка HTTPS не запрашиваются. Данные останутся на устройстве.") },
-        confirmButton = { Button({ confirmTrace = false; onStartTrace() }) { Text("Начать запись") } },
-        dismissButton = { TextButton({ confirmTrace = false }) { Text("Отмена") } })
+        confirmButton = { InstrumentCommand({ confirmTrace = false; onStartTrace() }) { Text("Начать запись") } },
+        dismissButton = { InstrumentAuxKey({ confirmTrace = false }) { Text("Отмена") } })
 }
 
 @Composable
@@ -237,13 +261,13 @@ private fun RoutePlayground(snapshot: NetworkSnapshot) {
             Text("Рассчитаем по снимку, без DNS и отправки пакетов. Сетевой контекст: основной (1).", fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(address, { address = it; inspected = null }, singleLine = true, label = { Text("Числовой IPv4 или IPv6") },
+                InstrumentField(address, { address = it; inspected = null }, singleLine = true, label = { Text("Числовой IPv4 или IPv6") },
                     placeholder = { Text("Например, 1.1.1.1") }, modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key in listOf(Key.Enter, Key.NumPadEnter) && address.isNotBlank()) {
                             inspected = address.trim(); true
                         } else false
                     })
-                Button({ inspected = address.trim() }, enabled = address.isNotBlank()) { Text("Показать путь") }
+                InstrumentCommand({ inspected = address.trim() }, enabled = address.isNotBlank()) { Text("Показать путь") }
             }
             if (result != null) {
                 if (!result.error.isNullOrBlank()) Text(result.error.orEmpty(), fontSize = 12.sp, color = observationAmber, modifier = Modifier.padding(top = 12.dp))
@@ -321,14 +345,14 @@ private fun FindingEvidence(finding: NetworkFinding, sourceTitles: Map<String, S
                     }
                 }
             }
-            if (count < finding.relatedItems.size) TextButton({ count += 8 }) { Text("Показать ещё ${minOf(8, finding.relatedItems.size - count)} объектов") }
+            if (count < finding.relatedItems.size) InstrumentAuxKey({ count += 8 }) { Text("Показать ещё ${minOf(8, finding.relatedItems.size - count)} объектов") }
         } else if (finding.evidence.isNotEmpty()) {
             Text("Основания из снимка", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { finding.evidence.take(count).forEach { Text(it, fontSize = 12.sp) } } }
-            if (count < finding.evidence.size) TextButton({ count += 8 }) { Text("Показать ещё основания") }
+            if (count < finding.evidence.size) InstrumentAuxKey({ count += 8 }) { Text("Показать ещё основания") }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            finding.sourceIds.forEach { source -> TextButton({ onSource(source) }) { Text("Открыть: ${sourceTitles[source] ?: source}", fontSize = 12.sp) } }
+            finding.sourceIds.forEach { source -> InstrumentAuxKey({ onSource(source) }) { Text("Открыть: ${sourceTitles[source] ?: source}", fontSize = 12.sp) } }
         }
     }
 }
@@ -351,7 +375,7 @@ private fun SourceDetail(source: ObservationSource, query: String, reducedMotion
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f))
                 EvidenceDetail(row, source.id, snapshot, reducedMotion)
             }
-            if (rows.size > displayCount) TextButton({ displayCount += 12 }) { Text("Ещё ${minOf(12, rows.size - displayCount)} из ${rows.size - displayCount}") }
+            if (rows.size > displayCount) InstrumentAuxKey({ displayCount += 12 }) { Text("Ещё ${minOf(12, rows.size - displayCount)} из ${rows.size - displayCount}") }
         }
     }
     Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
@@ -445,7 +469,7 @@ private fun TraceControls(running: Boolean, status: String, onStart: () -> Unit,
                     Text(if (running) "Воспроизведите проблему; остановится только наша запись." else "Короткий локальный сеанс. VPN включаете отдельно.", fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 }
-                if (running) OutlinedButton(onStop) { Text("Остановить") } else Button(onStart) { Text("Разобрать сбой") }
+                if (running) InstrumentKey(onStop) { Text("Остановить") } else InstrumentCommand(onStart) { Text("Разобрать сбой") }
             }
             if (status.isNotBlank()) SelectionContainer { Text(status, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)) }
         }

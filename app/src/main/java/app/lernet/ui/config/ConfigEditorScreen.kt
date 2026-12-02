@@ -1,5 +1,22 @@
 package app.lernet.ui.config
 
+import app.lernet.ui.controls.InstrumentHeading
+import app.lernet.ui.controls.InstrumentNumberField
+import app.lernet.ui.controls.NetworkHostField
+import app.lernet.ui.controls.ProfileExtensionsEditor
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.InstrumentRadio
+
+import app.lernet.ui.controls.ProfileProperty
+import app.lernet.ui.controls.ProfileDirectory
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,25 +28,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +76,7 @@ fun ConfigEditorScreen(
     onOpenRoutes: () -> Unit,
     events: SharedFlow<ConfigEditorEvent>,
 ) {
+    var page by rememberSaveable { mutableStateOf(ProfileProperty.DETAILS) }
     var pendingExit by remember { mutableStateOf<ConfigExit?>(null) }
     val requestExit: (ConfigExit) -> Unit = { destination ->
         if (state.saving) {
@@ -83,20 +90,29 @@ fun ConfigEditorScreen(
             }
         }
     }
-    BackHandler(enabled = state.saving || state.dirty) { requestExit(ConfigExit.BACK) }
+    val back = { if (page != ProfileProperty.DETAILS) page = ProfileProperty.DETAILS else requestExit(ConfigExit.BACK) }
+    BackHandler(enabled = page != ProfileProperty.DETAILS || state.saving || state.dirty, onBack = back)
+    LaunchedEffect(state.fieldError) {
+        when (state.fieldError) {
+            ConfigFieldError.DNS -> page = ProfileProperty.DNS
+            ConfigFieldError.EXTENSIONS -> page = ProfileProperty.EXTENSIONS
+            ConfigFieldError.SERVER, ConfigFieldError.PORT -> page = ProfileProperty.SERVER
+            null -> Unit
+        }
+    }
     pendingExit?.let { destination ->
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { pendingExit = null },
             title = { Text(stringResource(R.string.cfg_unsaved_title)) },
             text = { Text(stringResource(R.string.cfg_unsaved_body)) },
             confirmButton = {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     pendingExit = null
                     if (destination == ConfigExit.BACK) onBack() else onOpenRoutes()
                 }) { Text(stringResource(R.string.routes_leave)) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingExit = null }) { Text(stringResource(R.string.cancel)) }
+                InstrumentAuxKey(onClick = { pendingExit = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -121,19 +137,16 @@ fun ConfigEditorScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
-                title = { Text(state.profileName.ifBlank { stringResource(R.string.cfg_title) }) },
-                navigationIcon = {
-                    IconButton(onClick = { requestExit(ConfigExit.BACK) }, enabled = !state.saving) {
-                        Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                InstrumentIconKey(back, enabled = !state.saving) { Icon(LerNetSymbols.arrowBack(), stringResource(R.string.back)) }
+                InstrumentHeading(if (page == ProfileProperty.DETAILS) state.profileName.ifBlank { page.title } else page.title,
+                    if (page == ProfileProperty.DETAILS) "Конфиг" else state.profileName)
+            }
         },
         bottomBar = {
             if (!state.loading && !state.missing && state.subscriptionUrl == null) {
-                Button(
+                InstrumentCommand(
                     onClick = { onIntent(ConfigEditorIntent.Save) },
                     enabled = !state.saving,
                     modifier = Modifier
@@ -156,7 +169,9 @@ fun ConfigEditorScreen(
                 stringResource(R.string.cfg_missing),
                 modifier = Modifier.padding(padding).padding(metrics.gutter),
             )
-            else -> ConfigBody(state, onIntent, { requestExit(ConfigExit.ROUTES) }, Modifier.padding(padding))
+            else -> androidx.compose.runtime.key(page) {
+                ConfigBody(state, page, { page = it }, onIntent, { requestExit(ConfigExit.ROUTES) }, Modifier.padding(padding))
+            }
         }
     }
 }
@@ -165,17 +180,17 @@ private enum class ConfigExit { BACK, ROUTES }
 
 @Composable
 private fun ProfileDnsDialog(onIntent: (ConfigEditorIntent) -> Unit) {
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = { onIntent(ConfigEditorIntent.DismissProfileDns) },
         title = { Text(stringResource(R.string.cfg_dns_warning_title)) },
         text = { Text(stringResource(R.string.cfg_dns_warning_body)) },
         confirmButton = {
-            TextButton(onClick = { onIntent(ConfigEditorIntent.ConfirmProfileDns) }) {
+            InstrumentAuxKey(onClick = { onIntent(ConfigEditorIntent.ConfirmProfileDns) }) {
                 Text(stringResource(R.string.cfg_dns_warning_confirm))
             }
         },
         dismissButton = {
-            TextButton(onClick = { onIntent(ConfigEditorIntent.DismissProfileDns) }) {
+            InstrumentAuxKey(onClick = { onIntent(ConfigEditorIntent.DismissProfileDns) }) {
                 Text(stringResource(R.string.cfg_keep_system))
             }
         },
@@ -184,7 +199,7 @@ private fun ProfileDnsDialog(onIntent: (ConfigEditorIntent) -> Unit) {
 
 @Composable
 private fun ConfigBody(
-    state: ConfigEditorUiState,
+    state: ConfigEditorUiState, page: ProfileProperty, open: (ProfileProperty) -> Unit,
     onIntent: (ConfigEditorIntent) -> Unit,
     onOpenRoutes: () -> Unit,
     modifier: Modifier = Modifier,
@@ -203,16 +218,24 @@ private fun ConfigBody(
             Text("${state.server}:${state.port}", style = MaterialTheme.typography.bodyMedium)
             return@Column
         }
-        Text(stringResource(R.string.cfg_local_section), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.cfg_local_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        DnsCard(state, onIntent, byId[TruthFieldId.DNS])
-        RoutesCard(byId[TruthFieldId.ROUTE_PREFIX], onOpenRoutes)
-        LocalDefaultsCard(state, onIntent, byId)
-        Text(stringResource(R.string.cfg_remote_section), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.cfg_remote_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        NodeCard(state, onIntent)
-        DisguiseCard(state, onIntent, byId[TruthFieldId.REALITY])
-        EngineCard(state, onIntent)
+        when (page) {
+            ProfileProperty.DETAILS -> {
+                ProfileDirectory(open) { part -> when (part) {
+                    ProfileProperty.SERVER -> state.server
+                    ProfileProperty.DNS -> state.dnsServers.size.toString()
+                    else -> ""
+                } }
+                RoutesCard(byId[TruthFieldId.ROUTE_PREFIX], onOpenRoutes)
+                LocalDefaultsCard(state, onIntent, byId)
+            }
+            ProfileProperty.SERVER -> {
+                NodeCard(state, onIntent)
+                DisguiseCard(state, onIntent, byId[TruthFieldId.REALITY])
+            }
+            ProfileProperty.DNS -> DnsCard(state, onIntent, byId[TruthFieldId.DNS])
+            ProfileProperty.PREVIEW -> EngineCard(state, onIntent)
+            ProfileProperty.EXTENSIONS -> ProfileExtensionsEditor(state.extensions) { onIntent(ConfigEditorIntent.Extensions(it)) }
+        }
     }
 }
 
@@ -221,14 +244,14 @@ private fun SubscriptionCard(state: ConfigEditorUiState, onIntent: (ConfigEditor
     PanelCard {
         SectionTitle(stringResource(R.string.cfg_subscription), stringResource(R.string.cfg_subscription_why))
         state.subscriptionNote?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        OutlinedButton(
+        InstrumentKey(
             onClick = { onIntent(ConfigEditorIntent.RefreshSubscription) },
             enabled = !state.subscriptionBusy && !state.saving,
             modifier = Modifier.lernetButton().testTag("cfg-subscription-refresh"),
         ) {
             Text(stringResource(if (state.subscriptionBusy) R.string.cfg_subscription_busy else R.string.expert_subscription_refresh))
         }
-        OutlinedButton(
+        InstrumentKey(
             onClick = { onIntent(ConfigEditorIntent.CopySubscription) },
             modifier = Modifier.lernetButton().testTag("cfg-subscription-copy"),
         ) {
@@ -241,24 +264,11 @@ private fun SubscriptionCard(state: ConfigEditorUiState, onIntent: (ConfigEditor
 private fun NodeCard(state: ConfigEditorUiState, onIntent: (ConfigEditorIntent) -> Unit) {
     PanelCard {
         SectionTitle(stringResource(R.string.cfg_node), stringResource(R.string.cfg_node_why))
-        OutlinedTextField(
-            value = state.server,
-            onValueChange = { onIntent(ConfigEditorIntent.Server(it)) },
-            label = { Text(stringResource(R.string.cfg_server)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            isError = state.fieldError == ConfigFieldError.SERVER,
-            supportingText = errorText(state.fieldError, ConfigFieldError.SERVER, R.string.cfg_server_error),
-        )
-        OutlinedTextField(
-            value = state.port,
-            onValueChange = { onIntent(ConfigEditorIntent.Port(it)) },
-            label = { Text(stringResource(R.string.cfg_port)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            isError = state.fieldError == ConfigFieldError.PORT,
-            supportingText = errorText(state.fieldError, ConfigFieldError.PORT, R.string.cfg_port_error),
-        )
+        NetworkHostField(stringResource(R.string.cfg_server), state.server,
+            { onIntent(ConfigEditorIntent.Server(it)) }, if (state.fieldError == ConfigFieldError.SERVER) stringResource(R.string.cfg_server_error) else null)
+        InstrumentNumberField(stringResource(R.string.cfg_port), state.port,
+            { onIntent(ConfigEditorIntent.Port(it)) }, 1..65535,
+            error = if (state.fieldError == ConfigFieldError.PORT) stringResource(R.string.cfg_port_error) else null)
     }
 }
 
@@ -270,7 +280,7 @@ private fun DisguiseCard(
 ) {
     PanelCard {
         SectionTitle(stringResource(R.string.cfg_disguise), stringResource(R.string.cfg_disguise_why))
-        OutlinedTextField(
+        InstrumentField(
             value = state.sni,
             onValueChange = { onIntent(ConfigEditorIntent.Sni(it)) },
             label = { Text(stringResource(R.string.cfg_sni)) },
@@ -293,7 +303,7 @@ private fun DisguiseCard(
             )
         }
         if (state.hasTransport) {
-            OutlinedTextField(
+            InstrumentField(
                 value = state.path,
                 onValueChange = { onIntent(ConfigEditorIntent.Path(it)) },
                 label = { Text(stringResource(R.string.cfg_path)) },
@@ -364,7 +374,7 @@ private fun PolicyChoice(policy: DnsPolicy, onIntent: (ConfigEditorIntent) -> Un
 @Composable
 private fun RadioLine(selected: Boolean, label: String, onClick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected = selected, onClick = onClick)
+        InstrumentRadio(selected = selected, onClick = onClick)
         Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -384,15 +394,10 @@ private fun DnsEditor(
         onSelect = { onIntent(ConfigEditorIntent.DnsType(draft.index, it)) },
         hint = stringResource(R.string.cfg_dns_type_help),
     )
-    OutlinedTextField(
-        value = draft.server,
-        onValueChange = { onIntent(ConfigEditorIntent.DnsServer(draft.index, it)) },
-        label = { Text(stringResource(R.string.cfg_dns_address)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        isError = fieldError == ConfigFieldError.DNS && DnsDraft.needsAddress(draft) && draft.server.isBlank(),
-        supportingText = errorText(fieldError, ConfigFieldError.DNS, R.string.cfg_dns_error),
-    )
+    if (DnsDraft.needsAddress(draft) || draft.server.isNotBlank())
+        NetworkHostField(stringResource(R.string.cfg_dns_address), draft.server,
+            { onIntent(ConfigEditorIntent.DnsServer(draft.index, it)) },
+            if (fieldError == ConfigFieldError.DNS && draft.server.isBlank()) stringResource(R.string.cfg_dns_error) else null)
 }
 
 @Composable
@@ -402,7 +407,7 @@ private fun RoutesCard(prefix: FieldView?, onOpenRoutes: () -> Unit) {
         if (prefix != null) {
             ConfigOverrideRow(prefix, stringResource(R.string.cfg_route_prefix))
         }
-        TextButton(onClick = onOpenRoutes, modifier = Modifier.lernetButton()) {
+        InstrumentAuxKey(onClick = onOpenRoutes, modifier = Modifier.lernetButton()) {
             Text(stringResource(R.string.cfg_routes_open))
         }
     }
@@ -442,11 +447,11 @@ private fun EngineCard(state: ConfigEditorUiState, onIntent: (ConfigEditorIntent
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        TextButton(onClick = { onIntent(ConfigEditorIntent.ToggleEngine) }, modifier = Modifier.lernetButton()) {
+        InstrumentAuxKey(onClick = { onIntent(ConfigEditorIntent.ToggleEngine) }, modifier = Modifier.lernetButton()) {
             val label = if (state.showEngine) R.string.cfg_engine_hide else R.string.cfg_engine_show
             Text(stringResource(label))
         }
-        OutlinedButton(
+        InstrumentKey(
             onClick = { clipboard.setText(AnnotatedString(state.fullEngineJson)) },
             enabled = state.fullEngineJson.isNotBlank() && state.assembleError == null
         ) {
@@ -482,13 +487,13 @@ private fun ChoiceField(
     Column {
         Text(label, style = MaterialTheme.typography.labelLarge)
         Box {
-            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            InstrumentKey(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(value.ifBlank { blank }, modifier = Modifier.weight(1f))
                 Icon(LerNetSymbols.expandMore(), contentDescription = null)
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            InstrumentMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { option ->
-                    DropdownMenuItem(
+                    InstrumentMenuItem(
                         text = { Text(option.ifBlank { blank }) },
                         onClick = {
                             onSelect(option)

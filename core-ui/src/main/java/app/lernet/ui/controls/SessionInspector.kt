@@ -23,7 +23,7 @@ data class InspectorReading(val label: String, val value: String, val tone: Colo
 fun SessionInspector(
     title: String, readings: List<InspectorReading>, onReport: () -> Unit, modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxHeight().background(LightGuide.surface).padding(14.dp).testTag("session_inspector"),
+    Column(modifier.fillMaxHeight().instrumentRail().padding(14.dp).testTag("session_inspector"),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = LightGuide.ink)
         HorizontalDivider(color = LightGuide.rim)

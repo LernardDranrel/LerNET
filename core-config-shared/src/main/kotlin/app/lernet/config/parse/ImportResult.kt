@@ -12,6 +12,7 @@ data class ImportedProfileDraft(
     val dnsJson: String? = null,
     /** Parts of the imported config LerNET does not use, in plain Russian, for the import screen. */
     val unusedParts: List<String> = emptyList(),
+    val extensionsJson: String? = null,
 )
 
 /** A line of a subscription or a pasted list that could not be added, with the reason in plain words. */

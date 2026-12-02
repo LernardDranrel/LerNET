@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImportUnusedPartsTest {
+    @Test
+    fun sourceExtensionsSurviveImportWithoutEnteringTheOutbound() {
+        val source = """{"vendor_note":{"region":"west"},"outbounds":[{"type":"socks","tag":"test","server":"127.0.0.1","server_port":1080}]}"""
+        val draft = (JsonConfigParser.parse(source, ProfileSource.JSON_PASTE, "test") as ImportResult.Success).drafts.single()
+        assertEquals("""{"vendor_note":{"region":"west"}}""", draft.extensionsJson)
+        assertTrue("vendor_note" !in draft.outbounds.single().singBoxJson)
+        assertTrue(runCatching { app.lernet.config.model.ProfileExtensions.parse("""{"dns":{}}""") }.isFailure)
+    }
     private val full = """
         {
           "log": {"level": "info"},

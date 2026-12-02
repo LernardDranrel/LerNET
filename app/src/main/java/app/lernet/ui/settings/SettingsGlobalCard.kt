@@ -1,23 +1,23 @@
 package app.lernet.ui.settings
 
-import androidx.compose.foundation.BorderStroke
+import app.lernet.ui.controls.DnsIpv4Field
+import app.lernet.ui.controls.InstrumentNumberField
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentSwitch
+
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,13 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.lernet.R
-import app.lernet.config.model.DnsPolicy
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.log.JournalCeiling
@@ -47,17 +45,8 @@ internal fun DnsDefaultsCard(state: SettingsUiState, onIntent: (SettingsIntent) 
     PanelCard {
         Text(stringResource(R.string.settings_dns_section), style = MaterialTheme.typography.titleMedium)
         SettingHelp(stringResource(R.string.settings_dns_explained))
-        OutlinedTextField(
-            value = draft,
-            onValueChange = { draft = it.trim().take(45) },
-            label = { Text(stringResource(R.string.settings_direct_dns)) },
-            placeholder = { Text("1.1.1.1") },
-            singleLine = true,
-            isError = draft.isNotEmpty() && !EngineDefaults.validIpv4(draft),
-            supportingText = { Text(stringResource(R.string.settings_direct_dns_help)) },
-            modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        )
+        DnsIpv4Field(draft, { draft = it }, true)
+        SettingHelp(stringResource(R.string.settings_direct_dns_help))
         SettingHelp(stringResource(R.string.settings_dns_multiple_help))
     }
     // Audit S5: applied by itself once the address is valid.
@@ -75,7 +64,7 @@ internal fun XmuxDefaultsCard(state: SettingsUiState, onIntent: (SettingsIntent)
         SettingHelp(stringResource(R.string.settings_xmux_explained))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.settings_xmux_single), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            androidx.compose.material3.Switch(
+            InstrumentSwitch(
                 checked = single,
                 onCheckedChange = { onIntent(SettingsIntent.SetXmuxSingleChannel(it)) },
                 modifier = Modifier.testTag("settings_xmux_single"),
@@ -94,17 +83,9 @@ internal fun MtuDefaultsCard(state: SettingsUiState, onIntent: (SettingsIntent) 
     PanelCard {
         Text(stringResource(R.string.settings_mtu_title), style = MaterialTheme.typography.titleMedium)
         SettingHelp(stringResource(R.string.settings_mtu_help))
-        OutlinedTextField(
-            value = draft,
-            onValueChange = { draft = it.filter(Char::isDigit).take(4) },
-            label = { Text(stringResource(R.string.cfg_tun_mtu)) },
-            suffix = { Text(stringResource(R.string.settings_bytes)) },
-            singleLine = true,
-            isError = draft.isNotEmpty() && !valid,
-            supportingText = { Text(stringResource(R.string.settings_mtu_range)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        InstrumentNumberField(stringResource(R.string.cfg_tun_mtu), draft, { draft = it },
+            1280..9000, unit = stringResource(R.string.settings_bytes), hint = stringResource(R.string.settings_mtu_range),
+            error = if (draft.isNotEmpty() && !valid) stringResource(R.string.settings_mtu_range) else null)
         SettingHelp(stringResource(R.string.settings_mtu_tuning))
     }
     LaunchedEffect(draft) {
@@ -125,7 +106,7 @@ internal fun ProxyCredentialsFields(state: SettingsUiState, onIntent: (SettingsI
     Column(Modifier.testTag("settings_proxy_credentials"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.settings_proxy_access), style = MaterialTheme.typography.labelLarge)
         SettingHelp(stringResource(R.string.settings_proxy_password_help))
-        OutlinedTextField(
+        InstrumentField(
             value = user,
             onValueChange = { user = it.take(64) },
             label = { Text(stringResource(R.string.proxy_login)) },
@@ -133,7 +114,7 @@ internal fun ProxyCredentialsFields(state: SettingsUiState, onIntent: (SettingsI
             isError = !valid && user.isNotEmpty() && !LocalProxyAccess.valid(user.trim()),
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
+        InstrumentField(
             value = password,
             onValueChange = { password = it.take(64) },
             label = { Text(stringResource(R.string.proxy_password)) },
@@ -157,33 +138,26 @@ internal fun JournalDefaultsCard(state: SettingsUiState, onIntent: (SettingsInte
     PanelCard {
         Text(stringResource(R.string.settings_journal), style = MaterialTheme.typography.titleMedium)
         SettingHelp(stringResource(R.string.settings_journal_help))
-        OutlinedTextField(
-            value = draft,
-            onValueChange = { draft = it.filter(Char::isDigit).take(3) },
-            label = { Text(stringResource(R.string.settings_journal_limit)) },
-            suffix = { Text(stringResource(R.string.settings_megabytes)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        FilledTonalButton(
+        InstrumentNumberField(stringResource(R.string.settings_journal_limit), draft,
+            { draft = it }, 1..500, unit = stringResource(R.string.settings_megabytes))
+        InstrumentKey(
             onClick = { draft.toIntOrNull()?.let { onIntent(SettingsIntent.ProposeJournal(it)) } },
-            enabled = draft.toIntOrNull() != null && draft.toIntOrNull() != saved,
+            enabled = draft.toIntOrNull()?.let { it in 1..500 && it != saved } == true,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(stringResource(R.string.apply)) }
         LogLevelRows(state, onIntent)
     }
     val pending = state.pendingJournalMb
     if (pending != null) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { onIntent(SettingsIntent.DismissJournal) },
             title = { Text(stringResource(R.string.settings_journal_confirm_title)) },
             text = { Text(stringResource(R.string.settings_journal_confirm_body, JournalCeiling.mb(pending))) },
             confirmButton = {
-                TextButton(onClick = { onIntent(SettingsIntent.ConfirmJournal) }) { Text(stringResource(R.string.apply)) }
+                InstrumentAuxKey(onClick = { onIntent(SettingsIntent.ConfirmJournal) }) { Text(stringResource(R.string.apply)) }
             },
             dismissButton = {
-                TextButton(onClick = { onIntent(SettingsIntent.DismissJournal) }) { Text(stringResource(R.string.cancel)) }
+                InstrumentAuxKey(onClick = { onIntent(SettingsIntent.DismissJournal) }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -204,7 +178,7 @@ internal fun TlsHandshakeCard(state: SettingsUiState, onIntent: (SettingsIntent)
         SettingHelp(stringResource(R.string.settings_tls_help))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.settings_tls_fragment), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            androidx.compose.material3.Switch(
+            InstrumentSwitch(
                 checked = defaults.tlsRecordFragment,
                 onCheckedChange = { onIntent(SettingsIntent.SetTlsRecordFragment(it)) },
                 modifier = Modifier.testTag("settings_tls_fragment"),
@@ -220,7 +194,7 @@ internal fun TlsHandshakeCard(state: SettingsUiState, onIntent: (SettingsIntent)
                 app.lernet.engine.compile.RealityKeyShare.HYBRID to R.string.settings_key_share_hybrid,
                 app.lernet.engine.compile.RealityKeyShare.CLASSICAL to R.string.settings_key_share_classical,
             ).forEach { (value, label) ->
-                androidx.compose.material3.FilterChip(
+                InstrumentChoice(
                     selected = keyShare == value,
                     onClick = { onIntent(SettingsIntent.SetRealityKeyShare(value)) },
                     label = { Text(stringResource(label)) },

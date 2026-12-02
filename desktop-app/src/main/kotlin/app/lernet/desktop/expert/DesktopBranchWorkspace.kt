@@ -1,5 +1,8 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,8 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,7 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import app.lernet.desktop.RouteEditorView
+import app.lernet.ui.controls.RoutePresentation
+import app.lernet.ui.controls.RouteViewSelector
 import app.lernet.routing.policy.PolicyCanvasPoint
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyTree
@@ -69,8 +71,7 @@ internal fun DesktopBranchWorkspace(
     fullView: @Composable (select: (PolicyNode?) -> Unit) -> Unit,
     inspector: @Composable (Modifier, close: (() -> Unit)?, focusId: String?, go: (String?) -> Unit) -> Unit,
 ) {
-    var view by rememberSaveable { mutableStateOf(RouteEditorView.SCHEME) }
-    var fullMap by rememberSaveable(tree.scope) { mutableStateOf(false) }
+    var view by rememberSaveable(tree.scope) { mutableStateOf(RoutePresentation.LIST) }
     var focusId by rememberSaveable(tree.scope) { mutableStateOf<String?>(null) }
     var expandedIds by rememberSaveable(tree.scope) { mutableStateOf(emptyList<String>()) }
     var collapsedOrigin by rememberSaveable(tree.scope) { mutableStateOf(false) }
@@ -92,17 +93,20 @@ internal fun DesktopBranchWorkspace(
     val actualFocus = focusId?.takeIf { it in branches.byId }
     fun changeFocus(id: String?) {
         go(id, branches.children[id]?.firstOrNull()?.id ?: id)
-        fullMap = false
-        view = RouteEditorView.SCHEME
+        view = RoutePresentation.MAP
+    }
+    val inspectorHost = app.lernet.desktop.LocalDesktopInspector.current
+    app.lernet.desktop.BindDesktopInspector { panel, close -> inspector(panel, close, actualFocus, ::changeFocus) }
+    fun openInspector() {
+        if (inspectorHost == null) inspectorOpen = true else inspectorHost.open()
     }
     fun showSelection(node: PolicyNode?) {
         onSelect(node)
-        inspectorOpen = true
+        openInspector()
     }
     LaunchedEffect(selectedId, branches) {
         val selected = branches.byId[selectedId] ?: return@LaunchedEffect
-        if (view == RouteEditorView.SCHEME &&
-            !fullMap &&
+        if (view == RoutePresentation.MAP &&
             graphProblem == null &&
             selected.id != actualFocus &&
             (collapsedOrigin || branches.visible(actualFocus, expandedIds.toSet()).none { it.id == selected.id })
@@ -129,13 +133,12 @@ internal fun DesktopBranchWorkspace(
         val small = maxWidth < 480.dp
         val narrow = maxWidth < 790.dp
         val inspectorWidth = if (maxWidth < 1060.dp) 218.dp else 262.dp
-        val effectiveView = if (graphProblem == null) view else RouteEditorView.LIST
+        val effectiveView = if (graphProblem == null) view else RoutePresentation.LIST
         val selectFromSearch: (PolicyNode) -> Unit = { node ->
             query = ""
             go(branches.path(node.id).dropLast(1).lastOrNull()?.id, node.id)
-            fullMap = false
-            view = RouteEditorView.SCHEME
-            inspectorOpen = true
+            view = RoutePresentation.MAP
+            openInspector()
             focus.requestFocus()
         }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -164,6 +167,10 @@ internal fun DesktopBranchWorkspace(
                     primary = true, enabled = canAdd(parent)
                 )
             }
+            RouteViewSelector(effectiveView, { next ->
+                view = next
+                if (next == RoutePresentation.CANVAS) go(null)
+            }, graphAvailable = graphProblem == null)
             graphProblem?.let { ExpertMessage("Схема показана списком", it, warning = true) }
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
@@ -176,7 +183,7 @@ internal fun DesktopBranchWorkspace(
                             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically
                         ) {
                             MapBreadcrumbs(branches.path(actualFocus), ::changeFocus, Modifier.weight(1f))
-                            if (!fullMap && graphProblem == null && effectiveView == RouteEditorView.SCHEME && !narrow) {
+                            if (graphProblem == null && effectiveView == RoutePresentation.MAP && !narrow) {
                                 val expandable = remember(branches, actualFocus) {
                                     branches.visible(actualFocus, branches.children.keys.filterNotNull().toSet())
                                         .mapNotNull { it.id.takeIf(branches.children::containsKey) }
@@ -192,39 +199,9 @@ internal fun DesktopBranchWorkspace(
                                 }
                             }
                             Box {
-                                val viewLabel = when {
-                                    effectiveView == RouteEditorView.LIST -> "Список ▾"
-                                    fullMap -> "Полная схема ▾"
-                                    else -> "Граф ▾"
-                                }
-                                MapButton(
-                                    viewLabel,
-                                    { mapMenu = true }
-                                )
-                                DropdownMenu(mapMenu, { mapMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Граф веток") }, enabled = graphProblem == null,
-                                        onClick = {
-                                            mapMenu = false
-                                            fullMap = false
-                                            view = RouteEditorView.SCHEME
-                                        }
-                                    )
-                                    DropdownMenuItem(text = { Text("Списком") }, onClick = {
-                                        mapMenu = false
-                                        view = RouteEditorView.LIST
-                                    })
-                                    DropdownMenuItem(
-                                        text = { Text("Полная схема и каналы") }, enabled = graphProblem == null,
-                                        onClick = {
-                                            mapMenu = false
-                                            fullMap = true
-                                            view = RouteEditorView.SCHEME
-                                            go(null)
-                                        }
-                                    )
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
+                                MapButton("Ещё", { mapMenu = true })
+                                InstrumentMenu(mapMenu, { mapMenu = false }) {
+                                    InstrumentMenuItem(
                                         text = { Text("Упорядочить узлы") },
                                         enabled = tree.positions.isNotEmpty() && layoutEnabled,
                                         onClick = {
@@ -241,11 +218,11 @@ internal fun DesktopBranchWorkspace(
                         HorizontalDivider(color = ExpertColors.border)
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when {
-                                effectiveView == RouteEditorView.LIST -> DesktopBranchList(
+                                effectiveView == RoutePresentation.LIST -> DesktopBranchList(
                                     branches, selectedId, ::showSelection,
                                     targetName, inactiveReason, listBadges, reorder, listExtras
                                 )
-                                fullMap -> fullView(::showSelection)
+                                effectiveView == RoutePresentation.CANVAS -> fullView(::showSelection)
                                 else -> RuleBranchMap(
                                     tree, branches, targetName, inactiveReason, actualFocus, selectedId,
                                     expandedIds.toSet(), collapsedOrigin, cameraRequest,
@@ -272,14 +249,14 @@ internal fun DesktopBranchWorkspace(
                         ) {
                             Text("Правил в схеме · ${tree.nodes.size}", Modifier.weight(1f), color = ExpertColors.muted, fontSize = 12.sp)
                             if (actualFocus != null) MapButton("Вся схема", { changeFocus(null) })
-                            if (narrow) MapButton("Свойства", { inspectorOpen = true })
+                            if (narrow && inspectorHost == null) MapButton("Свойства", ::openInspector)
                         }
                     }
                 }
-                if (!narrow) inspector(Modifier.width(inspectorWidth).wrapContentHeight(), null, actualFocus, ::changeFocus)
+                if (!narrow && inspectorHost == null) inspector(Modifier.width(inspectorWidth).wrapContentHeight(), null, actualFocus, ::changeFocus)
             }
         }
-        if (narrow && inspectorOpen && !overlayOpen) {
+        if (inspectorHost == null && narrow && inspectorOpen && !overlayOpen) {
             Dialog(onDismissRequest = { inspectorOpen = false }) {
                 inspector(Modifier.widthIn(max = 390.dp).fillMaxWidth(), { inspectorOpen = false }, actualFocus, ::changeFocus)
             }

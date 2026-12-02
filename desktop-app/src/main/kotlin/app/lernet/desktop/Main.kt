@@ -2,6 +2,35 @@
 
 package app.lernet.desktop
 
+import app.lernet.ui.controls.CassetteBench
+import app.lernet.ui.controls.ConnectionConsole
+import app.lernet.ui.controls.DnsIpv4Field
+import app.lernet.ui.controls.FirstProfilePanel
+import app.lernet.ui.controls.FolderConnectionDialog
+import app.lernet.ui.controls.InspectorReading
+import app.lernet.ui.controls.InstrumentAppearance
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentShapes
+import app.lernet.ui.controls.InstrumentTabs
+import app.lernet.ui.controls.ProfileDnsPanel
+import app.lernet.ui.controls.SettingPanel
+import app.lernet.ui.controls.SettingsDirectory
+import app.lernet.ui.controls.InstrumentHeading
+import app.lernet.ui.controls.AppearanceControls
+import app.lernet.ui.controls.NameplateDialog
+
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCard
+import app.lernet.ui.controls.InstrumentCheck
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.InstrumentSwitch
+
 import app.lernet.engine.policy.TunnelReachability
 import app.lernet.engine.policy.VpnAction
 import app.lernet.engine.policy.VpnStatus
@@ -114,8 +143,6 @@ import java.awt.datatransfer.StringSelection
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.delay
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -219,7 +246,6 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     var expertExitsRequested by remember { mutableStateOf(false) }
     var quick by remember { mutableStateOf<Boolean?>(null) }
     // G1 as on the phone: the strip is for the other pages; the basic home says the state under its button.
-    var basicHome by remember { mutableStateOf(true) }
     var expertConfirm by remember { mutableStateOf<ExpertIntent?>(null) }
     var expertImport by remember { mutableStateOf<ExpertArchivePreview?>(null) }
     var expertReplaceConfirm by remember { mutableStateOf(false) }
@@ -287,18 +313,19 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                 exitApplication()
             }
         }
+        InstrumentAppearance(ui.saved.interfaceScale, ui.saved.reduceMotion) {
         MaterialTheme(colorScheme = desktopColors, typography = desktopTypography,
-            shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(18.dp))) {
+            shapes = InstrumentShapes) {
             Surface(color = background, contentColor = desktopColors.onBackground) {
                 if (startupCheck == null) DesktopUpdatePrompt()
                 Column(Modifier.fillMaxSize()) {
-                    val reducedMotion = expertUi?.reducedMotion == true
+                    val reducedMotion = ui.saved.reduceMotion || expertUi?.reducedMotion == true
                     val expertOwns = expertUi != null && expertUi.phase != ExpertPhase.STOPPED
                     val workspaceHeader: @Composable () -> Unit = {
                     DesktopModeTabs(
                         expert = expertTab && expertUi != null,
                         onSelect = { expertTab = it },
-                        status = workspaceStatus(expertUi, tunnel, ui).takeIf { expertTab || !basicHome || expertOwns },
+                        status = workspaceStatus(expertUi, tunnel, ui),
                         reducedMotion = reducedMotion,
                         onStatusClick = {
                             expertTab = expertOwns
@@ -367,7 +394,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                     onRefreshSubscription = { expert.refreshSubscription(it) })
                                 if (splash.visible) DesktopExpertSplash()
                                 }
-                            } else DesktopScreen(controller, homeRequest = homeRequest, onHomeShown = { basicHome = it },
+                            } else DesktopScreen(controller, homeRequest = homeRequest,
                                 topChrome = workspaceHeader,
                                 reducedMotion = reducedMotion, showSidebarBrand = false,
                                 onOpenNetwork = { networkWindowOpen = true }, onRequestElevation = {
@@ -379,7 +406,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                     }
                 }
                 if (expertStartPending) {
-                    AlertDialog(
+                    InstrumentDialog(
                         onDismissRequest = { expertStartPending = false },
                         title = { Text("Включить управление сетью?") },
                         text = {
@@ -390,7 +417,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 expertHandover?.let { handover ->
                                     val name = ui.saved.profiles.firstOrNull { it.id == handover.first }?.name.orEmpty()
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = keepVpn, onCheckedChange = { keepVpn = it })
+                                        InstrumentCheck(checked = keepVpn, onCheckedChange = { keepVpn = it })
                                         Text("Сохранить VPN «$name» как основной путь")
                                     }
                                     Text(if (keepVpn) "Пустая схема направит трафик через этот конфиг и его правила." else
@@ -424,7 +451,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                         "Отсутствие IPv6-пути само по себе не означает конфликт VPN.",
                                         style = MaterialTheme.typography.bodySmall)
                                     var details by remember(snapshot.checkedAtMs) { mutableStateOf(false) }
-                                    TextButton(onClick = { details = !details }) {
+                                    InstrumentAuxKey(onClick = { details = !details }) {
                                         Text(if (details) "Скрыть подробности ▴" else "Маршруты и ограничения проверки ▾")
                                     }
                                     if (details) {
@@ -435,7 +462,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 }
                             }
                         },
-                        confirmButton = { Button(enabled = expertStartPreflight != null, onClick = {
+                        confirmButton = { InstrumentCommand(enabled = expertStartPreflight != null, onClick = {
                             expertStartPending = false
                             if (!WindowsElevation.isElevated) {
                                 WindowsElevation.relaunchAsAdministrator()
@@ -447,11 +474,11 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 else expert?.dispatch(ExpertIntent.Start)
                             }
                         }) { Text(if (expertHandover != null && keepVpn) "Сохранить VPN и включить" else "Включить") } },
-                        dismissButton = { TextButton(onClick = { expertStartPending = false }) { Text("Отмена") } },
+                        dismissButton = { InstrumentAuxKey(onClick = { expertStartPending = false }) { Text("Отмена") } },
                     )
                 }
                 expertConfirm?.let { action ->
-                    AlertDialog(onDismissRequest = { expertConfirm = null },
+                    InstrumentDialog(onDismissRequest = { expertConfirm = null },
                         title = { Text(when (action) { ExpertIntent.Export -> "Сохранить рабочую область?"; ExpertIntent.EnableSystemGuard -> "Защитить всё устройство?"; else -> "Восстановить обычный доступ в сеть?" }) },
                         text = { Text(when (action) {
                             ExpertIntent.Export -> "Архив содержит настройки подключения и секреты конфигов. Передавайте его только доверенным людям."
@@ -463,7 +490,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 "системную защиту в разделе «Защита»."
                             else -> "Будут удалены только системные фильтры LerNET. После выключения туннеля приложения смогут использовать обычную сеть."
                         }) },
-                        confirmButton = { Button(onClick = {
+                        confirmButton = { InstrumentCommand(onClick = {
                             expertConfirm = null
                             when (action) {
                                 ExpertIntent.Export -> chooseTransferFile(true, "LerNET-workspace.json")?.let { expert?.exportArchive(it) }
@@ -471,24 +498,25 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 ExpertIntent.RecoverSystemGuard -> expert?.dispatch(action)
                                 else -> Unit
                             }
-                        }) { Text("Продолжить") } }, dismissButton = { TextButton(onClick = { expertConfirm = null }) { Text("Отмена") } })
+                        }) { Text("Продолжить") } }, dismissButton = { InstrumentAuxKey(onClick = { expertConfirm = null }) { Text("Отмена") } })
                 }
                 expertImport?.let { archive ->
-                    AlertDialog(onDismissRequest = { expertImport = null },
+                    InstrumentDialog(onDismissRequest = { expertImport = null },
                         title = { Text(if (expertReplaceConfirm) "Заменить всю рабочую область?" else "Импорт рабочей области") },
                         text = { Text(if (expertReplaceConfirm)
                             "Текущие конфиги, папки и сохранённая схема будут заменены содержимым «${archive.fileName}». Активные правила не изменятся до вашего отдельного применения."
                         else "${archive.fileName}\nКонфигов: ${archive.profiles} · папок: ${archive.folders}.\nДобавление создаёт копии с новыми идентификаторами. Замена переносит всю рабочую область, включая основной путь по умолчанию. Импорт не включает новые правила в работающем туннеле.") },
-                        confirmButton = { Button(onClick = {
+                        confirmButton = { InstrumentCommand(onClick = {
                             expert?.importArchive(archive.raw, replace = expertReplaceConfirm)
                             expertImport = null
                         }) { Text(if (expertReplaceConfirm) "Заменить" else "Добавить копии") } },
                         dismissButton = { Row {
-                            if (!expertReplaceConfirm) TextButton(onClick = { expertReplaceConfirm = true }) { Text("Заменить всё…") }
-                            TextButton(onClick = { expertImport = null }) { Text("Отмена") }
+                            if (!expertReplaceConfirm) InstrumentAuxKey(onClick = { expertReplaceConfirm = true }) { Text("Заменить всё…") }
+                            InstrumentAuxKey(onClick = { expertImport = null }) { Text("Отмена") }
                         } })
                 }
             }
+        }
         }
     }
     if (networkWindowOpen) DesktopNetworkWorkspace(controller) { networkWindowOpen = false }
@@ -556,7 +584,7 @@ private fun DesktopNetworkWorkspace(controller: DesktopController, onClose: (() 
 }
 
 private enum class Tab(val label: String) {
-    PROFILES("Главная"), ROUTES("Правила"), DIAGNOSTICS("Журнал запросов"), NETWORK("Сеть"), SETTINGS("Настройки")
+    PROFILES("Подключение"), ROUTES("Правила"), DIAGNOSTICS("Журнал"), NETWORK("Сеть"), SETTINGS("Настройки")
 }
 /** Fixed state for screenshot tests: [page] is a page name (PROFILES, ROUTES, DIAGNOSTICS, SETTINGS). */
 internal data class DesktopScreenPreview(
@@ -582,8 +610,15 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     val trace by controller.tracer.state.collectAsState()
     // v2: launch and every mode change open the basic home, not the last page.
     var tab by remember { mutableStateOf(preview?.page?.let { p -> Tab.entries.firstOrNull { it.name == p } } ?: Tab.PROFILES) }
+    var editorId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editorDirty by remember { mutableStateOf(false) }
+    var leaveEditor by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun navigate(action: () -> Unit) {
+        val proceed = { editorId = null; editorDirty = false; action() }
+        if (editorId != null && editorDirty) leaveEditor = proceed else proceed()
+    }
     // A click on the status strip opens the home, as on the phone (it used to be counted and never read).
-    LaunchedEffect(homeRequest) { if (homeRequest > 0) tab = Tab.PROFILES }
+    LaunchedEffect(homeRequest) { if (homeRequest > 0) navigate { tab = Tab.PROFILES } }
     LaunchedEffect(tab) { onHomeShown(tab == Tab.PROFILES) }
     val selectedId = ui.saved.selectedProfileId
     LaunchedEffect(tab, selectedId, preview == null) {
@@ -596,38 +631,41 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     var createMenu by remember { mutableStateOf(false) }
     var routeOwnerId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportRequest by remember { mutableStateOf<ExportSelection?>(null) }
+    var libraryOpen by rememberSaveable { mutableStateOf(false) }
     var inspectorOpen by rememberSaveable { mutableStateOf(false) }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var dockTarget by remember { mutableStateOf(false) }
+    val inspectorHost = remember { DesktopInspectorHost { inspectorOpen = true } }
+    CompositionLocalProvider(LocalDesktopInspector provides inspectorHost) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
     // Windows up to about 1100 px get a narrower config column with one-line rows.
     val compact = maxWidth < 1100.dp
     val showInspector = ui.saved.profiles.isNotEmpty()
-    val dockInspector = showInspector && maxWidth >= 1180.dp && tab == Tab.PROFILES
-    Row(Modifier.fillMaxSize().background(background)) {
-        // Mockup 03: the sidebar is not a menu any more; rules, journal and settings open from the top-right buttons.
-        // Mockup 03: folders and configs live in a permanent left column (the desktop twin of the phone drawer).
-        DesktopWorkspaceSidebar(onOpenNetwork, width = if (compact) 248.dp else 316.dp, showBrand = showSidebarBrand) {
+    val dockInspector = showInspector && maxWidth >= 1120.dp
+    val dockLibrary = maxWidth >= 780.dp
+    val library: @Composable () -> Unit = {
+        DesktopWorkspaceSidebar(onOpenNetwork, width = if (!dockLibrary) 300.dp else if (compact) 216.dp else 252.dp, showBrand = showSidebarBrand) {
             ConfigList(ui.saved, tunnel, ui.busy, ui.probes, controller, compact = true,
+                onEditor = { profile -> libraryOpen = false; navigate { editorId = profile.id; tab = Tab.PROFILES } },
                 dockBounds = dockBounds, onDockHover = { dockTarget = it },
                 onImport = { groupId -> importGroupId = groupId; importOpen = true },
-                onGroupRoutes = { groupId -> routeOwnerId = "grp_$groupId"; tab = Tab.ROUTES },
+                onGroupRoutes = { groupId -> libraryOpen = false; navigate { routeOwnerId = "grp_$groupId"; tab = Tab.ROUTES } },
                 onExportGroup = { group -> exportRequest = ExportSelection(group.id, "LerNET-${group.name.take(30)}.lernet.json") },
-                onSelect = { id -> controller.select(id); tab = Tab.PROFILES },
-                onProfileRoutes = { id -> routeOwnerId = id; tab = Tab.ROUTES },
+                onSelect = { id -> libraryOpen = false; navigate { controller.select(id); tab = Tab.PROFILES } },
+                onProfileRoutes = { id -> libraryOpen = false; navigate { routeOwnerId = id; tab = Tab.ROUTES } },
             ) {
                 Box {
                     GroupActionButton("Добавить конфиг или папку", onClick = { createMenu = true }) { color ->
                         Text("+", color = color, fontSize = 20.sp, lineHeight = 20.sp)
                     }
-                    DropdownMenu(createMenu, onDismissRequest = { createMenu = false }) {
-                        DropdownMenuItem(text = { Text("Импортировать конфиг") }, onClick = { importGroupId = null; importOpen = true; createMenu = false })
-                        DropdownMenuItem(text = { Text("Импорт архива LerNET") }, onClick = {
+                    InstrumentMenu(createMenu, onDismissRequest = { createMenu = false }) {
+                        InstrumentMenuItem(text = { Text("Импортировать конфиг") }, onClick = { importGroupId = null; importOpen = true; createMenu = false })
+                        InstrumentMenuItem(text = { Text("Импорт архива LerNET") }, onClick = {
                             createMenu = false
                             chooseTransferFile(false)?.let(controller::importFrom)
                         })
-                        DropdownMenuItem(text = { Text("Создать папку") }, onClick = { newGroupOpen = true; createMenu = false })
-                        DropdownMenuItem(text = { Text("Экспортировать всё") }, onClick = {
+                        InstrumentMenuItem(text = { Text("Создать папку") }, onClick = { newGroupOpen = true; createMenu = false })
+                        InstrumentMenuItem(text = { Text("Экспортировать всё") }, onClick = {
                             createMenu = false
                             exportRequest = ExportSelection(null, "LerNET-all.lernet.json")
                         })
@@ -635,16 +673,29 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 }
             }
         }
+    }
+    Row(Modifier.fillMaxSize().background(background)) {
+        if (dockLibrary) library()
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!dockLibrary) LibraryPanelKey { libraryOpen = true }
                 Column(Modifier.weight(1f)) { topChrome() }
-                if (showInspector && !dockInspector) TextButton({ inspectorOpen = true }) { Text("Сведения") }
+                if (showInspector && !dockInspector) InstrumentIconKey({ inspectorOpen = true }) {
+                    Text("ⓘ", Modifier.semantics { contentDescription = "Сведения о сеансе" })
+                }
+                InstrumentIconKey({ navigate { tab = Tab.SETTINGS } }, Modifier.testTag("top_settings")) {
+                    Text("⚙", Modifier.semantics { contentDescription = "Настройки" })
+                }
             }
             val holding = ui.tried != null && tunnel.status != TunnelStatus.STOPPED
             Box(Modifier.weight(1f).fillMaxWidth()) {
               Column(Modifier.fillMaxSize().padding(22.dp)) {
-                Spacer(Modifier.height(if (tab == Tab.PROFILES) 18.dp else 8.dp))
-                when (tab) {
+                Spacer(Modifier.height(4.dp))
+                val editing = ui.saved.profiles.firstOrNull { it.id == editorId }
+                if (editing != null) androidx.compose.runtime.key(editing.id) {
+                    DesktopProfileEditor(editing, ui.saved, controller, { editorId = null; editorDirty = false },
+                        embedded = true, onDirty = { editorDirty = it })
+                } else when (tab) {
                     Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.vpnStatus(tunnel), ui.probes, ui.tunnelLatencyMs, trace, controller,
                         runningProfileId = if (preview == null) controller.runningProfileId() else preview.runningProfileId,
                         dockTarget = dockTarget, onDockBounds = { dockBounds = it },
@@ -672,22 +723,53 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
               }
               DesktopNotices(ui, tunnel, holding, tab, controller, Modifier.align(Alignment.BottomCenter))
             }
-            app.lernet.ui.controls.InstrumentTabs(Tab.entries, tab, { it.label }, { tab = it },
+            InstrumentTabs(Tab.entries.filter { it != Tab.SETTINGS }, tab, { it.label }, { next -> navigate { tab = next } },
                 tag = { "top_${it.name.lowercase()}" })
         }
         if (showInspector) {
             val vpn = ui.vpnStatus(tunnel)
             val readings = buildList {
-                add(app.lernet.ui.controls.InspectorReading("Соединение", vpn.text, vpnColor(vpn.tone)))
+                add(InspectorReading("Соединение", vpn.text, vpnColor(vpn.tone)))
                 val member = ui.saved.profiles.firstOrNull { it.id == ui.saved.selectedProfileId }
                 val measured = ui.probes[member?.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs
-                add(app.lernet.ui.controls.InspectorReading("Сервер", measured?.let { "$it мс" } ?: "Нет измерения"))
-                add(app.lernet.ui.controls.InspectorReading("Через VPN", ui.tunnelLatencyMs?.let { "$it мс" } ?: "Нет измерения"))
-                ui.connectionError?.let { add(app.lernet.ui.controls.InspectorReading("Причина", it.message, LightGuide.problem)) }
+                add(InspectorReading("Сервер", measured?.let { "$it мс" } ?: "Нет измерения"))
+                add(InspectorReading("Через VPN", ui.tunnelLatencyMs?.let { "$it мс" } ?: "Нет измерения"))
+                ui.connectionError?.let { add(InspectorReading("Причина", it.message, LightGuide.problem)) }
             }
-            DesktopInspector("Проверка пути", readings, onOpenNetwork, inspectorOpen, { inspectorOpen = false }, dockInspector)
+            val contextTitle = when (tab) {
+                Tab.PROFILES -> "Проверка пути"
+                Tab.ROUTES -> "Область правил"
+                Tab.DIAGNOSTICS -> "Текущий сеанс"
+                Tab.NETWORK -> "Источник наблюдений"
+                Tab.SETTINGS -> "Настройки клиента"
+            }
+            val details = when (tab) {
+                Tab.ROUTES -> listOf(InspectorReading("Владелец", ui.saved.profiles.firstOrNull { it.id == routeOwnerId }?.name
+                    ?: ui.saved.groups.firstOrNull { "grp_" + it.id == routeOwnerId }?.name ?: "Текущий источник"),
+                    InspectorReading("Правил в библиотеке", ui.saved.rules.size.toString()))
+                Tab.SETTINGS -> listOf(InspectorReading("Режим по умолчанию", if (ui.saved.mode == "PROXY") "Локальный прокси" else "VPN"),
+                    InspectorReading("Версия", APP_VERSION))
+                Tab.NETWORK -> listOf(InspectorReading("Система", "Windows"),
+                    InspectorReading("Сеанс", vpn.text))
+                else -> readings
+            }
+            val profile = ui.saved.profiles.firstOrNull { it.id == editorId }
+            val profileReadings = profile?.let {
+                listOf(InspectorReading("Конфиг", it.name),
+                    InspectorReading("Источник", it.selectedOutbound?.type?.uppercase() ?: "—"),
+                    InspectorReading("Изменения", if (editorDirty) "Черновик" else "Сохранено"))
+            }
+            DesktopInspector(if (profile == null) contextTitle else "Свойства профиля", profileReadings ?: details, onOpenNetwork,
+                inspectorOpen, { inspectorOpen = false }, dockInspector)
         }
     }
+    if (!dockLibrary && libraryOpen) DesktopSideSheet(true, { libraryOpen = false }, library)
+    }
+    }
+    leaveEditor?.let { leave ->
+        InstrumentDialog({ leaveEditor = null }, title = { Text("Выйти из редактора?") }, text = { Text("Изменения профиля ещё не сохранены.") },
+            confirmButton = { InstrumentCommand({ leaveEditor = null; leave() }) { Text("Выйти") } },
+            dismissButton = { InstrumentAuxKey({ leaveEditor = null }) { Text("Продолжить правку") } })
     }
     if (importOpen) ImportDialog(
         groupName = ui.saved.groups.firstOrNull { it.id == importGroupId }?.name,
@@ -697,15 +779,15 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
         controller.addGroup(it); newGroupOpen = false
     }
     exportRequest?.let { request ->
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { exportRequest = null },
             title = { Text("Экспорт настроек") },
             text = { Text("Архив содержит адреса серверов и ключи доступа к VPN. Сохраняйте и передавайте его только тем, кому доверяете.") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { InstrumentAuxKey(onClick = {
                 exportRequest = null
                 chooseTransferFile(true, request.suggestedName)?.let { controller.exportTo(it, request.groupId) }
             }) { Text("Сохранить архив") } },
-            dismissButton = { TextButton(onClick = { exportRequest = null }) { Text("Отмена") } },
+            dismissButton = { InstrumentAuxKey(onClick = { exportRequest = null }) { Text("Отмена") } },
         )
     }
 }
@@ -730,12 +812,12 @@ private fun DesktopNotices(ui: DesktopUiState, tunnel: TunnelSnapshot, holding: 
         Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (notice.isNotBlank() && !dismissed) InfoBar(notice, null,
                 if (ui.guardProblem != null) desktopColors.error else if (ui.networkWarning.isNotBlank()) LightGuide.problem else muted) {
-                TextButton({ dismissed = true }) { Text("Закрыть") }
+                InstrumentAuxKey({ dismissed = true }) { Text("Закрыть") }
             }
             deleted?.let { item ->
                 InfoBar("Конфиг «${item.profile.name}» удалён", null, muted, Modifier.testTag("deleted_bar")) {
-                    TextButton(onClick = controller::undoDelete, modifier = Modifier.testTag("undo_delete")) { Text("Отменить") }
-                    TextButton(onClick = controller::dismissDeleted) { Text("Закрыть") }
+                    InstrumentAuxKey(onClick = controller::undoDelete, modifier = Modifier.testTag("undo_delete")) { Text("Отменить") }
+                    InstrumentAuxKey(onClick = controller::dismissDeleted) { Text("Закрыть") }
                 }
             }
         }
@@ -746,7 +828,7 @@ private fun DesktopNotices(ui: DesktopUiState, tunnel: TunnelSnapshot, holding: 
 internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolean, probes: Map<String, ProbeResult>,
     controller: DesktopController, compact: Boolean = false, onImport: (String?) -> Unit, onGroupRoutes: (String) -> Unit,
     onExportGroup: (StoredGroup) -> Unit, onSelect: (String) -> Unit, onProfileRoutes: (String) -> Unit = {},
-    dockBounds: Rect? = null, onDockHover: (Boolean) -> Unit = {}, addAction: @Composable () -> Unit) {
+    dockBounds: Rect? = null, onDockHover: (Boolean) -> Unit = {}, onEditor: ((StoredProfile) -> Unit)? = null, addAction: @Composable () -> Unit) {
     // Сознательная смена конфига всегда разрешена (решения 23.10 п.1): спрашиваем, не блокируем.
     val selectProfile = confirmedProfileSelection(saved, tunnel, onSelect)
     val selectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true)
@@ -754,12 +836,13 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     var search by rememberSaveable { mutableStateOf("") }
     val grouped = remember(saved.profiles) { saved.profiles.groupBy { it.groupId } }
     saved.groups.firstOrNull { it.id == settingsGroup }?.let { group ->
-        app.lernet.ui.controls.FolderConnectionDialog(group.name, grouped[group.id].orEmpty().map { it.id to it.name },
+        FolderConnectionDialog(group.name, grouped[group.id].orEmpty().map { it.id to it.name },
             group.connection, group.autoSwap, close = { settingsGroup = null }) { swap, policy ->
             if (controller.setFolderConnection(group.id, swap, policy)) settingsGroup = null
         }
     }
     var editProfile by remember { mutableStateOf<StoredProfile?>(null) }
+    val openEditor: (StoredProfile) -> Unit = onEditor ?: { editProfile = it }
     var renameGroup by remember { mutableStateOf<StoredGroup?>(null) }
     var deleteGroup by remember { mutableStateOf<StoredGroup?>(null) }
     var groupMenu by remember { mutableStateOf<String?>(null) }
@@ -837,8 +920,8 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                 addAction()
             }
             if (saved.profiles.isNotEmpty() || saved.groups.isNotEmpty())
-                OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Поиск по библиотеке") })
-            TextButton(onClick = { controller.probe(saved.profiles.map { it.id }) }, enabled = saved.profiles.isNotEmpty() && probes.values.none { it.checking },
+                InstrumentField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Поиск по библиотеке") })
+            if (saved.profiles.isNotEmpty()) InstrumentAuxKey(onClick = { controller.probe(saved.profiles.map { it.id }) }, enabled = probes.values.none { it.checking },
                 contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Проверить все", fontSize = 12.sp) }
             val known = saved.profiles.mapNotNull { probes[it.id] }
             if (known.isNotEmpty()) {
@@ -855,10 +938,9 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                     item("group-" + group.id) {
                         DisposableEffect(group.id) { onDispose { groupBounds.remove(group.id) } }
                         val groupFocus = remember(group.id) { FocusRequester() }
-                        Card(
-                            modifier = Modifier.fillMaxWidth().onGloballyPositioned { groupBounds[group.id] = it.boundsInWindow() }
-                                .graphicsLayer { translationY = if (draggingGroupId == group.id) groupDragDelta.y else 0f
-                                    shadowElevation = if (draggingGroupId == group.id) 20f else 0f }
+                        LibraryRow(
+                            modifier = Modifier.fillMaxWidth().testTag("library_folder_" + group.id)
+                                .onGloballyPositioned { groupBounds[group.id] = it.boundsInWindow() }
                                 .wholeCardDrag(group.id,
                                     onDragStart = { local ->
                                         draggingGroupId = group.id
@@ -867,6 +949,8 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                     },
                                     onDrag = { groupDragDelta += it },
                                     onDragEnd = finishGroupDrag, onDragCancel = { draggingGroupId = null; groupDragDelta = Offset.Zero })
+                                .graphicsLayer { translationY = if (draggingGroupId == group.id) groupDragDelta.y else 0f
+                                    shadowElevation = if (draggingGroupId == group.id) 20f else 0f }
                                 .focusRequester(groupFocus).focusable()
                                 .onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown && event.key in setOf(Key.Delete, Key.Backspace)) {
@@ -874,8 +958,9 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                     } else false
                                 }
                                 .clickable { groupFocus.requestFocus(); expanded = if (group.id in expanded) expanded - group.id else expanded + group.id },
-                            colors = CardDefaults.cardColors(containerColor = if (draggingGroupId == group.id) Color(0xFF323D62)
-                                else if (hoveredGroup == group.id || hoveredGroupOrder == group.id) Color(0xFF243C51) else panel),
+                            selected = saved.selectedFolderId == group.id,
+                            lifted = draggingGroupId == group.id,
+                            target = hoveredGroup == group.id || hoveredGroupOrder == group.id,
                         ) {
                             val subscription = SubscriptionFolders.owned(group.subscriptionUrl)
                             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 5.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -917,23 +1002,23 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                     GroupActionButton("Действия с папкой", onClick = { groupMenu = group.id }) { color ->
                                         Text("⋮", color = color, fontSize = 18.sp, lineHeight = 18.sp)
                                     }
-                                    DropdownMenu(expanded = groupMenu == group.id, onDismissRequest = { groupMenu = null }) {
-                                        DropdownMenuItem(text = { Text("Выбрать папку для VPN") }, enabled = !grouped[group.id].isNullOrEmpty(),
+                                    InstrumentMenu(expanded = groupMenu == group.id, onDismissRequest = { groupMenu = null }) {
+                                        InstrumentMenuItem(text = { Text("Выбрать папку для VPN") }, enabled = !grouped[group.id].isNullOrEmpty(),
                                             onClick = { groupMenu = null; selectFolder(group.id) })
-                                        DropdownMenuItem(text = { Text("Настройки выхода папки") },
+                                        InstrumentMenuItem(text = { Text("Настройки выхода папки") },
                                             onClick = { groupMenu = null; settingsGroup = group.id })
                                         if (subscription) {
-                                            DropdownMenuItem(text = { Text("Обновить список") }, onClick = {
+                                            InstrumentMenuItem(text = { Text("Обновить список") }, onClick = {
                                                 group.subscriptionUrl?.let(controller::refreshSubscription)
                                                 groupMenu = null
                                             })
                                         } else {
-                                            DropdownMenuItem(text = { Text("Добавить конфиг сюда") }, onClick = { onImport(group.id); groupMenu = null })
+                                            InstrumentMenuItem(text = { Text("Добавить конфиг сюда") }, onClick = { onImport(group.id); groupMenu = null })
                                         }
-                                        DropdownMenuItem(text = { Text("Правила папки") }, onClick = { onGroupRoutes(group.id); groupMenu = null })
-                                        DropdownMenuItem(text = { Text("Экспортировать папку") }, onClick = { groupMenu = null; onExportGroup(group) })
-                                        DropdownMenuItem(text = { Text("Переименовать") }, onClick = { renameGroup = group; groupMenu = null })
-                                        DropdownMenuItem(
+                                        InstrumentMenuItem(text = { Text("Правила папки") }, onClick = { onGroupRoutes(group.id); groupMenu = null })
+                                        InstrumentMenuItem(text = { Text("Экспортировать папку") }, onClick = { groupMenu = null; onExportGroup(group) })
+                                        InstrumentMenuItem(text = { Text("Переименовать") }, onClick = { renameGroup = group; groupMenu = null })
+                                        InstrumentMenuItem(
                                             text = { Text(if (subscription) "Удалить подписку" else "Удалить папку") },
                                             onClick = { deleteGroup = group; groupMenu = null },
                                         )
@@ -946,7 +1031,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                         DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
                         ProfileRow(profile, profile.id == saved.selectedProfileId, true, probes[profile.id],
                             onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
-                            onDuplicate = { controller.duplicateProfile(profile.id) },
+                            onDuplicate = { controller.duplicateProfile(profile.id) }, onRename = { controller.rename(profile.id, it) },
                             groups = saved.groups.filter { !SubscriptionFolders.owned(it.subscriptionUrl) }, onSetGroup = { destination ->
                                 if (controller.setGroup(profile.id, destination) && destination != null) expanded = expanded + destination
                             },
@@ -956,7 +1041,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                             onDrag = { dragDelta += it }, onDragEnd = finishDrag,
                             onDragCancel = { draggingId = null; dragDelta = Offset.Zero },
                             onDelete = { controller.delete(profile.id) }, compact = compact,
-                            onEdit = { editProfile = profile }, onRules = { onGroupRoutes(group.id) }) {
+                            onEdit = { openEditor(profile) }, onRules = { onGroupRoutes(group.id) }) {
                             selectProfile(profile.id)
                         }
                     }
@@ -965,7 +1050,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                     DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
                     ProfileRow(profile, profile.id == saved.selectedProfileId, true, probes[profile.id],
                         onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
-                        onDuplicate = { controller.duplicateProfile(profile.id) },
+                        onDuplicate = { controller.duplicateProfile(profile.id) }, onRename = { controller.rename(profile.id, it) },
                         groups = saved.groups.filter { !SubscriptionFolders.owned(it.subscriptionUrl) }, onSetGroup = { destination ->
                             if (controller.setGroup(profile.id, destination) && destination != null) expanded = expanded + destination
                         },
@@ -975,13 +1060,13 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                         onDrag = { dragDelta += it }, onDragEnd = finishDrag,
                         onDragCancel = { draggingId = null; dragDelta = Offset.Zero },
                         onDelete = { controller.delete(profile.id) }, compact = compact,
-                        onEdit = { editProfile = profile }, onRules = { onProfileRoutes(profile.id) }) {
+                        onEdit = { openEditor(profile) }, onRules = { onProfileRoutes(profile.id) }) {
                         selectProfile(profile.id)
                     }
                 }
                 if (draggingId != null) item("drop-root") {
                     DisposableEffect(Unit) { onDispose { rootBounds = null } }
-                    Surface(color = if (hoveredRoot) Color(0xFF243C51) else panel, shape = RoundedCornerShape(10.dp),
+                    Surface(color = if (hoveredRoot) LightGuide.selection else panel, shape = RoundedCornerShape(10.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, if (hoveredRoot) blue else desktopColors.outline),
                         modifier = Modifier.fillMaxWidth().onGloballyPositioned { rootBounds = it.boundsInWindow() }) {
                         Text("На верхний уровень", color = if (hoveredRoot) blue else muted, modifier = Modifier.padding(14.dp))
@@ -997,7 +1082,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     }
     deleteGroup?.let { group ->
         val confirm = { controller.deleteGroup(group.id); deleteGroup = null }
-        AlertDialog(
+        InstrumentDialog(
             modifier = Modifier.onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) false else when (event.key) {
                     Key.Enter, Key.NumPadEnter -> { confirm(); true }
@@ -1023,8 +1108,8 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                     },
                 )
             },
-            confirmButton = { TextButton(onClick = confirm) { Text("Удалить") } },
-            dismissButton = { TextButton(onClick = { deleteGroup = null }) { Text("Отмена") } },
+            confirmButton = { InstrumentAuxKey(onClick = confirm) { Text("Удалить") } },
+            dismissButton = { InstrumentAuxKey(onClick = { deleteGroup = null }) { Text("Отмена") } },
         )
     }
     editProfile?.let { profile -> DesktopProfileEditor(profile, saved, controller) { editProfile = null } }
@@ -1042,7 +1127,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     if (selected == null) {
         val folder = saved.groups.firstOrNull { it.id == saved.selectedFolderId && it.subscriptionUrl == null }
             ?: saved.groups.singleOrNull { it.subscriptionUrl == null }
-        app.lernet.ui.controls.FirstProfilePanel(onFirstImport ?: { onImport(folder?.id) },
+        FirstProfilePanel(onFirstImport ?: { onImport(folder?.id) },
             onFirstFolder ?: { controller.addGroup(it); Unit }, onRestore ?: { chooseTransferFile(false)?.let(controller::importFrom); Unit },
             folderName = folder?.name)
         return
@@ -1068,10 +1153,12 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     var attentionOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 680.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            // Audit H1/H2 (mockup 1): the button and the state without a frame or a title.
-            Column(Modifier.fillMaxWidth().testTag("home_center"), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Orange while LerNET holds the tunnel, also when replies are jammed or every server is silent (as the phone).
+            InstrumentHeading("Подключение")
+            val hint = detail?.takeIf { it.isNotBlank() && it != statusTitle && !failed }
+                ?: if (!holding && !failed && vpn.action != VpnAction.WAIT) {
+                    if (active) HomeWords.TAP_DISCONNECT else HomeWords.TAP_CONNECT
+                } else null
+            ConnectionConsole(statusTitle, hint, statusTone, power = {
                 ConnectionPower(vpn, statusTitle, reducedMotion) {
                     when (vpn.action) {
                         VpnAction.CONNECT -> controller.connect()
@@ -1079,36 +1166,31 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                         VpnAction.WAIT -> Unit
                     }
                 }
-                Text(statusTitle, style = MaterialTheme.typography.titleLarge, color = statusTone, fontWeight = FontWeight.SemiBold,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.testTag("home_state"))
-                // Holding: «Выключить VPN» is in the report; failed: the error card has «Повторить» (as the phone).
-                if (!holding && !failed && vpn.action != VpnAction.WAIT) Text(if (active) HomeWords.TAP_DISCONNECT else HomeWords.TAP_CONNECT, color = muted, fontSize = 13.sp)
-                detail?.takeIf { it.isNotBlank() && it != statusTitle && !failed }?.let {
-                    Text(it, color = muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
-            }
-            HomeProfileLine(saved, selected, group, proxyMode, confirmedProfileSelection(saved, tunnel, controller::select),
-                dockTarget = dockTarget, onDockBounds = onDockBounds,
-                onSelectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true),
-                latencyMs = probes[selected.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs,
-                activeExit = runningProfileId?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
-                verified = vpn == VpnStatus.ONLINE && runningProfileId == selected.id, reducedMotion = reducedMotion,
-                onRules = { onOpenRules(routeOwner(selected)) })
+            }, source = {
+                HomeProfileLine(saved, selected, group, proxyMode, confirmedProfileSelection(saved, tunnel, controller::select),
+                    dockTarget = dockTarget, onDockBounds = onDockBounds,
+                    onSelectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true),
+                    latencyMs = probes[selected.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs,
+                    activeExit = runningProfileId?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
+                    verified = vpn == VpnStatus.ONLINE && runningProfileId == selected.id, reducedMotion = reducedMotion,
+                    onRules = { onOpenRules(routeOwner(selected)) })
+            })
             if (attention.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().testTag("home_attention"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     attention.first()()
                     if (attention.size > 1) {
                         if (attentionOpen) attention.drop(1).forEach { it() }
-                        TextButton(onClick = { attentionOpen = !attentionOpen }, modifier = Modifier.testTag("home_attention_more")) {
+                        InstrumentAuxKey(onClick = { attentionOpen = !attentionOpen }, modifier = Modifier.testTag("home_attention_more")) {
                             Text(if (attentionOpen) HomeWords.ATTENTION_LESS else HomeWords.attentionMore(attention.size - 1))
                         }
                     }
                 }
             }
             // While LerNET holds the tunnel the report says what was tried; the checks would only repeat it.
+            ProfileDnsPanel(selected.dnsJson, selected.selectedOutbound?.tag ?: "proxy",
+                app.lernet.config.model.DnsPolicy.fromStorage(selected.dnsPolicy.takeUnless { it == "SYSTEM" } ?: saved.defaultDnsPolicy), saved.directDnsServer)
             if (!holding) HomeLinkPanel(selected, endpoint, tunnel, vpn, probes[selected.id], tunnelLatencyMs, diagnostics, trace, controller)
-            OutlinedButton(onClick = onOpenJournal, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("home_journal_row")) {
+            InstrumentKey(onClick = onOpenJournal, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("home_journal_row")) {
                 Text(HomeWords.JOURNAL_ROW)
             }
         }
@@ -1144,14 +1226,14 @@ internal fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapsho
     var pendingSwitchId by remember { mutableStateOf<String?>(null) }
     pendingSwitchId?.let { id ->
         val name = (if (folder) saved.groups.firstOrNull { it.id == id }?.name else saved.profiles.firstOrNull { it.id == id }?.name) ?: return@let
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { pendingSwitchId = null },
             title = { Text("Сменить и переподключить?") },
             text = { Text("Сейчас активна сессия. Переключить источник на «$name»?") },
             confirmButton = {
-                TextButton(onClick = { pendingSwitchId = null; onSelect(id) }) { Text("Сменить") }
+                InstrumentAuxKey(onClick = { pendingSwitchId = null; onSelect(id) }) { Text("Сменить") }
             },
-            dismissButton = { TextButton(onClick = { pendingSwitchId = null }) { Text("Отмена") } },
+            dismissButton = { InstrumentAuxKey(onClick = { pendingSwitchId = null }) { Text("Отмена") } },
         )
     }
 
@@ -1166,16 +1248,16 @@ internal fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapsho
 @Composable
 private fun ConfigChoiceMenu(open: Boolean, saved: StoredState, exclude: String?, onDismiss: () -> Unit,
     onFolder: ((String) -> Unit)? = null, onPick: (String) -> Unit) {
-    DropdownMenu(open, onDismissRequest = onDismiss) {
+    InstrumentMenu(open, onDismissRequest = onDismiss) {
         if (onFolder != null) saved.groups.filter { group -> group.id != saved.selectedFolderId && saved.profiles.any { it.groupId == group.id } }
-            .forEach { group -> DropdownMenuItem(text = { Text(group.name) }, leadingIcon = { FolderGlyph() },
+            .forEach { group -> InstrumentMenuItem(text = { Text(group.name) }, leadingIcon = { FolderGlyph() },
                 onClick = { onDismiss(); onFolder(group.id) }) }
         val folders = saved.groups.map { g -> g.name to saved.profiles.filter { it.groupId == g.id && it.id != exclude } } +
             listOf("без папки" to saved.profiles.filter { p -> p.id != exclude && saved.groups.none { it.id == p.groupId } })
         folders.filter { it.second.isNotEmpty() }.forEach { (folder, profiles) ->
             Text(folder, color = muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
             profiles.forEach { profile ->
-                DropdownMenuItem(text = { Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                InstrumentMenuItem(text = { Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     onClick = { onDismiss(); onPick(profile.id) })
             }
         }
@@ -1198,27 +1280,27 @@ private fun HomeFailedCard(error: ConnectionError?, technical: String, saved: St
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             if (detail != null) {
-                TextButton(colors = onCard, onClick = { expanded = !expanded }) { Text(if (expanded) HomeWords.HIDE_DETAILS else HomeWords.DETAILS) }
+                InstrumentAuxKey(colors = onCard, onClick = { expanded = !expanded }) { Text(if (expanded) HomeWords.HIDE_DETAILS else HomeWords.DETAILS) }
                 if (expanded) {
                     Text(detail, fontSize = 12.sp)
-                    TextButton(colors = onCard, onClick = { copyToClipboard(detail) }) { Text("Скопировать") }
+                    InstrumentAuxKey(colors = onCard, onClick = { copyToClipboard(detail) }) { Text("Скопировать") }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { controller.dismissConnectionError(); controller.connect() }, modifier = Modifier.weight(1f),
+                InstrumentCommand(onClick = { controller.dismissConnectionError(); controller.connect() }, modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = desktopColors.error, contentColor = desktopColors.onError)) {
                     Text(HomeWords.RETRY)
                 }
                 Box(Modifier.weight(1f)) {
-                    androidx.compose.material3.FilledTonalButton(onClick = { other = true }, modifier = Modifier.fillMaxWidth()) { Text(HomeWords.OTHER_CONFIG) }
+                    InstrumentKey(onClick = { other = true }, modifier = Modifier.fillMaxWidth()) { Text(HomeWords.OTHER_CONFIG) }
                     ConfigChoiceMenu(other, saved, exclude = selected.id, onDismiss = { other = false }) {
                         controller.dismissConnectionError(); controller.select(it)
                     }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                error?.routeOwnerId?.let { owner -> TextButton(colors = onCard, onClick = { controller.dismissConnectionError(); onOpenRules(owner) }) { Text("Открыть правила") } }
-                TextButton(colors = onCard, onClick = {
+                error?.routeOwnerId?.let { owner -> InstrumentAuxKey(colors = onCard, onClick = { controller.dismissConnectionError(); onOpenRules(owner) }) { Text("Открыть правила") } }
+                InstrumentAuxKey(colors = onCard, onClick = {
                     val dialog = FileDialog(null as Frame?, "Сохранить журнал", FileDialog.SAVE)
                     dialog.file = "LerNET-журнал-" + java.time.LocalDate.now() + ".txt"
                     dialog.isVisible = true
@@ -1255,23 +1337,23 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
                 if (checking) HomeWords.CHECKING_BUTTON else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL,
                 { controller.probe(listOf(selected.id)) }, Modifier.testTag("home_link_check"), enabled = !checking,
             )
-            TextButton(
+            InstrumentAuxKey(
                 onClick = { fullConfirm = true }, enabled = !checking && !running,
                 modifier = Modifier.testTag("home_link_check_full"),
             ) { Text(app.lernet.engine.policy.LinkCheck.FULL_LABEL) }
         }
         if (fullConfirm) {
-            AlertDialog(
+            InstrumentDialog(
                 onDismissRequest = { fullConfirm = false },
                 title = { Text(app.lernet.engine.policy.LinkCheck.FULL_CONFIRM_TITLE) },
                 text = { Text(app.lernet.engine.policy.LinkCheck.FULL_CONFIRM_BODY) },
                 confirmButton = {
-                    TextButton(onClick = {
+                    InstrumentAuxKey(onClick = {
                         fullConfirm = false
                         controller.probe(listOf(selected.id), app.lernet.engine.policy.LinkCheck.Intensity.FULL)
                     }) { Text(app.lernet.engine.policy.LinkCheck.FULL_CONFIRM) }
                 },
-                dismissButton = { TextButton(onClick = { fullConfirm = false }) { Text("Отмена") } },
+                dismissButton = { InstrumentAuxKey(onClick = { fullConfirm = false }) { Text("Отмена") } },
             )
         }
         probe?.budgetWaitMs?.let { wait ->
@@ -1312,7 +1394,7 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
         }, link = true, tag = "home_link_path") { pathOpen = true }
     }
     if (pathOpen) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { pathOpen = false },
             title = { Text("Путь до сервера") },
             text = {
@@ -1329,7 +1411,7 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
                     if (detailsRequest > 0) TraceView(trace, detailsRequest, onRefresh = controller::traceSelected)
                 }
             },
-            confirmButton = { TextButton(onClick = { pathOpen = false }) { Text("Закрыть") } },
+            confirmButton = { InstrumentAuxKey(onClick = { pathOpen = false }) { Text("Закрыть") } },
         )
     }
 }
@@ -1404,18 +1486,18 @@ private fun HoldActions(saved: StoredState, selected: StoredProfile, controller:
     val candidates = saved.profiles.filter { it.groupId != selected.groupId }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = { other = true }, enabled = candidates.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+            InstrumentKey(onClick = { other = true }, enabled = candidates.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Text(HomeWords.OTHER_FOLDER, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
             }
-            DropdownMenu(other, onDismissRequest = { other = false }) {
+            InstrumentMenu(other, onDismissRequest = { other = false }) {
                 candidates.forEach { profile ->
                     val folder = saved.groups.firstOrNull { it.id == profile.groupId }?.name ?: HomeWords.NO_FOLDER
-                    DropdownMenuItem(text = { Text("${profile.name}  ·  $folder", maxLines = 1) },
+                    InstrumentMenuItem(text = { Text("${profile.name}  ·  $folder", maxLines = 1) },
                         onClick = { other = false; controller.select(profile.id) })
                 }
             }
         }
-        OutlinedButton(onClick = controller::disconnect, modifier = Modifier.fillMaxWidth()) {
+        InstrumentKey(onClick = controller::disconnect, modifier = Modifier.fillMaxWidth()) {
             Text(HomeWords.TURN_OFF, maxLines = 1, fontSize = 12.sp)
         }
     }
@@ -1433,7 +1515,7 @@ private fun HomeChip(text: String, tone: Color) {
 private fun HomeCardHeader(title: String, action: String?, onClick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        if (action != null) TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(action, fontSize = 12.sp) }
+        if (action != null) InstrumentAuxKey(onClick = onClick, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(action, fontSize = 12.sp) }
     }
 }
 
@@ -1467,7 +1549,7 @@ private fun HomeSkippedConditions(saved: StoredState, selected: StoredProfile) {
 @Composable
 private fun SegmentedChoice(choices: List<Pair<String, String>>, selected: String, enabled: Boolean = true,
     onSelect: (String) -> Unit) {
-    Surface(color = Color(0xFF0C1421), shape = RoundedCornerShape(12.dp),
+    Surface(color = LightGuide.well, shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, desktopColors.outlineVariant)) {
         Row(Modifier.fillMaxWidth().padding(4.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             choices.forEach { (value, label) ->
@@ -1556,7 +1638,7 @@ private fun GroupActionButton(label: String, onClick: () -> Unit,
 
 @Composable
 internal fun HoverHint(text: String) {
-    Surface(color = Color(0xFF1B2A3E), shape = RoundedCornerShape(6.dp), shadowElevation = 4.dp) {
+    Surface(color = LightGuide.elevated, shape = RoundedCornerShape(6.dp), shadowElevation = 4.dp) {
         Text(text, color = desktopColors.onSurface, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
     }
 }
@@ -1618,7 +1700,7 @@ internal fun ProfileGlyph() {
 
 @Composable
 private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boolean, probe: ProbeResult?, onProbe: () -> Unit,
-    onMove: (Int) -> Unit, onDuplicate: () -> Unit, groups: List<StoredGroup>, onSetGroup: (String?) -> Unit,
+    onMove: (Int) -> Unit, onDuplicate: () -> Unit, onRename: (String) -> Unit, groups: List<StoredGroup>, onSetGroup: (String?) -> Unit,
     dragging: Boolean, dropTarget: Boolean, indent: Boolean, dragOffset: Offset,
     onBounds: (Rect) -> Unit, onDragStart: (Offset) -> Unit, onDrag: (Offset) -> Unit, onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
@@ -1627,11 +1709,11 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
     var folderMenu by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
-    val rowModifier = Modifier.fillMaxWidth().padding(start = if (indent) 14.dp else 0.dp)
+    val rowModifier = Modifier.fillMaxWidth().padding(start = if (indent) 24.dp else 0.dp).testTag("library_profile_" + profile.id)
         .onGloballyPositioned { onBounds(it.boundsInWindow()) }
-        .graphicsLayer { translationY = if (dragging) dragOffset.y else 0f; shadowElevation = if (dragging) 20f else 0f }
-    Card(
+    LibraryRow(
         modifier = rowModifier.wholeCardDrag(profile.id, onDragStart, onDrag, onDragEnd, onDragCancel)
+            .graphicsLayer { translationY = if (dragging) dragOffset.y else 0f; shadowElevation = if (dragging) 20f else 0f }
             .clip(RoundedCornerShape(13.dp)).focusRequester(focus).focusable()
             .onPreviewKeyEvent { event ->
                 if (owned) return@onPreviewKeyEvent false
@@ -1640,10 +1722,7 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                 } else false
             }
             .clickable(enabled = enabled && !dragging) { focus.requestFocus(); onClick() },
-        shape = RoundedCornerShape(13.dp),
-        border = BorderStroke(1.dp, if (selected) blue.copy(alpha = .42f) else if (dropTarget) green else desktopColors.outlineVariant.copy(alpha = .65f)),
-        colors = CardDefaults.cardColors(containerColor = if (dragging) Color(0xFF323D62) else if (dropTarget) Color(0xFF243C51)
-            else if (selected) Color(0xFF20304B) else panel),
+        selected = selected, lifted = dragging, target = dropTarget,
     ) {
         Column(Modifier.padding(start = 12.dp, end = 8.dp, top = if (compact) 6.dp else 10.dp, bottom = if (compact) 6.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1655,6 +1734,8 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                     if (compact) {
                         // One short line under the name, word for word as the phone's drawer (shared ConfigCheckWords).
+                        if (probe == null) Text(profile.selectedOutbound?.type?.uppercase().orEmpty(), fontSize = 11.sp,
+                            color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         configCheckLine(probe)?.let { line ->
                             Text(
                                 line.text,
@@ -1671,30 +1752,25 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                     }
                 }
                 Box {
-                    TextButton(onClick = { menu = true }, modifier = Modifier.size(28.dp), contentPadding = PaddingValues(0.dp)) {
+                    InstrumentAuxKey(onClick = { menu = true }, modifier = Modifier.size(32.dp).testTag("library_manage_" + profile.id).semantics { contentDescription = "Действия с конфигом " + profile.name }, contentPadding = PaddingValues(0.dp)) {
                         Text("⋮", fontSize = 19.sp)
                     }
-                    // The same items and words as the config's ⋮ in the phone's drawer; delete can be undone (N14).
-                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        if (compact) DropdownMenuItem(text = { Text("Проверить связь") }, enabled = probe?.checking != true,
-                            onClick = { menu = false; onProbe() })
-                        if (owned) {
-                            DropdownMenuItem(text = { Text("Скопировать себе") }, onClick = { onDuplicate(); menu = false })
-                        } else {
-                            DropdownMenuItem(text = { Text("Изменить") }, onClick = { menu = false; onEdit() })
-                            DropdownMenuItem(text = { Text("Правила") }, onClick = { menu = false; onRules() })
-                            DropdownMenuItem(text = { Text("Переместить…") }, onClick = { menu = false; folderMenu = true })
-                            DropdownMenuItem(text = { Text("Выше") }, onClick = { onMove(-1); menu = false })
-                            DropdownMenuItem(text = { Text("Ниже") }, onClick = { onMove(1); menu = false })
-                            DropdownMenuItem(text = { Text("Дублировать") }, onClick = { onDuplicate(); menu = false })
-                            HorizontalDivider()
-                            DropdownMenuItem(text = { Text("Удалить", color = desktopColors.error) }, onClick = { menu = false; onDelete() })
-                        }
-                    }
-                    DropdownMenu(folderMenu, onDismissRequest = { folderMenu = false }) {
-                        DropdownMenuItem(text = { Text("Без папки") }, onClick = { onSetGroup(null); folderMenu = false })
+                    if (menu) CassetteBench(profile.name, profile.selectedOutbound?.type?.uppercase() ?: "Конфиг",
+                        groups.firstOrNull { it.id == profile.groupId }?.name ?: if (owned) "Подписка" else "Без папки",
+                        probe?.latencyMs?.let { "$it мс" } ?: "Нет измерения", probe?.checking == true,
+                        close = { menu = false }, probe = onProbe, copy = { menu = false; onDuplicate() },
+                        edit = if (owned) null else ({ menu = false; onEdit() }),
+                        rules = if (owned) null else ({ menu = false; onRules() }),
+                        rename = onRename.takeUnless { owned },
+                        move = if (owned) null else ({ menu = false; folderMenu = true }),
+                        remove = if (owned) null else ({ menu = false; onDelete() }),
+                        select = { menu = false; onClick() },
+                        earlier = if (owned) null else ({ menu = false; onMove(-1) }),
+                        later = if (owned) null else ({ menu = false; onMove(1) }))
+                    InstrumentMenu(folderMenu, onDismissRequest = { folderMenu = false }) {
+                        InstrumentMenuItem(text = { Text("Без папки") }, onClick = { onSetGroup(null); folderMenu = false })
                         groups.forEach { group ->
-                            DropdownMenuItem(text = { Text(group.name) }, onClick = { onSetGroup(group.id); folderMenu = false })
+                            InstrumentMenuItem(text = { Text(group.name) }, onClick = { onSetGroup(group.id); folderMenu = false })
                         }
                     }
                 }
@@ -1716,7 +1792,7 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                 }, probe?.tunnelLatencyMs?.let { "$it мс" } ?: "—",
                     probe?.tunnelLatencyMs != null, Modifier.weight(1f))
                 TooltipArea(tooltip = { HoverHint("Проверить связь") }) {
-                    TextButton(onClick = onProbe, enabled = probe?.checking != true,
+                    InstrumentAuxKey(onClick = onProbe, enabled = probe?.checking != true,
                         modifier = Modifier.size(28.dp).semantics { contentDescription = "Проверить связь" },
                         contentPadding = PaddingValues(0.dp)) { PingGlyph(blue) }
                 }
@@ -1807,12 +1883,12 @@ internal fun Diagnostics(
             Spacer(Modifier.weight(1f))
             if (display == "log") {
                 // Secrets (keys, passwords, links) are removed from the journal before it is written.
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     java.awt.Toolkit.getDefaultToolkit().systemClipboard
                         .setContents(java.awt.datatransfer.StringSelection(controller.journalForClipboard()), null)
                     controller.showMessage("Последние строки журнала скопированы")
                 }) { Text("Скопировать журнал") }
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     val dialog = FileDialog(null as Frame?, "Сохранить журнал", FileDialog.SAVE)
                     dialog.file = "LerNET-журнал-" + java.time.LocalDate.now() + ".txt"
                     dialog.isVisible = true
@@ -1826,7 +1902,7 @@ internal fun Diagnostics(
             Text(diagnostics.error, color = desktopColors.error, fontSize = 12.sp)
         }
         if (display == "log") {
-            Card(Modifier.weight(1f).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = panel)) {
+            InstrumentCard(Modifier.weight(1f).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = panel)) {
                 SelectionContainer {
                     LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         items(tunnel.logs.reversed()) { line -> Text(line, color = muted, fontSize = 12.sp) }
@@ -1836,10 +1912,10 @@ internal fun Diagnostics(
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(JournalWords.SEARCH) },
+            InstrumentField(query, { query = it }, singleLine = true, placeholder = { Text(JournalWords.SEARCH) },
                 modifier = Modifier.width(300.dp).testTag("journal_search"))
             JournalKind.entries.forEach { option ->
-                FilterChip(kind == option, onClick = { kind = option }, label = { Text(option.label) },
+                InstrumentChoice(kind == option, onClick = { kind = option }, label = { Text(option.label) },
                     modifier = Modifier.testTag("journal_filter_${option.name.lowercase()}"))
             }
         }
@@ -1902,7 +1978,7 @@ private fun JournalDetails(row: LiveConnection, onClose: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(process.label.ifBlank { JournalWords.SYSTEM }, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            TextButton(onClick = onClose) { Text("Закрыть") }
+            InstrumentAuxKey(onClick = onClose) { Text("Закрыть") }
         }
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             JournalDetail(JournalWords.WHERE, row.destination)
@@ -1950,7 +2026,7 @@ private fun HopJourney(trace: TraceSnapshot, server: String, runningTunnel: Bool
                 Text(server.ifBlank { "Адрес появится после выбора конфига" }, color = muted, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = onTrace, enabled = server.isNotBlank() && !trace.running) {
+            InstrumentAuxKey(onClick = onTrace, enabled = server.isNotBlank() && !trace.running) {
                 Text(if (trace.running) "Проверяем…" else "Проверить путь")
             }
         }
@@ -2004,7 +2080,7 @@ private fun HopJourney(trace: TraceSnapshot, server: String, runningTunnel: Bool
         if (trace.hops.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("···  Узел не отвечает на трассировку", color = muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDetails) { Text("Все узлы  ↗") }
+                InstrumentAuxKey(onClick = onDetails) { Text("Все узлы  ↗") }
             }
         }
     }
@@ -2041,13 +2117,13 @@ private fun JourneyConnector(modifier: Modifier, tone: Color) {
 private fun TraceView(trace: TraceSnapshot, detailsRequest: Int, onRefresh: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(detailsRequest) { if (detailsRequest > 0) expanded = true }
-    Card(colors = CardDefaults.cardColors(containerColor = panel)) {
+    InstrumentCard(colors = CardDefaults.cardColors(containerColor = panel)) {
         Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Путь до сервера", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 if (trace.running) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                TextButton(onClick = onRefresh) { Text("Проверить путь") }
-                TextButton(onClick = { expanded = !expanded }, enabled = trace.hops.isNotEmpty()) { Text(if (expanded) "Свернуть" else "Подробности") }
+                InstrumentAuxKey(onClick = onRefresh) { Text("Проверить путь") }
+                InstrumentAuxKey(onClick = { expanded = !expanded }, enabled = trace.hops.isNotEmpty()) { Text(if (expanded) "Свернуть" else "Подробности") }
             }
             Text(trace.message.ifBlank { "Путь проверяется только по кнопке «Проверить путь»: проверка идёт мимо VPN. Подключаться для этого не нужно." }, color = muted, fontSize = 12.sp)
             if (trace.hops.isNotEmpty()) {
@@ -2124,36 +2200,44 @@ private fun AutoApply(value: String, valid: Boolean, changed: Boolean, apply: ()
 internal fun Settings(saved: StoredState, controller: DesktopController, onRequestElevation: () -> Unit,
     localProxy: LocalProxyAccess? = null, locked: Boolean = false, onOpenNetwork: (() -> Unit)? = null,
     onOpenApps: (() -> Unit)? = null) {
-    var expertPage by rememberSaveable { mutableStateOf(false) }
-    var appsPage by rememberSaveable { mutableStateOf(false) }
-    if (expertPage) {
-        SettingsForExperts(saved, controller) { expertPage = false }
+    var page by rememberSaveable { mutableStateOf<SettingPanel?>(null) }
+    val current = page
+    if (current == SettingPanel.APPS) {
+        ProgramsThroughVpn(saved, controller) { page = null }
         return
     }
-    if (appsPage) {
-        ProgramsThroughVpn(saved, controller) { appsPage = false }
-        return
-    }
-    // The phone's rows and words (SettingsWords); only leak protection, rights and the journal file are Windows' own.
-    Column(Modifier.fillMaxWidth().widthIn(max = 860.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsGroupTitle(SettingsWords.GROUP_CONNECTION)
-        Panel(Modifier.testTag("settings_run_mode")) {
-            SettingsRunMode(saved, controller, onRequestElevation, localProxy, locked)
-            // S2: the proxy password belongs to the proxy mode and is shown only there.
-            if (controller.effectiveMode(saved.profiles.firstOrNull { it.id == saved.selectedProfileId }) == RunMode.PROXY) {
-                HorizontalDivider(color = desktopColors.outlineVariant)
-                ProxyPasswordSettings(saved, controller)
+    androidx.compose.runtime.key(current) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (current == null) {
+            InstrumentHeading("Настройки")
+            SettingsDirectory({ panel -> when (panel) {
+                SettingPanel.RUNTIME -> if (saved.mode == "PROXY") "Прокси" else "VPN"
+                SettingPanel.DEFAULTS -> saved.directDnsServer
+                SettingPanel.APPS -> if (saved.bypassApps.isEmpty()) SettingsWords.APPS_ALL else SettingsWords.appsSome(saved.bypassApps.size)
+                SettingPanel.LOGGING -> saved.logLevel
+                SettingPanel.APPEARANCE -> "${saved.interfaceScale} %"
+                SettingPanel.UPDATES -> APP_VERSION
+                else -> ""
+            } }, { panel -> if (panel == SettingPanel.APPS && onOpenApps != null) onOpenApps() else page = panel })
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                InstrumentAuxKey({ page = null }, Modifier.testTag("settings_back")) { Text("‹ Настройки") }
+                InstrumentHeading(current.title)
             }
-            HorizontalDivider(color = desktopColors.outlineVariant)
-            SettingsLink(SettingsWords.APPS, "",
-                value = if (saved.bypassApps.isEmpty()) SettingsWords.APPS_ALL else SettingsWords.appsSome(saved.bypassApps.size),
-                tag = "settings_apps", onClick = { onOpenApps?.invoke() ?: run { appsPage = true } })
-            HorizontalDivider(color = desktopColors.outlineVariant)
-            SettingsSwitch(SettingsWords.BOOT, SettingsWords.BOOT_HINT, saved.autostart, controller::setAutostart)
-            SettingsSwitch("Поверх экрана: beta", "При потере связи у края экрана появится знак для быстрой проверки и смены конфига.",
-                saved.edgeAlert, controller::setEdgeAlert)
-            HorizontalDivider(color = desktopColors.outlineVariant)
+            when (current) {
+                SettingPanel.RUNTIME -> Panel(Modifier.testTag("settings_run_mode")) { SettingsRunMode(saved, controller, onRequestElevation, localProxy, locked) }
+                SettingPanel.PROXY -> Panel {
+                    if (localProxy != null) LocalProxyCard(localProxy)
+                    ProxyPasswordSettings(saved, controller)
+                }
+                SettingPanel.PROTECTION -> Panel {
+            Text(SecurityTexts.PANEL_BODY, color = muted, fontSize = 12.sp)
+            SecurityToggle(SecurityTexts.CRASH_GUARD, SecurityTexts.CRASH_GUARD_HINT, saved.crashGuard, controller::setCrashGuard)
+            SecurityToggle(SecurityTexts.STRICT_ROUTE, SecurityTexts.STRICT_ROUTE_HINT, saved.strictRoute, controller::setStrictRoute)
+            Text(SecurityTexts.APPLIES_ON_RECONNECT, color = muted, fontSize = 12.sp)
+                }
+                SettingPanel.DEFAULTS -> {
+                    Panel {
             Text(SettingsWords.DNS, fontWeight = FontWeight.SemiBold)
             SegmentedChoice(listOf("TUNNEL" to SettingsWords.DNS_TUNNEL_SHORT, "UNDERLAY" to SettingsWords.DNS_DIRECT_SHORT,
                 "PROFILE" to SettingsWords.DNS_PROFILE_SHORT).map { (key, word) -> key to word.replaceFirstChar(Char::uppercaseChar) },
@@ -2165,17 +2249,16 @@ internal fun Settings(saved: StoredState, controller: DesktopController, onReque
                 "UNDERLAY" -> SettingsWords.DNS_DIRECT
                 else -> SettingsWords.DNS_TUNNEL
             } + ". " + SettingsWords.DNS_DEFAULT_HELP, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-        SettingsGroupTitle(SettingsWords.GROUP_LEAKS)
-        Panel {
-            Text(SecurityTexts.PANEL_BODY, color = muted, fontSize = 12.sp)
-            SecurityToggle(SecurityTexts.CRASH_GUARD, SecurityTexts.CRASH_GUARD_HINT, saved.crashGuard, controller::setCrashGuard)
-            SecurityToggle(SecurityTexts.STRICT_ROUTE, SecurityTexts.STRICT_ROUTE_HINT, saved.strictRoute, controller::setStrictRoute)
-            Text(SecurityTexts.APPLIES_ON_RECONNECT, color = muted, fontSize = 12.sp)
-        }
-        SettingsGroupTitle(SettingsWords.GROUP_HELP)
-        Panel {
-            // Android hands the journal to another app; Windows saves it as a file.
+                    }
+                    EngineSettingsPage(current, saved, controller)
+                }
+                SettingPanel.RECOVERY -> {
+                    EngineSettingsPage(current, saved, controller)
+                    if (onOpenNetwork != null) Panel { SettingsLink(SettingsWords.NETWORK, "", tag = "settings_network", onClick = onOpenNetwork) }
+                }
+                SettingPanel.LOGGING -> {
+                    EngineSettingsPage(current, saved, controller)
+                    Panel {
             SettingsLink("Сохранить журнал для разработчика", "Ключи и пароли из него убраны", onClick = {
                 val dialog = FileDialog(null as Frame?, "Сохранить журнал", FileDialog.SAVE)
                 dialog.file = "LerNET-журнал-" + java.time.LocalDate.now() + ".txt"
@@ -2183,29 +2266,33 @@ internal fun Settings(saved: StoredState, controller: DesktopController, onReque
                 dialog.file?.let { controller.saveJournal(Path.of(dialog.directory, it)) }
                 dialog.dispose()
             })
-            if (onOpenNetwork != null) {
-                HorizontalDivider(color = desktopColors.outlineVariant)
-                SettingsLink(SettingsWords.NETWORK, "", tag = "settings_network", onClick = onOpenNetwork)
-            }
-        }
-        SettingsGroupTitle(SettingsWords.GROUP_APP)
-        Panel(Modifier.testTag("settings_advanced")) {
-            DesktopUpdateCard()
-            HorizontalDivider(color = desktopColors.outlineVariant)
-            SettingsLink(SettingsWords.EXPERTS, "DNS-сервер, MTU, соединения XHTTP, TLS, журнал, адрес проверки",
-                tag = "settings_advanced_toggle", onClick = { expertPage = true })
-            HorizontalDivider(color = desktopColors.outlineVariant)
+                    }
+                }
+                SettingPanel.INTEGRATION -> Panel {
+            SettingsSwitch(SettingsWords.BOOT, SettingsWords.BOOT_HINT, saved.autostart, controller::setAutostart)
+            SettingsSwitch("Поверх экрана: beta", "При потере связи у края экрана появится знак для быстрой проверки и смены конфига.",
+                saved.edgeAlert, controller::setEdgeAlert)
+                }
+                SettingPanel.APPEARANCE -> AppearanceControls(saved.interfaceScale, saved.reduceMotion,
+                    controller::setInterfaceScale, controller::setReduceMotion)
+                SettingPanel.UPDATES -> Panel {
+                    DesktopUpdateCard()
+                    HorizontalDivider(color = desktopColors.outlineVariant)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(SettingsWords.VERSION + " " + APP_VERSION)
                     Text(SettingsWords.CORE + " sing-box-lx " + WindowsBoxProcess.PINNED_CORE_VERSION, color = muted, fontSize = 12.sp)
                 }
                 // S8: an explicit copy button instead of a hidden gesture.
-                TextButton(onClick = { copyToClipboard("LerNET $APP_VERSION · sing-box-lx ${WindowsBoxProcess.PINNED_CORE_VERSION}") }) {
+                InstrumentAuxKey(onClick = { copyToClipboard("LerNET $APP_VERSION · sing-box-lx ${WindowsBoxProcess.PINNED_CORE_VERSION}") }) {
                     Text(SettingsWords.COPY)
                 }
             }
+                }
+                SettingPanel.APPS -> Unit
+            }
         }
+    }
     }
 }
 
@@ -2236,7 +2323,7 @@ internal fun SettingsSwitch(title: String, hint: String, checked: Boolean, onCha
             Text(title, fontWeight = FontWeight.SemiBold)
             if (hint.isNotBlank()) Text(hint, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
-        Switch(checked, onCheckedChange = onChange)
+        InstrumentSwitch(checked, onCheckedChange = onChange)
     }
 }
 
@@ -2265,18 +2352,18 @@ private fun ProgramsThroughVpn(saved: StoredState, controller: DesktopController
     }
     Column(Modifier.fillMaxWidth().widthIn(max = 860.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← " + SettingsWords.TITLE) }
+            InstrumentAuxKey(onClick = onBack) { Text("← " + SettingsWords.TITLE) }
             Text(SettingsWords.APPS, style = MaterialTheme.typography.titleLarge)
         }
         Text(SettingsWords.APPS_HELP, color = muted, fontSize = 13.sp, lineHeight = 19.sp)
         if (changed) Text(SettingsWords.APPS_RECONNECT, color = desktopColors.tertiary, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text(SettingsWords.APPS_SEARCH) })
-            OutlinedTextField(added, { added = it.take(120) }, Modifier.weight(1f), singleLine = true,
+            InstrumentField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text(SettingsWords.APPS_SEARCH) })
+            InstrumentField(added, { added = it.take(120) }, Modifier.weight(1f), singleLine = true,
                 placeholder = { Text("Файл приложения, например game.exe") })
-            OutlinedButton(onClick = { set(bypass + added.trim()); added = "" }, enabled = added.trim().isNotEmpty()) { Text("Пустить мимо VPN") }
+            InstrumentKey(onClick = { set(bypass + added.trim()); added = "" }, enabled = added.trim().isNotEmpty()) { Text("Пустить мимо VPN") }
         }
-        if (bypass.isNotEmpty()) TextButton(onClick = { set(emptyList()) }) { Text(SettingsWords.APPS_ALL_ON) }
+        if (bypass.isNotEmpty()) InstrumentAuxKey(onClick = { set(emptyList()) }) { Text(SettingsWords.APPS_ALL_ON) }
         Panel(Modifier.weight(1f, fill = false)) {
             if (names.isEmpty()) Text("Приложений не найдено.", color = muted)
             androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 560.dp)) {
@@ -2286,7 +2373,7 @@ private fun ProgramsThroughVpn(saved: StoredState, controller: DesktopController
                         .clickable { set(if (through) bypass + name else bypass.filterNot { it.equals(name, ignoreCase = true) }) }
                         .padding(vertical = 4.dp, horizontal = 4.dp).testTag("program_$name"),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(through, onCheckedChange = null)
+                        InstrumentCheck(through, onCheckedChange = null)
                         Text(name, Modifier.weight(1f).padding(start = 8.dp), fontSize = 14.sp)
                         Text(if (through) "через VPN" else "напрямую", color = if (through) muted else desktopColors.tertiary, fontSize = 12.sp)
                     }
@@ -2298,7 +2385,7 @@ private fun ProgramsThroughVpn(saved: StoredState, controller: DesktopController
 
 /** «Для опытных»: the phone's page with the same cards in the same order; «Адрес проверки» is Windows' own, last. */
 @Composable
-private fun SettingsForExperts(saved: StoredState, controller: DesktopController, onBack: () -> Unit) {
+private fun EngineSettingsPage(page: SettingPanel, saved: StoredState, controller: DesktopController) {
     var mtu by remember(saved.tunMtu) { mutableStateOf(saved.tunMtu.toString()) }
     var directDns by remember(saved.directDnsServer) { mutableStateOf(saved.directDnsServer) }
     var healthUrl by remember(saved.healthUrl) { mutableStateOf(saved.healthUrl) }
@@ -2311,19 +2398,13 @@ private fun SettingsForExperts(saved: StoredState, controller: DesktopController
     AutoApply(mtu, mtuValid, mtu != saved.tunMtu.toString()) { controller.setDefaults(mtu.toInt(), saved.directDnsServer, saved.logLevel) }
     AutoApply(directDns, dnsValid, directDns.trim() != saved.directDnsServer) { controller.setDefaults(saved.tunMtu, directDns.trim(), saved.logLevel) }
     AutoApply(healthUrl, healthValid, healthUrl.trim() != saved.healthUrl) { controller.setHealthUrl(healthUrl) }
-    Column(Modifier.fillMaxWidth().widthIn(max = 860.dp).verticalScroll(rememberScrollState()).testTag("settings_experts"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← " + SettingsWords.TITLE) }
-            Text(SettingsWords.EXPERTS, style = MaterialTheme.typography.titleLarge)
-        }
+    Column(Modifier.fillMaxWidth().testTag("settings_experts"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (page == SettingPanel.DEFAULTS) {
         Text(SettingsWords.EXPERTS_SCOPE + " " + SettingsWords.AUTO_APPLY, color = muted, fontSize = 12.sp)
         Panel {
             SettingHeading("", SettingsWords.DNS_SECTION, SettingsWords.DNS_EXPLAINED)
-            OutlinedTextField(directDns, { directDns = it.trim().take(45) }, modifier = Modifier.fillMaxWidth(),
-                label = { Text(SettingsWords.DIRECT_DNS) }, placeholder = { Text("1.1.1.1") },
-                isError = directDns.isNotEmpty() && !dnsValid, singleLine = true,
-                supportingText = { Text(SettingsWords.DIRECT_DNS_HELP) })
+            DnsIpv4Field(directDns, { directDns = it }, true)
+            Text(SettingsWords.DIRECT_DNS_HELP, color = muted, fontSize = 12.sp)
             Text(SettingsWords.DNS_MULTIPLE_HELP, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
         Panel {
@@ -2335,7 +2416,7 @@ private fun SettingsForExperts(saved: StoredState, controller: DesktopController
         }
         Panel {
             SettingHeading("", SettingsWords.MTU_TITLE, SettingsWords.MTU_HELP)
-            OutlinedTextField(mtu, { mtu = it.filter(Char::isDigit).take(4) }, modifier = Modifier.width(260.dp),
+            InstrumentField(mtu, { mtu = it.filter(Char::isDigit).take(4) }, modifier = Modifier.width(260.dp),
                 label = { Text(SettingsWords.MTU) }, suffix = { Text(SettingsWords.BYTES) },
                 isError = mtu.isNotEmpty() && !mtuValid, singleLine = true,
                 supportingText = { Text(SettingsWords.MTU_RANGE) })
@@ -2355,14 +2436,15 @@ private fun SettingsForExperts(saved: StoredState, controller: DesktopController
             }
             Text(SettingsWords.KEY_SHARE_HELP, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
-        Panel {
+        }
+        if (page == SettingPanel.LOGGING) Panel {
             SettingHeading("", SettingsWords.JOURNAL, SettingsWords.JOURNAL_HELP)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(journalMb, { journalMb = it.filter(Char::isDigit).take(3) }, modifier = Modifier.width(260.dp),
+                InstrumentField(journalMb, { journalMb = it.filter(Char::isDigit).take(3) }, modifier = Modifier.width(260.dp),
                     label = { Text(SettingsWords.JOURNAL_LIMIT) }, suffix = { Text(SettingsWords.MEGABYTES) }, singleLine = true,
                     isError = journalMb.isNotEmpty() && !journalValid, supportingText = { Text("1–500") })
                 // As on the phone: the only setting with a button, because a smaller limit deletes old records.
-                OutlinedButton(onClick = { confirmJournal = journalMb.toInt() },
+                InstrumentKey(onClick = { confirmJournal = journalMb.toInt() },
                     enabled = journalValid && journalMb != saved.journalMaxMb.toString()) { Text(SettingsWords.APPLY) }
             }
             Text(SettingsWords.LOG_LEVEL, fontWeight = FontWeight.SemiBold)
@@ -2375,20 +2457,20 @@ private fun SettingsForExperts(saved: StoredState, controller: DesktopController
                 else SettingsWords.logHelp(saved.logLevel), color = muted, fontSize = 12.sp)
             Text(SettingsWords.LOG_REDACT, color = muted, fontSize = 12.sp)
         }
-        Panel {
+        if (page == SettingPanel.RECOVERY) Panel {
             SettingHeading("", "Адрес проверки связи",
                 "Через него проверяется интернет через выбранный конфиг: после подключения, после смены сети и когда ответов нет.")
-            OutlinedTextField(healthUrl, { healthUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Адрес проверки") },
+            InstrumentField(healthUrl, { healthUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Адрес проверки") },
                 singleLine = true, isError = !healthValid,
                 supportingText = { Text(if (healthValid) "Небольшой HTTPS-ресурс, доступный через VPN" else "Адрес должен начинаться с https://") })
         }
     }
     confirmJournal?.let { mb ->
-        AlertDialog(onDismissRequest = { confirmJournal = null },
+        InstrumentDialog(onDismissRequest = { confirmJournal = null },
             title = { Text(SettingsWords.JOURNAL_CONFIRM_TITLE) },
             text = { Text(SettingsWords.journalConfirm(mb)) },
-            confirmButton = { TextButton(onClick = { controller.setJournalMaxMb(mb); confirmJournal = null }) { Text(SettingsWords.APPLY) } },
-            dismissButton = { TextButton(onClick = { confirmJournal = null }) { Text("Отмена") } })
+            confirmButton = { InstrumentAuxKey(onClick = { controller.setJournalMaxMb(mb); confirmJournal = null }) { Text(SettingsWords.APPLY) } },
+            dismissButton = { InstrumentAuxKey(onClick = { confirmJournal = null }) { Text("Отмена") } })
     }
 }
 
@@ -2421,7 +2503,7 @@ internal fun SettingsRunMode(saved: StoredState, controller: DesktopController, 
             Text("У конфига «${selected.name}» свой режим: " +
                 (if (controller.effectiveMode(selected) == RunMode.PROXY) "прокси" else "полный VPN"),
                 color = muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = { controller.clearModeOverride(selected.id) }, enabled = !locked) { Text("Как для всех") }
+            InstrumentAuxKey(onClick = { controller.clearModeOverride(selected.id) }, enabled = !locked) { Text("Как для всех") }
         }
     }
     if (controller.effectiveMode(selected) == RunMode.PROXY) {
@@ -2443,7 +2525,7 @@ private fun LocalProxyCard(access: LocalProxyAccess) {
                     ProxyLine(SecurityTexts.PROXY_PASSWORD, access.password)
                 }
             }
-            OutlinedButton(onClick = { copyToClipboard(access.url()) }) { Text(SecurityTexts.COPY) }
+            InstrumentKey(onClick = { copyToClipboard(access.url()) }) { Text(SecurityTexts.COPY) }
         }
     }
 }
@@ -2467,9 +2549,9 @@ private fun ProxyPasswordSettings(saved: StoredState, controller: DesktopControl
     AutoApply(user + "\u0000" + password, valid, changed) { controller.setProxyCredentials(user, password) }
     SettingHeading("", SettingsWords.PROXY_ACCESS, SettingsWords.PROXY_HELP)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(user, { user = it.take(64) }, modifier = Modifier.width(220.dp), singleLine = true,
+        InstrumentField(user, { user = it.take(64) }, modifier = Modifier.width(220.dp), singleLine = true,
             label = { Text(SettingsWords.LOGIN) }, isError = user.isNotEmpty() && !LocalProxyAccess.valid(user.trim()))
-        OutlinedTextField(password, { password = it.take(64) }, modifier = Modifier.width(220.dp), singleLine = true,
+        InstrumentField(password, { password = it.take(64) }, modifier = Modifier.width(220.dp), singleLine = true,
             label = { Text(SettingsWords.PASSWORD) }, isError = password.isNotEmpty() && !LocalProxyAccess.valid(password),
             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
     }
@@ -2479,7 +2561,7 @@ private fun ProxyPasswordSettings(saved: StoredState, controller: DesktopControl
 @Composable
 private fun SecurityToggle(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
+        InstrumentCheck(checked = checked, onCheckedChange = onChange)
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(hint, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
@@ -2506,7 +2588,7 @@ private fun SettingAdvice(title: String, text: String) {
     }
 }
 @Composable
-private fun ImportDialog(
+internal fun ImportDialog(
     groupName: String?,
     onDismiss: () -> Unit,
     initial: String = "",
@@ -2523,22 +2605,22 @@ private fun ImportDialog(
         app.lernet.config.parse.GuessedMode.JSON_URL to ImportWords.CHIP_URL,
         app.lernet.config.parse.GuessedMode.SUBSCRIPTION to ImportWords.CHIP_SUB,
     )
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (groupName == null) ImportWords.TITLE else ImportWords.intoFolder(groupName)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(ImportWords.HINT, color = muted)
-                OutlinedTextField(
+                InstrumentField(
                     displayName, { displayName = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(ImportWords.NAME) }, placeholder = { Text(ImportWords.NAME_HINT) },
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    TextButton(onClick = {
+                    InstrumentAuxKey(modifier = Modifier.weight(1f), onClick = {
                         value = runCatching { Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as String }
                             .getOrElse { error = "Не удалось прочитать буфер обмена"; value }
                     }) { Text(ImportWords.PASTE) }
-                    TextButton(onClick = {
+                    InstrumentAuxKey(modifier = Modifier.weight(1f), onClick = {
                         val picker = FileDialog(null as Frame?, "Выбрать конфигурацию", FileDialog.LOAD)
                         picker.isVisible = true
                         picker.file?.let { name ->
@@ -2551,7 +2633,7 @@ private fun ImportDialog(
                         }
                         picker.dispose()
                     }) { Text(ImportWords.FROM_FILE) }
-                    TextButton(onClick = {
+                    InstrumentAuxKey(modifier = Modifier.weight(1f), onClick = {
                         val picker = FileDialog(null as Frame?, ImportWords.FROM_QR, FileDialog.LOAD)
                         picker.isVisible = true
                         picker.file?.let { name ->
@@ -2566,41 +2648,31 @@ private fun ImportDialog(
                         picker.dispose()
                     }) { Text(ImportWords.FROM_QR) }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    chips.forEach { (mode, label) ->
-                        FilterChip(selected = forced == mode, onClick = { forced = mode }, label = { Text(label) })
-                    }
-                }
-                OutlinedTextField(value, { value = it }, modifier = Modifier.fillMaxWidth().height(170.dp),
+                InstrumentTabs(chips.map { it.first }, forced,
+                    { selected -> chips.first { it.first == selected }.second }, { forced = it })
+                InstrumentField(value, { value = it }, modifier = Modifier.fillMaxWidth().height(170.dp),
                     placeholder = { Text(ImportWords.INPUT_EXAMPLE) })
                 if (error.isNotBlank()) Text(error, color = desktopColors.error, fontSize = 12.sp)
             }
         },
         confirmButton = {
-            TextButton(
+            InstrumentAuxKey(
                 onClick = { onImport(value.trim(), displayName.trim().ifBlank { null }, forced) },
                 enabled = value.isNotBlank(),
             ) { Text(ImportWords.ACTION) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        dismissButton = { InstrumentAuxKey(onClick = onDismiss) { Text("Отмена") } },
     )
 }
 
 @Composable
 private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var value by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { OutlinedTextField(value, { value = it }, label = { Text("Название") }) },
-        confirmButton = { TextButton(onClick = { onSave(value.trim()) }, enabled = value.isNotBlank()) { Text("Сохранить") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-    )
+    NameplateDialog(title, initial, "Сохранить", onDismiss, onSave)
 }
 
 @Composable
 private fun Panel(modifier: Modifier = Modifier, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, desktopColors.outlineVariant.copy(alpha = .75f)),
+    InstrumentCard(modifier.fillMaxWidth(), border = BorderStroke(1.dp, desktopColors.outlineVariant.copy(alpha = .75f)),
         colors = CardDefaults.cardColors(containerColor = panel)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 16.dp else 20.dp, vertical = if (compact) 6.dp else 20.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 12.dp), content = content)

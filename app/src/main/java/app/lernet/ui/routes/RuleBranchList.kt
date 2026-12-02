@@ -1,5 +1,9 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,12 +20,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -103,7 +104,7 @@ internal fun RuleBranchList(
                     style = MaterialTheme.typography.titleSmall
                 )
                 if (canAdd) {
-                    IconButton(onAdd) { Icon(LerNetSymbols.add(), stringResource(R.string.expert_add_rule)) }
+                    InstrumentIconKey(onAdd) { Icon(LerNetSymbols.add(), stringResource(R.string.expert_add_rule)) }
                 }
                 nodeMenu(parent)
             }
@@ -218,7 +219,7 @@ internal fun RuleBranchSearch(index: RuleBranchIndex, rootTitle: String, onOpen:
         onDismissRequest = onDismiss, title = { Text(stringResource(R.string.expert_branch_search)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                InstrumentField(
                     query, { query = it }, Modifier.fillMaxWidth().focusRequester(focus).testTag("branch-search-field"),
                     label = { Text(stringResource(R.string.expert_branch_search_query)) }, singleLine = true
                 )
@@ -245,7 +246,7 @@ internal fun RuleBranchSearch(index: RuleBranchIndex, rootTitle: String, onOpen:
                                 )
                             }
                             if (longPath) {
-                                IconButton({ fullPath = !fullPath }) {
+                                InstrumentIconKey({ fullPath = !fullPath }) {
                                     Icon(
                                         if (fullPath) LerNetSymbols.close() else LerNetSymbols.expandMore(),
                                         stringResource(
@@ -259,7 +260,7 @@ internal fun RuleBranchSearch(index: RuleBranchIndex, rootTitle: String, onOpen:
                     }
                 }
             }
-        }, confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } },
+        }, confirmButton = { InstrumentAuxKey(onDismiss) { Text(stringResource(R.string.cancel)) } },
         dismissButton = {},
     )
 }

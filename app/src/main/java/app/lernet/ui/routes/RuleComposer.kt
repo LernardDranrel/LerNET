@@ -1,5 +1,12 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.LogicGate
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,20 +21,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +50,6 @@ import app.lernet.R
 import app.lernet.config.repo.RuleNodeRecord
 import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionKind
-import app.lernet.routing.MatchJoin
 import app.lernet.routing.PatternSign
 import app.lernet.routing.RuleConditions
 import app.lernet.ui.icons.LerNetSymbols
@@ -76,7 +74,7 @@ internal fun ConditionsComposer(
 ) {
     val commit = onChange
     Column(verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-        JoinToggle(conditions.join) { commit(conditions.copy(join = it)) }
+        LogicGate(conditions.join, conditions.blocks.size) { commit(conditions.copy(join = it)) }
         conditions.blocks.forEachIndexed { index, block ->
             key(index, block.kind) {
                 BlockCard(
@@ -109,28 +107,6 @@ internal fun ConditionsComposer(
 }
 
 @Composable
-private fun JoinToggle(join: MatchJoin, onChange: (MatchJoin) -> Unit) {
-    val modes = listOf(MatchJoin.OR, MatchJoin.AND)
-    Text(
-        stringResource(R.string.rule_join_help),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        modes.forEachIndexed { index, mode ->
-            SegmentedButton(
-                selected = join == mode,
-                onClick = { onChange(mode) },
-                shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                modifier = Modifier.lernetButton(),
-            ) {
-                Text(stringResource(if (mode == MatchJoin.OR) R.string.rule_join_or else R.string.rule_join_and))
-            }
-        }
-    }
-}
-
-@Composable
 private fun BlockCard(block: ConditionBlock, onChange: (ConditionBlock) -> Unit, onRemove: () -> Unit) {
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(
@@ -145,7 +121,7 @@ private fun BlockCard(block: ConditionBlock, onChange: (ConditionBlock) -> Unit,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onRemove, modifier = Modifier.lernetButton()) {
+                InstrumentAuxKey(onClick = onRemove, modifier = Modifier.lernetButton()) {
                     Icon(LerNetSymbols.delete(), contentDescription = null)
                     Text(stringResource(R.string.rule_remove_block))
                 }
@@ -243,7 +219,7 @@ internal fun PatternChipField(
     }
     val editing = draft
     if (editing != null) {
-        OutlinedTextField(
+        InstrumentField(
             value = editing,
             onValueChange = { draft = it },
             label = { Text(fieldLabel) },
@@ -253,7 +229,7 @@ internal fun PatternChipField(
             keyboardActions = KeyboardActions(onDone = { commitDraft() }),
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
             trailingIcon = {
-                IconButton(
+                InstrumentIconKey(
                     onClick = commitDraft,
                     modifier = Modifier.padding(end = 8.dp).size(44.dp)
                         .background(LerNetOk, RoundedCornerShape(12.dp)),
@@ -266,7 +242,7 @@ internal fun PatternChipField(
             },
         )
     } else {
-        TextButton(onClick = { draft = "" }, modifier = Modifier.fillMaxWidth().lernetButton()) {
+        InstrumentAuxKey(onClick = { draft = "" }, modifier = Modifier.fillMaxWidth().lernetButton()) {
             Icon(LerNetSymbols.add(), contentDescription = null)
             Text(addLabel)
         }
@@ -317,17 +293,17 @@ internal fun SignedChip(
 private fun AddBlockMenu(includeProcess: Boolean, onAdd: (ConditionKind) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        TextButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().lernetButton()) {
+        InstrumentAuxKey(onClick = { open = true }, modifier = Modifier.fillMaxWidth().lernetButton()) {
             Icon(LerNetSymbols.add(), contentDescription = null)
             Text(stringResource(R.string.rule_add_block))
         }
-        DropdownMenu(
+        InstrumentMenu(
             expanded = open,
             onDismissRequest = { open = false },
             properties = PopupProperties(focusable = true, clippingEnabled = true),
         ) {
             ConditionKind.entries.filter { includeProcess || it != ConditionKind.PROCESS }.forEach { kind ->
-                DropdownMenuItem(
+                InstrumentMenuItem(
                     text = { Text(blockTitle(kind)) },
                     onClick = {
                         open = false

@@ -61,6 +61,7 @@ object JsonConfigParser {
                     subscriptionUrl = subscriptionUrl,
                     dnsJson = extractDns(element),
                     unusedParts = unusedParts(element),
+                    extensionsJson = app.lernet.config.model.ProfileExtensions.fromSource(element),
                 ),
             ),
         )
@@ -82,7 +83,7 @@ object JsonConfigParser {
     }
 
     /** Top-level keys LerNET reads: outbounds (concrete ones), dns, and the name hint. */
-    private val usedKeys = setOf("outbounds", "dns", "name", "tag")
+    private val usedKeys = app.lernet.config.model.ProfileExtensions.managedKeys
 
     /**
      * Lists what the import silently dropped before: route rules, inbounds,

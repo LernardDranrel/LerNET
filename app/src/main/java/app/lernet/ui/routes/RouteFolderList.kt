@@ -1,5 +1,10 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.PriorityArrows
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,18 +16,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,7 +74,7 @@ internal fun OrphanHotbar(
     Column(modifier) {
         // «Без папки (0)» was shown on every screen; Windows has no such line. Only when there is something to place.
         val orphans = RouteFolders.orphans(state.nodes).size
-        if (orphans > 0 || orphansOpen) TextButton(
+        if (orphans > 0 || orphansOpen) InstrumentAuxKey(
             onClick = { onIntent(RouteEditorIntent.SetOrphansOpen(true)) },
             modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding).lernetButton(),
         ) {
@@ -109,7 +111,7 @@ private fun OrphanDrawer(state: RouteEditorUiState, parentId: String?, onIntent:
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { onIntent(RouteEditorIntent.SetOrphansOpen(false)) }) {
+            InstrumentIconKey(onClick = { onIntent(RouteEditorIntent.SetOrphansOpen(false)) }) {
                 Icon(LerNetSymbols.close(), contentDescription = stringResource(R.string.close))
             }
         }
@@ -200,12 +202,8 @@ internal fun PriorityControls(
             modifier = Modifier.weight(1f),
         )
         if (!locked) {
-            IconButton(onClick = { onIntent(RouteEditorIntent.Move(nodeId, -1)) }, enabled = rank > 1) {
-                Icon(LerNetSymbols.arrowBack(), contentDescription = up, modifier = Modifier.rotate(90f))
-            }
-            IconButton(onClick = { onIntent(RouteEditorIntent.Move(nodeId, 1)) }, enabled = rank < maxRank) {
-                Icon(LerNetSymbols.arrowBack(), contentDescription = down, modifier = Modifier.rotate(270f))
-            }
+            PriorityArrows(rank > 1, rank < maxRank,
+                { onIntent(RouteEditorIntent.Move(nodeId, -1)) }, { onIntent(RouteEditorIntent.Move(nodeId, 1)) })
         }
     }
 }
@@ -221,7 +219,7 @@ internal fun ElseRepairNotice(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
         canvasErrors.forEach { Text(routeFieldErrorText(it), color = MaterialTheme.colorScheme.error) }
         if (RouteFolders.elseNeedsRepair(canvasErrors)) {
-            Button(
+            InstrumentCommand(
                 onClick = { onIntent(RouteEditorIntent.RepairElse) },
                 modifier = Modifier.fillMaxWidth().lernetButton(),
             ) {

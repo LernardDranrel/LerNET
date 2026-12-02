@@ -1,5 +1,12 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,16 +26,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -203,7 +204,7 @@ internal fun ExpertExits(
                     ),
                 )
             }
-            AlertDialog(
+            InstrumentDialog(
                 onDismissRequest = { folderSettingsId = null },
                 title = { Text(stringResource(R.string.expert_folder_settings)) },
                 text = {
@@ -213,7 +214,7 @@ internal fun ExpertExits(
                     ) {
                         Text(folder.name, style = MaterialTheme.typography.titleSmall)
                         if (subscription) {
-                            OutlinedTextField(
+                            InstrumentField(
                                 draftName,
                                 { draftName = it },
                                 Modifier.fillMaxWidth().testTag("expert_subscription_rename"),
@@ -223,7 +224,7 @@ internal fun ExpertExits(
                             val trimmed = draftName.trim()
                             if (onRenameFolder != null && trimmed.isNotEmpty() && trimmed != folder.name) {
                                 val rename = onRenameFolder
-                                TextButton(
+                                InstrumentAuxKey(
                                     { jobs.launch { rename(folder.id, trimmed) } },
                                     Modifier.testTag("expert_subscription_rename_apply"),
                                 ) { Text(stringResource(R.string.rename)) }
@@ -231,7 +232,7 @@ internal fun ExpertExits(
                             val subscriptionUrl = folder.subscriptionUrl
                             if (onRefreshSubscription != null && !subscriptionUrl.isNullOrBlank()) {
                                 val refresh = onRefreshSubscription
-                                OutlinedButton(
+                                InstrumentKey(
                                     { jobs.launch { refreshMessage = refresh(subscriptionUrl) } },
                                     Modifier.fillMaxWidth().testTag("expert_subscription_refresh"),
                                 ) { Text(stringResource(R.string.expert_subscription_refresh)) }
@@ -240,7 +241,7 @@ internal fun ExpertExits(
                                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (onDeleteFolder != null) {
-                                TextButton(
+                                InstrumentAuxKey(
                                     { confirmDelete = true },
                                     Modifier.testTag("expert_subscription_delete"),
                                 ) {
@@ -265,7 +266,7 @@ internal fun ExpertExits(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(stringResource(R.string.expert_folder_preferred), style = MaterialTheme.typography.labelLarge)
-                        OutlinedButton(
+                        InstrumentKey(
                             { preferredOpen = true },
                             Modifier.fillMaxWidth().testTag("expert_folder_preferred_pick"),
                         ) {
@@ -285,17 +286,17 @@ internal fun ExpertExits(
                     }
                 },
                 confirmButton = {
-                    TextButton({ folderSettingsId = null }) { Text(stringResource(R.string.expert_node_accept)) }
+                    InstrumentAuxKey({ folderSettingsId = null }) { Text(stringResource(R.string.expert_node_accept)) }
                 },
             )
             if (confirmDelete && onDeleteFolder != null) {
                 val remove = onDeleteFolder
-                AlertDialog(
+                InstrumentDialog(
                     onDismissRequest = { confirmDelete = false },
                     title = { Text(stringResource(R.string.expert_subscription_delete)) },
                     text = { Text(stringResource(R.string.expert_subscription_delete_body)) },
                     confirmButton = {
-                        TextButton({
+                        InstrumentAuxKey({
                             jobs.launch {
                                 remove(folder.id)
                                 confirmDelete = false
@@ -304,29 +305,29 @@ internal fun ExpertExits(
                         }) { Text(stringResource(R.string.expert_subscription_delete)) }
                     },
                     dismissButton = {
-                        TextButton({ confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
+                        InstrumentAuxKey({ confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
                     },
                 )
             }
             if (preferredOpen) {
-                AlertDialog(
+                InstrumentDialog(
                     onDismissRequest = { preferredOpen = false },
                     title = { Text(stringResource(R.string.expert_folder_preferred)) },
                     text = {
                         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                            TextButton({
+                            InstrumentAuxKey({
                                 update(settings.copy(preferredProfileId = null))
                                 preferredOpen = false
                             }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_folder_preferred_none)) }
                             bundle.profiles.filter { it.id in folder.profileIds }.forEach { profile ->
-                                TextButton({
+                                InstrumentAuxKey({
                                     update(settings.copy(preferredProfileId = profile.id))
                                     preferredOpen = false
                                 }, Modifier.fillMaxWidth()) { Text(profile.name) }
                             }
                         }
                     },
-                    confirmButton = { TextButton({ preferredOpen = false }) { Text(stringResource(R.string.cancel)) } },
+                    confirmButton = { InstrumentAuxKey({ preferredOpen = false }) { Text(stringResource(R.string.cancel)) } },
                 )
             }
         }
@@ -338,7 +339,7 @@ internal fun ExpertExits(
         val windowsOnly = profile.id in unsupportedProfiles
         val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
         val liveExits = runtime.exits.filter { it.key.profileId == profile.id && it.key.channelId == null }
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { profileDetails = null },
             title = { Text(profile.name) },
             text = {
@@ -354,7 +355,7 @@ internal fun ExpertExits(
                         )
                         if (onCopyProfile != null) {
                             val copy = onCopyProfile
-                            OutlinedButton(
+                            InstrumentKey(
                                 onClick = {
                                     jobs.launch {
                                         copy(profile.id)
@@ -381,7 +382,7 @@ internal fun ExpertExits(
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                                 Text("${described.host}:${described.port}", style = MaterialTheme.typography.bodySmall)
-                                OutlinedButton(
+                                InstrumentKey(
                                     onClick = {
                                         externalDetails = profile
                                         profileDetails = null
@@ -401,7 +402,7 @@ internal fun ExpertExits(
                     }
                     liveExits.forEach { exit ->
                         ExpertExitStatusLine(exit)
-                        TextButton({
+                        InstrumentAuxKey({
                             liveDetails = exit
                             profileDetails = null
                         }) { Text(stringResource(R.string.expert_live_exit_details)) }
@@ -410,7 +411,7 @@ internal fun ExpertExits(
                 }
             },
             confirmButton = {
-                TextButton({ profileDetails = null }) { Text(stringResource(R.string.expert_node_accept)) }
+                InstrumentAuxKey({ profileDetails = null }) { Text(stringResource(R.string.expert_node_accept)) }
             },
         )
     }
@@ -418,7 +419,7 @@ internal fun ExpertExits(
     liveDetails?.let { initial ->
         val current = runtime.exits.firstOrNull { it.key == initial.key }
         val exit = current ?: initial
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { liveDetails = null },
             title = { Text(exitTitle(exit.key, bundle, runtime.appliedPolicy)) },
             text = {
@@ -452,7 +453,7 @@ internal fun ExpertExits(
                 }
             },
             confirmButton = {
-                TextButton({ liveDetails = null }) { Text(stringResource(R.string.expert_node_accept)) }
+                InstrumentAuxKey({ liveDetails = null }) { Text(stringResource(R.string.expert_node_accept)) }
             },
         )
     }
@@ -510,12 +511,12 @@ internal fun ExpertExits(
         })
     }
     if (chooseOwner) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { chooseOwner = false }, title = { Text(stringResource(R.string.expert_choose_scope)) },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     (listOf(PolicyScope.Device) + policy.trees.map { it.scope }).forEach { owner ->
-                        TextButton({
+                        InstrumentAuxKey({
                             editingChannel = PolicyChannel(
                                 UUID.randomUUID().toString(), "", owner,
                                 if (owner == PolicyScope.Device) PolicyTarget.Block else PolicyTarget.CurrentExit
@@ -524,7 +525,7 @@ internal fun ExpertExits(
                         }, Modifier.fillMaxWidth()) { Text(scopeTitle(owner, bundle)) }
                     }
                 }
-            }, confirmButton = { TextButton({ chooseOwner = false }) { Text(stringResource(R.string.cancel)) } }
+            }, confirmButton = { InstrumentAuxKey({ chooseOwner = false }) { Text(stringResource(R.string.cancel)) } }
         )
     }
     editingChannel?.let { initial ->
@@ -538,14 +539,14 @@ internal fun ExpertExits(
         val commitScope = rememberCoroutineScope()
         var seconds by rememberSaveable(initial.id) { mutableStateOf(expertSecondsInput(initial.lifecycle.idleTimeoutMs)) }
         val validMilliseconds = expertIdleAfterEdit(initial.lifecycle.idleTimeoutMs, channel.lifecycle.coldStart, seconds)
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { if (!busy) editingChannel = null }, title = { Text(stringResource(R.string.expert_channel_add)) },
             text = {
                 Column(
                     Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    OutlinedTextField(
+                    InstrumentField(
                         channel.name, { if (!busy) channel = channel.copy(name = it) }, label = { Text(stringResource(R.string.expert_channel_name)) },
                         modifier = Modifier.fillMaxWidth(), singleLine = true
                     )
@@ -559,7 +560,7 @@ internal fun ExpertExits(
                         (listOf(policy.device) + policy.trees).none { (it.defaultTarget as? PolicyTarget.Channel)?.id == channel.id } &&
                         policy.channels.none { it.id != channel.id && (it.target as? PolicyTarget.Channel)?.id == channel.id }
                     ) {
-                        TextButton({
+                        InstrumentAuxKey({
                             busy = true
                             commitScope.launch {
                                 try {
@@ -577,14 +578,14 @@ internal fun ExpertExits(
                         if (!busy) channel = channel.copy(lifecycle = channel.lifecycle.copy(coldStart = it))
                     }
                     ExpertHint(R.string.expert_cold_hint)
-                    OutlinedTextField(
+                    InstrumentField(
                         seconds, { if (!busy) seconds = it }, label = { Text(stringResource(R.string.expert_idle_seconds)) },
                         isError = channel.lifecycle.coldStart && validMilliseconds == null,
                         enabled = channel.lifecycle.coldStart && !busy, singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
                 }
             }, confirmButton = {
-                Button(onClick = {
+                InstrumentCommand(onClick = {
                     val complete = channel.copy(
                         name = channel.name.trim(),
                         lifecycle = channel.lifecycle.copy(idleTimeoutMs = requireNotNull(validMilliseconds)),
@@ -601,7 +602,7 @@ internal fun ExpertExits(
                     Text(stringResource(R.string.expert_node_accept))
                 }
             },
-            dismissButton = { TextButton({ editingChannel = null }, enabled = !busy) { Text(stringResource(R.string.cancel)) } }
+            dismissButton = { InstrumentAuxKey({ editingChannel = null }, enabled = !busy) { Text(stringResource(R.string.cancel)) } }
         )
     }
 }
@@ -631,7 +632,7 @@ private fun ExpertConfigsSegment(
             overflow = TextOverflow.Ellipsis,
         )
         if (runtime.exits.isNotEmpty()) {
-            FilterChip(
+            InstrumentChoice(
                 sleepingOnly,
                 { onSleepingOnly(!sleepingOnly) },
                 label = { Text(stringResource(R.string.expert_sleeping_only)) },
@@ -679,7 +680,7 @@ private fun ExpertConfigsSegment(
         }
 
         if (onSaveExternal != null) {
-            TextButton(
+            InstrumentAuxKey(
                 onClick = onOpenExternalEditor,
                 modifier = Modifier.fillMaxWidth().testTag("expert_external_advanced"),
             ) {
@@ -810,7 +811,7 @@ private fun ExpertChannelsSegment(
             }
         }
         if (bundle.profiles.isNotEmpty()) {
-            Button({ onAddChannel() }, Modifier.fillMaxWidth().testTag("expert_channel_add")) {
+            InstrumentCommand({ onAddChannel() }, Modifier.fillMaxWidth().testTag("expert_channel_add")) {
                 Text(stringResource(R.string.expert_channel_add))
             }
         }
@@ -1009,7 +1010,7 @@ private fun ExpertExitControls(
     } else if (exit.phase == ExitPhase.READY && exit.latencyMs == null) {
         ExpertHint(R.string.expert_exit_ready_unverified)
     }
-    OutlinedButton(
+    InstrumentKey(
         onClick = {
             onIntent(if (awake) ExpertIntent.SleepExit(exit.key) else ExpertIntent.WakeExit(exit.key))
         }, enabled = running && !unsupported && exit.phase !in setOf(ExitPhase.STARTING, ExitPhase.DRAINING),
@@ -1031,7 +1032,7 @@ private fun LifecycleSummary(lifecycle: ExitLifecyclePolicy, onEdit: () -> Unit)
             style = MaterialTheme.typography.bodySmall
         )
     }
-    OutlinedButton(onEdit, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_lifecycle)) }
+    InstrumentKey(onEdit, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_lifecycle)) }
 }
 
 @Composable
@@ -1042,7 +1043,7 @@ private fun ExpertLifecycleEditor(initial: ExitLifecyclePolicy, onDismiss: () ->
     var cold by rememberSaveable(initial) { mutableStateOf(initial.coldStart) }
     var seconds by rememberSaveable(initial) { mutableStateOf(expertSecondsInput(initial.idleTimeoutMs)) }
     val valid = expertIdleAfterEdit(initial.idleTimeoutMs, cold, seconds)
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = { if (!busy) onDismiss() }, title = { Text(stringResource(R.string.expert_lifecycle)) },
         text = {
             Column(
@@ -1052,13 +1053,13 @@ private fun ExpertLifecycleEditor(initial: ExitLifecyclePolicy, onDismiss: () ->
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 ExpertCheckRow(R.string.expert_cold_start, cold) { if (!busy) cold = it }
                 ExpertHint(R.string.expert_cold_hint)
-                OutlinedTextField(
+                InstrumentField(
                     seconds, { if (!busy) seconds = it }, label = { Text(stringResource(R.string.expert_idle_seconds)) },
                     isError = cold && valid == null, enabled = cold, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
             }
         }, confirmButton = {
-            Button(onClick = {
+            InstrumentCommand(onClick = {
                 busy = true
                 val next = initial.copy(coldStart = cold, idleTimeoutMs = requireNotNull(valid))
                 commitScope.launch {
@@ -1069,6 +1070,6 @@ private fun ExpertLifecycleEditor(initial: ExitLifecyclePolicy, onDismiss: () ->
                 }
             }, enabled = !busy && (!cold || valid != null)) { Text(stringResource(R.string.expert_node_accept)) }
         },
-        dismissButton = { TextButton(onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } }
+        dismissButton = { InstrumentAuxKey(onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } }
     )
 }

@@ -42,6 +42,52 @@ class ExpertRoomImportTest {
     )
 
     @Test
+    fun editorWritesSourceAndOutboundTogetherAndDetectsStaleDrafts() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LerNetDatabase::class.java).build()
+        try {
+            val repository = ConfigRepository(db.profileDao(), db.outboundDao(), db.ruleNodeDao(), db.groupDao(), db.groupMemberDao(), database = db)
+            val packageData = bundle("editor")
+            repository.restoreTransferExact(packageData)
+            val item = packageData.profiles.single()
+            val oldJson = item.outbounds.single().singBoxJson
+            val policy = app.lernet.config.model.DnsPolicy.PROFILE
+            val original = app.lernet.config.repo.EditorRevision(oldJson, item.dnsJson, policy, null)
+            val nextJson = oldJson.replace("1080", "1081")
+            val extensions = """{"experiment":{"one":true}}"""
+            repository.saveEditor(item.id, item.selectedOutboundId, nextJson, item.dnsJson, policy, extensions, original)
+            val stale = runCatching { repository.saveEditor(item.id, item.selectedOutboundId, oldJson, null, policy, "{}", original) }
+            assertThat(stale.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
+            val stored = TransferCodec.decode(repository.exportTransfer()).profiles.single()
+            assertThat(stored.outbounds.single().singBoxJson).isEqualTo(nextJson)
+            assertThat(stored.extensionsJson).isEqualTo(extensions)
+            assertThat(stored.dnsJson).isEqualTo(item.dnsJson)
+        } finally { db.close() }
+    }
+
+    @Test
+    fun legacyProfilesGainAnEmptyExtensionsColumnWithoutChangingTheirDns() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val factory = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory()
+        val helper = factory.create(androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(13) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE profiles (id TEXT PRIMARY KEY NOT NULL, dnsJson TEXT)")
+                    db.execSQL("INSERT INTO profiles VALUES ('legacy','{}')")
+                }
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            }).build())
+        try {
+            val previous = helper.writableDatabase
+            LerNetDatabase.MIGRATION_13_14.migrate(previous)
+            previous.query("SELECT dnsJson,extensionsJson FROM profiles WHERE id='legacy'").use {
+                assertThat(it.moveToFirst()).isTrue()
+                assertThat(it.getString(0)).isEqualTo("{}")
+                assertThat(it.isNull(1)).isTrue()
+            }
+        } finally { helper.close() }
+    }
+
+    @Test
     fun exactImportRetainsIdsPlatformFieldsAndAddsNoCatchAll() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LerNetDatabase::class.java).build()
         try {

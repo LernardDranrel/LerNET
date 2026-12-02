@@ -1,5 +1,9 @@
 package app.lernet.ui.home
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,14 +12,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -108,24 +109,24 @@ internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSna
                 enabled = profileId != null && !running,
                 modifier = Modifier.testTag("home_link_check"),
             )
-            TextButton(
+            InstrumentAuxKey(
                 onClick = { fullConfirm = true },
                 enabled = profileId != null && !running && !connected,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("home_link_check_full"),
             ) { Text(app.lernet.engine.policy.LinkCheck.FULL_LABEL) }
         }
         if (fullConfirm) {
-            androidx.compose.material3.AlertDialog(
+            InstrumentDialog(
                 onDismissRequest = { fullConfirm = false },
                 title = { Text(app.lernet.engine.policy.LinkCheck.FULL_CONFIRM_TITLE) },
                 text = { Text(app.lernet.engine.policy.LinkCheck.FULL_CONFIRM_BODY) },
                 confirmButton = {
-                    TextButton(onClick = {
+                    InstrumentAuxKey(onClick = {
                         fullConfirm = false
                         profileId?.let { onIntent(HomeIntent.ProbeProfilesFull(listOf(it))) }
                     }) { Text(app.lernet.engine.policy.LinkCheck.FULL_CONFIRM) }
                 },
-                dismissButton = { TextButton(onClick = { fullConfirm = false }) { Text(stringResource(R.string.cancel)) } },
+                dismissButton = { InstrumentAuxKey(onClick = { fullConfirm = false }) { Text(stringResource(R.string.cancel)) } },
             )
         }
         // Resilience: when the check budget is spent, say when the next check is allowed.
@@ -222,7 +223,7 @@ private fun LinkRow(label: String, value: String, good: Boolean = false, bad: Bo
 /** Audit H4: the request journal one tap from home, under «Связь» (same as Windows). */
 @Composable
 internal fun JournalRow(onOpen: () -> Unit) {
-    OutlinedButton(onOpen, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home_journal_row")) {
+    InstrumentKey(onOpen, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home_journal_row")) {
         Text(stringResource(R.string.home_journal_row))
     }
 }
@@ -238,7 +239,7 @@ internal fun AttentionZone(items: List<@Composable ColumnScope.() -> Unit>) {
     Column(Modifier.fillMaxWidth().testTag("home_attention"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         (if (all) items else items.take(1)).forEach { it() }
         if (items.size > 1) {
-            TextButton({ all = !all }, Modifier.heightIn(min = 48.dp).testTag("home_attention_more")) {
+            InstrumentAuxKey({ all = !all }, Modifier.heightIn(min = 48.dp).testTag("home_attention_more")) {
                 Text(if (all) stringResource(R.string.home_attention_less) else stringResource(R.string.home_attention_more, items.size - 1))
             }
         }

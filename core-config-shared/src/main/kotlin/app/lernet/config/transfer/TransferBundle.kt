@@ -62,6 +62,7 @@ data class TransferProfile(
     val modeOverride: String? = null,
     val subscriptionUrl: String? = null,
     val canvasLayout: String? = null,
+    val extensionsJson: String? = null,
 )
 
 @Serializable
@@ -169,6 +170,7 @@ object TransferCodec {
             "Повторяющиеся идентификаторы в архиве"
         }
         require(bundle.groups.all { it.id.isNotBlank() && it.name.isNotBlank() }) { "Папка без названия" }
+        bundle.profiles.forEach { it.extensionsJson?.let(app.lernet.config.model.ProfileExtensions::parse) }
         require(bundle.profiles.all { profile ->
             profile.id.isNotBlank() && profile.name.isNotBlank() && profile.outbounds.isNotEmpty() &&
                 profile.selectedOutboundId in profile.outbounds.map { it.id } &&

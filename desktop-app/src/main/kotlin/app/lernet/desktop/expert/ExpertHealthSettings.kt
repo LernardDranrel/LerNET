@@ -1,10 +1,11 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentField
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -101,7 +102,7 @@ internal fun ExpertHealthSettings(state: ExpertUiState, onIntent: (ExpertIntent)
                     "терпимее к медленной сети, но увеличивает время обнаружения обрыва.",
                 color = ExpertColors.muted,
             )
-            OutlinedTextField(
+            InstrumentField(
                 failures, { failures = it }, Modifier.fillMaxWidth(),
                 label = { Text("Неудачных проверок подряд до восстановления") },
                 readOnly = readOnly, singleLine = true,
@@ -128,7 +129,7 @@ internal fun ExpertHealthSettings(state: ExpertUiState, onIntent: (ExpertIntent)
 
 @Composable
 private fun HealthSecondsField(label: String, value: String, readOnly: Boolean, onChange: (String) -> Unit) {
-    OutlinedTextField(
+    InstrumentField(
         value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, readOnly = readOnly, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
     )

@@ -1,5 +1,7 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -8,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -112,7 +113,7 @@ internal fun SchemaEdgeLayer(
 private fun EdgeBreakButton(segment: SchemaSegment, onBreak: (SchemaEdge) -> Unit) {
     val (x, y) = SchemaEdges.pointAt(segment, 0.5f)
     val side = LerNetDimens.iconButtonSize
-    IconButton(
+    InstrumentIconKey(
         onClick = { onBreak(segment.edge) },
         modifier = Modifier
             .offset {

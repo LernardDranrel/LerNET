@@ -1,5 +1,11 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+
 import app.lernet.ui.controls.ExpertFormDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,14 +14,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +86,7 @@ internal fun ExpertExternalExitEditor(
                     ExpertHint(R.string.expert_external_transport_fixed)
                 } else {
                     listOf(ExternalExitKind.SOCKS5, ExternalExitKind.HTTP).forEach { choice ->
-                        FilterChip(
+                        InstrumentChoice(
                             selected = kind == choice,
                             onClick = {
                                 kind = choice
@@ -105,14 +106,14 @@ internal fun ExpertExternalExitEditor(
                         )
                     }
                 }
-                OutlinedTextField(
+                InstrumentField(
                     name, {
                         name = it
                         saveError = null
                     }, label = { Text(stringResource(R.string.expert_external_name)) },
                     enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                InstrumentField(
                     host, {
                         host = it
                         saveError = null
@@ -120,7 +121,7 @@ internal fun ExpertExternalExitEditor(
                     enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                InstrumentField(
                     port, {
                         port = it
                         saveError = null
@@ -134,7 +135,7 @@ internal fun ExpertExternalExitEditor(
                 }
                 ExpertCheckRow(R.string.expert_external_auth, authenticated) { if (!busy) authenticated = it }
                 if (authenticated) {
-                    OutlinedTextField(
+                    InstrumentField(
                         username, {
                             username = it
                             saveError = null
@@ -142,7 +143,7 @@ internal fun ExpertExternalExitEditor(
                         label = { Text(stringResource(R.string.expert_external_username)) }, enabled = !busy, singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    InstrumentField(
                         password, {
                             password = it
                             saveError = null
@@ -158,7 +159,7 @@ internal fun ExpertExternalExitEditor(
             }
         },
         confirmButton = {
-            Button(
+            InstrumentCommand(
                 onClick = {
                     busy = true
                     scope.launch {
@@ -175,7 +176,7 @@ internal fun ExpertExternalExitEditor(
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF275C47), contentColor = Color.White),
             ) { Text(stringResource(if (busy) R.string.expert_external_saving else R.string.expert_node_accept)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { InstrumentAuxKey(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -187,7 +188,7 @@ internal fun ExpertExternalExitDetails(profile: TransferProfile, onDismiss: () -
     }
     val binding = remember(profile) { runCatching { ExternalExitProfiles.binding(profile) }.getOrNull() }
     if (description == null && !corporate) return
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onDismiss,
         title = { Text(profile.name) },
         text = {
@@ -225,9 +226,9 @@ internal fun ExpertExternalExitDetails(profile: TransferProfile, onDismiss: () -
                 ExpertHint(R.string.expert_external_saved_hint)
             }
         },
-        confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.close)) } },
+        confirmButton = { InstrumentAuxKey(onDismiss) { Text(stringResource(R.string.close)) } },
         dismissButton = {
-            if (!corporate && onEdit != null) TextButton(onEdit) { Text(stringResource(R.string.expert_external_edit)) }
+            if (!corporate && onEdit != null) InstrumentAuxKey(onEdit) { Text(stringResource(R.string.expert_external_edit)) }
         },
     )
 }

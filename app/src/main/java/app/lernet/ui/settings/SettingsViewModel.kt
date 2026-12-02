@@ -61,6 +61,8 @@ sealed class SettingsIntent {
     data class SetProxyCredentials(val username: String, val password: String) : SettingsIntent()
 
     data class SetMode(val mode: app.lernet.engine.RunMode) : SettingsIntent()
+    data class SetInterfaceScale(val percent: Int) : SettingsIntent()
+    data class SetReduceMotion(val reduced: Boolean) : SettingsIntent()
     data class SetEdgeAlert(val enabled: Boolean) : SettingsIntent()
 
     data class ProposeJournal(val mb: Int) : SettingsIntent()
@@ -111,6 +113,8 @@ class SettingsViewModel @Inject constructor(
                     )
                 is SettingsIntent.SetLogLevel -> settingsStore.setLogLevel(intent.level)
                 is SettingsIntent.SetMode -> settingsStore.setMode(intent.mode)
+                is SettingsIntent.SetInterfaceScale -> settingsStore.setInterfaceScale(intent.percent)
+                is SettingsIntent.SetReduceMotion -> settingsStore.setReduceMotion(intent.reduced)
                 is SettingsIntent.SetEdgeAlert -> settingsStore.setEdgeAlert(intent.enabled)
                 is SettingsIntent.SetTunMtu -> settingsStore.setEngineDefaults(
                     current.engineDefaults.copy(tunMtu = intent.value.coerceIn(1280, 9000))

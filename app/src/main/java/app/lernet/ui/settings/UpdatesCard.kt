@@ -1,5 +1,10 @@
 package app.lernet.ui.settings
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentSwitch
+
 import android.content.Context
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +21,6 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.lernet.BuildConfig
 import app.lernet.config.update.UpdateMonitor
-import app.lernet.ui.components.PanelCard
 import kotlinx.coroutines.launch
 
 private object AndroidUpdates {
@@ -43,17 +47,17 @@ fun AndroidUpdatePrompt() {
     var error by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { monitor.check() }
     state.release?.takeIf { it.version != dismissed }?.let { release ->
-        AlertDialog(onDismissRequest = { dismissed = release.version },
+        InstrumentDialog(onDismissRequest = { dismissed = release.version },
             title = { Text("Доступен LerNET v${release.version}") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Откроется релиз на GitHub. Скачайте APK и подтвердите обновление в Android. Конфиги сохранятся.")
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             } },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { InstrumentAuxKey(onClick = {
                 runCatching { uri.openUri(release.pageUrl) }.onSuccess { dismissed = release.version }
                     .onFailure { error = "Не удалось открыть браузер" }
             }) { Text("Открыть релиз") } },
-            dismissButton = { TextButton(onClick = { dismissed = release.version }) { Text("Позже") } })
+            dismissButton = { InstrumentAuxKey(onClick = { dismissed = release.version }) { Text("Позже") } })
     }
 }
 
@@ -72,16 +76,16 @@ fun UpdatesRows() {
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Text(stringResource(app.lernet.R.string.settings_updates_row), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        androidx.compose.material3.Switch(state.automatic, onCheckedChange = null)
+        InstrumentSwitch(state.automatic, onCheckedChange = null)
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Text(state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f))
-        androidx.compose.material3.TextButton(onClick = { scope.launch { monitor.check(manual = true) } }, enabled = !state.checking,
+        InstrumentAuxKey(onClick = { scope.launch { monitor.check(manual = true) } }, enabled = !state.checking,
             modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(app.lernet.R.string.settings_updates_now)) }
     }
     state.release?.let { release ->
-        Button(onClick = { runCatching { uri.openUri(release.pageUrl) }.onFailure { error = "Не удалось открыть браузер" } },
+        InstrumentCommand(onClick = { runCatching { uri.openUri(release.pageUrl) }.onFailure { error = "Не удалось открыть браузер" } },
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Text("Открыть релиз v${release.version} и скачать APK") }
     }
     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)

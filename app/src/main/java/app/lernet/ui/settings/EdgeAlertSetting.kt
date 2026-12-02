@@ -1,6 +1,7 @@
 package app.lernet.ui.settings
 
-import android.content.Context
+import app.lernet.ui.controls.InstrumentSwitch
+
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -46,6 +47,6 @@ internal fun EdgeAlertSetting(enabled: Boolean, change: (Boolean) -> Unit) {
             Text(message.ifBlank { "При потере связи у края экрана появится знак. Нажмите для проверки или смены конфига." },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(active, onCheckedChange = null)
+        InstrumentSwitch(active, onCheckedChange = null)
     }
 }

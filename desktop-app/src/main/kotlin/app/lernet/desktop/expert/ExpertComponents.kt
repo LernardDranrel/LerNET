@@ -1,5 +1,10 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCard
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+
 import app.lernet.ui.controls.LightGuide
 
 import androidx.compose.foundation.layout.widthIn
@@ -24,13 +29,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,9 +74,8 @@ internal fun ExpertPanel(
     trailing: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(
+    InstrumentCard(
         modifier.animateContentSize(tween(if (reducedMotion) 0 else 180)),
-        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = ExpertColors.panel),
         border = BorderStroke(1.dp, ExpertColors.border),
     ) {
@@ -174,7 +174,7 @@ internal fun ExpertConfirm(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) {
@@ -195,8 +195,8 @@ internal fun ExpertConfirm(
         },
         title = { Text(title) },
         text = { Text(body) },
-        confirmButton = { Button(onClick = onConfirm) { Text(confirmText) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        confirmButton = { InstrumentCommand(onClick = onConfirm) { Text(confirmText) } },
+        dismissButton = { InstrumentAuxKey(onClick = onDismiss) { Text("Отмена") } },
     )
 }
 

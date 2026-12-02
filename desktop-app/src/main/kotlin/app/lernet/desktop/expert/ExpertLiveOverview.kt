@@ -2,6 +2,11 @@
 
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -27,14 +32,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,7 +81,7 @@ internal fun ExpertLiveOverview(
         val roots = remember(tree) { tree.nodes.filter { it.parentId == null && !it.detached }
             .sortedWith(compareBy({ it.sortIndex }, { it.id })) }
         ExpertPanel("Правила устройства", Modifier.fillMaxWidth(), trailing = {
-            TextButton(onClick = { openPage(ExpertPage.ROUTES) }) { Text("Вся схема") }
+            InstrumentAuxKey(onClick = { openPage(ExpertPage.ROUTES) }) { Text("Вся схема") }
         }) {
             roots.take(3).forEach { node ->
                 HorizontalDivider(color = ExpertColors.border)
@@ -218,8 +219,8 @@ private fun TunControl(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, c
                 }
             }
             when (state.phase) {
-                ExpertPhase.STARTING -> OutlinedButton(onClick = { onIntent(ExpertIntent.Stop) }) { Text("Отменить запуск") }
-                ExpertPhase.FAILED -> OutlinedButton(onClick = { confirm(ExpertIntent.Stop) }, enabled = !state.busy) {
+                ExpertPhase.STARTING -> InstrumentKey(onClick = { onIntent(ExpertIntent.Stop) }) { Text("Отменить запуск") }
+                ExpertPhase.FAILED -> InstrumentKey(onClick = { confirm(ExpertIntent.Stop) }, enabled = !state.busy) {
                     Text("Завершить остановку")
                 }
                 else -> Unit
@@ -275,15 +276,15 @@ internal fun ExpertLiveStreams(
         .mapNotNull { freshFlowRate(it, rates[it.id], now) }
     val activeCount = state.connections.count { it.active == true }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(
+        InstrumentField(
             query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text(app.lernet.engine.text.ExpertWords.ACTIVITY_SEARCH) }
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val words = app.lernet.engine.text.ExpertWords
             listOf("ALL" to words.FILTER_ALL, "ACTIVE" to words.FILTER_ACTIVE, "LONG" to words.FILTER_LONG, "CLOSED" to words.FILTER_CLOSED)
-                .forEach { (value, label) -> FilterChip(stateFilter == value, { stateFilter = value }, label = { Text(label) }) }
-            FilterChip(protectedOnly, { protectedOnly = !protectedOnly }, label = { Text("С защитой") })
+                .forEach { (value, label) -> InstrumentChoice(stateFilter == value, { stateFilter = value }, label = { Text(label) }) }
+            InstrumentChoice(protectedOnly, { protectedOnly = !protectedOnly }, label = { Text("С защитой") })
         }
         Text(
             buildString {
@@ -344,7 +345,7 @@ private fun TrafficColumn(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("$title · ${flows.size}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                FilterChip(live, {
+                InstrumentChoice(live, {
                     if (live) {
                         live = false
                     } else {
@@ -437,8 +438,8 @@ private fun ExpertConnectionDetails(
     var content by rememberSaveable(flow.id) { mutableStateOf(false) }
     ExpertModal("Соединение", close, close, true, "Закрыть", showCancel = false) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!content, { content = false }, label = { Text("Сведения") })
-            FilterChip(content, { content = true }, label = { Text("Данные и передачи") })
+            InstrumentChoice(!content, { content = false }, label = { Text("Сведения") })
+            InstrumentChoice(content, { content = true }, label = { Text("Данные и передачи") })
         }
         if (content) {
             FlowContent(flow.inspection, flow.network, flow.sniffedProtocol)
@@ -490,8 +491,8 @@ private fun ExpertConnectionDetails(
             }
             Text(flow.explanation, color = ExpertColors.muted, fontSize = 13.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = simulate) { Text("В симулятор") }
-                TextButton(onClick = showPath) { Text("Показать путь") }
+                InstrumentKey(onClick = simulate) { Text("В симулятор") }
+                InstrumentAuxKey(onClick = showPath) { Text("Показать путь") }
             }
         }
     }
@@ -532,9 +533,9 @@ private fun FlowContent(inspection: FlowInspection?, network: String?, protocol:
         fontSize = 12.sp, color = ExpertColors.muted
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(upload, { upload = true }, label = { Text("↑ От программы") })
-        FilterChip(!upload, { upload = false }, label = { Text("↓ К программе") })
-        FilterChip(hex, { hex = !hex }, label = { Text("HEX") })
+        InstrumentChoice(upload, { upload = true }, label = { Text("↑ От программы") })
+        InstrumentChoice(!upload, { upload = false }, label = { Text("↓ К программе") })
+        InstrumentChoice(hex, { hex = !hex }, label = { Text("HEX") })
     }
     val bytes = inspection.bytes(upload)
     Text("Начало потока · ${bytes.size}/${FlowInspection.PREFIX_LIMIT} байт", fontSize = 12.sp, color = ExpertColors.muted)

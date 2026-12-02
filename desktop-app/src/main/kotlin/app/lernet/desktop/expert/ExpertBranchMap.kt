@@ -1,18 +1,15 @@
 package app.lernet.desktop.expert
 
 import app.lernet.ui.controls.BranchGlyph
+import app.lernet.ui.controls.chipHousing
 import app.lernet.ui.controls.BranchIcon
 import app.lernet.ui.controls.LightGuide
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -198,14 +195,7 @@ private fun BranchCard(
     select: () -> Unit, fold: (() -> Unit)?, open: Boolean, drag: Modifier,
 ) {
     val tone = if (inactive) ExpertColors.muted else kind.signal
-    val fill = when {
-        selected -> LightGuide.selection
-        origin -> LightGuide.elevated
-        kind == BranchGlyph.BRANCH -> LightGuide.panel
-        else -> LightGuide.surface
-    }
-    Surface(Modifier.size(cardWidth.dp, cardHeight.dp), color = fill, shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(if (selected) 1.7.dp else 1.dp, if (selected) ExpertColors.blue else LightGuide.rim)) {
+    Box(Modifier.size(cardWidth.dp, cardHeight.dp).chipHousing(selected), contentAlignment = Alignment.CenterStart) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).fillMaxHeight().then(drag).selectable(selected, role = Role.Button, onClick = select)
                 .padding(start = 8.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically,

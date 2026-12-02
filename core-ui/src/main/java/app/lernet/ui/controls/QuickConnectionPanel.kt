@@ -30,7 +30,7 @@ fun QuickConnectionPanel(status: String, detail: String?, active: String?, sourc
         Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (expertExits == null) "LerNET · VPN" else "LerNET · Эксперт", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                TextButton(close) { Text("Закрыть") }
+                InstrumentAuxKey(close) { Text("Закрыть") }
             }
             Column(Modifier.fillMaxWidth().background(LightGuide.glass, shape).border(1.dp, LightGuide.rim, shape).padding(12.dp)) {
                 Text(status, style = MaterialTheme.typography.titleMedium, color = if (attention) LightGuide.warning else LightGuide.phosphor)
@@ -40,7 +40,7 @@ fun QuickConnectionPanel(status: String, detail: String?, active: String?, sourc
             if (expertExits != null) LightGuideKey("Открыть выходы схемы", expertExits, Modifier.fillMaxWidth())
             else if (!library) LightGuideKey("Сменить конфиг", { library = true }, Modifier.fillMaxWidth(), enabled = sources.isNotEmpty())
             else {
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Конфиг или папка") })
+                InstrumentField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Конфиг или папка") })
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
                     if (rows.isEmpty()) item { Text("Нет подходящих источников", Modifier.padding(12.dp), color = LightGuide.muted) }
                     items(rows, key = { (if (it.folder) "g:" else "p:") + it.id }) { row ->

@@ -1,5 +1,9 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentIconKey
+
 import app.lernet.ui.controls.LightGuide
 
 import androidx.compose.foundation.BorderStroke
@@ -29,12 +33,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,7 +80,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 
-internal enum class RouteEditorView { SCHEME, LIST }
+
 
 /** A viewport transform only: it never changes rules, targets or saved node positions. */
 internal data class RouteCanvasTransform(val zoom: Float = 1f, val pan: Offset = Offset.Zero) {
@@ -268,17 +269,17 @@ internal fun RouteEditorCanvas(
             }
         } else Surface(Modifier.align(Alignment.TopEnd).padding(10.dp), color = LightGuide.panel, shape = RoundedCornerShape(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                TextButton(onClick = { zoom(transform.zoom - .15f) }) { Text("−") }
+                InstrumentAuxKey(onClick = { zoom(transform.zoom - .15f) }) { Text("−") }
                 Text("${(transform.zoom * 100).roundToInt()}%", color = LightGuide.muted, fontSize = 12.sp)
-                TextButton(onClick = { zoom(transform.zoom + .15f) }) { Text("+") }
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = { zoom(transform.zoom + .15f) }) { Text("+") }
+                InstrumentAuxKey(onClick = {
                     transform = RouteCanvasTransform.fit(bounds, viewport, density)
                     fitted = true
                 }) {
                     Text("Вписать")
                 }
                 onArrange?.let { arrange ->
-                    TextButton(onClick = {
+                    InstrumentAuxKey(onClick = {
                         arrange()
                         fitted = false
                     }) { Text(app.lernet.engine.text.SchemaWords.ALIGN) }
@@ -314,7 +315,7 @@ internal fun RouteEditorNodeActions(selected: Boolean, onAdd: (() -> Unit)?, con
     Box(Modifier.width(210.dp).height(126.dp).hoverable(interaction)) {
         content()
         if (onAdd != null && (selected || hovered)) {
-            FilledIconButton(
+            InstrumentIconKey(
                 onClick = onAdd,
                 modifier = Modifier.offset(x = 83.dp, y = 82.dp).size(44.dp)
                     .semantics { contentDescription = "Добавить дочернее правило" },
@@ -450,8 +451,8 @@ internal fun RouteEditorModal(
                 }
                 HorizontalDivider(color = LightGuide.outline)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    if (showCancel) TextButton(onClick = onDismiss) { Text("Отмена · Esc") }
-                    Button(onClick = onSave, enabled = canSave) { Text("$saveText · Ctrl+Enter") }
+                    if (showCancel) InstrumentAuxKey(onClick = onDismiss) { Text("Отмена · Esc") }
+                    InstrumentCommand(onClick = onSave, enabled = canSave) { Text("$saveText · Ctrl+Enter") }
                 }
             }
         }

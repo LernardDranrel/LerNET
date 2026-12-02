@@ -1,15 +1,20 @@
 package app.lernet.ui.diag
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCard
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import android.app.Activity
-import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,19 +23,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -42,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -57,13 +53,11 @@ import app.lernet.R
 import app.lernet.engine.text.JournalWords
 import app.lernet.engine.TrafficDisplay
 import app.lernet.engine.live.ChannelHealth
-import app.lernet.engine.live.ChannelWatch
 import app.lernet.engine.live.LiveConn
 import app.lernet.engine.live.LiveConnStatus
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import app.lernet.log.LogShare
-import app.lernet.ui.components.PanelCard
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberCompactMetrics
 import app.lernet.ui.routes.ink
@@ -78,21 +72,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
-import app.lernet.engine.live.LiveVia
 import app.lernet.ui.routes.RouteTone
 import app.lernet.ui.theme.LerNetOk
 import app.lernet.ui.theme.lernetButton
-import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 
 /** Audit J7 (mockup m5): what the user filters by — through the VPN, direct, no reply. */
@@ -143,27 +132,27 @@ fun DiagScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.diag_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    InstrumentIconKey(onClick = onBack) {
                         Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back))
                     }
                 },
                 actions = {
-                    IconButton(onClick = { onIntent(DiagIntent.SetRecording(!state.recording)) }, Modifier.testTag("journal_live")) {
+                    InstrumentIconKey(onClick = { onIntent(DiagIntent.SetRecording(!state.recording)) }, Modifier.testTag("journal_live")) {
                         Icon(
                             if (state.recording) LerNetSymbols.pause() else LerNetSymbols.record(),
                             contentDescription = stringResource(if (state.recording) R.string.journal_live_pause else R.string.journal_live_resume),
                             tint = if (state.recording) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = { menu = true }, Modifier.testTag("journal_more")) {
+                    InstrumentIconKey(onClick = { menu = true }, Modifier.testTag("journal_more")) {
                         Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.journal_more))
                     }
-                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.journal_copy)) }, onClick = { menu = false; onIntent(DiagIntent.CopyLogs) })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.journal_share)) }, onClick = { menu = false; onIntent(DiagIntent.ShareLogs) })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.journal_save_record)) }, onClick = { menu = false; onIntent(DiagIntent.ExportRecording) })
+                    InstrumentMenu(menu, onDismissRequest = { menu = false }) {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.journal_copy)) }, onClick = { menu = false; onIntent(DiagIntent.CopyLogs) })
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.journal_share)) }, onClick = { menu = false; onIntent(DiagIntent.ShareLogs) })
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.journal_save_record)) }, onClick = { menu = false; onIntent(DiagIntent.ExportRecording) })
                         HorizontalDivider()
-                        DropdownMenuItem(text = { Text(stringResource(R.string.expert_device_network)) }, onClick = { menu = false; onOpenNetwork() })
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.expert_device_network)) }, onClick = { menu = false; onOpenNetwork() })
                     }
                 },
                 scrollBehavior = scroll,
@@ -192,7 +181,7 @@ fun DiagScreen(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item {
-                OutlinedTextField(
+                InstrumentField(
                     query, { query = it }, Modifier.fillMaxWidth().testTag("journal_search"), singleLine = true,
                     placeholder = { Text(stringResource(R.string.journal_search)) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -203,7 +192,7 @@ fun DiagScreen(
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     JournalFilter.entries.forEach { option ->
-                        FilterChip(filter == option, { filter = option }, label = { Text(stringResource(option.label)) },
+                        InstrumentChoice(filter == option, { filter = option }, label = { Text(stringResource(option.label)) },
                             modifier = Modifier.testTag("journal_filter_${option.name.lowercase()}"))
                     }
                 }
@@ -311,7 +300,7 @@ private fun JournalDetails(row: LiveConn, title: String, ping: String?, onPing: 
         model.uid?.let { Text(JournalWords.uidLabeled(it), style = MaterialTheme.typography.bodySmall, color = muted) }
         model.pid?.let { PidLine(it) }
         if (model.hasCapturedContent) {
-            TextButton(onClick = { contentOpen = !contentOpen }, modifier = Modifier.heightIn(min = 48.dp)) {
+            InstrumentAuxKey(onClick = { contentOpen = !contentOpen }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(if (contentOpen) R.string.diag_payload_hide else R.string.diag_payload_show))
             }
             if (contentOpen) {
@@ -325,7 +314,7 @@ private fun JournalDetails(row: LiveConn, title: String, ping: String?, onPing: 
             Text(stringResource(if (model.wire == DiagSnapshot.Wire.TLS) R.string.diag_payload_encrypted else R.string.diag_payload_unavailable),
                 style = MaterialTheme.typography.bodySmall, color = muted)
         }
-        OutlinedButton(onClick = onPing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("journal_ping")) {
+        InstrumentKey(onClick = onPing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("journal_ping")) {
             Text(stringResource(R.string.journal_check))
         }
         if (!ping.isNullOrBlank()) {
@@ -424,9 +413,8 @@ private fun debugSampleRows(live: List<LiveConn>): List<LiveConn> {
 
 @Composable
 private fun EmptyNote(text: String) {
-    Card(
+    InstrumentCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
     ) {
         Text(
             text,

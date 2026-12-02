@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.engine.RunMode
@@ -42,7 +43,8 @@ class SettingsProxyScreenshotTest {
                 )
             }
         }
-        rule.onNodeWithTag("settings_run_mode").assertIsDisplayed()
+        rule.onNodeWithTag("settings_open_proxy").performClick()
+        rule.onNodeWithText("Локальный прокси").assertIsDisplayed()
         rule.onNodeWithText("127.0.0.1:2080", substring = true).assertExists()
         val file = File("build/reports/ui/mobile-settings-proxy.png")
         file.parentFile?.mkdirs()

@@ -1,21 +1,16 @@
 package app.lernet.ui.home
 
+import app.lernet.ui.controls.ConnectionConsole
 import android.os.SystemClock
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.engine.policy.VpnAction
@@ -34,6 +29,7 @@ internal fun ConnectionHero(
     onToggle: () -> Unit,
     // Holding and failure already offer the action next to their explanation.
     showAction: Boolean = true,
+    source: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val signal = when (vpn.tone) {
@@ -50,11 +46,15 @@ internal fun ConnectionHero(
     }
     val compact = rememberCompactMetrics().compact
     var lockedUntil by remember { mutableLongStateOf(0L) }
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    val hint = when {
+        vpn.action == VpnAction.WAIT -> null
+        !enabled -> R.string.home_choose_before_connect
+        !showAction -> null
+        vpn.action == VpnAction.DISCONNECT -> R.string.home_tap_disconnect
+        else -> R.string.home_tap_connect
+    }
+    ConnectionConsole(status, hint?.let { stringResource(it) },
+        if (vpn == VpnStatus.OFF) scheme.onSurface else signal, source = source, power = {
         ConnectionPowerButton(
             action = action,
             status = status,
@@ -72,26 +72,5 @@ internal fun ConnectionHero(
                 }
             },
         )
-        Text(
-            status,
-            style = MaterialTheme.typography.headlineMedium,
-            color = if (vpn == VpnStatus.OFF) scheme.onSurface else signal,
-            textAlign = TextAlign.Center,
-        )
-        val hint = when {
-            vpn.action == VpnAction.WAIT -> null
-            !enabled -> R.string.home_choose_before_connect
-            !showAction -> null
-            vpn.action == VpnAction.DISCONNECT -> R.string.home_tap_disconnect
-            else -> R.string.home_tap_connect
-        }
-        hint?.let {
-            Text(
-                stringResource(it),
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
+    })
 }

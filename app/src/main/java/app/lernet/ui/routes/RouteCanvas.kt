@@ -1,10 +1,12 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -18,13 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +49,6 @@ import app.lernet.R
 import app.lernet.config.repo.RuleNodeRecord
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.theme.LerNetAccent
-import app.lernet.ui.theme.LerNetBlack
 import app.lernet.ui.theme.LerNetDimens
 import app.lernet.ui.theme.LerNetWarn
 import app.lernet.ui.theme.lernetButton
@@ -260,7 +257,7 @@ private fun ColumnScope.CanvasBoard(
                 selectedRect.left < canvasSize.width &&
                 buttonTop + buttonSize <= canvasSize.height
             ) {
-                IconButton(
+                InstrumentIconKey(
                     onClick = { onIntent(RouteEditorIntent.AddChild(selectedNode.id)) },
                     modifier = Modifier
                         .offset {
@@ -381,7 +378,7 @@ private fun canvasNodes(
                         )
                         if (sourceCount > 1) ChannelPortalMark(sourceCount, Modifier.padding(start = 6.dp))
                         if (name in freePipes) {
-                            IconButton(onClick = { onIntent(RouteEditorIntent.RemovePipe(name)) }) {
+                            InstrumentIconKey(onClick = { onIntent(RouteEditorIntent.RemovePipe(name)) }) {
                                 Icon(
                                     LerNetSymbols.delete(),
                                     contentDescription = stringResource(R.string.route_pipe_delete),
@@ -565,7 +562,7 @@ private fun RuleNodeContent(
             OutcomeStub(node.action, node.pipeName, branching)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
+            InstrumentAuxKey(
                 onClick = onEdit,
                 modifier = Modifier.weight(1f).lernetButton(),
             ) {
@@ -573,7 +570,7 @@ private fun RuleNodeContent(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.canvas_properties))
             }
-            IconButton(onClick = onDelete) {
+            InstrumentIconKey(onClick = onDelete) {
                 Icon(
                     LerNetSymbols.delete(),
                     contentDescription = stringResource(R.string.rule_delete_node),

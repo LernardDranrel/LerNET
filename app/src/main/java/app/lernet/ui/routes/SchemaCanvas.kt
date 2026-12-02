@@ -1,5 +1,8 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -9,11 +12,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,19 +84,19 @@ internal fun SchemaCanvasControls(
                 state.switchMode(if (it) CanvasMode.Pan else CanvasMode.Select)
             }) { Icon(LerNetSymbols.pan(), contentDescription = stringResource(R.string.canvas_pan)) }
             val zoomOutLabel = stringResource(R.string.expert_graph_zoom_out)
-            IconButton({ state.viewport.zoomBy(0.8f, zoomAnchor) }, enabled = state.viewport.scale > 0.1f,
+            InstrumentIconKey({ state.viewport.zoomBy(0.8f, zoomAnchor) }, enabled = state.viewport.scale > 0.1f,
                 modifier = Modifier.semantics { contentDescription = zoomOutLabel }) {
                 Text("−", style = MaterialTheme.typography.titleLarge)
             }
             Text("${state.viewport.scalePercent}%", style = MaterialTheme.typography.labelLarge)
-            IconButton({ state.viewport.zoomBy(1.25f, zoomAnchor) }, enabled = state.viewport.scale < 5f) {
+            InstrumentIconKey({ state.viewport.zoomBy(1.25f, zoomAnchor) }, enabled = state.viewport.scale < 5f) {
                 Icon(LerNetSymbols.add(), contentDescription = stringResource(R.string.expert_graph_zoom_in))
             }
-            onHelp?.let { IconButton(it) { Icon(LerNetSymbols.help(), contentDescription = stringResource(R.string.canvas_help)) } }
+            onHelp?.let { InstrumentIconKey(it) { Icon(LerNetSymbols.help(), contentDescription = stringResource(R.string.canvas_help)) } }
         }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onCenter) { Text(stringResource(R.string.expert_graph_root)) }
-            onAlign?.let { TextButton(it) { Text(stringResource(R.string.expert_align_graph)) } }
+            InstrumentAuxKey(onCenter) { Text(stringResource(R.string.expert_graph_root)) }
+            onAlign?.let { InstrumentAuxKey(it) { Text(stringResource(R.string.expert_align_graph)) } }
         }
     }
 }

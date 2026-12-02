@@ -63,9 +63,9 @@ fun ReportSearch(snapshot: NetworkSnapshot) {
     val matches = remember(index, query) { index.find(query) }
     var selected by remember(snapshot) { mutableStateOf<ReportEntry?>(null) }
     Column {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().testTag("report_search"), singleLine = true,
+        InstrumentField(query, { query = it }, Modifier.fillMaxWidth().testTag("report_search"), singleLine = true,
             label = { Text("Поиск по всему снимку") }, trailingIcon = if (query.isBlank()) null else {
-                { TextButton({ query = "" }) { Text("Сбросить") } }
+                { InstrumentAuxKey({ query = "" }) { Text("Сбросить") } }
             })
         if (query.isNotBlank()) {
             Text("Найдено: ${matches.size}", style = MaterialTheme.typography.labelSmall,
@@ -81,7 +81,7 @@ fun ReportSearch(snapshot: NetworkSnapshot) {
         }
     }
     selected?.let { entry ->
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text(entry.title) }, text = {
+        InstrumentDialog(onDismissRequest = { selected = null }, title = { Text(entry.title) }, text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 entry.finding?.let { finding ->

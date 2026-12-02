@@ -1,5 +1,11 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.BranchGlyph
+import app.lernet.ui.controls.BranchIcon
+import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.InstrumentCard
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -14,12 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import app.lernet.ui.icons.LerNetSymbols
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -163,7 +166,7 @@ internal fun ExpertGraph(
     }
     val nodes = buildList {
         add(canvasNode(PolicyCanvasKeys.ROOT) {
-            Card(
+            InstrumentCard(
                 onClick = { onSelect?.invoke(PolicyCanvasKeys.ROOT) ?: onRoot() },
                 modifier = cardModifier(),
                 border = if (selectedKey == PolicyCanvasKeys.ROOT || highlightRoot) BorderStroke(2.dp, pathColor) else null,
@@ -171,7 +174,7 @@ internal fun ExpertGraph(
                 SchemaNodeSurface(Modifier.fillMaxWidth().weight(1f)) {
                     // The same face as on Windows: «Весь трафик · Начало схемы · Проверка условий → ИНАЧЕ»;
                     // the scope is named in the picker above.
-                    ChipTitle(app.lernet.ui.controls.BranchGlyph.DEVICE, app.lernet.engine.text.SchemaWords.ROOT_TITLE)
+                    ChipTitle(BranchGlyph.DEVICE, app.lernet.engine.text.SchemaWords.ROOT_TITLE)
                     Text(app.lernet.engine.text.SchemaWords.ROOT_SUBTITLE, style = MaterialTheme.typography.bodySmall)
                     Text(stringResource(R.string.expert_branching_root), style = MaterialTheme.typography.bodySmall)
                 }
@@ -188,7 +191,7 @@ internal fun ExpertGraph(
                 else -> MaterialTheme.colorScheme.surfaceContainerHighest
             }
             add(canvasNode(PolicyCanvasKeys.node(node.id)) {
-                Card(
+                InstrumentCard(
                     onClick = { onSelect?.invoke(PolicyCanvasKeys.node(node.id)) ?: onEdit(node) },
                     colors = CardDefaults.cardColors(containerColor = fill),
                     modifier = cardModifier(),
@@ -204,7 +207,7 @@ internal fun ExpertGraph(
                         } else {
                             node.title.ifBlank { stringResource(R.string.expert_rule_unnamed) }
                         }
-                        ChipTitle(app.lernet.ui.controls.BranchGlyph.forNode(node.target, tree.nodes.any {
+                        ChipTitle(BranchGlyph.forNode(node.target, tree.nodes.any {
                             it.parentId == node.id && !it.detached }), nodeTitle, inactiveNode)
                         Text(
                             if (tree.nodes.any { it.parentId == node.id && !it.detached }) {
@@ -239,13 +242,13 @@ internal fun ExpertGraph(
         }
         channelNodes.forEach { channel ->
             add(canvasNode(PolicyCanvasKeys.channel(channel.id)) {
-                Card(
+                InstrumentCard(
                     onClick = { onChannel(channel.id) }, modifier = cardModifier(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
                     border = if (channel.id in highlightedChannels) BorderStroke(2.dp, pathColor) else null,
                 ) {
                     SchemaNodeSurface(Modifier.fillMaxWidth().weight(1f), containerColor = MaterialTheme.colorScheme.tertiaryContainer) {
-                        ChipTitle(app.lernet.ui.controls.BranchGlyph.CHANNEL, stringResource(R.string.expert_channel, channel.name))
+                        ChipTitle(BranchGlyph.CHANNEL, stringResource(R.string.expert_channel, channel.name))
                         Text(
                             targetTitle(channel.target, bundle, policy), style = MaterialTheme.typography.bodySmall,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -261,7 +264,7 @@ internal fun ExpertGraph(
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
-                    if (!readOnly) IconButton({ onChannel(channel.id) }) {
+                    if (!readOnly) InstrumentIconKey({ onChannel(channel.id) }) {
                         Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.expert_node_options))
                     }
                 }
@@ -369,7 +372,7 @@ internal fun ExpertGraph(
                         (world(selectedKey) + Offset(NODE_WIDTH / 2f, nodeHeight)) * density,
                     )
                     val point = bottom + Offset(-24f * density, 8f * density)
-                    FilledIconButton({ onAdd(selectedNode) }, Modifier
+                    InstrumentIconKey({ onAdd(selectedNode) }, Modifier
                         .offset { IntOffset(point.x.roundToInt(), point.y.roundToInt()) }.size(48.dp)) {
                         Icon(app.lernet.ui.icons.LerNetSymbols.add(), contentDescription = stringResource(R.string.expert_add_child))
                     }
@@ -381,10 +384,10 @@ internal fun ExpertGraph(
 
 /** Top-down layout centers each parent over its children; root and channels have their own rows. */
 @Composable
-private fun ChipTitle(kind: app.lernet.ui.controls.BranchGlyph, title: String, inactive: Boolean = false) {
+private fun ChipTitle(kind: BranchGlyph, title: String, inactive: Boolean = false) {
     androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-        app.lernet.ui.controls.BranchIcon(kind, if (inactive) app.lernet.ui.controls.LightGuide.muted else kind.signal)
+        BranchIcon(kind, if (inactive) LightGuide.muted else kind.signal)
         Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -1,5 +1,11 @@
 package app.lernet.ui.settings
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCheck
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+
 import android.content.pm.ApplicationInfo
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,17 +18,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -86,7 +87,7 @@ fun AppsThroughVpnScreen(bypass: Set<String>, onChange: (Set<String>) -> Unit, o
             TopAppBar(
                 title = { Text(stringResource(R.string.apps_title)) },
                 navigationIcon = {
-                    IconButton(onBack) { Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back)) }
+                    InstrumentIconKey(onBack) { Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back)) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
@@ -106,13 +107,13 @@ fun AppsThroughVpnScreen(bypass: Set<String>, onChange: (Set<String>) -> Unit, o
                     color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 4.dp))
             }
             item {
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
+                InstrumentField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
                     placeholder = { Text(stringResource(R.string.apps_search)) })
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(showSystem, { showSystem = !showSystem }, label = { Text(stringResource(R.string.apps_system)) })
-                    if (bypass.isNotEmpty()) TextButton({ set(emptySet()) }, Modifier.heightIn(min = 48.dp)) {
+                    InstrumentChoice(showSystem, { showSystem = !showSystem }, label = { Text(stringResource(R.string.apps_system)) })
+                    if (bypass.isNotEmpty()) InstrumentAuxKey({ set(emptySet()) }, Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.apps_all_on))
                     }
                 }
@@ -133,7 +134,7 @@ fun AppsThroughVpnScreen(bypass: Set<String>, onChange: (Set<String>) -> Unit, o
                         Text(app.label, style = MaterialTheme.typography.bodyLarge)
                         Text(app.packageName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Checkbox(through, onCheckedChange = null)
+                    InstrumentCheck(through, onCheckedChange = null)
                 }
             }
         }

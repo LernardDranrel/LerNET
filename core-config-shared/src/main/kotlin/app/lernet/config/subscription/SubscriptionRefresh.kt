@@ -20,6 +20,7 @@ data class SubscribedConfig(
     val name: String,
     val outbounds: List<NormalizedOutbound>,
     val selectedOutboundId: String,
+    val extensionsJson: String? = null,
 ) {
     val selectedOutbound: NormalizedOutbound? get() = outbounds.firstOrNull { it.id == selectedOutboundId } ?: outbounds.firstOrNull()
 }
@@ -31,6 +32,7 @@ data class ConfigUpdate(
     val name: String?,
     val outbounds: List<NormalizedOutbound>,
     val selectedOutboundId: String,
+    val extensionsJson: String? = null,
 )
 
 data class RefreshPlan(
@@ -98,7 +100,7 @@ object SubscriptionRefresh {
             val draft = fresh[index]
             val freshHash = hashOf(draft.outbounds)
             val sameName = draft.name == config.name
-            if (freshHash == hashOf(config.outbounds) && sameName) {
+            if (freshHash == hashOf(config.outbounds) && sameName && draft.extensionsJson == config.extensionsJson) {
                 unchanged++
                 newOrigins[config.id] = SubscriptionOrigin(draft.name, freshHash)
                 return@forEach
@@ -110,7 +112,7 @@ object SubscriptionRefresh {
                 if (outbound.id == freshSelected.id && currentSelected != null) outbound.copy(id = currentSelected.id) else outbound
             }
             val selectedId = currentSelected?.id ?: freshSelected.id
-            updates += ConfigUpdate(config.id, if (sameName) null else draft.name, outbounds, selectedId)
+            updates += ConfigUpdate(config.id, if (sameName) null else draft.name, outbounds, selectedId, draft.extensionsJson)
             newOrigins[config.id] = SubscriptionOrigin(draft.name, freshHash)
         }
 

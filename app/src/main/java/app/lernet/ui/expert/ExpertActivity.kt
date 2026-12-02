@@ -1,5 +1,10 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -23,12 +28,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -140,7 +141,7 @@ internal fun ExpertActivity(
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { header(totalRate) }
             item {
-                OutlinedTextField(
+                InstrumentField(
                     query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text(stringResource(R.string.expert_activity_search)) }
                 )
@@ -151,7 +152,7 @@ internal fun ExpertActivity(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ExpertActivityFilter.entries.forEach { option ->
-                        FilterChip(filter == option, { filter = option }, label = { Text(stringResource(option.label)) })
+                        InstrumentChoice(filter == option, { filter = option }, label = { Text(stringResource(option.label)) })
                     }
                 }
             }
@@ -171,7 +172,7 @@ internal fun ExpertActivity(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.expert_history_limit, runtime.connectionHistoryLimit),
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(onClear, enabled = runtime.connections.isNotEmpty()) { Text(stringResource(R.string.expert_history_clear)) }
+                    InstrumentAuxKey(onClear, enabled = runtime.connections.isNotEmpty()) { Text(stringResource(R.string.expert_history_clear)) }
                 }
             }
         }
@@ -179,7 +180,7 @@ internal fun ExpertActivity(
     detail?.let { selected ->
         val connection = runtime.connections.firstOrNull { it.id == selected.id && it.identity == selected.identity }
             ?: selected.copy(active = selected.active.takeIf { it == false })
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { detail = null }, title = { Text(stringResource(R.string.expert_flow_details)) },
             text = {
                 Column(
@@ -187,16 +188,16 @@ internal fun ExpertActivity(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ExpertConnectionDetails(connection, runtime, bundle)
-                    TextButton({
+                    InstrumentAuxKey({
                         detail = null
                         onSimulate(connection, false)
                     }) { Text(stringResource(R.string.expert_flow_simulate)) }
-                    TextButton({
+                    InstrumentAuxKey({
                         detail = null
                         onSimulate(connection, true)
                     }) { Text(stringResource(R.string.expert_flow_path)) }
                 }
-            }, confirmButton = { TextButton({ detail = null }) { Text(stringResource(R.string.expert_close)) } }
+            }, confirmButton = { InstrumentAuxKey({ detail = null }) { Text(stringResource(R.string.expert_close)) } }
         )
     }
 }
@@ -205,8 +206,8 @@ internal fun ExpertActivity(
 internal fun ExpertConnectionDetails(connection: ExpertConnectionObservation, runtime: ExpertRuntimeState, bundle: TransferBundle) {
     var content by rememberSaveable(connection.identity, connection.id) { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(!content, { content = false }, label = { Text("Сведения") })
-        FilterChip(content, { content = true }, label = { Text("Данные и передачи") })
+        InstrumentChoice(!content, { content = false }, label = { Text("Сведения") })
+        InstrumentChoice(content, { content = true }, label = { Text("Данные и передачи") })
     }
     if (content) {
         ActivityFlowContent(connection.inspection, connection.network, connection.sniffedProtocol)
@@ -329,7 +330,7 @@ private fun ActivityTrafficRow(
             },
             style = MaterialTheme.typography.labelSmall
         )
-        TextButton(onDetails) { Text(stringResource(R.string.expert_flow_details)) }
+        InstrumentAuxKey(onDetails) { Text(stringResource(R.string.expert_flow_details)) }
     }
 }
 
@@ -359,7 +360,7 @@ private fun ActivityTrafficPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("$title · ${flows.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            FilterChip(live, {
+            InstrumentChoice(live, {
                 if (live) {
                     live = false
                 } else {
@@ -464,9 +465,9 @@ private fun ActivityFlowContent(inspection: FlowInspection?, network: String?, p
     )
     Text("Просмотр в памяти текущей сессии. В обычный журнал содержимое не записывается.", style = MaterialTheme.typography.bodySmall)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(upload, { upload = true }, label = { Text("↑ От программы") })
-        FilterChip(!upload, { upload = false }, label = { Text("↓ К программе") })
-        FilterChip(hex, { hex = !hex }, label = { Text("HEX") })
+        InstrumentChoice(upload, { upload = true }, label = { Text("↑ От программы") })
+        InstrumentChoice(!upload, { upload = false }, label = { Text("↓ К программе") })
+        InstrumentChoice(hex, { hex = !hex }, label = { Text("HEX") })
     }
     Text(
         "Начало потока · ${inspection.bytes(upload).size}/${FlowInspection.PREFIX_LIMIT} байт",

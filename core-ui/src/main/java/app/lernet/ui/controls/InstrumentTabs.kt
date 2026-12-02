@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun <T> InstrumentTabs(
     items: List<T>, selected: T, title: (T) -> String, onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier, tag: (T) -> String = { title(it) },
+    modifier: Modifier = Modifier, tag: (T) -> String = { title(it) }, enabled: (T) -> Boolean = { true },
 ) {
     if (items.isEmpty()) return
     val shape = RoundedCornerShape(4.dp)
@@ -57,7 +57,7 @@ fun <T> InstrumentTabs(
                 Box(Modifier.width(width).heightIn(min = 45.dp).clip(shape)
                     .background(Brush.verticalGradient(listOf(if (active) LightGuide.bevel else LightGuide.rim, face, face)))
                     .border(1.dp, if (active) LightGuide.bevel else LightGuide.rim, shape)
-                    .selectable(active, role = Role.Tab) { onSelect(item) }.testTag(tag(item))
+                    .selectable(active, enabled = enabled(item), role = Role.Tab) { onSelect(item) }.testTag(tag(item))
                     .padding(horizontal = 3.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
                     if (active) Spacer(Modifier.align(Alignment.TopCenter).width(17.dp).height(2.dp)
                         .background(LightGuide.accent, shape))
@@ -67,4 +67,16 @@ fun <T> InstrumentTabs(
             }
         }
     }
+}
+
+enum class RoutePresentation(val title: String, val tag: String) {
+    LIST("Список", "branch-list-open"),
+    MAP("Схема", "branch-map-open"),
+    CANVAS("Расположение", "branch-canvas-open"),
+}
+
+@Composable
+fun RouteViewSelector(view: RoutePresentation, select: (RoutePresentation) -> Unit, graphAvailable: Boolean = true) {
+    InstrumentTabs(RoutePresentation.entries, view, { it.title }, select,
+        tag = { it.tag }, enabled = { it == RoutePresentation.LIST || graphAvailable })
 }

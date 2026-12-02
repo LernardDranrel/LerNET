@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -66,8 +67,7 @@ class DesktopHomeV3RenderTest {
         try {
             shot(scene, "windows-v3-home")
             val all = texts(scene)
-            // m1: «Правила» in the config line, one attention zone, «Журнал запросов» row instead of recent requests.
-            listOf("Конфиги · 4", "Работа", "Дом", "Отключено", "Правила", "Журнал запросов",
+            listOf("Конфиги · 4", "Работа", "Дом", "Отключено", "Правила", "Журнал",
                 "Пропущенные условия", "Анализ сети ↗").forEach { assertThat(all).contains(it) }
             assertThat(all).doesNotContain("Последние запросы")
             assertThat(all).doesNotContain("Режим подключения")
@@ -117,9 +117,21 @@ class DesktopHomeV3RenderTest {
         })
         try {
             shot(scene, "windows-v3-settings-proxy")
-            val all = texts(scene)
-            listOf(SettingsWords.MODE, SettingsWords.MODE_PROXY, "127.0.0.1:2080", "lernet-a1b2", "Копировать").forEach { assertThat(all).contains(it) }
+            clickTag(scene, "settings_open_runtime")
+            assertThat(texts(scene)).contains(SettingsWords.MODE_PROXY)
+            clickTag(scene, "settings_back")
+            clickTag(scene, "settings_open_proxy")
+            listOf("127.0.0.1:2080", "lernet-a1b2", "Копировать").forEach { assertThat(texts(scene)).contains(it) }
+            shot(scene, "windows-v3-settings-proxy-detail")
         } finally { scene.close(); controller.close() }
+    }
+
+    private fun clickTag(scene: ImageComposeScene, tag: String) {
+        fun find(node: SemanticsNode): SemanticsNode? = if (node.config.getOrNull(SemanticsProperties.TestTag) == tag)
+            node else node.children.firstNotNullOfOrNull(::find)
+        val node = scene.semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }
+        checkNotNull(node) { tag }.config[SemanticsActions.OnClick].action!!.invoke()
+        repeat(5) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); scene.render().close() }
     }
 
     private fun shot(scene: ImageComposeScene, name: String) {

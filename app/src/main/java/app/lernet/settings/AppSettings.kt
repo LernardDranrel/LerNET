@@ -25,4 +25,6 @@ data class AppSettings(
     val proxyPassword: String = "",
     val selectedFolderId: String? = null,
     val edgeAlert: Boolean = false,
+    val interfaceScale: Int = 100,
+    val reduceMotion: Boolean = false,
 )

@@ -1,5 +1,11 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCheck
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,15 +15,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,7 +41,7 @@ private data class InstalledApp(val label: String, val packageName: String)
 @Composable
 internal fun AppSelectionField(values: List<String>, onChange: (List<String>) -> Unit) {
     var pickerOpen by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { pickerOpen = true }, modifier = Modifier.fillMaxWidth()) {
+    InstrumentKey(onClick = { pickerOpen = true }, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.rule_pick_app), Modifier.weight(1f))
         Icon(LerNetSymbols.expandMore(), contentDescription = null)
     }
@@ -65,12 +66,12 @@ private fun InstalledAppDialog(values: List<String>, onChange: (List<String>) ->
             }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
         }
     }
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.rule_pick_app)) },
         text = {
             Column {
-                OutlinedTextField(
+                InstrumentField(
                     value = query,
                     onValueChange = { query = it },
                     label = { Text(stringResource(R.string.rule_search_app)) },
@@ -104,7 +105,7 @@ private fun InstalledAppDialog(values: List<String>, onChange: (List<String>) ->
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Checkbox(
+                                InstrumentCheck(
                                     checked = selected,
                                     onCheckedChange = {
                                         onChange(if (selected) values - app.packageName else values + app.packageName)
@@ -116,6 +117,6 @@ private fun InstalledAppDialog(values: List<String>, onChange: (List<String>) ->
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) } },
+        confirmButton = { InstrumentAuxKey(onClick = onDismiss) { Text(stringResource(R.string.done)) } },
     )
 }

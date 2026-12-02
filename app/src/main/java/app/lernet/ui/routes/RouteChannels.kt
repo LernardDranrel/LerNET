@@ -1,5 +1,8 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -8,10 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +74,7 @@ internal fun ChannelDetailsDialog(
     onDismiss: () -> Unit,
 ) {
     val sources = channelSources(nodes, name)
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.route_channel_title, name)) },
         text = {
@@ -95,6 +96,6 @@ internal fun ChannelDetailsDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+        confirmButton = { InstrumentAuxKey(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
     )
 }

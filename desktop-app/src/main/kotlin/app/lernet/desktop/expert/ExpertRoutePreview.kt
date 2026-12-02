@@ -1,16 +1,17 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentField
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -124,7 +125,7 @@ internal fun ExpertRoutePreview(
                 it.id to "${it.application} · ${it.destination} · ${it.protocol}"
             }, history?.id) { id -> state.connections.firstOrNull { it.id == id }?.let(::load) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     history = null
                     example = PolicySimulationInput()
                     port = ""
@@ -135,7 +136,7 @@ internal fun ExpertRoutePreview(
                     showRecorded = false
                     calculated = false
                 }) { Text(app.lernet.engine.text.PathCheckWords.CREATE) }
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     editable = true; editorOpen = !editorOpen; showRecorded = false
                     version = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
                     calculated = false
@@ -145,7 +146,7 @@ internal fun ExpertRoutePreview(
             history?.let { flow ->
                 Text("${flow.application} → ${flow.destination} · ${flow.protocol}", color = ExpertColors.text)
                 Text("Наблюдалось: ${flow.decision}", color = ExpertColors.muted, fontSize = 12.sp)
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     showRecorded = version != PreviewVersion.RECORDED || !showRecorded
                     version = PreviewVersion.RECORDED
                     editorOpen = false
@@ -156,11 +157,11 @@ internal fun ExpertRoutePreview(
                 if (state.connections.isEmpty()) app.lernet.engine.text.PathCheckWords.HISTORY_FIRST
                 else "Выбери соединение выше. Его исходные данные останутся неизменными.", color = ExpertColors.muted)
             if (history != null || editable) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(version == PreviewVersion.APPLIED || version == PreviewVersion.SAVED, {
+                InstrumentChoice(version == PreviewVersion.APPLIED || version == PreviewVersion.SAVED, {
                     version = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
                     showRecorded = false; calculated = true
                 }, label = { Text(app.lernet.engine.text.PathCheckWords.CURRENT) })
-                if (state.hasDraftChanges) FilterChip(version == PreviewVersion.DRAFT, {
+                if (state.hasDraftChanges) InstrumentChoice(version == PreviewVersion.DRAFT, {
                     version = PreviewVersion.DRAFT; showRecorded = false; calculated = true
                 }, label = { Text(app.lernet.engine.text.PathCheckWords.WITH_EDITS) })
             }
@@ -169,19 +170,19 @@ internal fun ExpertRoutePreview(
             if (history != null && version == PreviewVersion.RECORDED && policy == null) ExpertMessage("Записанная схема недоступна",
                 "Снимок схемы этого соединения не сохранён. Его прежний путь нельзя подсветить, но можно выполнить расчёт по текущей схеме.", warning = true)
             if (editorOpen) {
-                OutlinedTextField(example.domain.orEmpty(), { example = example.copy(domain = it.known()) }, Modifier.fillMaxWidth(),
+                InstrumentField(example.domain.orEmpty(), { example = example.copy(domain = it.known()) }, Modifier.fillMaxWidth(),
                     label = { Text(app.lernet.engine.text.PathCheckWords.DOMAIN) }, singleLine = true, enabled = editable)
-                OutlinedTextField(example.destinationIp.orEmpty(), { example = example.copy(destinationIp = it.known()) }, Modifier.fillMaxWidth(),
+                InstrumentField(example.destinationIp.orEmpty(), { example = example.copy(destinationIp = it.known()) }, Modifier.fillMaxWidth(),
                     label = { Text("IP назначения, если известен") }, singleLine = true, enabled = editable,
                     isError = !validPreviewIp(example.destinationIp))
-                OutlinedTextField(example.processName.orEmpty(), { example = example.copy(processName = it.known()) }, Modifier.fillMaxWidth(),
+                InstrumentField(example.processName.orEmpty(), { example = example.copy(processName = it.known()) }, Modifier.fillMaxWidth(),
                     label = { Text(app.lernet.engine.text.PathCheckWords.PROCESS) }, singleLine = true, enabled = editable)
                 if (editable) ExpertSelect("Транспорт", listOf(null to "Неизвестен", "tcp" to "TCP", "udp" to "UDP", "icmp" to "ICMP"),
                     example.network) { example = example.copy(network = it) }
                 else Text("Транспорт: ${example.network ?: "неизвестен"}", color = ExpertColors.muted)
-                TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть дополнительные данные" else "Дополнительные данные") }
+                InstrumentAuxKey(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть дополнительные данные" else "Дополнительные данные") }
                 if (advanced) {
-                    OutlinedTextField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text(app.lernet.engine.text.PathCheckWords.PORT) },
+                    InstrumentField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text(app.lernet.engine.text.PathCheckWords.PORT) },
                         singleLine = true, isError = invalidPort, enabled = editable)
                     if (editable) {
                         val protocols = listOf(null to "Неизвестен", "tls" to "TLS", "http" to "HTTP", "quic" to "QUIC", "dns" to "DNS")
@@ -195,16 +196,16 @@ internal fun ExpertRoutePreview(
                         Text("${app.lernet.engine.text.PathCheckWords.PROTOCOL}: ${example.protocol ?: app.lernet.engine.text.PathCheckWords.UNKNOWN.lowercase()}", color = ExpertColors.muted)
                         Text("Страна IP: ${example.geoCountry ?: "неизвестна"}", color = ExpertColors.muted)
                     }
-                    OutlinedTextField(example.sourceIp.orEmpty(), { example = example.copy(sourceIp = it.known()) }, Modifier.fillMaxWidth(),
+                    InstrumentField(example.sourceIp.orEmpty(), { example = example.copy(sourceIp = it.known()) }, Modifier.fillMaxWidth(),
                         label = { Text("IP источника, если известен") }, singleLine = true, enabled = editable,
                         isError = !validPreviewIp(example.sourceIp))
-                    OutlinedTextField(sourcePort, { sourcePort = it }, Modifier.fillMaxWidth(), label = { Text(app.lernet.engine.text.PathCheckWords.SOURCE_PORT) },
+                    InstrumentField(sourcePort, { sourcePort = it }, Modifier.fillMaxWidth(), label = { Text(app.lernet.engine.text.PathCheckWords.SOURCE_PORT) },
                         singleLine = true, isError = invalidSourcePort, enabled = editable)
                 }
             }
             if (invalidPort || invalidSourcePort || invalidAddress) ExpertMessage("Проверь параметры примера",
                 app.lernet.engine.text.PathCheckWords.INVALID_EXAMPLE + " Порты — от 0 до 65535, адреса — числовые IPv4 или IPv6.", error = true)
-            if (history != null || editable) Button(onClick = {
+            if (history != null || editable) InstrumentCommand(onClick = {
                 if (version == PreviewVersion.RECORDED) version = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
                 showRecorded = false; calculated = true
             }, enabled = !invalidPort && !invalidSourcePort && !invalidAddress) { Text(app.lernet.engine.text.PathCheckWords.RUN) }
@@ -255,7 +256,7 @@ internal fun ExpertRoutePreview(
                         selectedCandidate?.rule?.nodeIds?.isEmpty() == true), possiblePath = selectedCandidate != null,
                     readOnly = true)
                 if (!showRecorded && preview?.confidence == PolicyPreviewConfidence.MATCHED) preview?.scopes.orEmpty().distinct().forEach { scope ->
-                    TextButton(onClick = { onIntent(ExpertIntent.SelectScope(scope)); openRoutes() }) {
+                    InstrumentAuxKey(onClick = { onIntent(ExpertIntent.SelectScope(scope)); openRoutes() }) {
                         Text("Редактировать: ${ExpertPolicyEditing.scopeName(scope, state)}")
                     }
                 }

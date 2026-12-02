@@ -18,6 +18,7 @@ internal object DesktopSubscriptions {
                 name = profile.name,
                 outbounds = profile.outbounds.map { it.model() },
                 selectedOutboundId = profile.selectedOutboundId,
+                extensionsJson = profile.extensionsJson,
             )
         }
 
@@ -67,6 +68,7 @@ internal object DesktopSubscriptions {
                 name = update.name ?: profile.name,
                 outbounds = update.outbounds.map { StoredOutbound(it.id, it.tag, it.type, it.singBoxJson) },
                 selectedOutboundId = update.selectedOutboundId,
+                extensionsJson = update.extensionsJson,
             )
         } + added
         val selected = when {

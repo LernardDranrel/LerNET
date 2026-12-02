@@ -61,7 +61,7 @@ fun FolderConnectionDialog(
             Row(Modifier.fillMaxWidth().clickable(role = Role.Switch) { swap = !swap }.padding(vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Смена выхода при сбое", Modifier.weight(1f))
-                Switch(swap, onCheckedChange = null)
+                InstrumentSwitch(swap, onCheckedChange = null)
             }
             if (swap) {
                 Text("Страна после сбоя", style = MaterialTheme.typography.labelLarge)
@@ -93,7 +93,7 @@ private fun ChoiceSheet(title: String, choices: List<Pair<String, String>>, clos
     var search by remember(title) { mutableStateOf("") }
     ExpertFormDialog(onDismissRequest = close, title = { Text(title) }, text = {
         Column(Modifier.fillMaxWidth()) {
-            OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Поиск") }, singleLine = true)
+            InstrumentField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Поиск") }, singleLine = true)
             val visible = choices.filter { it.first.contains(search, true) || it.second.contains(search, true) }
             LazyColumn(Modifier.fillMaxWidth().height((choices.size.coerceIn(1, 6) * 46).dp)) {
                 items(visible, key = { it.first }) { (id, label) ->

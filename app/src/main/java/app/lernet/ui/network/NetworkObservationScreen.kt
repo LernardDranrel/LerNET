@@ -1,5 +1,17 @@
 package app.lernet.ui.network
 
+import app.lernet.ui.controls.ReportContentsDialog
+import app.lernet.ui.controls.ReportSearch
+import app.lernet.ui.controls.ReportTabs
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCard
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentSwitch
+
 import app.lernet.engine.net.observation.NetworkTable
 import app.lernet.engine.net.observation.NetworkParamSection
 import app.lernet.engine.net.observation.Collected
@@ -56,12 +68,14 @@ fun NetworkObservationRoute(onBack: () -> Unit) {
     val vm: NetworkObservationViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri?.let(vm::export)
+        if (uri == null) vm.cancelExport() else vm.export(uri)
     }
     // Asked only when the user taps «Разрешить»: Android shows the Wi-Fi name only to apps with location access.
     val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
     NetworkObservationScreen(state, onBack, vm::refresh, vm::checkExternalIp,
-        onExport = { export.launch("LerNET-network-${state.snapshot?.finishedAt ?: System.currentTimeMillis()}.json") },
+        onExport = { contents ->
+            vm.prepareExport(contents)?.let { time -> export.launch("LerNET-network-$time.json") }
+        },
         onAllowLocation = {
             location.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
         })
@@ -74,7 +88,7 @@ internal fun NetworkObservationScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onCheckIp: () -> Unit,
-    onExport: () -> Unit,
+    onExport: (ReportContents) -> Unit,
     onAllowLocation: () -> Unit = {},
 ) {
     val systemReducedMotion = rememberReduceMotion()
@@ -82,6 +96,7 @@ internal fun NetworkObservationScreen(
     val reduceMotion = systemReducedMotion || pauseMotion
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var selectedSource by rememberSaveable { mutableStateOf("adapters") }
+    var chooseExport by rememberSaveable { mutableStateOf(false) }
     var confirmIp by rememberSaveable { mutableStateOf(false) }
     var expandedFinding by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -94,22 +109,24 @@ internal fun NetworkObservationScreen(
     val snapshot = state.snapshot
     val changes = remember(state.previous, snapshot) { observationChanges(state.previous, snapshot) }
     val sources = snapshot?.sources.orEmpty()
-    val detail = sources.firstOrNull { it.id == selectedSource }
+    val pathIds = setOf("adapters", "routes", "dns", "wlan", "radio", "wifi", "filters")
+    val availableSources = sources.filter { if (tab == 1) it.id in pathIds else it.id !in pathIds }
+    val detail = availableSources.firstOrNull { it.id == selectedSource } ?: availableSources.firstOrNull()
     val table = remember(snapshot) { snapshot?.let(NetworkTable::build).orEmpty() }
     val clipboard = LocalClipboardManager.current
     Scaffold(
         topBar = {
             // One line on any phone width: the copy action is an icon, not a word that pushes the title.
             TopAppBar(title = { Text(NetworkWords.TITLE, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }, navigationIcon = {
-                IconButton(onClick = onBack) { Icon(LerNetSymbols.arrowBack(), "Назад") }
+                InstrumentIconKey(onClick = onBack) { Icon(LerNetSymbols.arrowBack(), "Назад") }
             }, actions = {
-                IconButton(onClick = {
+                InstrumentIconKey(onClick = {
                     snapshot?.let { clipboard.setText(AnnotatedString(NetworkTable.copyText(it, table, NetworkWords.TITLE + " · Android · снимок ${time(it.finishedAt)}"))) }
                 }, enabled = snapshot != null, modifier = Modifier.testTag("network_copy_all")) {
                     Icon(androidx.compose.material.icons.Icons.Outlined.ContentCopy, "Скопировать всё")
                 }
-                IconButton(onClick = onRefresh, enabled = !state.collecting) { Icon(LerNetSymbols.probe(), "Обновить локальный снимок") }
-                IconButton(onClick = onExport, enabled = snapshot != null && !state.collecting) { Icon(LerNetSymbols.download(), "Сохранить снимок в файл") }
+                InstrumentIconKey(onClick = onRefresh, enabled = !state.collecting) { Icon(LerNetSymbols.probe(), "Обновить локальный снимок") }
+                InstrumentIconKey(onClick = { chooseExport = true }, enabled = snapshot != null && !state.collecting) { Icon(LerNetSymbols.download(), "Сохранить снимок в файл") }
             })
         },
     ) { padding ->
@@ -125,7 +142,7 @@ internal fun NetworkObservationScreen(
                         color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                     // The same switch and word as on Windows.
                     Text(NetworkWords.LESS_MOTION, style = MaterialTheme.typography.labelSmall)
-                    androidx.compose.material3.Switch(reduceMotion, { pauseMotion = it }, enabled = !systemReducedMotion,
+                    InstrumentSwitch(reduceMotion, { pauseMotion = it }, enabled = !systemReducedMotion,
                         modifier = Modifier.padding(start = 6.dp))
                 }
                 if (state.collecting) {
@@ -135,27 +152,27 @@ internal fun NetworkObservationScreen(
                 }
             }
             stickyHeader {
-                val labels = listOf("Таблица", "Данные", "Изменения")
-                app.lernet.ui.controls.ReportTabs(labels.indices.toList(), tab, { labels[it] }, ::selectTab)
+                val labels = listOf("Выводы", "Сетевой путь", "Устройство", "История")
+                ReportTabs(labels.indices.toList(), tab, { labels[it] }, ::selectTab)
             }
-            if (snapshot != null) item { app.lernet.ui.controls.ReportSearch(snapshot) }
+            if (snapshot != null) item { ReportSearch(snapshot) }
             if (snapshot == null && !state.collecting) item {
                 Text("Снимок ещё не получен. Обновите данные, чтобы увидеть настройки сети.")
-                Button(onClick = onRefresh) { Text("Прочитать настройки") }
+                InstrumentCommand(onClick = onRefresh) { Text("Прочитать настройки") }
             }
             when (tab) {
                 0 -> {
                     if (snapshot != null) item {
                         NetworkUnusualBanner(NetworkTable.unusualCount(table), snapshot.finishedAt)
                     }
-                    items(table, key = { it.title }) { section -> NetworkTableCard(section, onAllowLocation) }
+
                     if (snapshot != null) item {
                         Text("● собирается · ◐ система отдаёт, LerNET пока не собирает · ✕ скрыто от приложений. " +
                             "Оценка «обычно» есть только у полей со стандартным значением; имена, адреса и DNS-серверы — без оценки.",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     item {
-                        OutlinedCard(Modifier.fillMaxWidth(), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        InstrumentCard(Modifier.fillMaxWidth(), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Как нас видит интернет?", style = MaterialTheme.typography.titleMedium)
                                 Text("Внешний IP нельзя узнать только из локальных настроек. Проверка обращается к одному сервису по текущему пути Android.",
@@ -168,7 +185,7 @@ internal fun NetworkObservationScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 state.ipError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                                FilledTonalButton(onClick = { confirmIp = true }, enabled = !state.checkingIp && !state.collecting) {
+                                InstrumentKey(onClick = { confirmIp = true }, enabled = !state.checkingIp && !state.collecting) {
                                     Text(if (state.checkingIp) "Проверяем IP…" else "Проверить внешний IP")
                                 }
                             }
@@ -178,7 +195,7 @@ internal fun NetworkObservationScreen(
                     items(snapshot?.findings.orEmpty(), key = { it.code }) { original ->
                         val finding = snapshot?.let { ObservationFindingGuide.explain(it, original) } ?: original
                         val expanded = expandedFinding == finding.code
-                        OutlinedCard(Modifier.fillMaxWidth().animateContentSize(motionTween(reduceMotion, 220))) {
+                        InstrumentCard(Modifier.fillMaxWidth().animateContentSize(motionTween(reduceMotion, 220))) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { expandedFinding = if (expanded) null else finding.code }
                                     .semantics { stateDescription = if (expanded) "Разбор раскрыт" else "Разобраться в наблюдении" },
@@ -200,7 +217,7 @@ internal fun NetworkObservationScreen(
                                         MobileReadingBlock("Что проверить дальше", finding.nextSteps.mapIndexed { i, step -> "${i + 1}. $step" }.joinToString("\n\n"))
                                         MobileFindingObjects(finding)
                                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            finding.sourceIds.forEach { id -> TextButton(onClick = { selectedSource = id; selectTab(1) }) {
+                                            finding.sourceIds.forEach { id -> InstrumentAuxKey(onClick = { selectedSource = id; selectTab(if (id in pathIds) 1 else 2) }) {
                                                 Text(sources.firstOrNull { it.id == id }?.title ?: id)
                                             } }
                                         }
@@ -210,17 +227,18 @@ internal fun NetworkObservationScreen(
                         }
                     }
 
+                    items(table, key = { it.title }) { section -> NetworkTableCard(section, onAllowLocation) }
                 }
-                1 -> {
+                1, 2 -> {
                     item {
-                        Text("Настройки, которые раскрывает Android", style = MaterialTheme.typography.titleLarge)
-                        app.lernet.ui.controls.ReportTabs(sources.map { it.id }, selectedSource,
+                        Text(if (tab == 1) "Источники сетевого пути" else "Устройство и программы", style = MaterialTheme.typography.titleLarge)
+                        ReportTabs(availableSources.map { it.id }, detail?.id.orEmpty(),
                             { id -> sources.first { it.id == id }.title }, { selectedSource = it })
-                        OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Найти в выбранном источнике") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        InstrumentField(value = query, onValueChange = { query = it }, label = { Text("Найти в выбранном источнике") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     }
                     detail?.let { source -> item { SourcePanel(source, reduceMotion, query, snapshot, onAllowLocation) } }
                 }
-                2 -> {
+                3 -> {
                     item {
                         Text("Что поменялось?", style = MaterialTheme.typography.titleLarge)
                         Text(if (state.previous == null) "Нужны два снимка. Нажмите обновление после смены сети или настройки — здесь появится разница."
@@ -229,7 +247,7 @@ internal fun NetworkObservationScreen(
                         if (state.previous != null && changes.isEmpty()) Text("В доступных источниках различий нет.", modifier = Modifier.padding(top = 12.dp), color = Mint)
                     }
                     items(changes) { change ->
-                        OutlinedCard(Modifier.fillMaxWidth()) {
+                        InstrumentCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(change.title, style = MaterialTheme.typography.titleMedium)
                                 MobileReadingBlock("Что описывает источник", ObservationGuide.source(change.sourceId, "Android").meaning)
@@ -250,16 +268,20 @@ internal fun NetworkObservationScreen(
             }
         }
     }
-    if (confirmIp) AlertDialog(onDismissRequest = { confirmIp = false }, title = { Text(stringResource(R.string.network_ip_dialog_title)) },
+    if (chooseExport) ReportContentsDialog({ chooseExport = false }) {
+        chooseExport = false
+        onExport(it)
+    }
+    if (confirmIp) InstrumentDialog(onDismissRequest = { confirmIp = false }, title = { Text(stringResource(R.string.network_ip_dialog_title)) },
         text = { Text(stringResource(R.string.network_ip_dialog_body)) },
-        confirmButton = { TextButton(onClick = { confirmIp = false; onCheckIp() }) { Text("Проверить") } },
-        dismissButton = { TextButton(onClick = { confirmIp = false }) { Text("Отмена") } })
+        confirmButton = { InstrumentAuxKey(onClick = { confirmIp = false; onCheckIp() }) { Text("Проверить") } },
+        dismissButton = { InstrumentAuxKey(onClick = { confirmIp = false }) { Text("Отмена") } })
 }
 
 @Composable
 private fun NetworkUnusualBanner(count: Int, at: Long) {
     val unusual = count > 0
-    OutlinedCard(Modifier.fillMaxWidth().testTag("network_unusual_banner"),
+    InstrumentCard(Modifier.fillMaxWidth().testTag("network_unusual_banner"),
         border = BorderStroke(1.dp, if (unusual) Amber else MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (unusual) "Необычных значений: $count" else "Необычных значений нет", style = MaterialTheme.typography.titleSmall,
@@ -272,7 +294,7 @@ private fun NetworkUnusualBanner(count: Int, at: Long) {
 
 @Composable
 private fun NetworkTableCard(section: NetworkParamSection, onAllowLocation: () -> Unit = {}) {
-    OutlinedCard(Modifier.fillMaxWidth().testTag("network_section_${section.title}")) {
+    InstrumentCard(Modifier.fillMaxWidth().testTag("network_section_${section.title}")) {
         Column(Modifier.padding(vertical = 10.dp)) {
             Text(section.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
@@ -304,7 +326,7 @@ private fun NetworkTableCard(section: NetworkParamSection, onAllowLocation: () -
 /** The honest ask: Android needs location access only to show the Wi-Fi name; the reason is in the row above. */
 @Composable
 private fun AllowLocationButton(onAllowLocation: () -> Unit) {
-    androidx.compose.material3.OutlinedButton(onClick = onAllowLocation, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("network_allow_location")) {
+    InstrumentKey(onClick = onAllowLocation, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("network_allow_location")) {
         Text("Разрешить, чтобы видеть имя Wi-Fi")
     }
 }
@@ -322,7 +344,7 @@ private fun SourcePanel(source: ObservationSource, reduceMotion: Boolean, query:
         Text("${sourceStateLabel(source.state)}${if (!source.complete) " · неполные данные" else ""} · ${time(source.capturedAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         MobileReadingBlock("Результат чтения", ObservationGuide.availability(source))
         if (source.detail.isNotBlank()) MobileReadingBlock("Причина, указанная источником", source.detail)
-        TextButton(onClick = { help = !help }) { Text(if (help) "Скрыть инструкцию ↑" else "Как читать эти данные ↓") }
+        InstrumentAuxKey(onClick = { help = !help }) { Text(if (help) "Скрыть инструкцию ↑" else "Как читать эти данные ↓") }
         AnimatedVisibility(help, enter = androidx.compose.animation.fadeIn(motionTween(reduceMotion, 160)), exit = androidx.compose.animation.fadeOut(motionTween(reduceMotion, 100))) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MobileReadingBlock("На что смотрим", guide.inspect)
@@ -333,7 +355,7 @@ private fun SourcePanel(source: ObservationSource, reduceMotion: Boolean, query:
         if (rows.isEmpty()) Text(if (query.isNotBlank()) "Ничего не найдено по этому запросу." else if (source.state == SourceState.EMPTY) "Android не передал записей в доступной области." else "Нет доступных записей.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         rows.take(count).forEach { row -> MobileEvidenceRow(row, source.id, snapshot, reduceMotion) }
-        if (rows.size > count) TextButton(onClick = { count += 8 }) { Text("Показать ещё ${minOf(8, rows.size - count)} записей") }
+        if (rows.size > count) InstrumentAuxKey(onClick = { count += 8 }) { Text("Показать ещё ${minOf(8, rows.size - count)} записей") }
         if (AndroidRadioText.needsPermission(source)) AllowLocationButton(onAllowLocation)
     }
 }
@@ -343,7 +365,7 @@ private fun MobileEvidenceRow(row: EvidenceRow, sourceId: String, snapshot: Netw
     var expanded by remember(row.id) { mutableStateOf(false) }
     var fields by remember(row.id) { mutableStateOf(false) }
     val guide = ObservationGuide.row(sourceId, row, snapshot)
-    OutlinedCard(Modifier.fillMaxWidth().animateContentSize(motionTween(reduceMotion, 180))) {
+    InstrumentCard(Modifier.fillMaxWidth().animateContentSize(motionTween(reduceMotion, 180))) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { expanded = !expanded }
                 .semantics { stateDescription = if (expanded) "Запись раскрыта" else "Показать пояснение записи" }, verticalAlignment = Alignment.CenterVertically) {
@@ -355,7 +377,7 @@ private fun MobileEvidenceRow(row: EvidenceRow, sourceId: String, snapshot: Netw
             }
             if (expanded) {
                 MobileReadingBlock("Что означает эта запись", guide.interpretation)
-                TextButton(onClick = { fields = !fields }) { Text(if (fields) "Скрыть поля ↑" else "Поля и их смысл · ${row.fields.size} ↓") }
+                InstrumentAuxKey(onClick = { fields = !fields }) { Text(if (fields) "Скрыть поля ↑" else "Поля и их смысл · ${row.fields.size} ↓") }
                 if (fields) row.fields.forEach { (key, value) ->
                     val field = ObservationGuide.field(key)
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.medium) {
@@ -392,10 +414,10 @@ private fun MobileFindingObjects(finding: NetworkFinding) {
                 } }
             }
         }
-        if (count < finding.relatedItems.size) TextButton(onClick = { count += 6 }) { Text("Ещё объекты") }
+        if (count < finding.relatedItems.size) InstrumentAuxKey(onClick = { count += 6 }) { Text("Ещё объекты") }
     } else {
         finding.evidence.take(count).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (count < finding.evidence.size) TextButton(onClick = { count += 6 }) { Text("Ещё основания") }
+        if (count < finding.evidence.size) InstrumentAuxKey(onClick = { count += 6 }) { Text("Ещё основания") }
     }
 }
 

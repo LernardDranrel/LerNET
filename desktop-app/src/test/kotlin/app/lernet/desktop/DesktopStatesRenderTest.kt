@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -90,8 +89,8 @@ class DesktopStatesRenderTest {
         val status = workspaceStatus(null, preview.tunnel ?: TunnelSnapshot(TunnelStatus.STOPPED), stripUi)
         val scene = ImageComposeScene(width, height, Density(1f), content = theme {
             // As the app: mode strip in the right column; no strip status over the basic home.
-            DesktopScreen(controller, {}, {}, preview = preview, topChrome = {
-                DesktopModeTabs(false, {}, status = status.takeIf { preview.page != null && preview.page != "PROFILES" }, reducedMotion = true)
+            DesktopScreen(controller, {}, {}, preview = preview, showSidebarBrand = false, topChrome = {
+                DesktopModeTabs(false, {}, status = status.takeIf { preview.page != null && preview.page != "PROFILES" }, reducedMotion = true, showBrand = true)
             })
         })
         try {
@@ -139,6 +138,45 @@ class DesktopStatesRenderTest {
 
     private fun texts(scene: ImageComposeScene): List<String> = nodes(scene)
         .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+
+    @Test
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    fun droppingProfileThenFolderInDockUpdatesStoredSourceAndCassette() {
+        val store = DesktopStore(Files.createTempDirectory("lernet-cassette-drag"))
+        store.save(sample().copy(mode = "PROXY", autostart = false))
+        val controller = DesktopController(store)
+        val scene = ImageComposeScene(1240, 800, Density(1f), content = theme {
+            DesktopScreen(controller, {}, {}, preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)), reducedMotion = true)
+        })
+        try {
+            var time = 0L
+            fun paint() { time += 17; scene.render(time * 1_000_000L).close() }
+            fun tag(key: String) = nodes(scene).first { it.config.getOrNull(SemanticsProperties.TestTag) == key }
+            fun drag(tagName: String) {
+                repeat(6) { paint() }
+                val start = tag(tagName).boundsInRoot.center
+                val end = tag("home_profile_line").boundsInRoot.center
+                fun pointer(type: androidx.compose.ui.input.pointer.PointerEventType, point: androidx.compose.ui.geometry.Offset, pressed: Boolean) {
+                    scene.sendPointerEvent(type, point, timeMillis = time,
+                        buttons = androidx.compose.ui.input.pointer.PointerButtons(isPrimaryPressed = pressed))
+                    paint()
+                }
+                pointer(androidx.compose.ui.input.pointer.PointerEventType.Move, start, false)
+                pointer(androidx.compose.ui.input.pointer.PointerEventType.Press, start, true)
+                for (step in 1..28) pointer(androidx.compose.ui.input.pointer.PointerEventType.Move, start + (end - start) * (step / 28f), true)
+                pointer(androidx.compose.ui.input.pointer.PointerEventType.Release, end, false)
+                repeat(28) { paint() }
+            }
+            fun labelText() = tag("home_profile_change").config[SemanticsProperties.Text].map { it.text }
+            drag("library_profile_de")
+            assertThat(store.load().selectedProfileId).isEqualTo("de")
+            assertThat(labelText()).contains("Германия")
+            drag("library_folder_home")
+            assertThat(store.load().selectedFolderId).isEqualTo("home")
+            assertThat(labelText()).contains("Дом")
+            assertThat(controller.tunnel.state.value.status).isEqualTo(TunnelStatus.STOPPED)
+        } finally { scene.close(); controller.close() }
+    }
 
     private val off = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED), { it.copy(probes = goodProbes) })
     private val connecting = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STARTING, "Запускаем VPN"),
@@ -225,7 +263,7 @@ class DesktopStatesRenderTest {
         DesktopStore(dir).save(state)
         val controller = DesktopController(DesktopStore(dir))
         val scene = ImageComposeScene(860, 760, Density(1f), content = theme {
-            DesktopProfileEditor(profile, controller.state.value.saved, controller, {}, embedded = true, startPage = EditorPage.REMOTE)
+            DesktopProfileEditor(profile, controller.state.value.saved, controller, {}, embedded = true, startPage = app.lernet.ui.controls.ProfileProperty.SERVER)
         })
         try {
             var t = 0L
@@ -276,68 +314,67 @@ class DesktopStatesRenderTest {
     }
 
     @Test
+    fun editorAndSettingsOpenInsideTheWorkspaceAndNarrowPanelsKeepTheirOwnEdges() {
+        val store = DesktopStore(Files.createTempDirectory("lernet-workspace-frame"))
+        store.save(sample().copy(mode = "PROXY"))
+        val controller = DesktopController(store)
+        try {
+            for (width in listOf(1280, 690)) {
+                val scene = ImageComposeScene(width, 800, Density(1f), content = theme {
+                    DesktopScreen(controller, {}, {}, preview = DesktopScreenPreview(), showSidebarBrand = false,
+                        topChrome = { DesktopModeTabs(false, {}, reducedMotion = true, showBrand = true) })
+                })
+                fun frame() { repeat(6) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); scene.render().close() } }
+                fun click(id: String) {
+                    val node = nodes(scene).firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == id } ?:
+                        nodes(scene).firstOrNull { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == id } &&
+                            n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) != null }
+                    checkNotNull(node) { "Не найдено: $id" }.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
+                    frame()
+                }
+                fun capture(name: String) {
+                    scene.render().use { image ->
+                        image.encodeToData(EncodedImageFormat.PNG)!!.use { data ->
+                            File("build/ux-states").apply { mkdirs() }.resolve("workspace-$width-$name.png").writeBytes(data.bytes)
+                        }
+                    }
+                }
+                try {
+                    frame()
+                    if (width < 780) {
+                        click("library_open")
+                        assertThat(texts(scene)).contains("Работа")
+                        capture("library")
+                    }
+                    click("library_manage_nl")
+                    capture("service")
+                    click("Изменить конфиг")
+                    assertThat(texts(scene)).contains("Свойства профиля")
+                    capture("editor")
+                    for (page in app.lernet.ui.controls.ProfileProperty.entries.drop(1)) {
+                        click("profile_open_" + page.screenId)
+                        assertThat(texts(scene)).contains(page.title)
+                        capture(page.screenId)
+                        click("‹")
+                    }
+                    click("Отмена")
+                    click("top_settings")
+                    capture("settings")
+                    for (page in app.lernet.ui.controls.SettingPanel.entries) {
+                        click("settings_open_" + page.screenId)
+                        capture("settings-" + page.screenId)
+                        click(if (page == app.lernet.ui.controls.SettingPanel.APPS) "← Настройки" else "settings_back")
+                    }
+                    assertThat(controller.tunnel.state.value.status).isEqualTo(TunnelStatus.STOPPED)
+                } finally { scene.close() }
+            }
+        } finally { controller.close() }
+    }
+
+    @Test
     fun importDialog() {
         val scene = ImageComposeScene(720, 640, Density(1f), content = theme {
-            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(24.dp)) {
-                androidx.compose.material3.AlertDialog(
-                    onDismissRequest = {},
-                    title = { androidx.compose.material3.Text(app.lernet.engine.text.ImportWords.TITLE) },
-                    text = {
-                        Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                            androidx.compose.material3.Text(
-                                app.lernet.engine.text.ImportWords.HINT, color = Color(0xFFA1AEC4),
-                            )
-                            androidx.compose.material3.OutlinedTextField(
-                                "", {}, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                                label = { androidx.compose.material3.Text(app.lernet.engine.text.ImportWords.NAME) },
-                                placeholder = { androidx.compose.material3.Text(app.lernet.engine.text.ImportWords.NAME_HINT) },
-                            )
-                            androidx.compose.foundation.layout.Row(
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(7.dp),
-                            ) {
-                                androidx.compose.material3.TextButton({}) {
-                                    androidx.compose.material3.Text(app.lernet.engine.text.ImportWords.PASTE)
-                                }
-                                androidx.compose.material3.TextButton({}) {
-                                    androidx.compose.material3.Text(app.lernet.engine.text.ImportWords.FROM_FILE)
-                                }
-                                androidx.compose.material3.TextButton({}) {
-                                    androidx.compose.material3.Text(app.lernet.engine.text.ImportWords.FROM_QR)
-                                }
-                            }
-                            androidx.compose.foundation.layout.Row(
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
-                            ) {
-                                listOf(
-                                    "Авто",
-                                    app.lernet.engine.text.ImportWords.CHIP_VLESS,
-                                    app.lernet.engine.text.ImportWords.CHIP_JSON,
-                                    app.lernet.engine.text.ImportWords.CHIP_URL,
-                                    app.lernet.engine.text.ImportWords.CHIP_SUB,
-                                ).forEach {
-                                    androidx.compose.material3.FilterChip(
-                                        false, {}, label = { androidx.compose.material3.Text(it) },
-                                    )
-                                }
-                            }
-                            androidx.compose.material3.OutlinedTextField(
-                                "", {}, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                placeholder = {
-                                    androidx.compose.material3.Text(app.lernet.engine.text.ImportWords.INPUT_EXAMPLE)
-                                },
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        androidx.compose.material3.TextButton({}) {
-                            androidx.compose.material3.Text(app.lernet.engine.text.ImportWords.ACTION)
-                        }
-                    },
-                    dismissButton = {
-                        androidx.compose.material3.TextButton({}) { androidx.compose.material3.Text("Отмена") }
-                    },
-                )
-            }
+            ImportDialog(groupName = null, onDismiss = {}, onImport = { _, _, _ -> })
         })
         try {
             var clock = 0L

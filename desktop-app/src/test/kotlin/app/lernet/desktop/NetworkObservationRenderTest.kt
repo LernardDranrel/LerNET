@@ -31,6 +31,7 @@ class NetworkObservationRenderTest {
             }
             try {
                 pumpFrames(scene)
+                clickTag(scene, "История")
                 clickTag(scene, "network-nav-CHANGES")
                 assertText(scene, "До и после отключения VPN")
                 assertText(scene, "Что стоит проверить")
@@ -63,6 +64,7 @@ class NetworkObservationRenderTest {
                 val pages = linkedMapOf("ADAPTERS" to "adapters", "APPS" to "vpn-user", "ROUTES" to "routes",
                     "DNS" to "dns", "FILTERS" to "wfp", "SYSTEM" to "bindings", "EVENTS" to "events")
                 pages.forEach { (page, source) ->
+                    clickTag(scene, if (page in setOf("APPS", "SYSTEM", "EVENTS")) "Устройство" else "Сетевой путь")
                     clickTag(scene, "network-nav-$page")
                     assertTrue(allNodes(scene).any { tag(it) == "network-nav-$page" &&
                         it.config.getOrElseNullable(SemanticsProperties.Selected) { null } == true })
@@ -77,6 +79,7 @@ class NetworkObservationRenderTest {
                     if (page == "DNS") scroll(scene, 520f)
                     if (page == "ADAPTERS" || page == "DNS") saveFrame(scene, File(destination, "network-$width-${source}-guide.png"))
                 }
+                clickTag(scene, "Сетевой путь")
                 clickTag(scene, "network-nav-ROUTES")
                 saveFrame(scene, File(destination, "network-$width-routes.png"))
                 assertTrue(allNodes(scene).any { tag(it) == "network-route-playground" })

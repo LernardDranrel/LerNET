@@ -1,5 +1,11 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.RoutePresentation
+import app.lernet.ui.controls.RouteViewSelector
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,13 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -35,7 +38,7 @@ import app.lernet.routing.policy.PolicyCanvasKeys
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.ui.icons.LerNetSymbols
 
-internal enum class BranchView { LIST, MAP, CANVAS }
+internal typealias BranchView = RoutePresentation
 
 @Stable
 internal class BranchNavigation(initial: BranchView) {
@@ -124,7 +127,7 @@ internal fun RuleBranchWorkspace(
         header { search = true }
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (navigation.view != BranchView.LIST || parent != null) {
-                IconButton({ navigation.back(index) }, Modifier.testTag("branch-list-back")) {
+                InstrumentIconKey({ navigation.back(index) }, Modifier.testTag("branch-list-back")) {
                     Icon(
                         LerNetSymbols.arrowBack(),
                         stringResource(
@@ -142,19 +145,11 @@ internal fun RuleBranchWorkspace(
                 Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis
             )
-            TextButton({ path = true }, Modifier.testTag("branch-path")) {
+            InstrumentAuxKey({ path = true }, Modifier.testTag("branch-path")) {
                 Text(stringResource(R.string.expert_branch_path, index.path(parent?.id).size + 1))
             }
-            if (navigation.view == BranchView.LIST) {
-                TextButton({ navigation.view = BranchView.MAP }, Modifier.testTag("branch-map-open")) {
-                    Text(stringResource(R.string.expert_branch_on_map))
-                }
-            } else if (navigation.view == BranchView.MAP) {
-                IconButton({ navigation.view = BranchView.CANVAS }) {
-                    Icon(LerNetSymbols.route(), stringResource(R.string.expert_branch_full_canvas))
-                }
-            }
         }
+        RouteViewSelector(navigation.view, { navigation.view = it })
         HorizontalDivider()
         when (navigation.view) {
             BranchView.LIST -> listStates.SaveableStateProvider(parent?.id?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT) {
@@ -191,7 +186,7 @@ internal fun RuleBranchWorkspace(
 
 @Composable
 internal fun RuleBranchHelp(view: BranchView, close: () -> Unit, openFullMap: () -> Unit) {
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = close, title = { Text(stringResource(R.string.expert_schema_help)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -204,7 +199,7 @@ internal fun RuleBranchHelp(view: BranchView, close: () -> Unit, openFullMap: ()
                 }
             }
         },
-        dismissButton = { TextButton(openFullMap) { Text(stringResource(R.string.expert_branch_full_canvas)) } },
-        confirmButton = { TextButton(close) { Text(stringResource(R.string.expert_node_accept)) } }
+        dismissButton = { InstrumentAuxKey(openFullMap) { Text(stringResource(R.string.expert_branch_full_canvas)) } },
+        confirmButton = { InstrumentAuxKey(close) { Text(stringResource(R.string.expert_node_accept)) } }
     )
 }

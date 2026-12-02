@@ -1,7 +1,10 @@
 package app.lernet.ui.nav
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
+import app.lernet.ui.controls.InspectorReading
+import app.lernet.ui.controls.InstrumentAppearance
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,13 +19,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.SnackbarDuration
@@ -30,7 +31,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -153,16 +153,16 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
         homeViewModel.transferMessages.collect { snackbar.showSnackbar(it) }
     }
     exportRequest?.let { request ->
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { exportRequest = null },
             title = { Text(stringResource(R.string.transfer_warning_title)) },
             text = { Text(stringResource(R.string.transfer_warning_body)) },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { InstrumentAuxKey(onClick = {
                 activeExportGroupId = request.groupId
                 exportRequest = null
                 exportFile.launch(request.fileName)
             }) { Text(stringResource(R.string.transfer_save)) } },
-            dismissButton = { TextButton(onClick = { exportRequest = null }) { Text(stringResource(R.string.cancel)) } },
+            dismissButton = { InstrumentAuxKey(onClick = { exportRequest = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     val shareLogs: () -> Unit = { saveJournal.launch(LogShare.SUGGESTED_NAME) }
@@ -182,6 +182,7 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
     ObserveVpnPermission(homeViewModel)
     ObserveDeleteUndo(homeViewModel, snackbar)
     DebugNavBootstrap(navController)
+    InstrumentAppearance(homeState.settings.interfaceScale, homeState.settings.reduceMotion) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = !drawerDragActive,
@@ -224,30 +225,27 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
         val readings = buildList {
             if (expertMode) {
                 val runtime = expertState.runtime
-                add(app.lernet.ui.controls.InspectorReading("Ревизия схемы", runtime?.appliedRevision?.toString() ?: "Применение не подтверждено"))
-                add(app.lernet.ui.controls.InspectorReading("Библиотека", "${homeState.profiles.size} конфигов"))
+                add(InspectorReading("Ревизия схемы", runtime?.appliedRevision?.toString() ?: "Применение не подтверждено"))
+                add(InspectorReading("Библиотека", "${homeState.profiles.size} конфигов"))
             } else {
-                homeState.activeProfile?.let { add(app.lernet.ui.controls.InspectorReading("Конфиг", it.name)) }
-                add(app.lernet.ui.controls.InspectorReading("Соединение", snapshot.vpnStatus.text))
-                add(app.lernet.ui.controls.InspectorReading("Сервер", snapshot.serverTcpMs?.let { "$it мс · TCP" } ?: "Нет измерения"))
+                homeState.activeProfile?.let { add(InspectorReading("Конфиг", it.name)) }
+                add(InspectorReading("Соединение", snapshot.vpnStatus.text))
+                add(InspectorReading("Сервер", snapshot.serverTcpMs?.let { "$it мс · TCP" } ?: "Нет измерения"))
             }
         }
         SessionInspectorDrawer(if (expertMode) "Эксперт" else "Проверка пути", readings, { openAppPage(Dest.Network.route) }) {
-        Column(Modifier.fillMaxSize()) {
-          if (secondary) {
-            // Audit G1: the connection status stays visible on every secondary screen.
-            StatusStrip(
-                stripStatus(homeState.snapshot, homeState.activeProfile?.name, expertState.runtime),
-                onClick = {
-                    val main = if (expertMode) Dest.Expert.route else Dest.Home.route
-                    if (!navController.popBackStack(main, false)) navController.navigate(main) { launchSingleTop = true }
-                },
-            )
+        CompositionLocalProvider(LocalWorkspaceStatus provides stripStatus(homeState.snapshot, homeState.activeProfile?.name, expertState.runtime)) {
+        val showSections = !expertMode && homeState.profiles.isNotEmpty()
+        WorkspaceFrame(secondary, showSections, header = {
+            WorkspaceToolbar(expertMode, { scope.launch { drawerState.open() } }, { openAppPage(Dest.Diag.route) },
+                { openAppPage(Dest.Settings.route) }, { openAppPage(Dest.Home.route) }, { openAppPage(Dest.Expert.route) })
+        }, footer = {
+          if (showSections) entry?.let { VpnSections(navController, it, homeState) }
+          if (secondary && expertMode) app.lernet.ui.expert.ExpertBottomMenu(expertSection) { section ->
+              expertSection = section
+              openAppPage(Dest.Expert.route)
           }
-          val showSections = !expertMode && homeState.profiles.isNotEmpty() && vpnSections.any { it.route == route }
-          Box(Modifier.weight(1f).fillMaxWidth()
-              .then(if (showSections) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)
-              .then(if (secondary) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
+        }) {
             CompositionLocalProvider(LocalAppSnackbar provides snackbar) {
             AppNavHost(
                 navController = navController,
@@ -278,10 +276,10 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                     .navigationBarsPadding()
                     .padding(bottom = 16.dp),
             )
-          }
-          if (showSections) entry?.let { VpnSections(navController, it, homeState) }
         }
         }
+        }
+    }
     }
 }
 
@@ -308,12 +306,12 @@ private fun PendingCrashDialog(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.crash_title)) },
         text = { Text(stringResource(R.string.crash_body)) },
         confirmButton = {
-            TextButton(
+            InstrumentAuxKey(
                 onClick = {
                     onShare()
                     onDismiss()
@@ -321,7 +319,7 @@ private fun PendingCrashDialog(
             ) { Text(stringResource(R.string.share_last_log)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss_crash)) }
+            InstrumentAuxKey(onClick = onDismiss) { Text(stringResource(R.string.dismiss_crash)) }
         },
     )
 }

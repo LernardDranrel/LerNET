@@ -1,5 +1,17 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.LogicGate
+import app.lernet.ui.controls.PriorityArrows
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCheck
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import app.lernet.ui.controls.LightGuide
 
 import androidx.compose.foundation.Canvas
@@ -25,19 +37,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -210,12 +213,12 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
     val ownerPicker: @Composable () -> Unit = {
         Box(Modifier.widthIn(max = 170.dp)) {
             MapButton((owners.firstOrNull { it.first == activeOwner }?.second ?: activeOwner) + " ▾", { ownerMenu = true })
-            DropdownMenu(ownerMenu, onDismissRequest = { ownerMenu = false }) {
+            InstrumentMenu(ownerMenu, onDismissRequest = { ownerMenu = false }) {
                 saved.groups.forEach { group ->
-                    DropdownMenuItem(text = { Text("▣  ${group.name}", fontWeight = FontWeight.SemiBold) },
+                    InstrumentMenuItem(text = { Text("▣  ${group.name}", fontWeight = FontWeight.SemiBold) },
                         onClick = { chooseOwner("grp_${group.id}") })
                     saved.profiles.filter { it.groupId == group.id }.forEach { child ->
-                        DropdownMenuItem(text = {
+                        InstrumentMenuItem(text = {
                             Column(Modifier.padding(start = 22.dp)) {
                                 Text("└  ${child.name}")
                                 Text("Действуют правила папки", color = routeMuted, fontSize = 12.sp)
@@ -226,7 +229,7 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
                 if (saved.groups.isNotEmpty() && saved.profiles.any { it.groupId == null })
                     HorizontalDivider(color = routeBorder)
                 saved.profiles.filter { it.groupId == null }.forEach { ungrouped ->
-                    DropdownMenuItem(text = { Text("▢  ${ungrouped.name}") },
+                    InstrumentMenuItem(text = { Text("▢  ${ungrouped.name}") },
                         onClick = { chooseOwner(ungrouped.id) })
                 }
             }
@@ -318,21 +321,19 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
                         onAdd = { add(selected?.id) },
                     ) {
                         if (selected != null) {
-                            var more by remember(selected.id) { mutableStateOf(false) }
+                            val peers = DesktopRouteTree.siblings(rules, activeOwner, selected.parentId).filterNot(DesktopRouteTree::isElse)
+                            val index = peers.indexOfFirst { it.id == selected.id }
+                            PriorityArrows(index > 0, index >= 0 && index < peers.lastIndex,
+                                { applyEdit(DesktopRouteTree.move(rules, selected.id, -1)) }, { applyEdit(DesktopRouteTree.move(rules, selected.id, 1)) })
+                            var more by remember { mutableStateOf(false) }
                             Box {
                                 MapButton("Действия ▾", { more = true })
-                                DropdownMenu(more, { more = false }) {
-                                    val peers = DesktopRouteTree.siblings(rules, activeOwner, selected.parentId).filterNot(DesktopRouteTree::isElse)
-                                    val index = peers.indexOfFirst { it.id == selected.id }
-                                    listOf(-1 to "Выше", 1 to "Ниже").forEach { (delta, label) ->
-                                        DropdownMenuItem(text = { Text(label) }, enabled = index >= 0 && index + delta in peers.indices,
-                                            onClick = { more = false; applyEdit(DesktopRouteTree.move(rules, selected.id, delta)) })
-                                    }
-                                    DropdownMenuItem(text = { Text(if (selected.enabled) "Выключить ветку" else "Включить ветку") },
+                                InstrumentMenu(more, { more = false }) {
+                                    InstrumentMenuItem(text = { Text(if (selected.enabled) "Выключить ветку" else "Включить ветку") },
                                         enabled = selected.id !in inactive, onClick = {
                                             more = false; applyEdit(DesktopRouteTree.save(rules, selected.copy(enabled = !selected.enabled)))
                                         })
-                                    DropdownMenuItem(text = { Text("Удалить", color = routeRed) },
+                                    InstrumentMenuItem(text = { Text("Удалить", color = routeRed) },
                                         onClick = { more = false; deleting = selected; close?.invoke() })
                                 }
                             }
@@ -353,7 +354,7 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
     }
     deleting?.let { rule ->
         val descendants = descendants(rules, rule.id)
-        AlertDialog(
+        InstrumentDialog(
             modifier = Modifier.onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) false else when (event.key) {
                     Key.Enter, Key.NumPadEnter -> {
@@ -367,22 +368,22 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
             onDismissRequest = { deleting = null },
             title = { Text("Удалить правило?") },
             text = { Text(if (descendants.isEmpty()) "«${displayTitle(rule)}» будет удалено." else "«${displayTitle(rule)}» и ${descendants.size} дочерних правил будут удалены.") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { InstrumentAuxKey(onClick = {
                 if (applyEdit(DesktopRouteTree.delete(rules, rule.id))) { selectedId = null; deleting = null }
             }) { Text("Удалить") } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } },
+            dismissButton = { InstrumentAuxKey(onClick = { deleting = null }) { Text("Отмена") } },
         )
     }
     pendingOwner?.let { target ->
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { pendingOwner = null },
             title = { Text("Несохранённый черновик") },
             text = { Text("Сохранить изменения правил перед переходом?") },
-            confirmButton = { Button(onClick = { if (saveDraft()) { pendingOwner = null; ownerId = target } }) { Text("Сохранить и перейти") } },
+            confirmButton = { InstrumentCommand(onClick = { if (saveDraft()) { pendingOwner = null; ownerId = target } }) { Text("Сохранить и перейти") } },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { pendingOwner = null }) { Text("Остаться") }
-                    TextButton(onClick = { controller.clearRuleDraft(activeOwner); pendingOwner = null; ownerId = target }) { Text("Отменить изменения") }
+                    InstrumentAuxKey(onClick = { pendingOwner = null }) { Text("Остаться") }
+                    InstrumentAuxKey(onClick = { controller.clearRuleDraft(activeOwner); pendingOwner = null; ownerId = target }) { Text("Отменить изменения") }
                 }
             },
         )
@@ -672,7 +673,7 @@ private fun RouteRuleEditor(draft: StoredRule, rules: List<StoredRule>, newOther
         }
     }
     RouteEditorModal(if (wasElse) "Ветка ИНАЧЕ" else "Правило", onClose, ::save, valid, "В черновик") {
-        OutlinedTextField(title, { title = it }, label = { Text("Название") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        InstrumentField(title, { title = it }, label = { Text("Название") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         if (platformNote != null) Text(platformNote, color = routeMuted, fontSize = 12.sp)
         if (!wasElse) ExpertSelect("Родитель", listOf(null to "Корень схемы") + candidates.map { it.id to displayTitle(it) }, parentId) { parent ->
             parentId = parent
@@ -694,18 +695,18 @@ private fun RouteRuleEditor(draft: StoredRule, rules: List<StoredRule>, newOther
             Text("ДЕЙСТВИЕ", color = routeMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 basicDesktopActions(draft.action.equals("BLOCK", ignoreCase = true)).forEach { value ->
-                    FilterChip(action == value && (value != "PROXY" || !namedPipe),
+                    InstrumentChoice(action == value && (value != "PROXY" || !namedPipe),
                         onClick = { action = value; namedPipe = false }, label = { Text(actionLabelDesktop(value)) })
                 }
                 // Audit R2: a separate connection is an Expert tool; a rule that already has one keeps the choice.
-                if (hadPipe) FilterChip(action == "PROXY" && namedPipe,
+                if (hadPipe) InstrumentChoice(action == "PROXY" && namedPipe,
                     onClick = { action = "PROXY"; namedPipe = true }, label = { Text("Отдельное соединение") })
             }
             if (action == "BLOCK") {
                 Text(BASIC_BLOCK_EXPERT_ONLY, color = routeAmber, fontSize = 12.sp)
             }
             if (action == "PROXY" && namedPipe) {
-                OutlinedTextField(pipeName, { pipeName = it }, label = { Text("Название соединения") },
+                InstrumentField(pipeName, { pipeName = it }, label = { Text("Название соединения") },
                     supportingText = { Text("Одинаковое имя — одно общее соединение. Каждое новое имя — ещё одно подключение к тому же серверу, оно заметно сети.") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 val existingPipes = rules.map { it.pipeName }.filter(String::isNotBlank).distinct()
@@ -726,11 +727,7 @@ internal fun RouteConditionsEditor(
     conditions: RuleConditions, onChange: (RuleConditions) -> Unit, kinds: List<ConditionKind>,
     onPickProcesses: ((Int) -> Unit)? = null,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Между условиями", color = routeMuted)
-        FilterChip(conditions.join == MatchJoin.AND, { onChange(conditions.copy(join = MatchJoin.AND)) }, label = { Text("И") })
-        FilterChip(conditions.join == MatchJoin.OR, { onChange(conditions.copy(join = MatchJoin.OR)) }, label = { Text("ИЛИ") })
-    }
+    LogicGate(conditions.join, conditions.blocks.size) { onChange(conditions.copy(join = it)) }
     conditions.blocks.forEachIndexed { index, block ->
         key(index, block.kind) {
             RouteConditionBlockEditor(block, onChange = { next ->
@@ -771,7 +768,7 @@ internal fun RouteConditionBlockEditor(
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(conditionKindTitle(block.kind), color = routeText, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                TextButton(onClick = onRemove) { Text("Удалить блок", color = routeRed) }
+                InstrumentAuxKey(onClick = onRemove) { Text("Удалить блок", color = routeRed) }
             }
             if (block.values.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -794,25 +791,25 @@ internal fun RouteConditionBlockEditor(
                 Text("Нажмите значение, чтобы переключить его на отрицательное условие. × удаляет значение.", color = routeMuted, fontSize = 12.sp)
             }
             when (block.kind) {
-                ConditionKind.PRIVATE -> if (block.values.isEmpty()) TextButton(onClick = { onChange(block.copy(values = listOf("private"))) }) { Text("Добавить частные сети") }
-                ConditionKind.GEOIP -> OutlinedButton(onClick = { countryPicker = true }) { Text("Выбрать страны ▾") }
+                ConditionKind.PRIVATE -> if (block.values.isEmpty()) InstrumentAuxKey(onClick = { onChange(block.copy(values = listOf("private"))) }) { Text("Добавить частные сети") }
+                ConditionKind.GEOIP -> InstrumentKey(onClick = { countryPicker = true }) { Text("Выбрать страны ▾") }
                 ConditionKind.APP -> Text("Условие для Android. В Windows эта ветка и её дочерние правила неактивны, но сохраняются для экспорта. Можно создать отдельную ветку с Windows-процессами.", color = routeMuted, fontSize = 12.sp)
                 else -> {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(input, { input = it }, singleLine = true, modifier = Modifier.weight(1f),
+                        InstrumentField(input, { input = it }, singleLine = true, modifier = Modifier.weight(1f),
                             label = { Text(when (block.kind) {
                                 ConditionKind.DOMAIN -> "Домен или *.example.com"
                                 ConditionKind.CIDR -> "Адрес или подсеть"
                                 else -> "Имя процесса"
                             }) })
-                        Button(onClick = {
+                        InstrumentCommand(onClick = {
                             onChange(block.copy(values = (block.values + splitRouteValues(input).map { PatternSign.signed(it, excludeNew || PatternSign.negated(it)) }).distinct()))
                             input = ""
                         }, enabled = input.isNotBlank()) { Text("Добавить") }
                     }
-                    FilterChip(excludeNew, onClick = { excludeNew = !excludeNew }, label = { Text("Кроме указанных") })
+                    InstrumentChoice(excludeNew, onClick = { excludeNew = !excludeNew }, label = { Text("Кроме указанных") })
                     if (block.kind == ConditionKind.PROCESS) {
-                        TextButton(onClick = { onPickProcesses?.invoke() ?: run { processPicker = true } }) {
+                        InstrumentAuxKey(onClick = { onPickProcesses?.invoke() ?: run { processPicker = true } }) {
                             Text("Выбрать программу ▾")
                         }
                     }
@@ -843,12 +840,12 @@ internal fun CountryPickerDialog(initial: Set<String>, onClose: () -> Unit, onCo
             else -> emptySet()
         }
     }
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onClose,
         title = { Text("Страны и сети") },
         text = {
             Column {
-                OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Поиск страны") }, singleLine = true)
+                InstrumentField(query, { query = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Поиск страны") }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.height(350.dp)) {
                     if (showPrivate) {
@@ -875,8 +872,8 @@ internal fun CountryPickerDialog(initial: Set<String>, onClose: () -> Unit, onCo
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(selected.sorted()) }) { Text("Выбрать") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } },
+        confirmButton = { InstrumentAuxKey(onClick = { onConfirm(selected.sorted()) }) { Text("Выбрать") } },
+        dismissButton = { InstrumentAuxKey(onClick = onClose) { Text("Отмена") } },
     )
 }
 
@@ -900,19 +897,19 @@ private fun ProcessPickerDialog(initial: Set<String>, onClose: () -> Unit, onCon
         (source == "Все" || source == "Запущенные" && entry.running || source == "Установленные" && entry.installed) &&
             (search.isBlank() || entry.label.contains(search, ignoreCase = true) || entry.processName.contains(search, ignoreCase = true))
     }
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onClose,
         title = { Text("Выбрать программу") },
         text = {
             Column {
-                OutlinedTextField(search, { search = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Название или имя .exe") }, singleLine = true)
+                InstrumentField(search, { search = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Название или имя .exe") }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("Все", "Запущенные", "Установленные").forEach { item ->
-                        FilterChip(source == item, onClick = { source = item }, label = { Text(item) })
+                        InstrumentChoice(source == item, onClick = { source = item }, label = { Text(item) })
                     }
                 }
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     scope.launch {
                         val file = withContext(Dispatchers.IO) { chooseWindowsExecutable() }
                         if (file != null) {
@@ -937,7 +934,7 @@ private fun ProcessPickerDialog(initial: Set<String>, onClose: () -> Unit, onCon
                         }
                         Row(Modifier.fillMaxWidth().clickable { toggle(entry.processName) }.padding(vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(selected.any { PatternSign.body(it).equals(entry.processName, ignoreCase = true) },
+                            InstrumentCheck(selected.any { PatternSign.body(it).equals(entry.processName, ignoreCase = true) },
                                 onCheckedChange = { toggle(entry.processName) })
                             if (icon != null) Image(icon!!, null, Modifier.size(28.dp))
                             else Box(Modifier.size(28.dp).background(routeBorder, RoundedCornerShape(6.dp)))
@@ -952,8 +949,8 @@ private fun ProcessPickerDialog(initial: Set<String>, onClose: () -> Unit, onCon
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(selected.sorted()) }) { Text("Выбрать") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } },
+        confirmButton = { InstrumentAuxKey(onClick = { onConfirm(selected.sorted()) }) { Text("Выбрать") } },
+        dismissButton = { InstrumentAuxKey(onClick = onClose) { Text("Отмена") } },
     )
 }
 

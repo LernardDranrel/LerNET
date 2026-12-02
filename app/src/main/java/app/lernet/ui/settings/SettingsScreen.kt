@@ -1,6 +1,20 @@
 package app.lernet.ui.settings
 
-import android.os.SystemClock
+import app.lernet.ui.controls.InstrumentHeading
+import app.lernet.ui.controls.SettingPanel
+import app.lernet.ui.controls.SettingsDirectory
+import app.lernet.ui.controls.InstrumentPlate
+import app.lernet.ui.controls.AppearanceControls
+
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentRadio
+import app.lernet.ui.controls.InstrumentSwitch
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectableGroup
@@ -17,27 +31,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,14 +71,9 @@ import app.lernet.engine.RunMode
 import app.lernet.ui.components.PanelCard
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberCompactMetrics
-import app.lernet.ui.theme.LerNetDimens
 import app.lernet.ui.theme.lernetButton
 import kotlinx.coroutines.launch
 
-/**
- * Audit S1–S9 (mockup m2): one list with group headers — Подключение → Защита от утечек → Помощь → Приложение,
- * and «Для опытных» as a separate page instead of a 2000 dp fold. Same order as on Windows.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -90,132 +88,85 @@ fun SettingsScreen(
 ) {
     val snackbar = remember { SnackbarHostState() }
     val metrics = rememberCompactMetrics()
-    var experts by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = experts) { experts = false }
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbar) },
+    var page by rememberSaveable { mutableStateOf<SettingPanel?>(null) }
+    val back = { if (page == null) onBack() else page = null }
+    BackHandler(enabled = page != null) { page = null }
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(if (experts) R.string.settings_experts_title else R.string.settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = { if (experts) experts = false else onBack() }) {
-                        Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-    ) { padding ->
-        val modifier = Modifier.padding(padding).padding(horizontal = metrics.gutter)
-        if (experts) ExpertsPage(state, onIntent, modifier)
-        else SettingsList(state, onIntent, snackbar, onShareLogs, onOpenNetwork, onOpenApps, { experts = true }, fromExpert, modifier)
+            Row(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                InstrumentIconKey(back) { Icon(LerNetSymbols.arrowBack(), stringResource(R.string.back)) }
+                InstrumentHeading(page?.title ?: "Настройки", if (page != null) "Настройки" else null)
+            }
+        }) { inset ->
+        androidx.compose.runtime.key(page) {
+        Column(Modifier.fillMaxSize().padding(inset).verticalScroll(rememberScrollState())
+            .padding(horizontal = metrics.gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (page == null) {
+                if (fromExpert) Text(stringResource(R.string.settings_from_expert), Modifier.testTag("settings_from_expert"),
+                    style = MaterialTheme.typography.bodySmall)
+                SettingsDirectory({ item -> when (item) {
+                    SettingPanel.RUNTIME -> if (state.settings.mode == RunMode.PROXY) "Прокси" else "VPN"
+                    SettingPanel.DEFAULTS -> state.settings.engineDefaults.directDnsServer
+                    SettingPanel.APPS -> state.settings.engineDefaults.bypassApps.size.let { if (it == 0) "Все" else "Исключений $it" }
+                    SettingPanel.LOGGING -> state.settings.logLevel
+                    SettingPanel.APPEARANCE -> "${state.settings.interfaceScale} %"
+                    SettingPanel.UPDATES -> BuildConfig.VERSION_NAME
+                    else -> ""
+                } }, { item -> if (item == SettingPanel.APPS) onOpenApps() else page = item })
+            } else SettingsPage(requireNotNull(page), state, onIntent, snackbar, onShareLogs, onOpenNetwork, onOpenDiag)
+        }
+        }
     }
 }
 
 @Composable
-private fun SettingsList(
-    state: SettingsUiState,
-    onIntent: (SettingsIntent) -> Unit,
-    snackbar: SnackbarHostState,
-    onShareLogs: () -> Unit,
-    onOpenNetwork: () -> Unit,
-    onOpenApps: () -> Unit,
-    onOpenExperts: () -> Unit,
-    fromExpert: Boolean,
-    modifier: Modifier,
-) {
+private fun SettingsPage(page: SettingPanel, state: SettingsUiState, onIntent: (SettingsIntent) -> Unit,
+    snackbar: SnackbarHostState, onShareLogs: () -> Unit, onOpenNetwork: () -> Unit, onOpenDiag: () -> Unit) {
     val context = LocalContext.current
+    val reconnect = state.settings.reconnect
     var dnsDialog by rememberSaveable { mutableStateOf(false) }
-    Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        // Audit N5: opened from Expert, the page says these are the app's common settings.
-        if (fromExpert) Text(stringResource(R.string.settings_from_expert), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 4.dp).testTag("settings_from_expert"))
-        GroupHeader(R.string.settings_group_connection)
-        SettingsGroup(Modifier.testTag("settings_run_mode")) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.settings_mode_row), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                app.lernet.ui.expert.LerSegmented(
-                    listOf(stringResource(R.string.mode_vpn), stringResource(R.string.mode_proxy)),
-                    if (state.settings.mode == RunMode.PROXY) 1 else 0,
-                    { onIntent(SettingsIntent.SetMode(if (it == 1) RunMode.PROXY else RunMode.FULL_VPN)) },
-                    // 196 dp cut «Полный VPN» to «Полный» (maxLines = 1, no ellipsis).
-                    Modifier.width(240.dp).testTag("settings_mode_switch"),
-                )
-            }
-            Text(
-                // Same two sentences as on Windows, whether or not a session is running.
-                stringResource(R.string.settings_mode_profile_note) + " " + stringResource(R.string.settings_mode_next_connection),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    when (page) {
+        SettingPanel.RUNTIME -> SettingsGroup(Modifier.testTag("settings_run_mode")) {
+            Text(stringResource(R.string.settings_mode_row), style = MaterialTheme.typography.titleMedium)
+            app.lernet.ui.expert.LerSegmented(
+                listOf(stringResource(R.string.mode_vpn), stringResource(R.string.mode_proxy)),
+                if (state.settings.mode == RunMode.PROXY) 1 else 0,
+                { onIntent(SettingsIntent.SetMode(if (it == 1) RunMode.PROXY else RunMode.FULL_VPN)) },
+                Modifier.fillMaxWidth().testTag("settings_mode_switch"),
             )
-            if (state.settings.mode == RunMode.PROXY) {
+            Text(stringResource(R.string.settings_mode_profile_note) + " " + stringResource(R.string.settings_mode_next_connection),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SettingPanel.PROXY -> SettingsGroup {
                 if (state.liveProxy != null) app.lernet.ui.home.ProxyAddressRow(state.liveProxy)
                 else Text(stringResource(R.string.settings_proxy_not_running), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ProxyCredentialsFields(state, onIntent)
-            }
-            HorizontalDivider()
-            val bypass = state.settings.engineDefaults.bypassApps
-            LinkRow(stringResource(R.string.settings_apps_row),
-                if (bypass.isEmpty()) stringResource(R.string.settings_apps_all) else stringResource(R.string.settings_apps_some, bypass.size),
-                tag = "settings_apps", onClick = onOpenApps)
-            HorizontalDivider()
-            BootRestoreRow()
-            HorizontalDivider()
-            EdgeAlertSetting(state.settings.edgeAlert) { onIntent(SettingsIntent.SetEdgeAlert(it)) }
-            HorizontalDivider()
+
+        }
+        SettingPanel.DEFAULTS -> {
+            SettingsGroup {
             LinkRow(stringResource(R.string.settings_dns_row), stringResource(when (state.settings.defaultDnsPolicy) {
                 DnsPolicy.TUNNEL -> R.string.settings_dns_tunnel_short
                 DnsPolicy.UNDERLAY -> R.string.settings_dns_system_short
                 DnsPolicy.PROFILE -> R.string.settings_dns_profile_short
             }), tag = "settings_dns") { dnsDialog = true }
+            }
+            Text(stringResource(R.string.settings_defaults_scope), style = MaterialTheme.typography.bodySmall)
+            DnsDefaultsCard(state, onIntent)
+            XmuxDefaultsCard(state, onIntent)
+            MtuDefaultsCard(state, onIntent)
+            TlsHandshakeCard(state, onIntent)
         }
-        GroupHeader(R.string.settings_group_leaks)
-        SettingsGroup(Modifier.testTag("settings_startup")) {
+        SettingPanel.PROTECTION -> SettingsGroup(Modifier.testTag("settings_startup")) {
             LinkRow(stringResource(R.string.settings_leaks_row), stringResource(R.string.settings_leaks_value), tag = "settings_leaks") {
                 runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }
             }
             Text(stringResource(R.string.settings_leaks_help), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
         }
-        GroupHeader(R.string.settings_group_help)
-        SettingsGroup {
-            LinkRow(stringResource(R.string.settings_share_log_row), "", tag = "settings_share_log", onClick = onShareLogs)
-            HorizontalDivider()
-            LinkRow(stringResource(R.string.settings_network_row), "", tag = "settings_network", onClick = onOpenNetwork)
-        }
-        GroupHeader(R.string.settings_group_app)
-        SettingsGroup {
-            UpdatesRows()
-            HorizontalDivider()
-            LinkRow(stringResource(R.string.settings_experts_row), "", hint = stringResource(R.string.settings_experts_hint),
-                tag = "settings_advanced_toggle", onClick = onOpenExperts)
-            HorizontalDivider()
-            AboutRows(state, snackbar)
-        }
-        DebugPipeCard(onIntent)
-    }
-    if (dnsDialog) DnsPolicyDialog(state.settings.defaultDnsPolicy, { onIntent(SettingsIntent.SetDefaultDnsPolicy(it)); dnsDialog = false }) { dnsDialog = false }
-}
-
-@Composable
-private fun ExpertsPage(state: SettingsUiState, onIntent: (SettingsIntent) -> Unit, modifier: Modifier) {
-    val reconnect = state.settings.reconnect
-    Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("settings_experts"),
-        verticalArrangement = Arrangement.spacedBy(LerNetDimens.sectionGap),
-    ) {
-        Text(stringResource(R.string.settings_defaults_scope) + " " + stringResource(R.string.settings_auto_apply),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        DnsDefaultsCard(state, onIntent)
-        XmuxDefaultsCard(state, onIntent)
-        MtuDefaultsCard(state, onIntent)
-        TlsHandshakeCard(state, onIntent)
-        JournalDefaultsCard(state, onIntent)
-        // Only the phone has these numbers today (a question for the owner); they come after the shared cards.
+        SettingPanel.RECOVERY -> {
         PanelCard {
             Text(stringResource(R.string.settings_connection), style = MaterialTheme.typography.titleMedium)
             SettingNumberRow(stringResource(R.string.max_attempts), reconnect.maxAttempts, stringResource(R.string.settings_attempts_help)) {
@@ -228,7 +179,27 @@ private fun ExpertsPage(state: SettingsUiState, onIntent: (SettingsIntent) -> Un
                 onIntent(SettingsIntent.SetBackoffCapSeconds(it))
             }
         }
+            SettingsGroup {
+                LinkRow(stringResource(R.string.settings_network_row), "", tag = "settings_network", onClick = onOpenNetwork)
+                LinkRow("Журнал запросов", "", onClick = onOpenDiag)
+            }
+        }
+        SettingPanel.LOGGING -> {
+            JournalDefaultsCard(state, onIntent)
+            SettingsGroup { LinkRow(stringResource(R.string.settings_share_log_row), "", tag = "settings_share_log", onClick = onShareLogs) }
+            DebugPipeCard(onIntent)
+        }
+        SettingPanel.INTEGRATION -> SettingsGroup {
+            BootRestoreRow()
+            HorizontalDivider()
+            EdgeAlertSetting(state.settings.edgeAlert) { onIntent(SettingsIntent.SetEdgeAlert(it)) }
+        }
+        SettingPanel.APPEARANCE -> AppearanceControls(state.settings.interfaceScale, state.settings.reduceMotion,
+            { onIntent(SettingsIntent.SetInterfaceScale(it)) }, { onIntent(SettingsIntent.SetReduceMotion(it)) })
+        SettingPanel.UPDATES -> SettingsGroup { UpdatesRows(); HorizontalDivider(); AboutRows(state, snackbar) }
+        SettingPanel.APPS -> Unit
     }
+    if (dnsDialog) DnsPolicyDialog(state.settings.defaultDnsPolicy, { onIntent(SettingsIntent.SetDefaultDnsPolicy(it)); dnsDialog = false }) { dnsDialog = false }
 }
 
 /** Inside the «Журнал» card, as on Windows: how detailed, what each level means, what is cut out. */
@@ -237,7 +208,7 @@ internal fun LogLevelRows(state: SettingsUiState, onIntent: (SettingsIntent) -> 
     Text(stringResource(R.string.log_level), style = MaterialTheme.typography.labelLarge)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("warn" to R.string.log_warn, "info" to R.string.log_info, "debug" to R.string.log_debug).forEach { (level, label) ->
-            FilterChip(
+            InstrumentChoice(
                 selected = state.settings.logLevel == level,
                 onClick = { onIntent(SettingsIntent.SetLogLevel(level)) },
                 label = { Text(stringResource(label)) },
@@ -264,10 +235,7 @@ private fun GroupHeader(title: Int) {
 
 @Composable
 private fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = 1.dp) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), content = content)
-    }
+    InstrumentPlate(modifier, content = content)
 }
 
 /** A row that opens something: title (and hint), value on the right, chevron. 56 dp, whole row is the target. */
@@ -305,13 +273,13 @@ private fun BootRestoreRow() {
             Text(stringResource(R.string.settings_boot_hint), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = enabled, onCheckedChange = null, modifier = Modifier.testTag("settings_boot_restore"))
+        InstrumentSwitch(checked = enabled, onCheckedChange = null, modifier = Modifier.testTag("settings_boot_restore"))
     }
 }
 
 @Composable
 private fun DnsPolicyDialog(current: DnsPolicy, onSelect: (DnsPolicy) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_dns_row)) },
         text = {
@@ -322,7 +290,7 @@ private fun DnsPolicyDialog(current: DnsPolicy, onSelect: (DnsPolicy) -> Unit, o
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.RadioButton) { onSelect(policy) },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(current == policy, onClick = null)
+                        InstrumentRadio(current == policy, onClick = null)
                         Text(stringResource(label), Modifier.padding(start = 12.dp))
                     }
                 }
@@ -330,7 +298,7 @@ private fun DnsPolicyDialog(current: DnsPolicy, onSelect: (DnsPolicy) -> Unit, o
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }
         },
-        confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.done)) } },
+        confirmButton = { InstrumentAuxKey(onDismiss) { Text(stringResource(R.string.done)) } },
     )
 }
 
@@ -344,7 +312,7 @@ private fun DebugPipeCard(onIntent: (SettingsIntent) -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
         )
-        OutlinedButton(
+        InstrumentKey(
             onClick = { onIntent(SettingsIntent.SimulatePipeSilent) },
             modifier = Modifier.fillMaxWidth().lernetButton(),
         ) {
@@ -366,7 +334,7 @@ private fun AboutRows(state: SettingsUiState, snackbar: SnackbarHostState) {
             Text(stringResource(R.string.settings_core_row) + " " + state.engineVersion, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(
+        InstrumentAuxKey(
             onClick = {
                 clipboard.setText(AnnotatedString(text))
                 scope.launch { snackbar.showSnackbar(copied) }
@@ -394,7 +362,7 @@ private fun SettingNumberRow(label: String, value: Int, help: String, onChange: 
         headlineContent = { Text(label, maxLines = 2) },
         supportingContent = { Text(help, style = MaterialTheme.typography.bodySmall) },
         trailingContent = {
-            OutlinedTextField(
+            InstrumentField(
                 value = draft,
                 onValueChange = { raw ->
                     if (raw.length <= 6 && raw.all(Char::isDigit)) {

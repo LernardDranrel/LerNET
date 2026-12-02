@@ -1,20 +1,21 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCheck
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentField
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,8 +79,8 @@ internal fun ExpertRuleEditor(
                 }
             }
         }, actions = {
-            TextButton(onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) }
-            Button(
+            InstrumentAuxKey(onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) }
+            InstrumentCommand(
                 onClick = {
                     val parsedPort = port.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
                     if (port.isNotBlank() && (parsedPort == null || parsedPort !in 1..65535)) {
@@ -144,7 +145,7 @@ internal fun ExpertRuleEditor(
                 ExpertHint(R.string.expert_otherwise_new_path_hint)
             }
         } else {
-            OutlinedTextField(
+            InstrumentField(
                 edited.title,
                 { if (!busy) edited = edited.copy(title = it) },
                 label = { Text(stringResource(R.string.expert_rule_title)) },
@@ -191,19 +192,19 @@ internal fun ExpertRuleEditor(
         }
         if (!otherwise) {
             HorizontalDivider()
-            TextButton({ redirectExpanded = !redirectExpanded }, modifier = Modifier.fillMaxWidth()) {
+            InstrumentAuxKey({ redirectExpanded = !redirectExpanded }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(if (redirectExpanded) R.string.expert_editor_hide_redirect else R.string.expert_redirect))
             }
         }
         if (!otherwise && redirectExpanded) {
             ExpertHint(R.string.expert_redirect_hint)
-            OutlinedTextField(
+            InstrumentField(
                 address,
                 { if (!busy) address = it },
                 label = { Text(stringResource(R.string.expert_redirect_address)) },
                 singleLine = true, modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
+            InstrumentField(
                 port, { if (!busy) port = it }, label = { Text(stringResource(R.string.expert_redirect_port)) },
                 singleLine = true, modifier = Modifier.fillMaxWidth()
             )
@@ -215,7 +216,7 @@ internal fun ExpertRuleEditor(
 internal fun ExpertCheckRow(label: Int, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(stringResource(label)) },
-        trailingContent = { Checkbox(checked, onChange, enabled = enabled) },
+        trailingContent = { InstrumentCheck(checked, onChange, enabled = enabled) },
     )
 }
 

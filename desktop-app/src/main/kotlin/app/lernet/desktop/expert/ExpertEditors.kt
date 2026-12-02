@@ -1,5 +1,17 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.LightGuideKey
+import app.lernet.ui.controls.PatchBayDialog
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCheck
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.InstrumentSwitch
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,18 +26,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -129,7 +132,7 @@ internal fun ExpertRuleEditor(
     }
     ExpertModal(if (otherwise) "Ветка ИНАЧЕ" else "Правило", onDismiss, ::save, errors.isEmpty() && !pending) {
         EditorPersistenceNotice(state, pending)
-        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Название") }, singleLine = true)
+        InstrumentField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Название") }, singleLine = true)
         if (!otherwise) {
             ExpertSelect(
                 "Родитель",
@@ -207,13 +210,13 @@ internal fun ExpertRuleEditor(
             "Меняет адрес или порт, к которому подключается приложение. Это отдельная операция от выбора VPN.", rewrite
         ) { rewrite = it }
         if (rewrite) {
-            OutlinedTextField(
+            InstrumentField(
                 address, { address = it }, Modifier.fillMaxWidth(), label = {
                     Text("Новый адрес или имя")
                 }, singleLine = true,
                 supportingText = { Text("IP или имя без https:// и пути. Пустое поле сохраняет исходный адрес.") }
             )
-            OutlinedTextField(
+            InstrumentField(
                 port, { port = it }, Modifier.fillMaxWidth(), label = { Text("Новый порт") }, singleLine = true,
                 supportingText = { Text("Пустое поле сохраняет исходный порт.") }
             )
@@ -269,9 +272,9 @@ internal fun ExpertTargetEditor(
     val key = app.lernet.ui.controls.portId(target)
     var patching by remember { mutableStateOf(false) }
     Text("Куда направить", color = ExpertColors.muted, fontSize = 12.sp)
-    app.lernet.ui.controls.LightGuideKey(options.firstOrNull { it.first == key }?.second ?: "Выбрать выход",
+    LightGuideKey(options.firstOrNull { it.first == key }?.second ?: "Выбрать выход",
         { patching = true }, Modifier.fillMaxWidth())
-    if (patching) app.lernet.ui.controls.PatchBayDialog("Куда направить", options, key,
+    if (patching) PatchBayDialog("Куда направить", options, key,
         { !protected || it != "direct" }, { patching = false }) { value ->
         patching = false
         onChange(
@@ -338,7 +341,7 @@ internal fun ExpertTargetEditor(
             else "Трафик сначала проверяется по этому дереву. Его правила могут направить соединение напрямую, заблокировать или передать выбранному VPN/прокси.",
             color = ExpertColors.muted, fontSize = 12.sp,
         )
-        TextButton({
+        InstrumentAuxKey({
             when (target) {
                 is PolicyTarget.Profile -> onChange(target.copy(routeScope = null))
                 is PolicyTarget.Folder -> onChange(target.copy(routeScope = null))
@@ -355,7 +358,7 @@ private fun FallbackSelector(current: UnavailableFallback, protected: Boolean, o
             Text("Если подключение недоступно, трафик будет заблокирован.", color = ExpertColors.muted, fontSize = 12.sp)
         } else {
             Text("Сохранённый прямой запасной путь противоречит запрету этой ветки.", color = ExpertColors.red, fontSize = 12.sp)
-            TextButton({ onChange(UnavailableFallback.BLOCK) }) { Text("Заменить прямой запасной путь блокировкой") }
+            InstrumentAuxKey({ onChange(UnavailableFallback.BLOCK) }) { Text("Заменить прямой запасной путь блокировкой") }
         }
         return
     }
@@ -392,7 +395,7 @@ internal fun ExpertChannelEditor(
         name.isNotBlank() && lifecycleValid && !pending
     ) {
         EditorPersistenceNotice(state, pending)
-        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Название канала") }, singleLine = true)
+        InstrumentField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Название канала") }, singleLine = true)
         ExpertMessage(
             "Один физический выход",
             "Канал связан с ветками по идентификатору. Переименование не создаёт новое соединение и не разрывает связи."
@@ -411,7 +414,7 @@ internal fun ExpertChannelEditor(
         ExpertTargetEditor(target, original.owner, state, references.any { it.protected }, excludedChannelId = original.id) { target = it }
         ExpertLifecycleEditor(lifecycle, { lifecycleValid = it }) { lifecycle = it }
         if (references.isEmpty() && !rootReference && channelReferences.isEmpty() && state.draft.channels.any { it.id == original.id }) {
-            TextButton(onClick = onDelete) { Text("Удалить неиспользуемый канал", color = ExpertColors.red) }
+            InstrumentAuxKey(onClick = onDelete) { Text("Удалить неиспользуемый канал", color = ExpertColors.red) }
         } else if (references.isNotEmpty() || rootReference || channelReferences.isNotEmpty()) {
             Text(
                 "Для удаления сначала переведи все входящие ветки и пути по умолчанию на другую цель.",
@@ -444,7 +447,7 @@ internal fun ExpertLifecycleEditor(
     ) {
         onChange(value.copy(coldStart = it))
     }
-    OutlinedTextField(
+    InstrumentField(
         idle, { raw ->
             idle = raw
             ExpertLifecycleValues.milliseconds(raw, 86_400_000)?.let { onChange(value.copy(idleTimeoutMs = it)) }
@@ -452,23 +455,23 @@ internal fun ExpertLifecycleEditor(
         enabled = value.coldStart, isError = value.coldStart && idleMs == null,
         supportingText = { Text("1–86400 секунд. Например, 1800 секунд — 30 минут (по умолчанию). Живые соединения не закрываются ради сна.") }
     )
-    OutlinedTextField(
+    InstrumentField(
         firstFlow, { raw ->
             firstFlow = raw
             ExpertLifecycleValues.milliseconds(raw, 45_000)?.let { onChange(value.copy(firstFlowTimeoutMs = it)) }
         }, Modifier.fillMaxWidth(), label = { Text("Сколько ждать первое соединение, секунд") }, singleLine = true,
         isError = firstFlowMs == null, supportingText = { Text("1–45 секунд. Когда ожидание закончится, сработает правило отказа.") }
     )
-    TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть ограничения очереди" else "Ограничения запуска и очереди") }
+    InstrumentAuxKey(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть ограничения очереди" else "Ограничения запуска и очереди") }
     if (advanced) {
-        OutlinedTextField(
+        InstrumentField(
             startup, { raw ->
                 startup = raw
                 ExpertLifecycleValues.milliseconds(raw, 45_000)?.let { onChange(value.copy(startupTimeoutMs = it)) }
             }, Modifier.fillMaxWidth(), label = { Text("Ожидание запуска выхода, секунд") }, singleLine = true, isError = startupMs == null,
             supportingText = { Text("1–45 секунд. Запуск и ожидание первого запроса имеют отдельные ограничения.") }
         )
-        OutlinedTextField(
+        InstrumentField(
             pendingLimit, { raw ->
                 pendingLimit = raw
                 raw.toIntOrNull()?.takeIf { it in 1..1_000 }?.let { onChange(value.copy(maxPendingFlows = it)) }
@@ -515,7 +518,7 @@ internal fun ExpertFolderEditor(
     ExpertModal("Политика папки", onDismiss, { onSave(policy) }, !pending && lifecycleValid) {
         EditorPersistenceNotice(state, pending)
         if (subscription) {
-            OutlinedTextField(
+            InstrumentField(
                 folderName,
                 { folderName = it },
                 Modifier.fillMaxWidth(),
@@ -525,16 +528,16 @@ internal fun ExpertFolderEditor(
             val trimmed = folderName.trim()
             if (onRename != null && trimmed.isNotEmpty() && trimmed != folder?.name) {
                 val rename = onRename
-                TextButton(onClick = { rename(trimmed) }, enabled = !pending) { Text("Переименовать") }
+                InstrumentAuxKey(onClick = { rename(trimmed) }, enabled = !pending) { Text("Переименовать") }
             }
             if (onRefresh != null) {
                 val refresh = onRefresh
-                OutlinedButton(onClick = refresh, enabled = !pending, modifier = Modifier.fillMaxWidth()) {
+                InstrumentKey(onClick = refresh, enabled = !pending, modifier = Modifier.fillMaxWidth()) {
                     Text("Обновить список")
                 }
             }
             if (onDelete != null) {
-                TextButton(onClick = { confirmDelete = true }, enabled = !pending) {
+                InstrumentAuxKey(onClick = { confirmDelete = true }, enabled = !pending) {
                     Text("Удалить подписку", color = ExpertColors.red)
                 }
             }
@@ -592,18 +595,18 @@ internal fun ExpertFolderEditor(
     }
     if (confirmDelete && onDelete != null) {
         val remove = onDelete
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Удалить подписку") },
             text = { Text("Папка и конфиги из подписки будут удалены. Скопированные себе конфиги останутся.") },
             confirmButton = {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     confirmDelete = false
                     remove()
                     onDismiss()
                 }) { Text("Удалить подписку") }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } },
+            dismissButton = { InstrumentAuxKey(onClick = { confirmDelete = false }) { Text("Отмена") } },
         )
     }
 }
@@ -650,13 +653,13 @@ internal fun <T> ExpertSelect(label: String, options: List<Pair<T, String>>, sel
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = ExpertColors.muted, fontSize = 12.sp)
         Box {
-            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+            InstrumentKey(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
                 Text(options.firstOrNull { it.first == selected }?.second ?: "Сохранённое значение недоступно", Modifier.weight(1f))
                 Text("▾")
             }
-            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            InstrumentMenu(expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { option ->
-                    DropdownMenuItem(text = { Text(option.second) }, enabled = option.first !in disabledOptions, onClick = {
+                    InstrumentMenuItem(text = { Text(option.second) }, enabled = option.first !in disabledOptions, onClick = {
                         expanded = false
                         onChange(option.first)
                     })
@@ -677,7 +680,7 @@ internal fun ExpertToggle(title: String, explanation: String, value: Boolean, en
             Text(title, color = ExpertColors.text, fontWeight = FontWeight.Medium)
             Text(explanation, color = ExpertColors.muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
-        Switch(value, onCheckedChange = null, enabled = enabled)
+        InstrumentSwitch(value, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -699,11 +702,11 @@ private fun ExpertApplicationPicker(
             (query.isBlank() || application.name.contains(query, true) || application.executable.contains(query, true))
     }.distinctBy { it.executable.lowercase() }.sortedBy { it.name.lowercase() }
     ExpertModal("Программы Windows", onDismiss, { onSave(selected) }, true, "Выбрать") {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Имя программы или путь") }, singleLine = true)
+        InstrumentField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Имя программы или путь") }, singleLine = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(runningOnly, { runningOnly = !runningOnly }, label = { Text("Запущенные") })
-            FilterChip(installedOnly, { installedOnly = !installedOnly }, label = { Text("Установленные") })
-            OutlinedButton(onClick = {
+            InstrumentChoice(runningOnly, { runningOnly = !runningOnly }, label = { Text("Запущенные") })
+            InstrumentChoice(installedOnly, { installedOnly = !installedOnly }, label = { Text("Установленные") })
+            InstrumentKey(onClick = {
                 runningOnly = false
                 installedOnly = false
                 query = ""
@@ -725,7 +728,7 @@ private fun ExpertApplicationPicker(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Checkbox(app.executable in selected, onCheckedChange = null)
+                        InstrumentCheck(app.executable in selected, onCheckedChange = null)
                         if (app.icon != null) {
                             Image(app.icon, contentDescription = null, modifier = Modifier.size(30.dp))
                         } else {
@@ -758,7 +761,7 @@ private fun ExpertApplicationPicker(
                     Modifier.fillMaxWidth().toggleable(true, role = Role.Checkbox, onValueChange = { selected = selected - path }),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Checkbox(true, onCheckedChange = null)
+                    InstrumentCheck(true, onCheckedChange = null)
                     Text(path, Modifier.weight(1f), color = ExpertColors.muted, fontSize = 13.sp)
                 }
             }

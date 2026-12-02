@@ -1,5 +1,14 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCheck
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +37,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
@@ -36,24 +44,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +67,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -89,7 +86,6 @@ import app.lernet.engine.policy.tunnelHealth
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.routing.policy.PolicyHealthSettings
-import app.lernet.ui.components.LerNetLogo
 import app.lernet.ui.components.PanelCard
 import app.lernet.ui.controls.ExpertTemplatePicker
 import app.lernet.ui.controls.TemplateAction
@@ -174,7 +170,7 @@ internal fun ExpertRoute(
         onDispose { lifecycle.removeObserver(observer) }
     }
     if (switchPrompt) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { switchPrompt = false },
             title = { Text(stringResource(R.string.expert_start_confirm_title)) },
             text = {
@@ -183,7 +179,7 @@ internal fun ExpertRoute(
                     handover?.let { selected ->
                         val name = state.inventory?.profiles?.firstOrNull { it.id == selected.first }?.name.orEmpty()
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = keepVpn, onCheckedChange = { keepVpn = it })
+                            InstrumentCheck(checked = keepVpn, onCheckedChange = { keepVpn = it })
                             Text(stringResource(R.string.expert_keep_vpn_option, name))
                         }
                         Text(stringResource(if (keepVpn) R.string.expert_keep_vpn_body else R.string.expert_direct_switch_body))
@@ -194,7 +190,7 @@ internal fun ExpertRoute(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     switchPrompt = false
                     permissionHandover = handover.takeIf { keepVpn }
                     prepareStart()
@@ -203,51 +199,51 @@ internal fun ExpertRoute(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { switchPrompt = false }) {
+                InstrumentAuxKey(onClick = { switchPrompt = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
         )
     }
     if (exportPrompt) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { exportPrompt = false },
             title = { Text(stringResource(R.string.expert_export)) },
             text = { Text(stringResource(R.string.expert_export_warning)) },
             confirmButton = {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     exportPrompt = false
                     export.launch("LerNET-network-workspace.json")
                 }) {
                     Text(stringResource(R.string.transfer_save))
                 }
             }, dismissButton = {
-                TextButton(onClick = { exportPrompt = false }) {
+                InstrumentAuxKey(onClick = { exportPrompt = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
         )
     }
     if (importPrompt) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { importPrompt = false },
             title = { Text(stringResource(R.string.expert_import)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.expert_import_modes))
-                    OutlinedButton({
+                    InstrumentKey({
                         replaceImport = false
                         importPrompt = false
                         import.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                     }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_import_merge)) }
-                    OutlinedButton({
+                    InstrumentKey({
                         replaceImport = true
                         importPrompt = false
                         import.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                     }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_import_replace)) }
                 }
             }, confirmButton = {
-                TextButton({ importPrompt = false }) {
+                InstrumentAuxKey({ importPrompt = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -343,58 +339,35 @@ internal fun ExpertScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            Column {
-                // Configs, journal and settings stay in the same toolbar as on the VPN screen.
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(onOpenDrawer) {
-                            Icon(LerNetSymbols.menu(), contentDescription = stringResource(R.string.cd_configs))
-                        }
-                    },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            LerNetLogo(size = 28.dp)
-                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                    actions = {
-                        app.lernet.ui.nav.InspectorAction()
-                        IconButton(onClick = onOpenDiag, Modifier.testTag("expert_diag")) {
-                            Icon(LerNetSymbols.journal(), contentDescription = stringResource(R.string.cd_diag))
-                        }
-                        IconButton(onClick = onSettings, Modifier.testTag("expert_settings")) {
-                            Icon(LerNetSymbols.settings(), contentDescription = stringResource(R.string.cd_settings))
-                        }
-                        IconButton(onClick = { archiveMenu = true }, Modifier.testTag("expert_more")) {
+            app.lernet.ui.nav.WorkspaceToolbar(true, onOpenDrawer, onOpenDiag, onSettings, onVpn, {}) {
+                Box {
+                        InstrumentIconKey(onClick = { archiveMenu = true }, Modifier.testTag("expert_more")) {
                             Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.expert_more))
                         }
-                        DropdownMenu(archiveMenu, onDismissRequest = { archiveMenu = false }) {
-                            DropdownMenuItem(
+                        InstrumentMenu(archiveMenu, onDismissRequest = { archiveMenu = false }) {
+                            InstrumentMenuItem(
                                 text = { Text(stringResource(R.string.expert_section_safety)) },
                                 onClick = { archiveMenu = false; selectSection(ExpertSection.SAFETY) },
                                 modifier = Modifier.testTag("expert_menu_safety"),
                             )
-                            DropdownMenuItem(
+                            InstrumentMenuItem(
                                 text = { Text(stringResource(R.string.expert_menu_network)) },
                                 onClick = { archiveMenu = false; onNetwork() },
                                 modifier = Modifier.testTag("expert_menu_network"),
                             )
                             HorizontalDivider()
-                            DropdownMenuItem(
+                            InstrumentMenuItem(
                                 text = { Text(stringResource(R.string.expert_import)) },
                                 enabled = state.inventory != null,
                                 onClick = { archiveMenu = false; onImport() },
                             )
-                            DropdownMenuItem(
+                            InstrumentMenuItem(
                                 text = { Text(stringResource(R.string.expert_export)) },
                                 enabled = state.inventory != null,
                                 onClick = { archiveMenu = false; onExport() },
                             )
                         }
-                    }
-                )
-                AppModeTabs(true, onVpn, {}, Modifier.testTag("expert_mode_switch"))
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -557,7 +530,7 @@ internal fun ExpertScreen(
                                     if (state.environment?.packageAttributionAvailable == false) {
                                         ExpertHint(R.string.expert_package_limit)
                                     }
-                                    Button(onAndroidSettings, Modifier.fillMaxWidth()) {
+                                    InstrumentCommand(onAndroidSettings, Modifier.fillMaxWidth()) {
                                         Text(stringResource(R.string.expert_android_settings))
                                     }
                                 }
@@ -619,8 +592,8 @@ private fun ExpertTemplateState(state: ExpertUiState, onIntent: (ExpertIntent) -
             )
         }
         when {
-            runtime.hasDraftChanges -> TextButton(openSchema) { Text(stringResource(R.string.expert_template_open_draft)) }
-            pending && live -> Button({ onIntent(ExpertIntent.ApplySaved) }, enabled = !runtime.applying) {
+            runtime.hasDraftChanges -> InstrumentAuxKey(openSchema) { Text(stringResource(R.string.expert_template_open_draft)) }
+            pending && live -> InstrumentCommand({ onIntent(ExpertIntent.ApplySaved) }, enabled = !runtime.applying) {
                 Text(stringResource(if (runtime.applying) R.string.expert_applying else R.string.expert_template_apply))
             }
             pending -> ExpertHint(R.string.expert_hot_unavailable)
@@ -686,7 +659,7 @@ private fun ExpertStatus(
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (runtime.directNetwork != null && runtime.phase == ExpertSessionPhase.RUNNING) {
-                        TextButton({ details = !details }, modifier = Modifier.testTag("expert_tunnel_details")) {
+                        InstrumentAuxKey({ details = !details }, modifier = Modifier.testTag("expert_tunnel_details")) {
                             Text(if (details) app.lernet.engine.text.ExpertWords.HIDE_DETAILS else app.lernet.engine.text.ExpertWords.DETAILS)
                         }
                     }
@@ -745,10 +718,10 @@ private fun ExpertStatus(
         }
         ExpertInactiveProtections(state)
         if (runtime.phase == ExpertSessionPhase.STARTING) {
-            OutlinedButton({ onIntent(ExpertIntent.Stop) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_cancel_start)) }
+            InstrumentKey({ onIntent(ExpertIntent.Stop) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_cancel_start)) }
         }
         if (runtime.phase == ExpertSessionPhase.FAILED) {
-            Button({ onIntent(ExpertIntent.Stop) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_stop)) }
+            InstrumentCommand({ onIntent(ExpertIntent.Stop) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_stop)) }
         }
     }
 }

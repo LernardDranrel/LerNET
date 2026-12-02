@@ -1,5 +1,7 @@
 package app.lernet.ui.nav
 
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -22,7 +24,7 @@ internal val LocalOpenInspector = staticCompositionLocalOf<(() -> Unit)?> { null
 @Composable
 internal fun InspectorAction() {
     LocalOpenInspector.current?.let { open ->
-        IconButton(onClick = open) { Icon(Icons.Outlined.Info, contentDescription = "Сведения о сеансе") }
+        InstrumentIconKey(onClick = open) { Icon(Icons.Outlined.Info, contentDescription = "Сведения о сеансе") }
     }
 }
 

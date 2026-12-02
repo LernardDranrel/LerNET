@@ -20,6 +20,7 @@ data class ProfileEntity(
     val canvasLayout: String? = null,
     val sortIndex: Int = 0,
     val modeOverride: String? = null,
+    val extensionsJson: String? = null,
 )
 
 @Entity(

@@ -1,16 +1,14 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentTabs
+import androidx.compose.foundation.layout.navigationBarsPadding
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,20 +53,11 @@ private fun ExpertSection.icon(): Painter = when (this) {
 @Composable
 internal fun ExpertBottomMenu(section: ExpertSection, onSection: (ExpertSection) -> Unit) {
     val description = stringResource(R.string.expert_bottom_menu)
-    NavigationBar(
-        Modifier.testTag("expert_bottom_menu").semantics { contentDescription = description },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        ExpertBottomSections.forEach { item ->
-            NavigationBarItem(
-                selected = section == item,
-                onClick = { onSection(item) },
-                icon = { Icon(item.icon(), contentDescription = null) },
-                label = { Text(stringResource(item.short), maxLines = 1) },
-                modifier = Modifier.testTag("expert_tab_${item.name.lowercase()}"),
-            )
-        }
-    }
+    val labels = ExpertBottomSections.map { stringResource(it.short) }
+    InstrumentTabs(ExpertBottomSections, section, { labels[ExpertBottomSections.indexOf(it)] },
+        onSection, Modifier.navigationBarsPadding().testTag("expert_bottom_menu").semantics { contentDescription = description },
+        tag = { "expert_tab_" + it.name.lowercase() })
+
 }
 
 /** First Expert entry shows a splash once; afterwards the frame's chamfers and lamps fade in instead. */

@@ -1,5 +1,11 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,14 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -139,14 +140,14 @@ internal fun ExpertSchema(
             modifier = Modifier.weight(1f), onReorder = ::move,
             header = { showSearch ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ chooseScope = true }, Modifier.weight(1f)) {
+                    InstrumentAuxKey({ chooseScope = true }, Modifier.weight(1f)) {
                         Text(scopeTitle(scope, bundle), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
                         Icon(LerNetSymbols.expandMore(), null, Modifier.size(18.dp))
                     }
-                    IconButton(showSearch, Modifier.testTag("branch-search")) {
+                    InstrumentIconKey(showSearch, Modifier.testTag("branch-search")) {
                         Icon(Icons.Outlined.Search, stringResource(R.string.expert_branch_search))
                     }
-                    IconButton({ help = true }) { Icon(LerNetSymbols.help(), stringResource(R.string.expert_schema_help)) }
+                    InstrumentIconKey({ help = true }) { Icon(LerNetSymbols.help(), stringResource(R.string.expert_schema_help)) }
                 }
             },
             fullMap = {
@@ -168,16 +169,16 @@ internal fun ExpertSchema(
         )
         if (showDraftActions) {
             val errors = (runtime.errors + runtime.draftErrors).distinct()
-            TextButton({ changes = true }, Modifier.fillMaxWidth()) {
+            InstrumentAuxKey({ changes = true }, Modifier.fillMaxWidth()) {
                 Text(if (errors.isEmpty()) stringResource(R.string.expert_branch_changes)
                     else stringResource(R.string.expert_branch_changes_errors, errors.size))
             }
         }
     }
     if (changes && showDraftActions) {
-        AlertDialog(onDismissRequest = { changes = false }, title = { Text(stringResource(R.string.expert_branch_changes)) },
+        InstrumentDialog(onDismissRequest = { changes = false }, title = { Text(stringResource(R.string.expert_branch_changes)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { ExpertDraftActions(runtime, onIntent) } },
-            confirmButton = { TextButton({ changes = false }) { Text(stringResource(R.string.expert_node_accept)) } })
+            confirmButton = { InstrumentAuxKey({ changes = false }) { Text(stringResource(R.string.expert_node_accept)) } })
     }
     LaunchedEffect(showDraftActions) { if (!showDraftActions) changes = false }
     if (help) RuleBranchHelp(navigation.view, { help = false }) {
@@ -186,13 +187,13 @@ internal fun ExpertSchema(
     }
 
     if (chooseScope) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { chooseScope = false }, title = { Text(stringResource(R.string.expert_choose_scope)) },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     scopes.forEach { choice ->
                         val nested = choice is PolicyScope.Profile && bundle.groups.any { choice.id in it.profileIds }
-                        TextButton({
+                        InstrumentAuxKey({
                             scope = choice
                             chooseScope = false
                         }, Modifier.fillMaxWidth().padding(start = if (nested) 20.dp else 0.dp)) {
@@ -201,7 +202,7 @@ internal fun ExpertSchema(
                         }
                     }
                 }
-            }, confirmButton = { TextButton({ chooseScope = false }) { Text(stringResource(R.string.cancel)) } }
+            }, confirmButton = { InstrumentAuxKey({ chooseScope = false }) { Text(stringResource(R.string.cancel)) } }
         )
     }
     editing?.takeIf { scope in scopes }?.let { node ->
@@ -221,14 +222,14 @@ internal fun ExpertSchema(
         var busy by remember { mutableStateOf(false) }
         var error by rememberSaveable(id) { mutableStateOf<String?>(null) }
         val jobs = rememberCoroutineScope()
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { if (!busy) deleting = null },
             title = { Text(stringResource(R.string.expert_remove_title)) },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.expert_remove_body))
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             } }, confirmButton = {
-                TextButton({
+                InstrumentAuxKey({
                     if (!busy) jobs.launch {
                         busy = true
                         val containingBranch = index.parentId(id)
@@ -244,19 +245,19 @@ internal fun ExpertSchema(
                     }
                 }, enabled = !busy) { Text(stringResource(R.string.expert_remove)) }
             },
-            dismissButton = { TextButton({ deleting = null }, enabled = !busy) { Text(stringResource(R.string.cancel)) } }
+            dismissButton = { InstrumentAuxKey({ deleting = null }, enabled = !busy) { Text(stringResource(R.string.cancel)) } }
         )
     }
     channelDetail?.let { id ->
         policy.channels.firstOrNull { it.id == id }?.let { channel ->
-            AlertDialog(
+            InstrumentDialog(
                 onDismissRequest = { channelDetail = null }, title = { Text(stringResource(R.string.expert_channel, channel.name)) },
                 text = {
                     Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                         Text(targetTitle(channel.target, bundle, policy), style = MaterialTheme.typography.titleSmall)
                         Text(stringResource(R.string.expert_channel_incoming), style = MaterialTheme.typography.labelLarge)
                         tree.nodes.filter { (it.target as? PolicyTarget.Channel)?.id == id }.forEach { node ->
-                            TextButton({
+                            InstrumentAuxKey({
                                 editing = node
                                 channelDetail = null
                             }, Modifier.fillMaxWidth()) {
@@ -264,7 +265,7 @@ internal fun ExpertSchema(
                             }
                         }
                     }
-                }, confirmButton = { TextButton({ channelDetail = null }) { Text(stringResource(R.string.cancel)) } }
+                }, confirmButton = { InstrumentAuxKey({ channelDetail = null }) { Text(stringResource(R.string.cancel)) } }
             )
         }
     }
@@ -282,10 +283,10 @@ internal fun ExpertDraftActions(runtime: ExpertRuntimeState, onIntent: (ExpertIn
         val editingBusy = runtime.applying || runtime.phase in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)
         if (runtime.hasDraftChanges) {
             ExpertHint(R.string.expert_draft_hint)
-            Button({ onIntent(ExpertIntent.SaveDraft) }, Modifier.fillMaxWidth(), enabled = !editingBusy && runtime.draftErrors.isEmpty()) {
+            InstrumentCommand({ onIntent(ExpertIntent.SaveDraft) }, Modifier.fillMaxWidth(), enabled = !editingBusy && runtime.draftErrors.isEmpty()) {
                 Text(stringResource(R.string.expert_save))
             }
-            OutlinedButton({ onIntent(ExpertIntent.DiscardDraft) }, Modifier.fillMaxWidth(), enabled = !editingBusy) {
+            InstrumentKey({ onIntent(ExpertIntent.DiscardDraft) }, Modifier.fillMaxWidth(), enabled = !editingBusy) {
                 Text(stringResource(R.string.expert_discard))
             }
         }
@@ -293,7 +294,7 @@ internal fun ExpertDraftActions(runtime: ExpertRuntimeState, onIntent: (ExpertIn
         val capabilities = runtime.capabilities
         val live = capabilities.preservesTun && capabilities.atomicRules && capabilities.independentExits
         if (running && runtime.appliedRevision != runtime.saved.revision) {
-            Button(
+            InstrumentCommand(
                 { onIntent(ExpertIntent.ApplySaved) }, Modifier.fillMaxWidth(),
                 enabled = live && !runtime.applying && !runtime.hasDraftChanges,
             ) {
@@ -302,7 +303,7 @@ internal fun ExpertDraftActions(runtime: ExpertRuntimeState, onIntent: (ExpertIn
             if (!live) ExpertHint(R.string.expert_hot_unavailable)
         }
         if (runtime.appliedPolicy != null && runtime.draft != runtime.appliedPolicy) {
-            OutlinedButton({ restoreApplied = true }, Modifier.fillMaxWidth(), enabled = !editingBusy) {
+            InstrumentKey({ restoreApplied = true }, Modifier.fillMaxWidth(), enabled = !editingBusy) {
                 Text(stringResource(R.string.expert_restore_applied))
             }
         }
@@ -311,18 +312,18 @@ internal fun ExpertDraftActions(runtime: ExpertRuntimeState, onIntent: (ExpertIn
         }
     }
     if (restoreApplied) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { restoreApplied = false },
             title = { Text(stringResource(R.string.expert_restore_applied)) },
             text = { Text(stringResource(R.string.expert_restore_applied_body)) },
             confirmButton = {
-                TextButton({
+                InstrumentAuxKey({
                     onIntent(ExpertIntent.RestoreAppliedToDraft)
                     restoreApplied = false
                 }) {
                     Text(stringResource(R.string.expert_restore_applied))
                 }
-            }, dismissButton = { TextButton({ restoreApplied = false }) { Text(stringResource(R.string.cancel)) } }
+            }, dismissButton = { InstrumentAuxKey({ restoreApplied = false }) { Text(stringResource(R.string.cancel)) } }
         )
     }
 }

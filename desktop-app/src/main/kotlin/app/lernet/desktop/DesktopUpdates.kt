@@ -1,5 +1,10 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.ui.unit.sp
 import app.lernet.config.net.AppTraffic
 
@@ -104,7 +109,7 @@ internal fun DesktopUpdatePrompt() {
     var dismissed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { monitor.check() }
     state.release?.takeIf { it.version != dismissed }?.let { release ->
-        AlertDialog(onDismissRequest = { dismissed = release.version },
+        InstrumentDialog(onDismissRequest = { dismissed = release.version },
             title = { Text("Доступен LerNET v${release.version}") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (DesktopUpdates.installed)
@@ -112,7 +117,7 @@ internal fun DesktopUpdatePrompt() {
                     else "Вы используете портативную версию. Скачайте новый ZIP на странице релиза, выйдите из LerNET через меню в трее и замените файлы. Конфиги сохранятся.")
                 DesktopUpdateActions(release)
             } },
-            confirmButton = { TextButton(onClick = { dismissed = release.version }) { Text("Позже") } })
+            confirmButton = { InstrumentAuxKey(onClick = { dismissed = release.version }) { Text("Позже") } })
     }
 }
 
@@ -126,7 +131,7 @@ internal fun DesktopUpdateCard() {
         SettingsSwitch(app.lernet.engine.text.SettingsWords.UPDATES, "", state.automatic, monitor::automatic)
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(state.message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = { scope.launch { monitor.check(manual = true) } }, enabled = !state.checking) {
+            InstrumentAuxKey(onClick = { scope.launch { monitor.check(manual = true) } }, enabled = !state.checking) {
                 Text(app.lernet.engine.text.SettingsWords.UPDATES_NOW)
             }
         }
@@ -142,7 +147,7 @@ private fun DesktopUpdateActions(release: ClientRelease) {
     var message by remember { mutableStateOf("") }
     val asset = release.windowsInstaller()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (asset != null && DesktopUpdates.installed) Button(enabled = !downloading, onClick = {
+        if (asset != null && DesktopUpdates.installed) InstrumentCommand(enabled = !downloading, onClick = {
             downloading = true; message = ""
             scope.launch {
                 try {
@@ -154,7 +159,7 @@ private fun DesktopUpdateActions(release: ClientRelease) {
             }
         }) { Text(if (downloading) "Скачиваем… $percent%" else "Скачать и обновить") }
         if (!DesktopUpdates.installed) Text("Для портативной версии скачайте новый ZIP и замените файлы после выхода из LerNET.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { runCatching { DesktopUpdates.openPage(release.pageUrl) }.onFailure { message = "Не удалось открыть браузер" } }) { Text("Что нового — открыть релиз") }
+        InstrumentKey(onClick = { runCatching { DesktopUpdates.openPage(release.pageUrl) }.onFailure { message = "Не удалось открыть браузер" } }) { Text("Что нового — открыть релиз") }
         if (message.isNotBlank()) Text(message)
     }
 }

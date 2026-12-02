@@ -1030,6 +1030,8 @@ class DesktopController(
 
     /** «Запускать при входе в систему»; Windows' task follows the setting, a refusal is said on screen. */
     fun setAutostart(enabled: Boolean) = setAutostartForTest(enabled) { WindowsAutostart.sync(it) }
+    fun setInterfaceScale(percent: Int) { change { it.copy(interfaceScale = percent.coerceIn(85, 150)) } }
+    fun setReduceMotion(reduced: Boolean) { change { it.copy(reduceMotion = reduced) } }
     fun setEdgeAlert(enabled: Boolean) { change { it.copy(edgeAlert = enabled) } }
 
     internal fun setAutostartForTest(enabled: Boolean, sync: (Boolean) -> WindowsAutostart.Outcome) {
@@ -1062,11 +1064,29 @@ class DesktopController(
         it.copy(xmuxChannels = if (enabled) XhttpMode.SINGLE_CHANNEL else XhttpMode.DEFAULT_CHANNELS)
     }
 
-    fun updateProfile(profile: StoredProfile) = change { saved ->
-        val current = saved.profiles.firstOrNull { it.id == profile.id } ?: return@change saved
-        if (SubscriptionFolders.owned(current.subscriptionUrl)) return@change saved
-        saved.copy(profiles = saved.profiles.map { if (it.id == profile.id) profile else it })
+    fun updateProfile(profile: StoredProfile, expected: StoredProfile? = null): Boolean = synchronized(this) {
+        val current = mutable.value.saved.profiles.firstOrNull { it.id == profile.id }
+        val error = when {
+            current == null -> "Конфиг уже удалён."
+            SubscriptionFolders.owned(current.subscriptionUrl) -> "Конфиг подписки доступен для чтения."
+            expected != null && current.withEditorFields(expected) != current ->
+                "Конфиг изменился во время редактирования. Откройте его заново."
+            else -> null
+        }
+        if (error != null) {
+            mutable.update { it.copy(message = error) }
+            false
+        } else change { saved ->
+            saved.copy(profiles = saved.profiles.map { if (it.id == profile.id) it.withEditorFields(profile) else it })
+        }
     }
+
+    private fun StoredProfile.withEditorFields(other: StoredProfile) = copy(
+        name = other.name, outbounds = other.outbounds, selectedOutboundId = other.selectedOutboundId,
+        dnsJson = other.dnsJson, extensionsJson = other.extensionsJson, dnsPolicy = other.dnsPolicy,
+        modeOverride = other.modeOverride,
+    )
+
     fun addGroup(name: String) = change {
         it.copy(groups = it.groups + StoredGroup(UUID.randomUUID().toString(), name.trim()))
     }

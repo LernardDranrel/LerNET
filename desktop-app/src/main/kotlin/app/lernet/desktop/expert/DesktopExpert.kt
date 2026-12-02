@@ -2,6 +2,16 @@
 
 package app.lernet.desktop.expert
 
+
+import app.lernet.ui.controls.InspectorReading
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentTabs
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,15 +29,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,8 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lernet.desktop.DesktopWorkspaceSidebar
-import app.lernet.desktop.WorkspaceNavigationHeader
-import app.lernet.desktop.WorkspaceNavigationItem
 import app.lernet.ui.controls.ExpertTemplatePicker
 import app.lernet.ui.controls.TemplateAction
 import androidx.compose.foundation.clickable
@@ -110,6 +113,19 @@ fun DesktopExpert(
     var requestedDeviceRule by remember(state.selectedTemplateId) { mutableStateOf<String?>(null) }
     var inspectObject by remember(state.selectedTemplateId) { mutableStateOf<LibraryObject?>(null) }
     val validation = remember(state.draft, state.profiles, state.folders) { ExpertPolicyEditing.validation(state) }
+    var libraryOpen by rememberSaveable { mutableStateOf(false) }
+    var inspectorOpen by rememberSaveable { mutableStateOf(false) }
+    val inspectorHost = remember { app.lernet.desktop.DesktopInspectorHost { inspectorOpen = true } }
+    androidx.compose.runtime.CompositionLocalProvider(app.lernet.desktop.LocalDesktopInspector provides inspectorHost) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
+    val docked = maxWidth >= 1120.dp
+    val dockLibrary = maxWidth >= 780.dp
+    val libraryWidth = if (!dockLibrary) 300.dp else if (maxWidth < 1100.dp) 216.dp else 252.dp
+    val library: @Composable () -> Unit = {
+        DesktopWorkspaceSidebar({ onIntent(ExpertIntent.OpenNetworkObservation) }, width = libraryWidth, showBrand = showSidebarBrand) {
+            ExpertLibraryRail(state) { item -> libraryOpen = false; inspectObject = item; openPage(ExpertPage.EXITS) }
+        }
+    }
     Row(
         modifier.fillMaxSize().background(ExpertColors.background).onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown &&
@@ -126,11 +142,14 @@ fun DesktopExpert(
             }
         },
     ) {
-        DesktopWorkspaceSidebar({ onIntent(ExpertIntent.OpenNetworkObservation) }, width = 242.dp, showBrand = showSidebarBrand) {
-            ExpertLibraryRail(state) { item -> inspectObject = item; openPage(ExpertPage.EXITS) }
-        }
+        if (dockLibrary) library()
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            topChrome()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!dockLibrary) app.lernet.desktop.LibraryPanelKey { libraryOpen = true }
+                Column(Modifier.weight(1f)) { topChrome() }
+                if (!docked) InstrumentIconKey({ inspectorOpen = true }) { Text("ⓘ", Modifier.semantics { contentDescription = "Сведения о сеансе" }) }
+                if (appSettings != null) InstrumentIconKey({ openPage(ExpertPage.APP_SETTINGS) }) { Text("⚙", Modifier.semantics { contentDescription = "Настройки" }) }
+            }
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val smallHeader = maxWidth < 735.dp
                 Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp),
@@ -185,7 +204,7 @@ fun DesktopExpert(
                                 Text("Читаем настройки и конфиги…", color = ExpertColors.muted)
                             } else {
                                 ExpertMessage("Рабочая область не загрузилась", state.workspaceError, error = true)
-                                OutlinedButton(onClick = { onIntent(ExpertIntent.Refresh) }) { Text("Повторить") }
+                                InstrumentKey(onClick = { onIntent(ExpertIntent.Refresh) }) { Text("Повторить") }
                             }
                         }
                     }
@@ -231,8 +250,16 @@ fun DesktopExpert(
                     }
                 }
             }
-            app.lernet.ui.controls.InstrumentTabs(ExpertNavPages, page, { it.title }, openPage)
+            InstrumentTabs(ExpertNavPages, page, { it.title }, openPage)
         }
+        app.lernet.desktop.DesktopInspector("Эксперт · " + page.title, listOf(
+            InspectorReading("Шаблон", state.templateChoices.firstOrNull { it.id == state.selectedTemplateId }?.name ?: "Не выбран"),
+            InspectorReading("Действующая ревизия", state.appliedRevision?.toString() ?: "Применение не подтверждено"),
+            InspectorReading("Выходы", state.exits.size.toString())),
+            { onIntent(ExpertIntent.OpenNetworkObservation) }, inspectorOpen, { inspectorOpen = false }, docked)
+    }
+    if (!dockLibrary && libraryOpen) app.lernet.desktop.DesktopSideSheet(true, { libraryOpen = false }, library)
+    }
     }
     when (confirmation) {
         ExpertIntent.Stop -> ExpertConfirm(
@@ -307,15 +334,15 @@ private fun ExpertSectionMenu(page: ExpertPage, go: (ExpertPage) -> Unit, librar
             if (!compact) Text("LerNET", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = ExpertColors.text)
             Text("Разделы ▾", fontSize = 12.sp, color = ExpertColors.muted)
         }
-        DropdownMenu(expanded, { expanded = false }) {
+        InstrumentMenu(expanded, { expanded = false }) {
             val pages = ExpertNavPages + ExpertPage.PROTECTION + listOfNotNull(ExpertPage.LIBRARY.takeIf { library },
                 ExpertPage.APP_SETTINGS.takeIf { settings })
             pages.forEach { item ->
-                DropdownMenuItem(text = { Text(item.title) }, trailingIcon = { if (page == item) Text("✓") },
+                InstrumentMenuItem(text = { Text(item.title) }, trailingIcon = { if (page == item) Text("✓") },
                     onClick = { expanded = false; go(item) })
             }
             androidx.compose.material3.HorizontalDivider()
-            DropdownMenuItem(text = { Text("Анализ сети") }, onClick = { expanded = false; network() })
+            InstrumentMenuItem(text = { Text("Анализ сети") }, onClick = { expanded = false; network() })
         }
     }
 }
@@ -324,31 +351,31 @@ private fun ExpertSectionMenu(page: ExpertPage, go: (ExpertPage) -> Unit, librar
 private fun ExpertWorkspaceMenu(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, compact: Boolean, restoreDraft: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { menu = true }) {
+        InstrumentAuxKey(onClick = { menu = true }) {
             if (compact) Text("⋯", Modifier.semantics { contentDescription = "Инструменты" }) else Text("Инструменты ▾")
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        InstrumentMenu(menu, onDismissRequest = { menu = false }) {
             if (state.appliedRevision != null && (state.hasDraftChanges || state.hasUnappliedChanges)) {
-                DropdownMenuItem(
+                InstrumentMenuItem(
                     text = { Text("Скопировать действующую схему в черновик…") },
                     onClick = { menu = false; restoreDraft() }, enabled = !state.busy,
                 )
             }
-            DropdownMenuItem(
+            InstrumentMenuItem(
                 text = { Text("Очистить завершённую историю") },
                 onClick = {
                     menu = false
                     onIntent(ExpertIntent.ClearConnectionHistory)
                 }, enabled = !state.busy
             )
-            DropdownMenuItem(
+            InstrumentMenuItem(
                 text = { Text("Импортировать рабочую схему") },
                 onClick = {
                     menu = false
                     onIntent(ExpertIntent.Import)
                 }, enabled = !state.busy
             )
-            DropdownMenuItem(
+            InstrumentMenuItem(
                 text = { Text("Сохранить рабочую схему в файл") },
                 onClick = {
                     menu = false
@@ -374,7 +401,7 @@ private fun DraftActions(
                     "Исправь схему перед сохранением", validation.first(), error = true, bodyMaxLines = 2,
                 )
             }
-            if (validation.isNotEmpty()) TextButton(onClick = { allErrors = true }) { Text("Показать замечания · ${validation.size}") }
+            if (validation.isNotEmpty()) InstrumentAuxKey(onClick = { allErrors = true }) { Text("Показать замечания · ${validation.size}") }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically) {
                 val liveTemplate = state.templateChoices.find { it.id == state.appliedTemplateId }
@@ -389,12 +416,12 @@ private fun DraftActions(
                 )
                 Text(status, color = ExpertColors.text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 if (state.hasDraftChanges) {
-                    Button(onClick = { onIntent(ExpertIntent.SaveDraft) }, enabled = validation.isEmpty() && !state.busy) {
+                    InstrumentCommand(onClick = { onIntent(ExpertIntent.SaveDraft) }, enabled = validation.isEmpty() && !state.busy) {
                         Text("Сохранить · Ctrl+S")
                     }
-                    OutlinedButton(onClick = { confirm(ExpertIntent.DiscardDraft) }, enabled = !state.busy) { Text("Отменить изменения") }
+                    InstrumentKey(onClick = { confirm(ExpertIntent.DiscardDraft) }, enabled = !state.busy) { Text("Отменить изменения") }
                 } else if (state.phase == ExpertPhase.RUNNING) {
-                    Button(
+                    InstrumentCommand(
                         onClick = { confirm(ExpertIntent.ApplySaved) },
                         enabled = !state.busy &&
                             state.capabilities.atomicRules &&
@@ -453,18 +480,18 @@ private fun ExpertProtectionPage(
                 "Требуется независимая защита Windows, которая переживает процесс LerNET."
             )
             ExpertMessage("Границы гарантии", state.protection.explanation, warning = !state.protection.systemGuardEnforced)
-            TextButton(onClick = { details = true }) { Text("Что защищено и какие есть ограничения") }
+            InstrumentAuxKey(onClick = { details = true }) { Text("Что защищено и какие есть ограничения") }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!state.protection.systemGuardEnforced) {
-                    Button(onClick = { onIntent(ExpertIntent.EnableSystemGuard) }, enabled = !state.busy) {
+                    InstrumentCommand(onClick = { onIntent(ExpertIntent.EnableSystemGuard) }, enabled = !state.busy) {
                         Text("Настроить системную защиту")
                     }
                 } else {
-                    OutlinedButton(onClick = { confirm(ExpertIntent.DisableSystemGuard) }, enabled = !state.busy) {
+                    InstrumentKey(onClick = { confirm(ExpertIntent.DisableSystemGuard) }, enabled = !state.busy) {
                         Text("Отключить защиту")
                     }
                 }
-                TextButton(onClick = { onIntent(ExpertIntent.RecoverSystemGuard) }, enabled = !state.busy) {
+                InstrumentAuxKey(onClick = { onIntent(ExpertIntent.RecoverSystemGuard) }, enabled = !state.busy) {
                     Text("Проверить и восстановить защиту")
                 }
             }

@@ -7,6 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.lernet.config.model.Group
@@ -41,7 +43,7 @@ import org.robolectric.annotation.GraphicsMode
  * Pictures go to build/reports/ui/audit; they are reviewed by eye, nothing is compared pixel by pixel.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], application = Application::class, qualifiers = "w390dp-h2000dp-xxhdpi")
+@Config(sdk = [33], application = Application::class, qualifiers = "w390dp-h844dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UiV3ScreensTest {
     @get:Rule
@@ -53,6 +55,21 @@ class UiV3ScreensTest {
     )
     private val profiles = listOf(profile("nl", "Нидерланды"), profile("de", "Германия"), profile("fi", "Финляндия"), profile("us", "США"))
     private val groups = listOf(Group("work", "Работа", listOf("nl", "de")))
+
+    private fun show(dest: app.lernet.ui.nav.Dest, content: @androidx.compose.runtime.Composable () -> Unit) {
+        rule.setContent {
+            LerNetTheme {
+                app.lernet.ui.nav.SessionInspectorDrawer("Проверка пути", emptyList(), {}) {
+                androidx.compose.runtime.CompositionLocalProvider(app.lernet.ui.nav.LocalWorkspaceStatus provides
+                    app.lernet.ui.nav.StripStatus("Отключено", app.lernet.ui.nav.StripTone.OFF)) {
+                app.lernet.ui.nav.WorkspaceFrame(true, true, header = {
+                    app.lernet.ui.nav.WorkspaceToolbar(false, {}, {}, {}, {}, {})
+                }, footer = { app.lernet.ui.nav.VpnSectionBar(dest, true) {} }) { content() }
+                }
+                }
+            }
+        }
+    }
 
     private fun shot(name: String) {
         val file = File("build/reports/ui/audit/$name.png")
@@ -68,16 +85,27 @@ class UiV3ScreensTest {
     }
 
     @Test fun settingsBasic() {
-        rule.setContent { LerNetTheme { SettingsScreen(SettingsUiState(), {}, {}, {}) } }
-        rule.onNodeWithTag("settings_apps").assertExistsCompat()
+        show(app.lernet.ui.nav.Dest.Settings) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
+        rule.onNodeWithTag("settings_open_vpn-apps").assertExistsCompat()
         shot("android-settings-basic")
     }
 
     @Test fun settingsAdvanced() {
-        rule.setContent { LerNetTheme { SettingsScreen(SettingsUiState(), {}, {}, {}) } }
-        rule.onNodeWithTag("settings_advanced_toggle").performClick()
-        rule.onNodeWithTag("settings_experts").assertExistsCompat()
+        show(app.lernet.ui.nav.Dest.Settings) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
+        rule.onNodeWithTag("settings_open_defaults").performScrollTo().performClick()
+        rule.onNodeWithTag("dns_ipv4_hint").assertExistsCompat()
         shot("android-settings-advanced")
+    }
+
+    @Test fun openSettingsFromDirectoryAndReturnWithoutLosingThePage() {
+        show(app.lernet.ui.nav.Dest.Settings) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
+        val back = rule.activity.getString(app.lernet.R.string.back)
+        app.lernet.ui.controls.SettingPanel.entries.filter { it != app.lernet.ui.controls.SettingPanel.APPS }.forEach { panel ->
+            rule.onNodeWithTag("settings_open_" + panel.screenId).performScrollTo().performClick()
+            rule.onNodeWithText(panel.title).assertExistsCompat()
+            shot("android-settings-" + panel.screenId)
+            rule.onNodeWithContentDescription(back).performClick()
+        }
     }
 
     private fun conn(id: String, app: String, host: String, via: LiveVia, rule: String?, status: LiveConnStatus) = LiveConn(
@@ -93,42 +121,45 @@ class UiV3ScreensTest {
     )
 
     @Test fun diagWithRows() {
-        rule.setContent { LerNetTheme { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) } }
+        show(app.lernet.ui.nav.Dest.Diag) { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) }
         rule.onNodeWithTag("journal_search").assertExistsCompat()
         shot("android-diag-rows")
     }
 
     @Test fun diagFilteredDirect() {
-        rule.setContent { LerNetTheme { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) } }
+        show(app.lernet.ui.nav.Dest.Diag) { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) }
         rule.onNodeWithTag("journal_filter_direct").performClick()
         shot("android-diag-filter-direct")
     }
 
     @Test fun diagDetailsSheet() {
-        rule.setContent { LerNetTheme { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) } }
+        show(app.lernet.ui.nav.Dest.Diag) { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) }
         rule.onNodeWithText("youtube.com · правило «YouTube»", substring = true).performClick()
         rule.onNodeWithTag("journal_details").assertExistsCompat()
         shot("android-diag-details")
     }
 
     @Test fun importEmpty() {
-        rule.setContent { LerNetTheme { ImportScreen(ImportUiState(), {}, {}, emptyFlow(), {}) } }
+        show(app.lernet.ui.nav.Dest.Import) { ImportScreen(ImportUiState(), {}, {}, emptyFlow(), {}) }
         rule.onNodeWithTag("import_from_qr").assertExistsCompat()
         shot("android-import")
     }
 
     @Test fun configEditor() {
-        rule.setContent {
-            LerNetTheme {
+        show(app.lernet.ui.nav.Dest.Config) {
                 ConfigEditorScreen(
                     ConfigEditorUiState(loading = false, profileName = "Нидерланды", server = "nl.example.net", port = "443",
                         sni = "www.microsoft.com", hasTransport = true, transportType = "xhttp", mode = "auto",
                         hasTls = true, fingerprint = "chrome"),
                     {}, {}, {}, MutableSharedFlow(),
                 )
-            }
         }
         shot("android-config-editor")
+        app.lernet.ui.controls.ProfileProperty.entries.filter { it != app.lernet.ui.controls.ProfileProperty.DETAILS }.forEach { page ->
+            rule.onNodeWithTag("profile_open_" + page.screenId).performScrollTo().performClick()
+            shot("android-editor-" + page.screenId)
+            rule.onNodeWithContentDescription(rule.activity.getString(app.lernet.R.string.back)).performClick()
+        }
     }
 
     private fun rule(id: String, title: String, suffix: String, action: String, sort: Int) = app.lernet.config.repo.RuleNodeRecord(
@@ -143,12 +174,12 @@ class UiV3ScreensTest {
     )
 
     @Test fun rulesList() {
-        rule.setContent { LerNetTheme { app.lernet.ui.routes.RouteEditorScreen(rulesState, {}, {}) } }
+        show(app.lernet.ui.nav.Dest.Routes) { app.lernet.ui.routes.RouteEditorScreen(rulesState, {}, {}) }
         shot("android-rules-list")
     }
 
     @Test fun rulesSchema() {
-        rule.setContent { LerNetTheme { app.lernet.ui.routes.RouteEditorScreen(rulesState, {}, {}) } }
+        show(app.lernet.ui.nav.Dest.Routes) { app.lernet.ui.routes.RouteEditorScreen(rulesState, {}, {}) }
         rule.onNodeWithTag("branch-map-open").performClick()
         shot("android-rules-schema")
     }

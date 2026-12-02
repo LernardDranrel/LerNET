@@ -1,5 +1,9 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,10 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,15 +84,15 @@ internal fun ExpertExits(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-            FilterChip(sleepingOnly, { sleepingOnly = !sleepingOnly }, label = { Text(app.lernet.engine.text.ExpertWords.SLEEPING_ONLY) })
-            OutlinedButton(
+            InstrumentChoice(sleepingOnly, { sleepingOnly = !sleepingOnly }, label = { Text(app.lernet.engine.text.ExpertWords.SLEEPING_ONLY) })
+            InstrumentKey(
                 onClick = {
                     editingExternal = null
                     externalEditor = true
                 },
                 enabled = !state.busy && state.externalSavePending == null
             ) { Text(app.lernet.engine.text.ExpertWords.EXTERNAL_ADD) }
-            OutlinedButton(onClick = { onIntent(ExpertIntent.Refresh) }, enabled = !state.busy) { Text("Обновить") }
+            InstrumentKey(onClick = { onIntent(ExpertIntent.Refresh) }, enabled = !state.busy) { Text("Обновить") }
         }
         Text(
             "Сбой одного конфига не выключает туннель. Проверки не будят спящие конфиги.",
@@ -146,7 +147,7 @@ internal fun ExpertExits(
                         }
                         if (owned && onCopyProfile != null) {
                             val copy = onCopyProfile
-                            TextButton(onClick = { copy(profile.id) }) { Text("Скопировать себе") }
+                            InstrumentAuxKey(onClick = { copy(profile.id) }) { Text("Скопировать себе") }
                         }
                         live?.let {
                             ExpertTag(exitDisplayName(it, state), exitDisplayColor(it, state))
@@ -191,7 +192,7 @@ internal fun ExpertExits(
                     val subscriptionUrl = folder.subscriptionUrl
                     if (subscription && onRefreshSubscription != null && !subscriptionUrl.isNullOrBlank()) {
                         val refresh = onRefreshSubscription
-                        OutlinedButton(onClick = { refresh(subscriptionUrl) }, enabled = !state.busy) {
+                        InstrumentKey(onClick = { refresh(subscriptionUrl) }, enabled = !state.busy) {
                             Text("Обновить список")
                         }
                     }
@@ -206,7 +207,7 @@ internal fun ExpertExits(
                             Text(profile.name, color = ExpertColors.text, modifier = Modifier.weight(1f))
                             if (owned && onCopyProfile != null) {
                                 val copy = onCopyProfile
-                                TextButton(onClick = { copy(profile.id) }) { Text("Скопировать себе") }
+                                InstrumentAuxKey(onClick = { copy(profile.id) }) { Text("Скопировать себе") }
                             }
                             live?.let { ExpertTag(exitDisplayName(it, state), exitDisplayColor(it, state)) }
                                 ?: Text("в схеме", color = ExpertColors.muted, fontSize = 12.sp)
@@ -216,7 +217,7 @@ internal fun ExpertExits(
                         Text("В папке пока нет конфигов.", color = ExpertColors.muted, fontSize = 12.sp,
                             modifier = Modifier.padding(start = 12.dp))
                     }
-                    OutlinedButton(onClick = { editingFolder = folder.id }, enabled = !state.busy) {
+                    InstrumentKey(onClick = { editingFolder = folder.id }, enabled = !state.busy) {
                         Text("Настроить папку")
                     }
                 }
@@ -280,14 +281,14 @@ internal fun ExpertExits(
             exit.profileId?.let { id ->
                 val external = state.externalProfiles.firstOrNull { it.id == id }
                 external?.let { profile ->
-                    OutlinedButton(onClick = {
+                    InstrumentKey(onClick = {
                         selected = null
                         externalDetails = profile
                     }) { Text("Настройки внешнего конфига") }
                 }
                 if (external == null) {
                     state.profiles.firstOrNull { it.id == id && it.interfaceBinding != null }?.let { profile ->
-                        OutlinedButton(onClick = {
+                        InstrumentKey(onClick = {
                             selected = null
                             importedInterfaceDetails = profile
                         }) {
@@ -312,15 +313,15 @@ internal fun ExpertExits(
             ExitTransportQualification(exit, state)
             val channel = exit.channelId?.let { id -> state.draft.channels.firstOrNull { it.id == id } }
             when {
-                channel != null -> OutlinedButton(onClick = { editingChannel = channel.id }) {
+                channel != null -> InstrumentKey(onClick = { editingChannel = channel.id }) {
                     Text("Настроить холодный старт и сон канала")
                 }
-                exit.folderId != null -> OutlinedButton(onClick = { editingFolder = exit.folderId }) {
+                exit.folderId != null -> InstrumentKey(onClick = { editingFolder = exit.folderId }) {
                     Text("Настроить холодный старт папки")
                 }
                 exit.profileId != null &&
                     !SubscriptionFolders.owned(state.profiles.firstOrNull { it.id == exit.profileId }?.subscriptionUrl) ->
-                    OutlinedButton(onClick = { editingProfile = exit.profileId }) {
+                    InstrumentKey(onClick = { editingProfile = exit.profileId }) {
                         Text("Настроить холодный старт конфига")
                     }
             }
@@ -390,8 +391,8 @@ internal fun ExpertEvents(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // m6: one segment «Соединения | Действия LerNET», the same on both platforms.
-            androidx.compose.material3.FilterChip(tab == 0, { tab = 0 }, label = { Text("Соединения · ${state.connections.count { it.active == true }}") })
-            androidx.compose.material3.FilterChip(tab == 1, { tab = 1 }, label = { Text("Действия LerNET · ${state.events.size}") })
+            InstrumentChoice(tab == 0, { tab = 0 }, label = { Text("Соединения · ${state.connections.count { it.active == true }}") })
+            InstrumentChoice(tab == 1, { tab = 1 }, label = { Text("Действия LerNET · ${state.events.size}") })
         }
         if (tab == 0) {
             ExpertLiveStreams(state, Modifier.weight(1f), simulate, showPath)
@@ -402,7 +403,7 @@ internal fun ExpertEvents(
                 "Применение схемы, пробуждение, отказ и смена выхода. Каждое событие сохраняет объяснение ядра.",
                 Modifier.weight(1f), color = ExpertColors.muted, fontSize = 13.sp,
             )
-            OutlinedButton(onClick = { onIntent(ExpertIntent.Refresh) }, enabled = !state.busy) { Text("Обновить") }
+            InstrumentKey(onClick = { onIntent(ExpertIntent.Refresh) }, enabled = !state.busy) { Text("Обновить") }
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (state.events.isEmpty()) {
@@ -490,9 +491,9 @@ private fun ExpertExitTableRow(
             )
             Row(Modifier.weight(exitColumns[4]), horizontalArrangement = Arrangement.End) {
                 when {
-                    exit.canWake -> TextButton(onClick = onWake, enabled = !state.busy) { Text("Разбудить") }
-                    exit.canSleep -> TextButton(onClick = onSleep, enabled = !state.busy) { Text("Усыпить") }
-                    else -> TextButton(onClick = onOpen) { Text("Подробнее") }
+                    exit.canWake -> InstrumentAuxKey(onClick = onWake, enabled = !state.busy) { Text("Разбудить") }
+                    exit.canSleep -> InstrumentAuxKey(onClick = onSleep, enabled = !state.busy) { Text("Усыпить") }
+                    else -> InstrumentAuxKey(onClick = onOpen) { Text("Подробнее") }
                 }
             }
         }

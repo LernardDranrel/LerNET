@@ -1,5 +1,7 @@
 package app.lernet.ui.status
 
+import app.lernet.ui.controls.InstrumentAuxKey
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -28,7 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -87,7 +88,7 @@ fun HopPathLine(
                         )
                     }
                 }
-                TextButton(onClick = onRefresh, enabled = enabled && !probing, modifier = Modifier.lernetButton()) {
+                InstrumentAuxKey(onClick = onRefresh, enabled = enabled && !probing, modifier = Modifier.lernetButton()) {
                     Text(stringResource(if (probing) R.string.home_hop_checking else R.string.home_hop_check))
                 }
             }
@@ -136,7 +137,7 @@ fun HopPathLine(
                 )
             }
             if (snapshot.hops.isNotEmpty() && !probing) {
-                TextButton(onClick = { sheetOpen = true }, modifier = Modifier.lernetButton()) {
+                InstrumentAuxKey(onClick = { sheetOpen = true }, modifier = Modifier.lernetButton()) {
                     Text(stringResource(R.string.home_hop_details))
                 }
             }
@@ -313,7 +314,7 @@ private fun HopCardsSheet(cards: List<HopCard>, target: String, onDismiss: () ->
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().lernetButton()) {
+            InstrumentAuxKey(onClick = onDismiss, modifier = Modifier.fillMaxWidth().lernetButton()) {
                 Text(stringResource(R.string.done))
             }
         }

@@ -1,5 +1,8 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -98,7 +101,7 @@ internal fun SourceReadingGuide(source: ObservationSource, reducedMotion: Boolea
                 } }
             }
         }
-        TextButton({ expanded = !expanded }, Modifier.testTag("network-guide-${source.id}")) {
+        InstrumentAuxKey({ expanded = !expanded }, Modifier.testTag("network-guide-${source.id}")) {
             Text(if (expanded) "Скрыть инструкцию ↑" else "Как читать эти данные ↓")
         }
         ReadingDisclosure(expanded, reducedMotion) {
@@ -115,7 +118,7 @@ internal fun SourceReadingGuide(source: ObservationSource, reducedMotion: Boolea
 internal fun ExplainedFields(fields: Map<String, String>) {
     var expanded by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        TextButton({ expanded = !expanded }) { Text(if (expanded) "Скрыть технические поля ↑" else "Поля и их смысл · ${fields.size} ↓") }
+        InstrumentAuxKey({ expanded = !expanded }) { Text(if (expanded) "Скрыть технические поля ↑" else "Поля и их смысл · ${fields.size} ↓") }
         if (expanded) fields.forEach { (key, value) ->
             val guide = ObservationGuide.field(key)
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -137,10 +140,10 @@ internal fun ExplainedFields(fields: Map<String, String>) {
 @Composable
 internal fun FindingFilters(findings: List<NetworkFinding>, selected: FindingKind?, onSelect: (FindingKind?) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected == null, { onSelect(null) }, { Text("Все · ${findings.size}") })
+        InstrumentChoice(selected == null, { onSelect(null) }, { Text("Все · ${findings.size}") })
         listOf(FindingKind.POTENTIAL_CONFLICT to "Проверить", FindingKind.FACT to "Факты", FindingKind.INSUFFICIENT_DATA to "Пробелы данных").forEach { (kind, label) ->
             val count = findings.count { it.kind == kind }
-            FilterChip(selected == kind, { onSelect(if (selected == kind) null else kind) }, { Text("$label · $count") })
+            InstrumentChoice(selected == kind, { onSelect(if (selected == kind) null else kind) }, { Text("$label · $count") })
         }
     }
 }

@@ -49,7 +49,7 @@ fun <T: Any> PatchBayDialog(title: String, choices: List<Pair<T, String>>, selec
     val select by rememberUpdatedState(connect)
     ExpertFormDialog(onDismissRequest = close, title = { Text(title) }, text = {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (choices.size > 6) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+            if (choices.size > 6) InstrumentField(query, { query = it }, Modifier.fillMaxWidth(),
                 singleLine = true, label = { Text("Поиск выхода") })
             val bayHeight = (choices.size.coerceIn(2, 6) * 46).dp
             Box(Modifier.fillMaxWidth().height(bayHeight).background(LightGuide.well, RoundedCornerShape(8.dp))

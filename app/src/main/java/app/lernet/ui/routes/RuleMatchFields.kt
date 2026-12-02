@@ -1,9 +1,10 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -37,7 +38,7 @@ internal fun ActionChips(
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         ChildRuleButton(node.id, onIntent)
         if (!choosingTerminal) {
-            OutlinedButton(onClick = { choosingTerminal = true }, modifier = Modifier.fillMaxWidth()) {
+            InstrumentKey(onClick = { choosingTerminal = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.route_branch_terminal))
             }
             return
@@ -85,7 +86,7 @@ internal fun ActionChips(
 
 @Composable
 private fun ChildRuleButton(nodeId: String, onIntent: (RouteEditorIntent) -> Unit) {
-    OutlinedButton(
+    InstrumentKey(
         onClick = { onIntent(RouteEditorIntent.AddChild(nodeId)) },
         modifier = Modifier.fillMaxWidth(),
     ) {

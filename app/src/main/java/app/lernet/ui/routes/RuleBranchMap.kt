@@ -1,6 +1,14 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentIconKey
+
 import androidx.compose.foundation.BorderStroke
+import app.lernet.ui.controls.BranchGlyph
+import app.lernet.ui.controls.BranchIcon
+import app.lernet.ui.controls.chipHousing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -19,17 +27,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -61,7 +63,6 @@ import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.engine.text.SchemaWords
 import app.lernet.routing.policy.PolicyNode
-import app.lernet.routing.policy.PolicyTarget
 import app.lernet.ui.icons.LerNetSymbols
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -194,7 +195,7 @@ internal fun RuleBranchMap(
                                 }
                                 BranchMapNode(
                                     title = node?.let { branchRuleTitle(it) } ?: scopeName,
-                                    subtitle = subtitle, hasChildren = hasChildren, blocking = node?.target == PolicyTarget.Block,
+                                    subtitle = subtitle, kind = BranchGlyph.forNode(node?.target, hasChildren),
                                     selected = selectedRow == row, onClick = { onSelect(node?.id) },
                                     modifier = Modifier.offset {
                                         val point = camera.screen(world, viewport) * density
@@ -222,7 +223,7 @@ internal fun RuleBranchMap(
                             )
                         }
                     }
-                    IconButton(
+                    InstrumentIconKey(
                         { manual = camera.gesture(viewport, viewport.middle(), Offset.Zero, .8f, minimum) },
                         Modifier.testTag("branch-map-zoom-out"), enabled = camera.scale > minimum
                     ) {
@@ -238,13 +239,13 @@ internal fun RuleBranchMap(
                         Modifier.testTag("branch-map-scale"),
                         style = MaterialTheme.typography.labelMedium, maxLines = 1
                     )
-                    IconButton(
+                    InstrumentIconKey(
                         { manual = camera.gesture(viewport, viewport.middle(), Offset.Zero, 1.25f, minimum) },
                         Modifier.testTag("branch-map-zoom-in"), enabled = camera.scale < 2.25f
                     ) {
                         Icon(LerNetSymbols.add(), stringResource(R.string.branch_map_zoom_in))
                     }
-                    TextButton({ manual = null }, Modifier.testTag("branch-map-fit")) {
+                    InstrumentAuxKey({ manual = null }, Modifier.testTag("branch-map-fit")) {
                         Text(stringResource(R.string.branch_map_fit), maxLines = 1)
                     }
                 }
@@ -264,43 +265,20 @@ internal fun RuleBranchMap(
 private fun BranchMapNode(
     title: String,
     subtitle: String,
-    hasChildren: Boolean,
-    blocking: Boolean,
+    kind: BranchGlyph,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier
 ) {
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(9.dp)
-    val tint = if (hasChildren) colors.primary else colors.secondary
-    Surface(
-        modifier.clip(shape).selectable(selected, role = Role.Button, onClick = onClick),
-        shape = shape, border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outline),
-        color = if (selected) colors.primaryContainer else colors.surfaceContainer
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Box(
-                Modifier.size(30.dp).background(tint.copy(alpha = .12f), RoundedCornerShape(9.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (hasChildren) {
-                        Icons.Outlined.AccountTree
-                    } else if (blocking) {
-                        Icons.Outlined.Block
-                    } else {
-                        Icons.Outlined.Dns
-                    },
-                    null, Modifier.size(17.dp), tint = tint
-                )
-            }
+    Box(modifier.chipHousing(selected).selectable(selected, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.CenterStart) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BranchIcon(kind)
             Column {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    subtitle, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -327,7 +305,7 @@ private fun BranchSelection(title: String, condition: String, onOpen: (() -> Uni
                 }
             }
             val edit: @Composable () -> Unit = {
-                Button(onEdit, Modifier.testTag("branch-map-edit")) {
+                InstrumentCommand(onEdit, Modifier.testTag("branch-map-edit")) {
                     Text(stringResource(if (isRule) R.string.branch_map_edit else R.string.branch_map_edit_default), maxLines = 1)
                 }
             }
@@ -335,14 +313,14 @@ private fun BranchSelection(title: String, condition: String, onOpen: (() -> Uni
                 Column(Modifier.fillMaxWidth()) {
                     details(Modifier.fillMaxWidth())
                     if (onOpen != null && LocalDensity.current.fontScale > 1.45f) {
-                        TextButton(onOpen) { Text(stringResource(R.string.branch_map_open)) }
+                        InstrumentAuxKey(onOpen) { Text(stringResource(R.string.branch_map_open)) }
                         edit()
                     } else {
                         Row(
                             Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (onOpen != null) TextButton(onOpen) { Text(stringResource(R.string.branch_map_open)) }
+                            if (onOpen != null) InstrumentAuxKey(onOpen) { Text(stringResource(R.string.branch_map_open)) }
                             edit()
                         }
                     }

@@ -26,6 +26,9 @@ class SettingsStore(private val context: Context) {
     suspend fun setMode(mode: RunMode) = edit { it[MODE] = mode.name }
     suspend fun setEdgeAlert(enabled: Boolean) = edit { it[EDGE_ALERT] = enabled }
 
+    suspend fun setInterfaceScale(percent: Int) = edit { it[INTERFACE_SCALE] = percent.coerceIn(85, 150) }
+    suspend fun setReduceMotion(reduced: Boolean) = edit { it[REDUCE_MOTION] = reduced }
+
     suspend fun setActiveProfile(id: String?, folderId: String? = null) = edit {
         if (id == null) it.remove(ACTIVE_PROFILE) else it[ACTIVE_PROFILE] = id
         if (folderId == null) it.remove(SELECTED_FOLDER) else it[SELECTED_FOLDER] = folderId
@@ -124,6 +127,8 @@ class SettingsStore(private val context: Context) {
             lockdownHintDismissed = this[LOCKDOWN_HINT_DISMISSED] ?: false,
             notificationsAsked = this[NOTIFICATIONS_ASKED] ?: false,
             edgeAlert = this[EDGE_ALERT] ?: false,
+            interfaceScale = (this[INTERFACE_SCALE] ?: 100).coerceIn(85, 150),
+            reduceMotion = this[REDUCE_MOTION] ?: false,
             notificationHintDismissed = this[NOTIFICATION_HINT_DISMISSED] ?: false,
             proxyUsername = this[PROXY_USERNAME].orEmpty(),
             proxyPassword = this[PROXY_PASSWORD].orEmpty(),
@@ -153,7 +158,9 @@ class SettingsStore(private val context: Context) {
         val LOCKDOWN_HINT_DISMISSED = booleanPreferencesKey("lockdown_hint_dismissed")
         val PROXY_USERNAME = stringPreferencesKey("proxy_username")
         val NOTIFICATIONS_ASKED = booleanPreferencesKey("notifications_asked")
-        val EDGE_ALERT = booleanPreferencesKey("edge_alert")
+        val INTERFACE_SCALE = intPreferencesKey("interface_scale")
+        private val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        private val EDGE_ALERT = booleanPreferencesKey("edge_alert")
         val NOTIFICATION_HINT_DISMISSED = booleanPreferencesKey("notification_hint_dismissed")
         val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
     }

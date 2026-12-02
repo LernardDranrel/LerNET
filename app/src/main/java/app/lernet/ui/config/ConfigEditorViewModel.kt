@@ -44,6 +44,7 @@ data class ConfigEditorUiState(
     val loading: Boolean = true,
     val missing: Boolean = false,
     val profileName: String = "",
+    val extensions: String = "{}",
     val server: String = "",
     val port: String = "",
     val sni: String = "",
@@ -78,9 +79,12 @@ enum class ConfigFieldError {
     SERVER,
     PORT,
     DNS,
+    EXTENSIONS,
 }
 
 sealed class ConfigEditorIntent {
+    data class Extensions(val value: String) : ConfigEditorIntent()
+
     data class Server(val value: String) : ConfigEditorIntent()
 
     data class Port(val value: String) : ConfigEditorIntent()
@@ -146,6 +150,7 @@ class ConfigEditorViewModel @Inject constructor(
 
     fun onIntent(intent: ConfigEditorIntent) {
         when (intent) {
+            is ConfigEditorIntent.Extensions,
             is ConfigEditorIntent.Server,
             is ConfigEditorIntent.Port,
             is ConfigEditorIntent.Sni,
@@ -174,6 +179,7 @@ class ConfigEditorViewModel @Inject constructor(
     private fun locked(): Boolean = SubscriptionFolders.owned(_state.value.subscriptionUrl)
 
     private fun withField(state: ConfigEditorUiState, intent: ConfigEditorIntent): ConfigEditorUiState = when (intent) {
+        is ConfigEditorIntent.Extensions -> state.copy(extensions = intent.value)
         is ConfigEditorIntent.Server -> state.copy(server = intent.value)
         is ConfigEditorIntent.Port -> state.copy(port = intent.value)
         is ConfigEditorIntent.Sni -> state.copy(sni = intent.value)
@@ -200,6 +206,7 @@ class ConfigEditorViewModel @Inject constructor(
             type = outbound.type,
             json = outbound.singBoxJson,
             dnsJson = profile.dnsJson,
+            policy = profile.dnsPolicy, extensionsJson = profile.extensionsJson,
             route = RouteCompiler.compile(nodes.toRouting(), RoutePlatform.ANDROID),
             mode = settings.mode,
             logLevel = settings.logLevel,
@@ -208,6 +215,7 @@ class ConfigEditorViewModel @Inject constructor(
         val loaded = ConfigEditorUiState(
             loading = false,
             profileName = profile.name,
+            extensions = profile.extensionsJson ?: "{}",
             server = owned.server,
             port = owned.port,
             sni = owned.sni,
@@ -339,8 +347,10 @@ class ConfigEditorViewModel @Inject constructor(
                     ) to
                         DnsDraft.write(base.dnsJson, current.dnsServers)
                 }
-                repository.saveEditor(profileId, base.outboundId, json, dns, current.dnsPolicy)
-                baseline = base.copy(json = json, dnsJson = dns)
+                repository.saveEditor(profileId, base.outboundId, json, dns, current.dnsPolicy, current.extensions,
+                    app.lernet.config.repo.EditorRevision(base.json, base.dnsJson, base.policy, base.extensionsJson))
+                baseline = base.copy(json = json, dnsJson = dns, policy = current.dnsPolicy,
+                    extensionsJson = app.lernet.config.model.ProfileExtensions.stored(current.extensions))
                 savedDraft = DraftSnapshot.of(current)
                 _state.update { it.copy(fieldError = null, dirty = DraftSnapshot.of(it) != savedDraft) }
                 schedulePreview()
@@ -357,6 +367,7 @@ class ConfigEditorViewModel @Inject constructor(
     }
 
     private fun validate(state: ConfigEditorUiState): ConfigFieldError? {
+        if (runCatching { app.lernet.config.model.ProfileExtensions.parse(state.extensions) }.isFailure) return ConfigFieldError.EXTENSIONS
         if (state.server.isBlank()) return ConfigFieldError.SERVER
         val port = state.port.toIntOrNull()
         if (port == null || port !in 1..65535) return ConfigFieldError.PORT
@@ -417,6 +428,7 @@ class ConfigEditorViewModel @Inject constructor(
         val type: String,
         val json: String,
         val dnsJson: String?,
+        val policy: DnsPolicy, val extensionsJson: String?,
         val route: CompiledRoute,
         val mode: RunMode,
         val logLevel: String,
@@ -428,6 +440,7 @@ class ConfigEditorViewModel @Inject constructor(
         fingerprint.takeIf { it != OutboundPatch.read(json).fingerprint }
 
     private data class DraftSnapshot(
+        val extensions: String,
         val server: String,
         val port: String,
         val sni: String,
@@ -439,6 +452,7 @@ class ConfigEditorViewModel @Inject constructor(
     ) {
         companion object {
             fun of(state: ConfigEditorUiState) = DraftSnapshot(
+                state.extensions,
                 state.server,
                 state.port,
                 state.sni,

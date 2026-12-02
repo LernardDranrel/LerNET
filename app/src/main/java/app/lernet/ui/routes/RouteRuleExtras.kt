@@ -1,12 +1,13 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,7 +37,7 @@ internal fun RouteRuleExtras(
         Text(stringResource(R.string.route_catchall_pipe), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (showsNamedPipe(node, nodes, namingNodeId)) {
-        OutlinedTextField(
+        InstrumentField(
             value = node.pipeName,
             onValueChange = { onIntent(RouteEditorIntent.Update(node.copy(pipeName = it.trim()))) },
             label = { Text(stringResource(R.string.route_pipe)) },
@@ -77,16 +78,16 @@ private fun ParentChips(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Box {
-        OutlinedButton(onClick = { expanded = true }) {
+        InstrumentKey(onClick = { expanded = true }) {
             Text(chain.firstOrNull() ?: root, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text(root) }, onClick = {
+        InstrumentMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            InstrumentMenuItem(text = { Text(root) }, onClick = {
                 expanded = false
                 onIntent(RouteEditorIntent.Reparent(node.id, null))
             })
             parents.forEach { parent ->
-                DropdownMenuItem(text = {
+                InstrumentMenuItem(text = {
                     Text(ruleHeadline(parent), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }, onClick = {
                     expanded = false

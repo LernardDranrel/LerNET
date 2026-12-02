@@ -1,5 +1,12 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,13 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,7 +46,6 @@ import app.lernet.ui.routes.AppSelectionField
 import app.lernet.ui.routes.CountryPicker
 import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyMatchResult
-import app.lernet.routing.policy.PolicyPreviewCandidate
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -136,21 +136,21 @@ internal fun ExpertSimulation(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ExpertHint(R.string.expert_simulation_hint)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton({
+            InstrumentAuxKey({
                 if (inputSource == SimulationInputSource.HISTORY) history?.let { load(it) }
                 inputSource = if (history == null) SimulationInputSource.NEW else SimulationInputSource.MODIFIED
                 editorOpen = !editorOpen; showHistoryPath = false; preview = null
             }, enabled = !busy && (history != null || inputSource == SimulationInputSource.NEW)) {
                 Text(stringResource(if (editorOpen) R.string.expert_simulation_hide_editor else R.string.expert_simulation_edit_parameters))
             }
-            TextButton({
+            InstrumentAuxKey({
                 inputSource = SimulationInputSource.NEW; history = null; editorOpen = true; showHistoryPath = false
                 domain = ""; address = ""; packageName = ""; processName = ""; country = ""; port = ""
                 sourceIp = ""; sourcePort = ""; network = null; protocol = null; preview = null; failure = null
             }, enabled = !busy) { Text(stringResource(R.string.expert_simulation_create_example)) }
         }
         if (inputSource != SimulationInputSource.NEW) {
-            OutlinedButton({ historyOpen = true }, Modifier.fillMaxWidth(), enabled = !busy) {
+            InstrumentKey({ historyOpen = true }, Modifier.fillMaxWidth(), enabled = !busy) {
                 Text(history?.let { "${it.application ?: stringResource(R.string.expert_unknown_app)} → ${it.destination}" } ?: stringResource(R.string.expert_simulation_choose_history))
             }
             history?.let { observation ->
@@ -162,7 +162,7 @@ internal fun ExpertSimulation(
                     Text("${observation.application ?: stringResource(R.string.expert_unknown_app)} → ${observation.destination}")
                     Text(observation.network ?: stringResource(R.string.expert_value_unknown), style = MaterialTheme.typography.bodySmall)
                     if (historic == null) ExpertHint(R.string.expert_simulation_historical_limit)
-                    TextButton({ showHistoryPath = !showHistoryPath; if (showHistoryPath) editorOpen = false; preview = null }, enabled = historic != null && !busy) {
+                    InstrumentAuxKey({ showHistoryPath = !showHistoryPath; if (showHistoryPath) editorOpen = false; preview = null }, enabled = historic != null && !busy) {
                         Text(stringResource(if (showHistoryPath) R.string.expert_flow_hide_path else R.string.expert_simulation_recorded_path))
                     }
                     if (showHistoryPath && historic != null) {
@@ -182,11 +182,11 @@ internal fun ExpertSimulation(
         if (history != null || inputSource != SimulationInputSource.HISTORY) Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(source != SimulationSource.DRAFT, {
+            InstrumentChoice(source != SimulationSource.DRAFT, {
                 source = SimulationSource.CURRENT
                 showHistoryPath = false
             }, enabled = !busy, label = { Text(stringResource(R.string.expert_simulation_current_path)) })
-            if (runtime.hasDraftChanges) FilterChip(source == SimulationSource.DRAFT, {
+            if (runtime.hasDraftChanges) InstrumentChoice(source == SimulationSource.DRAFT, {
                 source = SimulationSource.DRAFT; showHistoryPath = false
             }, enabled = !busy, label = { Text(stringResource(R.string.expert_simulation_with_edits)) })
         }
@@ -210,7 +210,7 @@ internal fun ExpertSimulation(
             SimulationChoice(protocol, { protocol = it }, R.string.expert_simulation_protocol,
                 listOf(null, "tls", "http", "quic", "dns", "ssh", "bittorrent"), inputLocked)
             ExpertHint(R.string.expert_simulation_country_hint)
-            OutlinedTextField(
+            InstrumentField(
                 port, { port = it }, label = { Text(stringResource(R.string.expert_simulation_port)) },
                 singleLine = true, isError = !validPort, enabled = !inputLocked, modifier = Modifier.fillMaxWidth()
             )
@@ -219,9 +219,9 @@ internal fun ExpertSimulation(
         if (!editorOpen && (!validPort || !validSourcePort || !validAddresses)) Text(
             stringResource(R.string.expert_simulation_invalid_example), color = MaterialTheme.colorScheme.error,
         )
-        if (history != null || inputSource != SimulationInputSource.HISTORY) Button(onClick = {
+        if (history != null || inputSource != SimulationInputSource.HISTORY) InstrumentCommand(onClick = {
             showHistoryPath = false
-            val selectedPolicy = policy ?: return@Button
+            val selectedPolicy = policy ?: return@InstrumentCommand
             val input = PolicySimulationInput(
                 domain = domain.trim().ifBlank { null }, destinationIp = address.trim().ifBlank { null },
                 processName = processName.trim().ifBlank { null }, packageName = packageName.trim().ifBlank { null },
@@ -260,24 +260,24 @@ internal fun ExpertSimulation(
             ExpertSimulationPath(result, checkedPolicy, bundle, input)
         }
         if (historyOpen) {
-            AlertDialog(onDismissRequest = { historyOpen = false },
+            InstrumentDialog(onDismissRequest = { historyOpen = false },
                 title = { Text(stringResource(R.string.expert_simulation_choose_history)) }, text = {
                     Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                         if (runtime.connections.isEmpty()) Text(stringResource(R.string.expert_activity_empty))
                         runtime.connections.asReversed().forEach { connection ->
-                            TextButton({ load(connection); historyOpen = false }, Modifier.fillMaxWidth()) {
+                            InstrumentAuxKey({ load(connection); historyOpen = false }, Modifier.fillMaxWidth()) {
                                 Text("${connection.application ?: stringResource(R.string.expert_unknown_app)} · ${connection.destination}")
                             }
                         }
                     }
-                }, confirmButton = { TextButton({ historyOpen = false }) { Text(stringResource(R.string.expert_close)) } })
+                }, confirmButton = { InstrumentAuxKey({ historyOpen = false }) { Text(stringResource(R.string.expert_close)) } })
         }
     }
 }
 
 @Composable
 private fun SimulationField(value: String, onChange: (String) -> Unit, label: Int, busy: Boolean) {
-    OutlinedTextField(
+    InstrumentField(
         value, onChange, label = { Text(stringResource(label)) }, singleLine = true,
         enabled = !busy, modifier = Modifier.fillMaxWidth()
     )
@@ -329,7 +329,7 @@ private fun SimulationChoice(
     Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (choices + value).distinct().forEach { option ->
-            FilterChip(value == option, { onChange(option) }, enabled = !disabled,
+            InstrumentChoice(value == option, { onChange(option) }, enabled = !disabled,
                 label = { Text(option?.uppercase() ?: stringResource(R.string.expert_simulation_unknown)) })
         }
     }
@@ -361,7 +361,7 @@ private fun ExpertSimulationPath(
             else R.string.expert_simulation_confirmed_path), style = MaterialTheme.typography.titleMedium)
         if (result.selected == null) {
             result.candidates.forEachIndexed { index, option ->
-                FilterChip(candidateIndex == index, { candidateIndex = index },
+                InstrumentChoice(candidateIndex == index, { candidateIndex = index },
                     label = { Text(stringResource(R.string.expert_simulation_candidate, index + 1,
                         targetTitle(option.rule.target.target, bundle, policy))) })
             }

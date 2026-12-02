@@ -1,14 +1,15 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,8 +95,8 @@ internal fun LazyListScope.externalProfileDefinitions(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { details(profile) }) { Text("Сведения и привязки") }
-                OutlinedButton(
+                InstrumentAuxKey(onClick = { details(profile) }) { Text("Сведения и привязки") }
+                InstrumentKey(
                     onClick = { edit(profile) },
                     enabled = !state.busy &&
                         state.externalSavePending == null
@@ -111,7 +112,7 @@ internal fun LazyListScope.externalProfileDefinitions(
                     "Для изменения используй JSON редактор конфига в обычном режиме VPN.",
                 color = ExpertColors.muted, fontSize = 13.sp
             )
-            TextButton(onClick = { importedInterfaceDetails(profile) }) { Text("Сохранённая привязка и пути") }
+            InstrumentAuxKey(onClick = { importedInterfaceDetails(profile) }) { Text("Сохранённая привязка и пути") }
         }
     }
 }
@@ -184,7 +185,7 @@ internal fun ExpertExternalExitEditor(
             )
         }
         localFailure?.let { ExpertMessage("Запись не завершена", it, error = true) }
-        OutlinedTextField(
+        InstrumentField(
             name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Название конфига") },
             singleLine = true, enabled = editable
         )
@@ -207,7 +208,7 @@ internal fun ExpertExternalExitEditor(
                     "сам SSTP или другой системный VPN эта форма не запускает. В списке есть и физические адаптеры: " +
                     "выбор Wi-Fi или Ethernet сам по себе не включает VPN или шифрование."
             )
-            OutlinedButton(onClick = { onIntent(ExpertIntent.RefreshInterfaces) }, enabled = !state.interfacesLoading && editable) {
+            InstrumentKey(onClick = { onIntent(ExpertIntent.RefreshInterfaces) }, enabled = !state.interfacesLoading && editable) {
                 Text(if (state.interfacesLoading) "Читаем интерфейсы…" else "Обновить интерфейсы")
             }
             state.interfacesNotice?.let { Text(it, color = ExpertColors.muted, fontSize = 12.sp) }
@@ -244,7 +245,7 @@ internal fun ExpertExternalExitEditor(
                     warning = true
                 )
             }
-            OutlinedTextField(
+            InstrumentField(
                 dns, { dns = it }, Modifier.fillMaxWidth(), label = {
                     Text("DNS корпоративной сети, если нужен")
                 }, singleLine = true,
@@ -263,12 +264,12 @@ internal fun ExpertExternalExitEditor(
                     "Дальше действует выбранное в ветке правило отказа."
             )
         } else {
-            OutlinedTextField(
+            InstrumentField(
                 host, { host = it }, Modifier.fillMaxWidth(), label = { Text("Сервер или IP") }, singleLine = true,
                 enabled = editable,
                 supportingText = { Text("Имя без https://, порта и пути. Для локального прокси можно указать 127.0.0.1.") }
             )
-            OutlinedTextField(
+            InstrumentField(
                 port, { port = it }, Modifier.fillMaxWidth(), label = { Text("Порт") }, singleLine = true, enabled = editable,
                 isError = port.toIntOrNull()?.let { it in 1..65535 } != true
             )
@@ -282,18 +283,18 @@ internal fun ExpertExternalExitEditor(
                 ) { auth = it }
             }
             if (auth) {
-                OutlinedTextField(
+                InstrumentField(
                     username, { username = it }, Modifier.fillMaxWidth(), label = {
                         Text("Имя пользователя")
                     }, singleLine = true,
                     enabled = editable
                 )
-                OutlinedTextField(
+                InstrumentField(
                     password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Пароль") },
                     singleLine = true, enabled = editable,
                     visualTransformation = if (revealPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
-                        TextButton(onClick = { revealPassword = !revealPassword }) {
+                        InstrumentAuxKey(onClick = { revealPassword = !revealPassword }) {
                             Text(if (revealPassword) "Скрыть" else "Показать")
                         }
                     }
@@ -355,7 +356,7 @@ internal fun ExpertExternalExitDetails(
             }
         }
         ExternalReferenceLinks(profile.id, state, openScope)
-        OutlinedButton(onClick = onEdit, enabled = !state.busy) { Text("Изменить конфиг") }
+        InstrumentKey(onClick = onEdit, enabled = !state.busy) { Text("Изменить конфиг") }
     }
 }
 
@@ -405,7 +406,7 @@ private fun ExternalReferenceLinks(profileId: String, state: ExpertUiState, open
         )
     }
     references.forEach { reference ->
-        TextButton(onClick = { openScope(reference.scope) }) {
+        InstrumentAuxKey(onClick = { openScope(reference.scope) }) {
             Text("${ExpertPolicyEditing.scopeName(reference.scope, state)} → ${reference.title}")
         }
     }

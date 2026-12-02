@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -70,7 +69,7 @@ import app.lernet.routing.policy.PolicyDnsSettings
 
 /** Four editable numbers with native caret, selection and paste. The form keeps the value as one address. */
 @Composable
-internal fun DnsIpv4Field(server: String, onChange: (String) -> Unit, enabled: Boolean) {
+fun DnsIpv4Field(server: String, onChange: (String) -> Unit, enabled: Boolean) {
     val split = server.split('.', limit = 4)
     val parts = List(4) { split.getOrNull(it).orEmpty() }
     val errors = parts.mapIndexed { index, part ->

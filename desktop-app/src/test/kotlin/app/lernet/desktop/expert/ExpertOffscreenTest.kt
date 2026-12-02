@@ -83,6 +83,9 @@ class ExpertOffscreenTest {
         try {
             repeat(3) { scene.render(0).close() }
             click(scene, "Схема")
+            val view = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
+            view.config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(3) { scene.render(0).close() }
             val root = nodes(scene).first { "Начало схемы" in texts(it) }
             val branch = nodes(scene).first { "Работа" in texts(it) && "Вложенные правила · 1" in texts(it) }
             val fold = nodes(scene).first { "Раскрыть · Работа" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
@@ -175,8 +178,7 @@ class ExpertOffscreenTest {
                 )
                 if (title == "Схема") {
                     assertThat(nodes(scene).any { "Схема правил" in texts(it) }).isTrue()
-                    click(scene, "Граф ▾")
-                    click(scene, "Полная схема и каналы")
+                    click(scene, "Расположение")
                     assertThat(
                         nodes(scene).count { node ->
                             node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any {

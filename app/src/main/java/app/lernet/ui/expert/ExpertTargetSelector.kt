@@ -1,5 +1,11 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.PatchBayDialog
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentRadio
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,14 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +49,7 @@ internal fun ExpertTargetSelector(
     var open by remember { mutableStateOf(false) }
     var chooseTree by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+        InstrumentKey(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
             Text(targetTitle(target, bundle, policy), Modifier.weight(1f))
             Icon(LerNetSymbols.expandMore(), contentDescription = null)
         }
@@ -62,13 +64,13 @@ internal fun ExpertTargetSelector(
         }
         if (target is PolicyTarget.Profile || target is PolicyTarget.Folder) {
             Text(stringResource(R.string.expert_use_target_tree), style = MaterialTheme.typography.labelLarge)
-            OutlinedButton({ chooseTree = true }, Modifier.fillMaxWidth()) {
+            InstrumentKey({ chooseTree = true }, Modifier.fillMaxWidth()) {
                 Text(routeScope?.let { scopeTitle(it, bundle) } ?: stringResource(R.string.expert_no_child_tree), Modifier.weight(1f))
                 Icon(LerNetSymbols.expandMore(), contentDescription = null)
             }
             if (routeScope != null) {
                 ExpertHint(if (protected) R.string.expert_protected_child_tree_hint else R.string.expert_target_tree_hint)
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     onChange(when (target) {
                         is PolicyTarget.Profile -> target.copy(routeScope = null)
                         is PolicyTarget.Folder -> target.copy(routeScope = null)
@@ -84,12 +86,12 @@ internal fun ExpertTargetSelector(
                     is PolicyTarget.Folder -> listOf(PolicyScope.Folder(target.id))
                     else -> error("Target type is guarded")
                 }
-                AlertDialog(
+                InstrumentDialog(
                     onDismissRequest = { chooseTree = false }, title = { Text(stringResource(R.string.expert_use_target_tree)) },
                     text = {
                         Column {
                             (listOf<PolicyScope?>(null) + scopes).forEach { owner ->
-                                TextButton(onClick = {
+                                InstrumentAuxKey(onClick = {
                                     onChange(
                                         when (target) {
                                             is PolicyTarget.Profile -> target.copy(routeScope = owner)
@@ -102,7 +104,7 @@ internal fun ExpertTargetSelector(
                                 }
                             }
                         }
-                    }, confirmButton = { TextButton({ chooseTree = false }) { Text(stringResource(R.string.cancel)) } }
+                    }, confirmButton = { InstrumentAuxKey({ chooseTree = false }) { Text(stringResource(R.string.cancel)) } }
                 )
             }
             val fallback = when (target) {
@@ -120,7 +122,7 @@ internal fun ExpertTargetSelector(
                     ExpertHint(R.string.expert_fallback_locked)
                 } else {
                     ExpertHint(R.string.expert_fallback_conflict)
-                    TextButton({ selectFallback(UnavailableFallback.BLOCK) }) {
+                    InstrumentAuxKey({ selectFallback(UnavailableFallback.BLOCK) }) {
                         Text(stringResource(R.string.expert_fix_fallback))
                     }
                 }
@@ -132,7 +134,7 @@ internal fun ExpertTargetSelector(
                         modifier = Modifier.selectable(selected = fallback == choice, role = Role.RadioButton,
                             onClick = { selectFallback(choice) }),
                         headlineContent = { Text(stringResource(title)) },
-                        leadingContent = { RadioButton(selected = fallback == choice, onClick = null) },
+                        leadingContent = { InstrumentRadio(selected = fallback == choice, onClick = null) },
                     )
                 }
                 if (fallback == UnavailableFallback.DIRECT) ExpertHint(R.string.expert_fallback_direct_hint)
@@ -148,7 +150,7 @@ internal fun ExpertTargetSelector(
             bundle.profiles.forEach { add(PolicyTarget.Profile(it.id, PolicyMigration.effectiveScope(bundle, it.id))) }
             if (includeChannels) policy.channels.filter { it.owner == scope }.forEach { add(PolicyTarget.Channel(it.id)) }
         }
-        app.lernet.ui.controls.PatchBayDialog(stringResource(R.string.expert_path),
+        PatchBayDialog(stringResource(R.string.expert_path),
             choices.map { it to targetTitle(it, bundle, policy) }, choices.firstOrNull {
                 app.lernet.ui.controls.portId(it) == app.lernet.ui.controls.portId(target) },
             { !protected || it != PolicyTarget.Direct }, { open = false }) { onChange(it); open = false }

@@ -42,6 +42,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
+data class EditorRevision(val outboundJson: String, val dnsJson: String?, val dnsPolicy: DnsPolicy, val extensionsJson: String?)
+
 data class RuleNodeRecord(
     val id: String,
     val profileId: String,
@@ -134,7 +136,7 @@ class ConfigRepository(
             profiles = chosenProfiles.map { profile -> TransferProfile(
                 id = profile.id, name = profile.name, source = profile.source.name,
                 outbounds = profile.outbounds.map { TransferOutbound(it.id, it.tag, it.type, it.singBoxJson) },
-                selectedOutboundId = profile.selectedOutboundId, dnsJson = profile.dnsJson,
+                selectedOutboundId = profile.selectedOutboundId, dnsJson = profile.dnsJson, extensionsJson = profile.extensionsJson,
                 dnsPolicy = profile.dnsPolicy.name, subscriptionUrl = profile.subscriptionUrl,
                 canvasLayout = profile.canvasLayout,
                 modeOverride = profile.modeOverride,
@@ -163,7 +165,7 @@ class ConfigRepository(
                 val snapshot = TransferProfile(
                     model.id, model.name, model.source.name,
                     model.outbounds.map { TransferOutbound(it.id, it.tag, it.type, it.singBoxJson) },
-                    model.selectedOutboundId, dnsJson = model.dnsJson, dnsPolicy = model.dnsPolicy.name,
+                    model.selectedOutboundId, dnsJson = model.dnsJson, extensionsJson = model.extensionsJson, dnsPolicy = model.dnsPolicy.name,
                     modeOverride = model.modeOverride, subscriptionUrl = model.subscriptionUrl, canvasLayout = model.canvasLayout,
                 )
                 check(snapshot == item) { "External profile changed while editing" }
@@ -175,13 +177,13 @@ class ConfigRepository(
             else ExternalExitProfiles.build(request, expected.id, expected.selectedOutboundId, expected)
             val entity = current?.copy(
                 name = prepared.name, source = prepared.source, selectedOutboundId = prepared.selectedOutboundId,
-                subscriptionUrl = prepared.subscriptionUrl, dnsJson = prepared.dnsJson, dnsPolicy = prepared.dnsPolicy,
+                subscriptionUrl = prepared.subscriptionUrl, dnsJson = prepared.dnsJson, extensionsJson = prepared.extensionsJson, dnsPolicy = prepared.dnsPolicy,
                 updatedAtEpochMs = nowMs(),
             ) ?: ProfileEntity(
                 id = prepared.id, name = prepared.name, source = prepared.source,
                 selectedOutboundId = prepared.selectedOutboundId, createdAtEpochMs = nowMs(), updatedAtEpochMs = nowMs(),
                 subscriptionUrl = prepared.subscriptionUrl, lastRefreshEpochMs = null,
-                dnsJson = prepared.dnsJson, dnsPolicy = prepared.dnsPolicy,
+                dnsJson = prepared.dnsJson, extensionsJson = prepared.extensionsJson, dnsPolicy = prepared.dnsPolicy,
                 sortIndex = (profileDao.listProfiles().maxOfOrNull { it.sortIndex } ?: -1) + 1,
             )
             profileDao.upsertProfile(entity)
@@ -212,7 +214,7 @@ class ConfigRepository(
                     selectedOutboundId = item.selectedOutboundId,
                     createdAtEpochMs = previous[item.id]?.createdAtEpochMs ?: nowMs(), updatedAtEpochMs = nowMs(),
                     subscriptionUrl = item.subscriptionUrl, lastRefreshEpochMs = null,
-                    dnsJson = item.dnsJson, dnsPolicy = item.dnsPolicy, modeOverride = item.modeOverride,
+                    dnsJson = item.dnsJson, extensionsJson = item.extensionsJson, dnsPolicy = item.dnsPolicy, modeOverride = item.modeOverride,
                     canvasLayout = item.canvasLayout, sortIndex = index,
                 ))
                 outboundDao.upsertAll(item.outbounds.map { outbound ->
@@ -259,7 +261,7 @@ class ConfigRepository(
                     selectedOutboundId = outboundIds.getValue(item.selectedOutboundId),
                     outbounds = item.outbounds.map { NormalizedOutbound(outboundIds.getValue(it.id), it.tag, it.type, it.singBoxJson) },
                     subscriptionUrl = item.subscriptionUrl, lastRefreshEpochMs = null,
-                    dnsJson = item.dnsJson,
+                    dnsJson = item.dnsJson, extensionsJson = item.extensionsJson,
                     dnsPolicy = if (item.dnsPolicy == "SYSTEM") defaultDnsPolicy else DnsPolicy.fromStorage(item.dnsPolicy),
                     canvasLayout = TransferCodec.remapCanvasLayout(item.canvasLayout, ruleIds)
                         ?: TransferCodec.layoutFromPositions(bundle.rules.filter { it.ownerId == item.id }, ruleIds),
@@ -321,7 +323,7 @@ class ConfigRepository(
                 selectedOutboundId = draft.selectedOutboundId,
                 subscriptionUrl = draft.subscriptionUrl,
                 lastRefreshEpochMs = if (draft.subscriptionUrl != null) now else null,
-                dnsJson = draft.dnsJson,
+                dnsJson = draft.dnsJson, extensionsJson = draft.extensionsJson,
                 dnsPolicy = defaultDnsPolicy.name,
             ),
         )
@@ -344,6 +346,7 @@ class ConfigRepository(
                     NormalizedOutbound(id = it.id, tag = it.tag, type = it.type, singBoxJson = it.singBoxJson)
                 },
                 selectedOutboundId = entity.selectedOutboundId,
+                extensionsJson = entity.extensionsJson,
             )
         }
 
@@ -368,6 +371,7 @@ class ConfigRepository(
                     entity.copy(
                         name = update.name ?: entity.name,
                         selectedOutboundId = update.selectedOutboundId,
+                        extensionsJson = update.extensionsJson,
                         lastRefreshEpochMs = now,
                         updatedAtEpochMs = now,
                     ),
@@ -457,7 +461,7 @@ class ConfigRepository(
                 selectedOutboundId = profile.selectedOutboundId,
                 subscriptionUrl = profile.subscriptionUrl,
                 lastRefreshEpochMs = profile.lastRefreshEpochMs,
-                dnsJson = profile.dnsJson,
+                dnsJson = profile.dnsJson, extensionsJson = profile.extensionsJson,
                 dnsPolicy = profile.dnsPolicy.name,
                 canvasLayout = profile.canvasLayout,
                 modeOverride = profile.modeOverride,
@@ -503,7 +507,7 @@ class ConfigRepository(
                 // The copy is the user's own config: a subscription refresh must never touch or remove it.
                 subscriptionUrl = null,
                 lastRefreshEpochMs = null,
-                dnsJson = profile.dnsJson,
+                dnsJson = profile.dnsJson, extensionsJson = profile.extensionsJson,
                 dnsPolicy = profile.dnsPolicy.name,
                 modeOverride = profile.modeOverride,
                 canvasLayout = TransferCodec.remapCanvasLayout(profile.canvasLayout, nodeIdMap),
@@ -718,30 +722,28 @@ class ConfigRepository(
             },
             subscriptionUrl = subscriptionUrl,
             lastRefreshEpochMs = lastRefreshEpochMs,
-            dnsJson = dnsJson,
+            dnsJson = dnsJson, extensionsJson = extensionsJson,
             dnsPolicy = DnsPolicy.fromStorage(dnsPolicy),
             canvasLayout = canvasLayout,
             modeOverride = modeOverride,
         )
 
     suspend fun saveEditor(
-        profileId: String,
-        outboundId: String,
-        singBoxJson: String,
-        dnsJson: String?,
-        dnsPolicy: DnsPolicy,
+        profileId: String, outboundId: String, singBoxJson: String, dnsJson: String?, dnsPolicy: DnsPolicy,
+        extensions: String? = null, expected: EditorRevision? = null,
     ) {
-        val profile = profileDao.getProfile(profileId) ?: return
-        if (SubscriptionFolders.owned(profile.subscriptionUrl)) return
-        val outbound = outboundDao.listForProfile(profileId).firstOrNull { it.id == outboundId } ?: return
-        outboundDao.upsertAll(listOf(outbound.copy(singBoxJson = singBoxJson)))
-        profileDao.updateProfile(
-            profile.copy(
-                dnsJson = dnsJson,
-                dnsPolicy = dnsPolicy.name,
-                updatedAtEpochMs = nowMs(),
-            ),
-        )
+        val commit: suspend () -> Unit = {
+            val profile = checkNotNull(profileDao.getProfile(profileId)) { "Конфиг уже удалён." }
+            check(!SubscriptionFolders.owned(profile.subscriptionUrl)) { "Конфиг подписки доступен для чтения." }
+            val outbound = checkNotNull(outboundDao.listForProfile(profileId).firstOrNull { it.id == outboundId }) { "Выход профиля изменился." }
+            val revision = EditorRevision(outbound.singBoxJson, profile.dnsJson, DnsPolicy.fromStorage(profile.dnsPolicy), profile.extensionsJson)
+            check(expected == null || profile.selectedOutboundId == outboundId && expected == revision) { "Конфиг изменился во время редактирования." }
+            val metadata = if (extensions == null) profile.extensionsJson else app.lernet.config.model.ProfileExtensions.stored(extensions)
+            outboundDao.upsertAll(listOf(outbound.copy(singBoxJson = singBoxJson)))
+            profileDao.updateProfile(profile.copy(dnsJson = dnsJson, dnsPolicy = dnsPolicy.name,
+                extensionsJson = metadata, updatedAtEpochMs = nowMs()))
+        }
+        if (database == null) commit() else database.withTransaction { commit() }
     }
 
     private fun NormalizedOutbound.toEntity(profileId: String): OutboundEntity =

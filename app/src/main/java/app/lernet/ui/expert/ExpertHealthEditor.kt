@@ -1,5 +1,9 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentField
+
 import app.lernet.ui.controls.ExpertFormDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,12 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,22 +51,22 @@ internal fun ExpertHealthEditor(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ExpertHint(R.string.expert_health_hint)
-                OutlinedTextField(
+                InstrumentField(
                     minimum, { minimum = it }, Modifier.fillMaxWidth(),
                     enabled = !busy,
                     label = { Text(stringResource(R.string.expert_health_minimum)) },
                 )
-                OutlinedTextField(
+                InstrumentField(
                     maximum, { maximum = it }, Modifier.fillMaxWidth(),
                     enabled = !busy,
                     label = { Text(stringResource(R.string.expert_health_maximum)) },
                 )
-                OutlinedTextField(
+                InstrumentField(
                     timeout, { timeout = it }, Modifier.fillMaxWidth(),
                     enabled = !busy,
                     label = { Text(stringResource(R.string.expert_health_timeout)) },
                 )
-                OutlinedTextField(
+                InstrumentField(
                     failures, { failures = it }, Modifier.fillMaxWidth(),
                     enabled = !busy,
                     label = { Text(stringResource(R.string.expert_health_failures)) },
@@ -80,7 +81,7 @@ internal fun ExpertHealthEditor(
             }
         },
         confirmButton = {
-            Button(
+            InstrumentCommand(
                 onClick = {
                     val requested = requireNotNull(next)
                     busy = true
@@ -98,7 +99,7 @@ internal fun ExpertHealthEditor(
                 Text(stringResource(if (busy) R.string.expert_external_saving else R.string.expert_node_accept))
             }
         },
-        dismissButton = { TextButton(onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { InstrumentAuxKey(onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
     )
 }
 

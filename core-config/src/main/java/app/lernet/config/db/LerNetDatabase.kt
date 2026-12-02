@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GroupEntity::class,
         GroupMemberEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = false,
 )
 abstract class LerNetDatabase : RoomDatabase() {
@@ -44,6 +44,7 @@ abstract class LerNetDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
+                    MIGRATION_13_14,
                 )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
@@ -105,6 +106,11 @@ abstract class LerNetDatabase : RoomDatabase() {
         val MIGRATION_11_12 = object : Migration(11, 12) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE groups ADD COLUMN subscriptionUrl TEXT")
+            }
+        }
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE profiles ADD COLUMN extensionsJson TEXT")
             }
         }
         val MIGRATION_12_13 = object : Migration(12, 13) {

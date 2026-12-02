@@ -1,7 +1,14 @@
 package app.lernet.ui.importcfg
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.Row
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,21 +26,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -90,12 +91,12 @@ fun ImportScreen(
     }
     BackHandler(enabled = hasDraft) { requestBack() }
     if (confirmLeave) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text(stringResource(R.string.import_unsaved_title)) },
             text = { Text(stringResource(R.string.import_unsaved_body)) },
             confirmButton = {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     confirmLeave = false
                     onBack()
                 }) {
@@ -103,7 +104,7 @@ fun ImportScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.cancel)) }
+                InstrumentAuxKey(onClick = { confirmLeave = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -171,7 +172,7 @@ private fun ImportTopBar(onBack: () -> Unit) {
     TopAppBar(
         title = { Text(stringResource(R.string.import_title)) },
         navigationIcon = {
-            IconButton(onClick = onBack) {
+            InstrumentIconKey(onClick = onBack) {
                 Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back))
             }
         },
@@ -183,7 +184,7 @@ private fun ImportTopBar(onBack: () -> Unit) {
 private fun ImportSubmitBar(state: ImportUiState, onIntent: (ImportIntent) -> Unit) {
     val label = stringResource(if (state.busy) R.string.importing else R.string.import_action)
     val bottomGap = rememberThumbZoneBottomPadding()
-    Button(
+    InstrumentCommand(
         onClick = { onIntent(ImportIntent.Submit) },
         enabled = !state.busy && state.input.isNotBlank() && state.effectiveMode != null,
         modifier = Modifier
@@ -191,7 +192,6 @@ private fun ImportSubmitBar(state: ImportUiState, onIntent: (ImportIntent) -> Un
             .padding(bottom = bottomGap)
             .lernetPrimaryAction()
             .semantics { contentDescription = label },
-        shape = MaterialTheme.shapes.large,
     ) {
         if (state.busy) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -242,7 +242,7 @@ private fun ImportFields(
     onIntent: (ImportIntent) -> Unit,
     onPaste: () -> Unit,
 ) {
-    OutlinedTextField(
+    InstrumentField(
         value = state.displayName,
         onValueChange = { onIntent(ImportIntent.SetDisplayName(it)) },
         modifier = Modifier.fillMaxWidth(),
@@ -255,16 +255,15 @@ private fun ImportFields(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    OutlinedTextField(
+    InstrumentField(
         value = state.input,
         onValueChange = { onIntent(ImportIntent.SetInput(it)) },
         modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 120.dp else 160.dp),
         label = { Text(modePlaceholder(state.effectiveMode)) },
         enabled = !state.busy,
         isError = state.errors.isNotEmpty(),
-        shape = MaterialTheme.shapes.large,
         trailingIcon = {
-            IconButton(onClick = onPaste, enabled = !state.busy) {
+            InstrumentIconKey(onClick = onPaste, enabled = !state.busy) {
                 Icon(LerNetSymbols.paste(), contentDescription = stringResource(R.string.paste_clipboard))
             }
         },
@@ -279,7 +278,7 @@ private fun ImportFeedback(
     onIntent: (ImportIntent) -> Unit,
 ) {
     clipOffer?.let { offer ->
-        FilterChip(
+        InstrumentChoice(
             selected = false,
             enabled = !state.busy,
             onClick = {
@@ -310,7 +309,7 @@ private fun ImportModeChips(state: ImportUiState, onIntent: (ImportIntent) -> Un
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
         ImportMode.entries.forEach { mode ->
-            FilterChip(
+            InstrumentChoice(
                 selected = state.effectiveMode == mode,
                 enabled = !state.busy,
                 onClick = { onIntent(ImportIntent.SetMode(mode)) },
@@ -383,7 +382,7 @@ private fun ImportSourceButtons(state: ImportUiState, onIntent: (ImportIntent) -
         if (uri != null) take(ImportSources.readQr(context.contentResolver, uri))
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-        OutlinedButton(
+        InstrumentKey(
             onClick = { file.launch(arrayOf("text/*", "application/json", "application/octet-stream")) },
             enabled = !state.busy,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_from_file"),
@@ -392,7 +391,7 @@ private fun ImportSourceButtons(state: ImportUiState, onIntent: (ImportIntent) -
             Spacer(Modifier.size(8.dp))
             Text(stringResource(R.string.import_from_file), maxLines = 1)
         }
-        OutlinedButton(
+        InstrumentKey(
             onClick = { picture.launch(arrayOf("image/*")) },
             enabled = !state.busy,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_from_qr"),

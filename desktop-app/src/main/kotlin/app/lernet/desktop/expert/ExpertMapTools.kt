@@ -1,5 +1,8 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -222,17 +225,17 @@ internal fun ScopePicker(state: ExpertUiState, select: (PolicyScope) -> Unit) {
     val folderIds = remember(state.folders) { state.folders.mapTo(mutableSetOf()) { it.id } }
     Box(Modifier.widthIn(max = 165.dp)) {
         MapButton(ExpertPolicyEditing.scopeName(state.selectedScope, state) + " ▾", { menu = true })
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Всё устройство", fontWeight = FontWeight.SemiBold) }, onClick = { open(PolicyScope.Device) })
+        InstrumentMenu(menu, { menu = false }) {
+            InstrumentMenuItem(text = { Text("Всё устройство", fontWeight = FontWeight.SemiBold) }, onClick = { open(PolicyScope.Device) })
             state.folders.forEach { folder ->
-                DropdownMenuItem(text = { Text("Папка: ${folder.name}", fontWeight = FontWeight.SemiBold) },
+                InstrumentMenuItem(text = { Text("Папка: ${folder.name}", fontWeight = FontWeight.SemiBold) },
                     onClick = { open(PolicyScope.Folder(folder.id)) })
                 grouped[folder.id].orEmpty().forEach { profile ->
-                    DropdownMenuItem(text = { Text(profile.name, Modifier.padding(start = 18.dp)) }, onClick = { open(PolicyScope.Profile(profile.id)) })
+                    InstrumentMenuItem(text = { Text(profile.name, Modifier.padding(start = 18.dp)) }, onClick = { open(PolicyScope.Profile(profile.id)) })
                 }
             }
             state.profiles.filter { it.folderId !in folderIds }.forEach { profile ->
-                DropdownMenuItem(text = { Text(profile.name) }, onClick = { open(PolicyScope.Profile(profile.id)) })
+                InstrumentMenuItem(text = { Text(profile.name) }, onClick = { open(PolicyScope.Profile(profile.id)) })
             }
         }
     }

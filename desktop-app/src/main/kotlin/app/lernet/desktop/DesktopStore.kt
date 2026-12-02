@@ -2,8 +2,6 @@ package app.lernet.desktop
 
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.parse.ImportedProfileDraft
-import java.nio.file.AccessDeniedException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -35,6 +33,7 @@ data class StoredProfile(
     val groupId: String? = null,
     val subscriptionUrl: String? = null,
     val canvasLayout: String? = null,
+    val extensionsJson: String? = null,
 ) {
     val selectedOutbound: NormalizedOutbound?
         get() = outbounds.firstOrNull { it.id == selectedOutboundId }?.model()
@@ -46,7 +45,7 @@ data class StoredProfile(
             source = draft.source.name,
             outbounds = draft.outbounds.map { StoredOutbound(it.id, it.tag, it.type, it.singBoxJson) },
             selectedOutboundId = draft.selectedOutboundId,
-            dnsJson = draft.dnsJson,
+            dnsJson = draft.dnsJson, extensionsJson = draft.extensionsJson,
             subscriptionUrl = draft.subscriptionUrl,
         )
     }
@@ -122,6 +121,8 @@ data class StoredState(
     val bypassApps: List<String> = emptyList(),
     val selectedFolderId: String? = null,
     val edgeAlert: Boolean = false,
+    val interfaceScale: Int = 100,
+    val reduceMotion: Boolean = false,
 )
 
 /** One place that turns stored preferences into assembler defaults (VPN, Expert and probes alike). */

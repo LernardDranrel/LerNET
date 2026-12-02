@@ -1,5 +1,16 @@
 package app.lernet.ui.home
 
+import app.lernet.ui.controls.CassetteBench
+import app.lernet.ui.controls.FolderConnectionDialog
+import app.lernet.ui.controls.NameplateDialog
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.InstrumentSwitch
+
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -33,22 +44,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -120,12 +123,10 @@ fun ConfigDrawer(
     var query by remember { mutableStateOf("") }
     var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
     var creatingGroup by remember { mutableStateOf(false) }
-    var groupName by remember { mutableStateOf("") }
     var settingsGroup by remember { mutableStateOf<String?>(null) }
     var createMenu by remember { mutableStateOf(false) }
     var movingId by remember { mutableStateOf<String?>(null) }
     var renameGroup by remember { mutableStateOf<Group?>(null) }
-    var renameGroupDraft by remember { mutableStateOf("") }
     var deleteGroup by remember { mutableStateOf<Group?>(null) }
     var drag by remember { mutableStateOf<ProfileDrag?>(null) }
     var layerBounds by remember { mutableStateOf(Rect.Zero) }
@@ -217,28 +218,18 @@ fun ConfigDrawer(
     }
     groups.firstOrNull { it.id == settingsGroup }?.let { group ->
         val members = profiles.filter { it.id in group.profileIds }.map { it.id to it.name }
-        app.lernet.ui.controls.FolderConnectionDialog(group.name, members, group.connection, group.autoFailover,
+        FolderConnectionDialog(group.name, members, group.connection, group.autoFailover,
             close = { settingsGroup = null }) { swap, policy ->
             actions.onFolderSettings(group.id, swap, policy)
             settingsGroup = null
         }
     }
-    if (renameGroup != null) {
-        AlertDialog(
-            onDismissRequest = { renameGroup = null },
-            title = { Text(stringResource(R.string.rename)) },
-            text = { OutlinedTextField(renameGroupDraft, { renameGroupDraft = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = {
-                    renameGroup?.let { actions.onRenameGroup(it.id, renameGroupDraft) }
-                    renameGroup = null
-                }, enabled = renameGroupDraft.isNotBlank()) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = { TextButton(onClick = { renameGroup = null }) { Text(stringResource(R.string.cancel)) } },
-        )
+    renameGroup?.let { group ->
+        NameplateDialog(stringResource(R.string.rename), group.name, stringResource(R.string.save),
+            { renameGroup = null }) { name -> actions.onRenameGroup(group.id, name); renameGroup = null }
     }
     deleteGroup?.let { group ->
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { deleteGroup = null },
             title = { Text(stringResource(R.string.group_delete_title)) },
             text = {
@@ -251,39 +242,19 @@ fun ConfigDrawer(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     actions.onDeleteGroup(group.id)
                     deleteGroup = null
                 }) {
                     Text(stringResource(R.string.delete))
                 }
             },
-            dismissButton = { TextButton(onClick = { deleteGroup = null }) { Text(stringResource(R.string.cancel)) } },
+            dismissButton = { InstrumentAuxKey(onClick = { deleteGroup = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     if (creatingGroup) {
-        AlertDialog(
-            onDismissRequest = { creatingGroup = false },
-            title = { Text(stringResource(R.string.drawer_new_folder)) },
-            text = {
-                OutlinedTextField(
-                    value = groupName,
-                    onValueChange = { groupName = it },
-                    label = { Text(stringResource(R.string.group_name)) },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    actions.onCreateGroup(groupName)
-                    groupName = ""
-                    creatingGroup = false
-                }, enabled = groupName.isNotBlank()) { Text(stringResource(R.string.create_group)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { creatingGroup = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
+        NameplateDialog(stringResource(R.string.drawer_new_folder), "", stringResource(R.string.create_group),
+            { creatingGroup = false }) { name -> actions.onCreateGroup(name); creatingGroup = false }
     }
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxHeight()) {
@@ -323,13 +294,13 @@ fun ConfigDrawer(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    TextButton(onClick = { movingId = null }) {
+                    InstrumentAuxKey(onClick = { movingId = null }) {
                         Text(stringResource(R.string.cancel))
                     }
                 }
             }
             if (profiles.size > 5) {
-                OutlinedTextField(
+                InstrumentField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier
@@ -429,7 +400,6 @@ fun ConfigDrawer(
                                     probe = probes,
                                     onRename = {
                                         renameGroup = group
-                                        renameGroupDraft = group.name
                                     },
                                     onDelete = { deleteGroup = group },
                                     onSettings = { settingsGroup = group.id },
@@ -443,7 +413,7 @@ fun ConfigDrawer(
                                     val key = "member:${group.id}:${profile.id}"
                                     Box(Modifier.animateItem()) {
                                         ProfileDrawerItem(
-                                            profile, profile.id == activeProfileId, actions,
+                                            profile, group.name, profile.id == activeProfileId, actions,
                                             RenameHooks(
                                                 editing = profile.id == editingId,
                                                 onStart = { editingId = profile.id },
@@ -607,7 +577,7 @@ fun ConfigDrawer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onNetworkAnalysis != null) {
-                    IconButton(onClick = onNetworkAnalysis, modifier = Modifier.testTag("drawer_network_analysis")) {
+                    InstrumentIconKey(onClick = onNetworkAnalysis, modifier = Modifier.testTag("drawer_network_analysis")) {
                         Icon(
                             LerNetSymbols.analytics(),
                             contentDescription = stringResource(R.string.expert_menu_network),
@@ -615,30 +585,30 @@ fun ConfigDrawer(
                         )
                     }
                 }
-                IconButton(onClick = { actions.onProbe(profiles.map { it.id }) }, enabled = profiles.isNotEmpty()) {
+                InstrumentIconKey(onClick = { actions.onProbe(profiles.map { it.id }) }, enabled = profiles.isNotEmpty()) {
                     Icon(
                         LerNetSymbols.probe(), contentDescription = "Проверить все конфиги",
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
                 Box {
-                    IconButton(onClick = { createMenu = true }) {
+                    InstrumentIconKey(onClick = { createMenu = true }) {
                         Icon(LerNetSymbols.add(), contentDescription = stringResource(R.string.drawer_create))
                     }
-                    DropdownMenu(expanded = createMenu, onDismissRequest = { createMenu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.drawer_new_folder)) }, onClick = {
+                    InstrumentMenu(expanded = createMenu, onDismissRequest = { createMenu = false }) {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.drawer_new_folder)) }, onClick = {
                             createMenu = false
                             creatingGroup = true
                         })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.drawer_new_profile)) }, onClick = {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.drawer_new_profile)) }, onClick = {
                             createMenu = false
                             actions.onImport()
                         })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.transfer_import)) }, onClick = {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.transfer_import)) }, onClick = {
                             createMenu = false
                             actions.onImportArchive()
                         })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.transfer_export_all)) }, onClick = {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.transfer_export_all)) }, onClick = {
                             createMenu = false
                             actions.onExportAll()
                         })
@@ -710,7 +680,7 @@ private fun FolderHeader(
         colors = ListItemDefaults.colors(containerColor = containerColor),
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { actions.onProbe(group.profileIds) }) {
+                InstrumentIconKey(onClick = { actions.onProbe(group.profileIds) }) {
                     Icon(
                         LerNetSymbols.probe(), contentDescription = "Проверить папку",
                         tint = MaterialTheme.colorScheme.primary
@@ -722,23 +692,23 @@ private fun FolderHeader(
                     modifier = Modifier.size(20.dp),
                 )
                 Box {
-                    IconButton(onClick = { menu = true }) {
+                    InstrumentIconKey(onClick = { menu = true }) {
                         Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.more))
                     }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    InstrumentMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (!actions.managementOnly) {
-                            DropdownMenuItem(text = { Text("Выбрать папку для VPN") }, enabled = group.profileIds.isNotEmpty(),
+                            InstrumentMenuItem(text = { Text("Выбрать папку для VPN") }, enabled = group.profileIds.isNotEmpty(),
                                 onClick = { menu = false; actions.onSelectFolder(group.id) })
-                            DropdownMenuItem(text = { Text("Настройки выхода папки") }, onClick = { menu = false; onSettings() })
+                            InstrumentMenuItem(text = { Text("Настройки выхода папки") }, onClick = { menu = false; onSettings() })
                         }
-                        DropdownMenuItem(
+                        InstrumentMenuItem(
                             text = { Text(stringResource(R.string.drawer_move_up)) },
                             enabled = index > 0, onClick = {
                                 menu = false
                                 actions.onMoveGroup(group.id, index - 1)
                             }
                         )
-                        DropdownMenuItem(
+                        InstrumentMenuItem(
                             text = { Text(stringResource(R.string.drawer_move_down)) },
                             enabled = index < folderCount - 1,
                             onClick = {
@@ -746,15 +716,15 @@ private fun FolderHeader(
                                 actions.onMoveGroup(group.id, index + 1)
                             }
                         )
-                        DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = {
                             menu = false
                             onRename()
                         })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = {
                             menu = false
                             onDelete()
                         })
-                        DropdownMenuItem(text = {
+                        InstrumentMenuItem(text = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     LerNetSymbols.autoSwap(), contentDescription = null,
@@ -763,27 +733,27 @@ private fun FolderHeader(
                                 Text(stringResource(R.string.settings_failover), maxLines = 1)
                             }
                         }, trailingIcon = {
-                            Switch(checked = group.autoFailover, onCheckedChange = null)
+                            InstrumentSwitch(checked = group.autoFailover, onCheckedChange = null)
                         }, onClick = {
                             menu = false
                             actions.onSetAutoFailover(group.id, !group.autoFailover)
                         })
                         if (SubscriptionFolders.owned(group.subscriptionUrl)) {
-                            DropdownMenuItem(text = { Text(stringResource(R.string.expert_subscription_refresh)) }, onClick = {
+                            InstrumentMenuItem(text = { Text(stringResource(R.string.expert_subscription_refresh)) }, onClick = {
                                 menu = false
                                 group.subscriptionUrl?.let(actions.onRefreshSubscription)
                             })
                         } else {
-                            DropdownMenuItem(text = { Text(stringResource(R.string.drawer_add_to_folder)) }, onClick = {
+                            InstrumentMenuItem(text = { Text(stringResource(R.string.drawer_add_to_folder)) }, onClick = {
                                 menu = false
                                 actions.onImportIntoGroup(group.id)
                             })
                         }
-                        DropdownMenuItem(text = { Text(stringResource(R.string.group_routes)) }, onClick = {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.group_routes)) }, onClick = {
                             menu = false
                             actions.onGroupRoutes(group.id)
                         })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.transfer_export_group)) }, onClick = {
+                        InstrumentMenuItem(text = { Text(stringResource(R.string.transfer_export_group)) }, onClick = {
                             menu = false
                             actions.onExportGroup(group.id)
                         })
@@ -833,6 +803,7 @@ private fun EmptyProfiles(modifier: Modifier = Modifier) {
 @Composable
 private fun ProfileDrawerItem(
     profile: Profile,
+    location: String = "Без папки",
     selected: Boolean,
     actions: DrawerActions,
     rename: RenameHooks,
@@ -863,7 +834,7 @@ private fun ProfileDrawerItem(
             }
         } else {
             ProfileActionBlock(
-                profile, selected, actions, rename.onStart, menu,
+                profile, location, selected, actions, menu,
                 probe, moving, onMoveRequested, onClick
             ) { menu = it }
         }
@@ -873,9 +844,9 @@ private fun ProfileDrawerItem(
 @Composable
 private fun ProfileActionBlock(
     profile: Profile,
+    location: String,
     selected: Boolean,
     actions: DrawerActions,
-    onRename: () -> Unit,
     menu: Boolean,
     probe: ProfileProbe?,
     moving: Boolean,
@@ -917,24 +888,14 @@ private fun ProfileActionBlock(
                 )
             }
         },
-        leadingContent = { ActiveMark(selected) },
-        trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { actions.onProbe(listOf(profile.id)) }) {
-                    if (probe?.running == true) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            LerNetSymbols.probe(), contentDescription = "Проверить конфиг",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                ProfileOverflow(profile, actions, onRename, onMoveRequested, menu, onMenu)
+        leadingContent = {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                Icon(LerNetSymbols.file(), null, Modifier.size(19.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
+        trailingContent = { ProfileOverflow(profile, location, actions, probe, onMoveRequested, menu, onMenu) },
         colors = ListItemDefaults.colors(
-            containerColor = if (moving) {
+            containerColor = if (moving || selected) {
                 MaterialTheme.colorScheme.primaryContainer
             } else {
                 MaterialTheme.colorScheme.surface
@@ -958,79 +919,23 @@ private fun ActiveMark(selected: Boolean) {
 }
 
 @Composable
-private fun ProfileOverflow(
-    profile: Profile,
-    actions: DrawerActions,
-    onRename: () -> Unit,
-    onMoveRequested: () -> Unit,
-    expanded: Boolean,
-    onExpanded: (Boolean) -> Unit,
-) {
-    Box {
-        IconButton(onClick = { onExpanded(true) }) {
-            Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.more))
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { onExpanded(false) }) {
-            val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
-            if (!owned) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.drawer_move_profile)) },
-                    onClick = {
-                        onExpanded(false)
-                        onMoveRequested()
-                    },
-                )
-            }
-            if (!actions.managementOnly) DropdownMenuItem(
-                text = { Text(stringResource(R.string.select_profile)) },
-                onClick = {
-                    onExpanded(false)
-                    actions.openProfile(profile.id)
-                },
-            )
-            if (!owned) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.edit_profile)) },
-                    onClick = {
-                        onExpanded(false)
-                        actions.onConfig(profile.id)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.edit_routes)) },
-                    onClick = {
-                        onExpanded(false)
-                        actions.onRoutes(profile.id)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.rename)) },
-                    onClick = {
-                        onExpanded(false)
-                        onRename()
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = {
-                    Text(stringResource(if (owned) R.string.expert_subscription_copy else R.string.duplicate))
-                },
-                onClick = {
-                    onExpanded(false)
-                    actions.onDuplicate(profile.id)
-                },
-            )
-            if (!owned) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.delete)) },
-                    onClick = {
-                        onExpanded(false)
-                        actions.onDelete(profile.id)
-                    },
-                )
-            }
-        }
+private fun ProfileOverflow(profile: Profile, location: String, actions: DrawerActions, probe: ProfileProbe?,
+    onMoveRequested: () -> Unit, expanded: Boolean, onExpanded: (Boolean) -> Unit) {
+    InstrumentIconKey(onClick = { onExpanded(true) }) {
+        Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.more))
     }
+    if (!expanded) return
+    val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
+    CassetteBench(profile.name, profile.selectedOutbound()?.type?.uppercase() ?: "Конфиг", location,
+        probe?.tcpMs?.let { "$it мс" } ?: "Нет измерения", probe?.running == true,
+        close = { onExpanded(false) }, probe = { actions.onProbe(listOf(profile.id)) },
+        copy = { onExpanded(false); actions.onDuplicate(profile.id) },
+        edit = if (owned) null else ({ onExpanded(false); actions.onConfig(profile.id) }),
+        rules = if (owned) null else ({ onExpanded(false); actions.onRoutes(profile.id) }),
+        rename = if (owned) null else ({ name -> actions.onRename(profile.id, name) }),
+        move = if (owned) null else ({ onExpanded(false); onMoveRequested() }),
+        remove = if (owned) null else ({ onExpanded(false); actions.onDelete(profile.id) }),
+        select = if (actions.managementOnly) null else ({ onExpanded(false); actions.openProfile(profile.id) }))
 }
 
 @Composable
@@ -1055,7 +960,7 @@ private fun RowScope.InlineRenameRow(current: String, rename: RenameHooks) {
             .padding(horizontal = 12.dp)
             .focusRequester(focus),
     )
-    TextButton(onClick = { commit() }) {
+    InstrumentAuxKey(onClick = { commit() }) {
         Text(stringResource(R.string.done))
     }
 }

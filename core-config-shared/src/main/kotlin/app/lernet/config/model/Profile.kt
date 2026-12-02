@@ -14,6 +14,7 @@ data class Profile(
     val dnsPolicy: DnsPolicy = DnsPolicy.DEFAULT,
     val canvasLayout: String? = null,
     val modeOverride: String? = null,
+    val extensionsJson: String? = null,
 ) {
     fun selectedOutbound(): NormalizedOutbound? = outbounds.firstOrNull { it.id == selectedOutboundId }
 }

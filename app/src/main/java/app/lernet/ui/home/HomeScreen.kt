@@ -1,5 +1,14 @@
 package app.lernet.ui.home
 
+import app.lernet.ui.controls.FirstProfilePanel
+import app.lernet.ui.controls.InstrumentHeading
+import app.lernet.ui.controls.ProfileDnsPanel
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCard
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentKey
+
 import app.lernet.config.net.LocalProxyAccess
 
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -29,24 +38,15 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,7 +74,6 @@ import app.lernet.engine.ConnectionCause
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.RunMode
-import app.lernet.engine.TrafficDisplay
 import app.lernet.engine.live.ChannelHealth
 import app.lernet.engine.live.ChannelWatch
 import app.lernet.engine.live.SilenceReport
@@ -84,11 +83,9 @@ import app.lernet.engine.policy.VpnAction
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import app.lernet.log.LogShare
-import app.lernet.ui.components.LerNetLogo
 import app.lernet.ui.components.PanelCard
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberCompactMetrics
-import app.lernet.ui.status.HopPathLine
 import app.lernet.ui.status.silenceBanner
 import app.lernet.ui.status.silenceTitle
 import app.lernet.ui.theme.LerNetDimens
@@ -132,13 +129,8 @@ fun HomeScreen(
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical),
         topBar = {
             Column {
-                HomeTopBar(onOpenDrawer, onOpenSettings, onOpenDiag)
-                // Audit N19 (mockup m1): the mode switch is a segmented button, not folder tabs.
-                onOpenExpert?.let {
-                    app.lernet.ui.expert.AppModeTabs(false, {}, it,
-                        Modifier.testTag("home_mode_switch"))
-                }
-                if (expertActive && onOpenExpert != null) TextButton(onClick = onOpenExpert, modifier = Modifier.fillMaxWidth()) {
+                app.lernet.ui.nav.WorkspaceToolbar(false, onOpenDrawer, onOpenDiag, onOpenSettings, {}, onOpenExpert)
+                if (expertActive && onOpenExpert != null) InstrumentAuxKey(onClick = onOpenExpert, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.expert_active_on_simple))
                 }
             }
@@ -179,7 +171,7 @@ private fun HomeBody(
     val selectedFolder = state.groups.firstOrNull { it.id == state.settings.selectedFolderId }
     val emptyFolder = selectedFolder?.takeIf { folder -> folder.subscriptionUrl == null && state.profiles.none { it.id in folder.profileIds } }
     if ((state.profiles.isEmpty() || emptyFolder != null) && vpn.action == VpnAction.CONNECT) {
-        app.lernet.ui.controls.FirstProfilePanel(onFirstImport, { onIntent(HomeIntent.CreateGroup(it)) }, onRestore,
+        FirstProfilePanel(onFirstImport, { onIntent(HomeIntent.CreateGroup(it)) }, onRestore,
             modifier, folderName = (emptyFolder ?: state.groups.singleOrNull { it.subscriptionUrl == null })?.name)
         return
     }
@@ -197,7 +189,6 @@ private fun HomeBody(
     }
     val metrics = rememberCompactMetrics()
     val liveMode = if (isSessionActive(snapshot.state)) snapshot.mode else state.effectiveMode
-    // Mockup m1: button and state without a frame, one config line, one attention zone, one «Связь» card, the journal row.
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -205,6 +196,7 @@ private fun HomeBody(
             .padding(horizontal = metrics.gutter, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
+        InstrumentHeading("Подключение")
         ConnectionHero(
             vpn = vpn,
             status = when (vpn) {
@@ -220,8 +212,8 @@ private fun HomeBody(
             onToggle = { onIntent(HomeIntent.ToggleConnect) },
             // Holding: «Выключить VPN» is right below; failed: the error card has «Повторить».
             showAction = snapshot.tried == null && vpn != VpnStatus.FAILED && vpn != VpnStatus.STOPPING,
-        )
-        ProfileLine(
+        ) {
+            ProfileLine(
             name = selectedFolder?.name ?: state.activeProfile?.name,
             group = state.groups.firstOrNull { state.activeProfile?.id in it.profileIds },
             empty = state.profiles.isEmpty(),
@@ -234,7 +226,8 @@ private fun HomeBody(
                 ?: state.probes[state.activeProfile?.id]?.tcpMs,
             verified = vpn == VpnStatus.ONLINE && snapshot.activeProfileId == state.activeProfile?.id,
             activeExit = state.profiles.firstOrNull { it.id == snapshot.activeProfileId && isSessionActive(snapshot.state) }?.name,
-        )
+            )
+        }
         // Audit H7: one zone, most important first; the rest fold behind «Ещё N».
         val attention = buildList<@Composable ColumnScope.() -> Unit> {
             if (vpn == VpnStatus.FAILED) add {
@@ -294,6 +287,10 @@ private fun HomeBody(
             selectedHost != null && !snapshot.hopHost.equals(selectedHost, ignoreCase = true)) {
             snapshot.copy(hops = emptyList(), hopHost = "", hopRunning = false)
         } else snapshot
+        state.activeProfile?.let { profile ->
+            ProfileDnsPanel(profile.dnsJson, profile.selectedOutbound()?.tag ?: "proxy",
+                profile.dnsPolicy, state.settings.engineDefaults.directDnsServer)
+        }
         if (!holding && !noConfigs) LinkCard(state, onIntent, hopSnapshot, onRefreshHop)
         JournalRow(onOpenDiag)
         if (!state.engineAvailable) {
@@ -316,35 +313,6 @@ internal fun homeRouteOwnerId(state: HomeUiState): String? {
         ?.let { RouteOwners.group(it.id) }
         ?: profileId
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HomeTopBar(onOpenDrawer: () -> Unit, onOpenSettings: () -> Unit, onOpenDiag: () -> Unit) {
-    TopAppBar(
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LerNetLogo(size = 28.dp)
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-            }
-        },
-        navigationIcon = {
-            IconButton(onClick = onOpenDrawer) {
-                Icon(LerNetSymbols.menu(), contentDescription = stringResource(R.string.cd_configs))
-            }
-        },
-        actions = {
-            app.lernet.ui.nav.InspectorAction()
-            IconButton(onClick = onOpenDiag) {
-                Icon(LerNetSymbols.journal(), contentDescription = stringResource(R.string.cd_diag))
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(LerNetSymbols.settings(), contentDescription = stringResource(R.string.cd_settings))
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-    )
-}
-
 
 @Composable
 private fun ChannelLine(snapshot: ConnectionSnapshot) {
@@ -411,9 +379,8 @@ private fun PipeSilentBanner(snapshot: ConnectionSnapshot) {
         ChannelHealth.DATA_STALLED,
         -> return
     }
-    Card(
+    InstrumentCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(
@@ -447,10 +414,10 @@ private fun LastLogsBanner(
             Text(stringResource(R.string.crash_title), style = MaterialTheme.typography.titleSmall)
             Text(stringResource(R.string.crash_body), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-                TextButton(onClick = onShare, modifier = Modifier.lernetButton()) {
+                InstrumentAuxKey(onClick = onShare, modifier = Modifier.lernetButton()) {
                     Text(stringResource(R.string.share_last_log))
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.lernetButton()) {
+                InstrumentAuxKey(onClick = onDismiss, modifier = Modifier.lernetButton()) {
                     Text(stringResource(R.string.dismiss_crash))
                 }
             }
@@ -499,14 +466,14 @@ private fun FailedCard(
         ) {
             Text(cause?.titleRu() ?: stringResource(R.string.state_failed), style = MaterialTheme.typography.titleMedium)
             if (!detail.isNullOrBlank()) {
-                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.lernetButton(),
+                InstrumentAuxKey(onClick = { expanded = !expanded }, modifier = Modifier.lernetButton(),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
                     Text(stringResource(if (expanded) R.string.hide_details else R.string.details))
                 }
                 AnimatedVisibility(visible = expanded) {
                     Column(verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
                         Text(detail, style = MaterialTheme.typography.bodySmall)
-                        TextButton(
+                        InstrumentAuxKey(
                             onClick = {
                                 clipboard.setText(AnnotatedString(detail))
                                 copied = true
@@ -522,7 +489,7 @@ private fun FailedCard(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-                Button(
+                InstrumentCommand(
                     onClick = onRetry,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -530,11 +497,11 @@ private fun FailedCard(
                     ),
                     modifier = Modifier.weight(1f).lernetButton(),
                 ) { Text(stringResource(R.string.retry)) }
-                FilledTonalButton(onClick = onProfiles, modifier = Modifier.weight(1f).lernetButton()) {
+                InstrumentKey(onClick = onProfiles, modifier = Modifier.weight(1f).lernetButton()) {
                     Text(stringResource(R.string.to_profiles))
                 }
             }
-            TextButton(onClick = onShareLogs, modifier = Modifier.fillMaxWidth().lernetButton(),
+            InstrumentAuxKey(onClick = onShareLogs, modifier = Modifier.fillMaxWidth().lernetButton(),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
                 Text(stringResource(R.string.share_logs))
             }
@@ -552,7 +519,7 @@ private fun FailoverBannerCard(state: HomeUiState, onIntent: (HomeIntent) -> Uni
             stringResource(R.string.failover_banner, banner.fromName, banner.toName, banner.groupName),
             style = MaterialTheme.typography.bodyLarge,
         )
-        TextButton(onClick = { onIntent(HomeIntent.DismissBanner) }, modifier = Modifier.lernetButton()) {
+        InstrumentAuxKey(onClick = { onIntent(HomeIntent.DismissBanner) }, modifier = Modifier.lernetButton()) {
             Text(stringResource(R.string.dismiss))
         }
     }
@@ -563,10 +530,10 @@ private fun LockdownHintCard(onOpenSettings: () -> Unit, onDismiss: () -> Unit) 
     PanelCard {
         Text(stringResource(R.string.lockdown_hint_body), style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-            TextButton(onClick = onOpenSettings, modifier = Modifier.lernetButton()) {
+            InstrumentAuxKey(onClick = onOpenSettings, modifier = Modifier.lernetButton()) {
                 Text(stringResource(R.string.lockdown_hint_open))
             }
-            TextButton(onClick = onDismiss, modifier = Modifier.lernetButton()) {
+            InstrumentAuxKey(onClick = onDismiss, modifier = Modifier.lernetButton()) {
                 Text(stringResource(R.string.dismiss))
             }
         }
@@ -578,10 +545,10 @@ private fun NotificationHintCard(onOpenSettings: () -> Unit, onDismiss: () -> Un
     PanelCard {
         Text(stringResource(R.string.notification_hint_body), style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-            TextButton(onClick = onOpenSettings, modifier = Modifier.lernetButton()) {
+            InstrumentAuxKey(onClick = onOpenSettings, modifier = Modifier.lernetButton()) {
                 Text(stringResource(R.string.notification_hint_open))
             }
-            TextButton(onClick = onDismiss, modifier = Modifier.lernetButton()) {
+            InstrumentAuxKey(onClick = onDismiss, modifier = Modifier.lernetButton()) {
                 Text(stringResource(R.string.dismiss))
             }
         }
@@ -610,7 +577,7 @@ internal fun ProxyAddressRow(access: LocalProxyAccess?) {
                 ProxyLine(stringResource(R.string.proxy_password), access.password)
             }
         }
-        OutlinedButton(
+        InstrumentKey(
             onClick = { clipboard.setText(AnnotatedString(access.url())) },
             modifier = Modifier.fillMaxWidth().lernetButton(),
         ) {
@@ -644,13 +611,13 @@ internal fun SwitchConfirmSheet(name: String, onIntent: (HomeIntent) -> Unit) {
         ) {
             Text(stringResource(R.string.switch_title), style = MaterialTheme.typography.titleLarge)
             Text(stringResource(R.string.switch_body, name), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(
+            InstrumentCommand(
                 onClick = { onIntent(HomeIntent.ConfirmSwitch) },
                 modifier = Modifier.fillMaxWidth().lernetButton(),
             ) {
                 Text(stringResource(R.string.switch_confirm))
             }
-            TextButton(
+            InstrumentAuxKey(
                 onClick = { onIntent(HomeIntent.DismissSwitch) },
                 modifier = Modifier.fillMaxWidth().lernetButton(),
             ) {
@@ -683,13 +650,13 @@ private fun ModeSwitchSheet(mode: RunMode, onIntent: (HomeIntent) -> Unit) {
                 stringResource(R.string.mode_switch_body, modeName),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(
+            InstrumentCommand(
                 onClick = { onIntent(HomeIntent.ConfirmModeSwitch) },
                 modifier = Modifier.fillMaxWidth().lernetButton(),
             ) {
                 Text(stringResource(R.string.mode_switch_confirm))
             }
-            TextButton(
+            InstrumentAuxKey(
                 onClick = { onIntent(HomeIntent.DismissModeSwitch) },
                 modifier = Modifier.fillMaxWidth().lernetButton(),
             ) {
@@ -726,12 +693,12 @@ private fun KeepAwakeWhileConnecting(connecting: Boolean) {
 @Composable
 private fun ExitSessionDialog(onStay: () -> Unit, onExit: () -> Unit) {
     val activity = LocalView.current.context as? Activity
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = onStay,
         title = { Text(stringResource(R.string.confirm_exit_title)) },
         text = { Text(stringResource(R.string.confirm_exit_body)) },
         confirmButton = {
-            TextButton(
+            InstrumentAuxKey(
                 onClick = {
                     onExit()
                     activity?.moveTaskToBack(true)
@@ -739,7 +706,7 @@ private fun ExitSessionDialog(onStay: () -> Unit, onExit: () -> Unit) {
             ) { Text(stringResource(R.string.exit_app)) }
         },
         dismissButton = {
-            TextButton(onClick = onStay) { Text(stringResource(R.string.stay)) }
+            InstrumentAuxKey(onClick = onStay) { Text(stringResource(R.string.stay)) }
         },
     )
 }
@@ -794,10 +761,10 @@ private fun FailoverReportCard(
                 " " + stringResource(R.string.failover_report_no_leak),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedButton(onClick = onOtherFolder, modifier = Modifier.fillMaxWidth()) {
+        InstrumentKey(onClick = onOtherFolder, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.failover_other_folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth()) {
+        InstrumentKey(onClick = onTurnOff, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.failover_turn_off), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(stringResource(R.string.failover_turn_off_note), style = MaterialTheme.typography.bodySmall,

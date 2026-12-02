@@ -1,5 +1,13 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,20 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -84,12 +85,12 @@ fun RouteEditorScreen(
     val requestBack: () -> Unit = { requestLeave(null) }
     BackHandler(enabled = state.saving || (!state.loading && !state.routesLocked && !state.saved)) { requestBack() }
     if (confirmLeave) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text(stringResource(R.string.routes_unsaved_title)) },
             text = { Text(stringResource(R.string.routes_unsaved_body)) },
             confirmButton = {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     confirmLeave = false
                     leave()
                 }) {
@@ -97,7 +98,7 @@ fun RouteEditorScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.cancel)) }
+                InstrumentAuxKey(onClick = { confirmLeave = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -188,11 +189,11 @@ fun RouteEditorScreen(
                                 showOtherwise = index.children(node?.id).none { it.otherwise },
                             ) { close ->
                                 if (rule != null && !rule.isElseRule()) {
-                                    DropdownMenuItem(text = { Text(stringResource(if (rule.enabled) R.string.vpn_disable_rule else R.string.vpn_enable_rule)) },
+                                    InstrumentMenuItem(text = { Text(stringResource(if (rule.enabled) R.string.vpn_disable_rule else R.string.vpn_enable_rule)) },
                                         enabled = rule.id !in inactive, onClick = { close(); onIntent(RouteEditorIntent.Toggle(rule.id)) })
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.duplicate)) },
+                                    InstrumentMenuItem(text = { Text(stringResource(R.string.duplicate)) },
                                         onClick = { close(); onIntent(RouteEditorIntent.Duplicate(rule.id)) })
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.route_detach)) },
+                                    InstrumentMenuItem(text = { Text(stringResource(R.string.route_detach)) },
                                         onClick = { close(); onIntent(RouteEditorIntent.Detach(rule.id)) })
                                 }
                             }
@@ -219,7 +220,7 @@ internal fun RuleNodeRecord.asBranch() = vpnRuleBranch(id, parentId, sortIndex, 
 private fun RouteSaveBar(capture: LayoutCapture, saving: Boolean, onIntent: (RouteEditorIntent) -> Unit) {
     val saveLabel = stringResource(if (saving) R.string.saving else R.string.save)
     val bottomGap = rememberThumbZoneBottomPadding()
-    Button(
+    InstrumentCommand(
         onClick = {
             if (capture.latest.isNotEmpty()) {
                 onIntent(RouteEditorIntent.SetLayout(capture.latest))
@@ -246,7 +247,7 @@ private fun RoutesLockedCard(state: RouteEditorUiState, onIntent: (RouteEditorIn
     ) {
         Text(stringResource(R.string.routes_locked_title), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.routes_owned_by_group, groupName))
-        Button(
+        InstrumentCommand(
             onClick = { onIntent(RouteEditorIntent.OpenOwnerGroup) },
             modifier = Modifier.fillMaxWidth().lernetButton(),
         ) {
@@ -274,7 +275,7 @@ private fun SchemaHelpSheet(onDismiss: () -> Unit) {
             Text(stringResource(R.string.canvas_help_edge))
             Text(stringResource(R.string.canvas_help_read))
             Text(stringResource(R.string.canvas_help_else))
-            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End).lernetButton()) {
+            InstrumentAuxKey(onClick = onDismiss, modifier = Modifier.align(Alignment.End).lernetButton()) {
                 Text(stringResource(R.string.done))
             }
         }
@@ -297,17 +298,17 @@ private fun RouteDialogs(state: RouteEditorUiState, onIntent: (RouteEditorIntent
         )
     }
     if (state.applyPrompt) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { onIntent(RouteEditorIntent.DismissApply) },
             title = { Text(stringResource(R.string.apply_routes_title)) },
             text = { Text(stringResource(R.string.apply_routes_body)) },
             confirmButton = {
-                TextButton(onClick = { onIntent(RouteEditorIntent.ConfirmApply) }) {
+                InstrumentAuxKey(onClick = { onIntent(RouteEditorIntent.ConfirmApply) }) {
                     Text(stringResource(R.string.apply))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { onIntent(RouteEditorIntent.DismissApply) }) {
+                InstrumentAuxKey(onClick = { onIntent(RouteEditorIntent.DismissApply) }) {
                     Text(stringResource(R.string.later))
                 }
             },
@@ -315,17 +316,17 @@ private fun RouteDialogs(state: RouteEditorUiState, onIntent: (RouteEditorIntent
     }
     val pending = state.pendingOutcome
     if (pending != null) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { onIntent(RouteEditorIntent.DismissOutcome) },
             title = { Text(stringResource(R.string.mode_change_title)) },
             text = { Text(pending.message) },
             confirmButton = {
-                TextButton(onClick = { onIntent(RouteEditorIntent.ConfirmOutcome) }) {
+                InstrumentAuxKey(onClick = { onIntent(RouteEditorIntent.ConfirmOutcome) }) {
                     Text(stringResource(R.string.mode_change_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { onIntent(RouteEditorIntent.DismissOutcome) }) {
+                InstrumentAuxKey(onClick = { onIntent(RouteEditorIntent.DismissOutcome) }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -343,7 +344,7 @@ private fun RouteDialogs(state: RouteEditorUiState, onIntent: (RouteEditorIntent
 private fun DeleteNodeDialog(state: RouteEditorUiState, onIntent: (RouteEditorIntent) -> Unit) {
     val id = state.confirmDeleteId ?: return
     val hasChildren = state.nodes.any { it.parentId == id }
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = { onIntent(RouteEditorIntent.DismissDelete) },
         title = {
             Text(stringResource(if (hasChildren) R.string.delete_rule_title else R.string.delete_else_title))
@@ -352,12 +353,12 @@ private fun DeleteNodeDialog(state: RouteEditorUiState, onIntent: (RouteEditorIn
             Text(stringResource(if (hasChildren) R.string.delete_rule_body else R.string.delete_else_body))
         },
         confirmButton = {
-            TextButton(onClick = { onIntent(RouteEditorIntent.ConfirmDelete) }) {
+            InstrumentAuxKey(onClick = { onIntent(RouteEditorIntent.ConfirmDelete) }) {
                 Text(stringResource(R.string.delete))
             }
         },
         dismissButton = {
-            TextButton(onClick = { onIntent(RouteEditorIntent.DismissDelete) }) {
+            InstrumentAuxKey(onClick = { onIntent(RouteEditorIntent.DismissDelete) }) {
                 Text(stringResource(R.string.cancel))
             }
         },
@@ -369,7 +370,7 @@ private fun EdgeBreakDialog(state: RouteEditorUiState, onIntent: (RouteEditorInt
     val edge = state.confirmEdge ?: return
     val pipeName = pipeNameOf(state.nodes, edge)
     val elseEdge = edge.kind == SchemaEdgeKind.TREE
-    AlertDialog(
+    InstrumentDialog(
         onDismissRequest = { onIntent(RouteEditorIntent.DismissBreakEdge) },
         title = {
             Text(stringResource(if (elseEdge) R.string.edge_else_title else R.string.edge_pipe_title))
@@ -384,12 +385,12 @@ private fun EdgeBreakDialog(state: RouteEditorUiState, onIntent: (RouteEditorInt
             )
         },
         confirmButton = {
-            TextButton(onClick = { onIntent(RouteEditorIntent.ConfirmBreakEdge) }) {
+            InstrumentAuxKey(onClick = { onIntent(RouteEditorIntent.ConfirmBreakEdge) }) {
                 Text(stringResource(R.string.edge_break))
             }
         },
         dismissButton = {
-            TextButton(onClick = { onIntent(RouteEditorIntent.DismissBreakEdge) }) {
+            InstrumentAuxKey(onClick = { onIntent(RouteEditorIntent.DismissBreakEdge) }) {
                 Text(stringResource(R.string.cancel))
             }
         },
@@ -430,9 +431,9 @@ private fun RouteTopBar(
                     )
                     if (owners.size > 1) Text(" ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                DropdownMenu(pick, onDismissRequest = { pick = false }) {
+                InstrumentMenu(pick, onDismissRequest = { pick = false }) {
                     owners.forEach { owner ->
-                        DropdownMenuItem(
+                        InstrumentMenuItem(
                             text = {
                                 Text(if (owner.folder) stringResource(R.string.routes_owner_folder, owner.name) else owner.name,
                                     fontWeight = if (owner.id == currentOwner) FontWeight.SemiBold else null)
@@ -444,16 +445,16 @@ private fun RouteTopBar(
             }
         },
         navigationIcon = {
-            IconButton(onClick = onBack, enabled = backEnabled) {
+            InstrumentIconKey(onClick = onBack, enabled = backEnabled) {
                 Icon(if (showClose) LerNetSymbols.close() else LerNetSymbols.arrowBack(),
                     contentDescription = stringResource(if (showClose) R.string.routes_close_editor else R.string.back))
             }
         },
         actions = {
-            if (onSearch != null) IconButton(onSearch, Modifier.testTag("branch-search")) {
+            if (onSearch != null) InstrumentIconKey(onSearch, Modifier.testTag("branch-search")) {
                 Icon(Icons.Outlined.Search, stringResource(R.string.expert_branch_search))
             }
-            IconButton(onClick = onHelp) {
+            InstrumentIconKey(onClick = onHelp) {
                 Icon(LerNetSymbols.help(), contentDescription = stringResource(R.string.canvas_help))
             }
         },
@@ -485,11 +486,11 @@ private fun RuleEditorSheet(
         onDismiss = requestClose,
         errors = { SheetFieldErrors(fieldErrors) },
         actions = {
-            TextButton(onClick = requestClose) { Text(stringResource(R.string.close)) }
-            IconButton(onClick = { onIntent(RouteEditorIntent.RequestDelete(node.id)) }) {
+            InstrumentAuxKey(onClick = requestClose) { Text(stringResource(R.string.close)) }
+            InstrumentIconKey(onClick = { onIntent(RouteEditorIntent.RequestDelete(node.id)) }) {
                 Icon(LerNetSymbols.delete(), contentDescription = stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
             }
-            Button(onClick = { onIntent(RouteEditorIntent.DoneEditor) }, modifier = Modifier.weight(1f)) {
+            InstrumentCommand(onClick = { onIntent(RouteEditorIntent.DoneEditor) }, modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.done))
             }
         },
@@ -524,18 +525,18 @@ private fun RuleEditorSheet(
         RouteRuleExtras(node, nodes, namingNodeId, onIntent)
     }
     if (confirmDiscard) {
-        AlertDialog(
+        InstrumentDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text(stringResource(R.string.rule_discard_title)) },
             text = { Text(stringResource(R.string.rule_discard_body)) },
             confirmButton = {
-                TextButton(onClick = {
+                InstrumentAuxKey(onClick = {
                     confirmDiscard = false
                     onIntent(RouteEditorIntent.CloseEditor)
                 }) { Text(stringResource(R.string.rule_discard)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDiscard = false }) { Text(stringResource(R.string.cancel)) }
+                InstrumentAuxKey(onClick = { confirmDiscard = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -556,7 +557,7 @@ private fun SheetFieldErrors(errors: List<String>) {
 private fun RuleTitleField(node: RuleNodeRecord, onIntent: (RouteEditorIntent) -> Unit) {
     if (node.isElseRule()) {
         Text(stringResource(R.string.rule_else_name), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
+        InstrumentField(
             value = node.title,
             onValueChange = { onIntent(RouteEditorIntent.Update(node.copy(title = it))) },
             label = { Text(stringResource(R.string.field_rule_subtitle)) },
@@ -566,7 +567,7 @@ private fun RuleTitleField(node: RuleNodeRecord, onIntent: (RouteEditorIntent) -
         )
         return
     }
-    OutlinedTextField(
+    InstrumentField(
         value = node.title,
         onValueChange = { onIntent(RouteEditorIntent.Update(node.copy(title = it))) },
         label = { Text(stringResource(R.string.field_rule_title)) },

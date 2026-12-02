@@ -1,11 +1,10 @@
 package app.lernet.ui.theme
 
+import app.lernet.ui.controls.InstrumentShapes
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Shapes
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -29,13 +28,7 @@ object LerNetDimens {
     val contentPaddingValues: PaddingValues = PaddingValues(contentPadding)
 }
 
-val LerNetShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(28.dp),
-)
+val LerNetShapes = InstrumentShapes
 
 fun Modifier.lernetButton(): Modifier =
     this

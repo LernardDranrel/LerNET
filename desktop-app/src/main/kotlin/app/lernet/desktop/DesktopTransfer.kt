@@ -26,7 +26,7 @@ object DesktopTransfer {
                 StoredProfile(
                     id = profile.id, name = profile.name, source = profile.source,
                     outbounds = profile.outbounds.map { StoredOutbound(it.id, it.tag, it.type, it.singBoxJson) },
-                    selectedOutboundId = profile.selectedOutboundId, dnsJson = profile.dnsJson,
+                    selectedOutboundId = profile.selectedOutboundId, dnsJson = profile.dnsJson, extensionsJson = profile.extensionsJson,
                     dnsPolicy = profile.dnsPolicy, modeOverride = profile.modeOverride,
                     groupId = profileGroups[profile.id], subscriptionUrl = profile.subscriptionUrl,
                     canvasLayout = profile.canvasLayout,
@@ -70,7 +70,7 @@ object DesktopTransfer {
             profiles = profiles.map { profile -> TransferProfile(
                 id = profile.id, name = profile.name, source = profile.source,
                 outbounds = profile.outbounds.map { TransferOutbound(it.id, it.tag, it.type, it.singBoxJson) },
-                selectedOutboundId = profile.selectedOutboundId, dnsJson = profile.dnsJson,
+                selectedOutboundId = profile.selectedOutboundId, dnsJson = profile.dnsJson, extensionsJson = profile.extensionsJson,
                 dnsPolicy = profile.dnsPolicy, modeOverride = profile.modeOverride,
                 subscriptionUrl = profile.subscriptionUrl, canvasLayout = profile.canvasLayout,
             ) },
@@ -112,7 +112,7 @@ object DesktopTransfer {
                 id = profileIds.getValue(profile.id), name = profile.name, source = profile.source,
                 outbounds = profile.outbounds.map { StoredOutbound(outboundIds.getValue(it.id), it.tag, it.type, it.singBoxJson) },
                 selectedOutboundId = outboundIds.getValue(profile.selectedOutboundId),
-                dnsJson = profile.dnsJson, dnsPolicy = profile.dnsPolicy,
+                dnsJson = profile.dnsJson, extensionsJson = profile.extensionsJson, dnsPolicy = profile.dnsPolicy,
                 modeOverride = profile.modeOverride, groupId = profileToGroup[profile.id],
                 subscriptionUrl = profile.subscriptionUrl,
                 canvasLayout = TransferCodec.remapCanvasLayout(profile.canvasLayout, ruleIds),

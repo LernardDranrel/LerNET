@@ -1,5 +1,8 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentField
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,9 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +59,7 @@ internal fun CountryPicker(values: List<String>, onChange: (List<String>) -> Uni
             }
         }
         SelectedCountryChips(values, onChange)
-        TextButton(
+        InstrumentAuxKey(
             onClick = { catalogOpen = !catalogOpen },
             modifier = Modifier.fillMaxWidth().lernetButton(),
         ) {
@@ -66,7 +67,7 @@ internal fun CountryPicker(values: List<String>, onChange: (List<String>) -> Uni
             Text(stringResource(if (catalogOpen) R.string.field_geo_hide_catalog else R.string.rule_add_country))
         }
         if (catalogOpen) {
-            OutlinedTextField(
+            InstrumentField(
                 value = query,
                 onValueChange = { query = it },
                 label = { Text(stringResource(R.string.field_geo_search)) },

@@ -1,5 +1,8 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.InstrumentKey
+
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -120,7 +122,7 @@ internal fun DesktopWorkspaceSidebar(
         }
         Column(Modifier.weight(1f)) { content() }
         Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = onOpenNetwork, modifier = Modifier.fillMaxWidth()) { Text("Анализ сети ↗", fontSize = 12.sp) }
+        InstrumentKey(onClick = onOpenNetwork, modifier = Modifier.fillMaxWidth()) { Text("Анализ сети ↗", fontSize = 12.sp) }
         Spacer(Modifier.height(12.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(12.dp))
@@ -162,4 +164,20 @@ internal fun WorkspaceNavigationHeader(title: String) {
         title.uppercase(), Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
         color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
     )
+}
+
+
+@Composable
+internal fun LibraryRow(modifier: Modifier, selected: Boolean, lifted: Boolean = false, target: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(6.dp)
+    val color = when {
+        lifted -> LightGuide.elevated
+        selected || target -> LightGuide.selection
+        else -> androidx.compose.ui.graphics.Color.Transparent
+    }
+    Column(modifier.background(color, shape).then(
+        if (target || selected) Modifier.border(1.dp, if (target) LightGuide.success else LightGuide.bevel, shape)
+        else Modifier
+    ), content = content)
 }

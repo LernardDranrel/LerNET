@@ -21,7 +21,6 @@ import app.lernet.engine.net.LocalGeoIp
 import app.lernet.engine.net.observation.*
 import java.awt.FileDialog
 import java.net.HttpURLConnection
-import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
 import java.nio.file.Files
@@ -84,8 +83,8 @@ internal fun DesktopNetworkWindow(onClose: (() -> Unit)?, useLerNetProxy: () -> 
         MaterialTheme(colorScheme = desktopColors, typography = desktopTypography,
             shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(18.dp))) {
             DesktopNetworkObservation(snapshot, history.comparisonBaseline, busy, error, refresh,
-                onExport = {
-                    val current = history.exportReport(readDiagnosticLog())
+                onExport = { selection ->
+                    val current = history.exportReport(if (selection.connections && selection.routes) readDiagnosticLog() else emptyList())?.let(selection::select)
                     if (current != null) {
                         val dialog = FileDialog(owner, "Сохранить локальный отчёт сети", FileDialog.SAVE)
                         dialog.file = "LerNET-network-${current.finishedAt}.json"

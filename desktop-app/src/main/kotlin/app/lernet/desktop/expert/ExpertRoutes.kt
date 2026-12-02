@@ -1,10 +1,11 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -134,13 +135,13 @@ internal fun ExpertRoutes(
         layoutEnabled = !state.busy, overlayOpen = editing != null || deleting != null || editingChannel != null || folderSettings || profileSettings,
         deleteSelected = selected?.takeUnless(PolicyOtherwise::isOtherwise)?.let { { deleting = it } },
         menuItems = { close ->
-            DropdownMenuItem(text = { Text("Новый канал") }, enabled = !state.busy, onClick = {
+            InstrumentMenuItem(text = { Text("Новый канал") }, enabled = !state.busy, onClick = {
                 close()
                 editingChannel = PolicyChannel(UUID.randomUUID().toString(), "", tree.scope,
                     target = if (tree.scope == PolicyScope.Device) PolicyTarget.Direct else PolicyTarget.CurrentExit)
             })
-            if (state.selectedScope is PolicyScope.Folder) DropdownMenuItem(text = { Text("Политика папки") }, onClick = { close(); folderSettings = true })
-            if (state.selectedScope is PolicyScope.Profile) DropdownMenuItem(text = { Text("Холодный старт") }, onClick = { close(); profileSettings = true })
+            if (state.selectedScope is PolicyScope.Folder) InstrumentMenuItem(text = { Text("Политика папки") }, onClick = { close(); folderSettings = true })
+            if (state.selectedScope is PolicyScope.Profile) InstrumentMenuItem(text = { Text("Холодный старт") }, onClick = { close(); profileSettings = true })
         },
         scopePicker = { ScopePicker(state) { onIntent(ExpertIntent.SelectScope(it)) } },
         reorder = { node, delta -> editPolicy(ExpertPolicyEditing.moveNode(state.draft, tree.scope, node.id, delta)) },
@@ -182,17 +183,17 @@ internal fun ExpertRoutes(
                     var more by remember(node.id) { mutableStateOf(false) }
                     if (!PolicyOtherwise.isOtherwise(node) || canAddMissingOtherwise(tree, node)) Box {
                         MapButton("Действия ▾", { more = true })
-                        DropdownMenu(more, { more = false }) {
-                            if (canAddMissingOtherwise(tree, node)) DropdownMenuItem(text = { Text("Добавить ИНАЧЕ") },
+                        InstrumentMenu(more, { more = false }) {
+                            if (canAddMissingOtherwise(tree, node)) InstrumentMenuItem(text = { Text("Добавить ИНАЧЕ") },
                                 onClick = { more = false; newOtherwise(node); close?.invoke() })
                             if (!PolicyOtherwise.isOtherwise(node)) {
                                 listOf(-1 to "Выше", 1 to "Ниже").forEach { (delta, label) ->
-                                    DropdownMenuItem(text = { Text(label) }, enabled = canMovePolicyNode(tree, node, delta),
+                                    InstrumentMenuItem(text = { Text(label) }, enabled = canMovePolicyNode(tree, node, delta),
                                         onClick = { more = false; editPolicy(ExpertPolicyEditing.moveNode(state.draft, tree.scope, node.id, delta)) })
                                 }
-                                DropdownMenuItem(text = { Text(if (node.enabled) "Выключить ветку" else "Включить ветку") },
+                                InstrumentMenuItem(text = { Text(if (node.enabled) "Выключить ветку" else "Включить ветку") },
                                     onClick = { more = false; editPolicy(ExpertPolicyEditing.putNode(state.draft, tree.scope, node.copy(enabled = !node.enabled))) })
-                                DropdownMenuItem(text = { Text("Удалить", color = ExpertColors.red) },
+                                InstrumentMenuItem(text = { Text("Удалить", color = ExpertColors.red) },
                                     onClick = { more = false; deleting = node; close?.invoke() })
                             }
                         }
