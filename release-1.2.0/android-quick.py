@@ -36,6 +36,53 @@ def start():
     adb("shell","am","start","-W","-f","0x10008000","-n",pkg+"/app.lernet.MainActivity")
 def stop(): adb("shell","am","force-stop",pkg,check=False)
 
+def notification_action():
+    # Android can defer a new foreground service notification. Only operate on the
+    # LerNET card in the shade, where Android System may have several other cards.
+    deadline = time.monotonic() + 55
+    expanded_at = 0.
+    refreshed_at = 0.
+    labels = []
+    while time.monotonic() < deadline:
+        rows = nodes()
+        def titles(n):
+            return [n.get(k, "").strip().casefold() for k in ("text", "content-desc")]
+        labels = [s for row in rows for s in titles(row) if s]
+        action = next((row for row in rows if "сменить конфиг" in titles(row)), None)
+        if action:
+            return action
+        title = next((row for row in rows if any(s.startswith("lernet ·") for s in titles(row))), None)
+        if not title:
+            title = next((row for row in rows if "lernet" in titles(row)), None)
+        now = time.monotonic()
+        if title and now-expanded_at > 5:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", title["bounds"]))
+            near = []
+            for row in rows:
+                marker = (row.get("resource-id", "") + " " + row.get("content-desc", "")).casefold()
+                if not any(k in marker for k in ("expand", "разверн")):
+                    continue
+                a, b, c, d = map(int, re.findall(r"\d+", row["bounds"]))
+                distance = abs((b+d-y1-y2)/2)
+                if c > x1 and d > b and distance < 190:
+                    near.append((distance, row))
+            if near:
+                tap(min(near, key=lambda candidate: candidate[0])[1])
+            else:
+                # Expand this specific collapsed card with Android's one-finger drag.
+                x, y = (x1+x2)//2, (y1+y2)//2
+                adb("shell","input","swipe",str(x),str(y),str(x),str(y+285),"450")
+            expanded_at = now
+        elif not title and now-refreshed_at > 10:
+            adb("shell","cmd","statusbar","collapse")
+            time.sleep(.45)
+            adb("shell","cmd","statusbar","expand-notifications")
+            refreshed_at = now
+        time.sleep(.8)
+    screen("android-system-notification-unavailable")
+    print("Visible notification shade labels:", labels, flush=True)
+    raise RuntimeError("The Android notification shade did not expose LerNET's configuration action.")
+
 def edge_point():
     # UI Automator usually dumps the focused launcher only. Inspect visible application
     # overlays from WindowManager, then tap their measured bounds like a user would.
@@ -68,15 +115,7 @@ try:
             tap(row)
     adb("shell","input","keyevent","KEYCODE_HOME")
     adb("shell","cmd","statusbar","expand-notifications")
-    for i in range(4):
-        try:
-            change=find(["Сменить конфиг"],tries=1)
-            break
-        except RuntimeError:
-            expand=next((x for x in nodes() if "expand" in x.get("resource-id","").lower() and x.get("clickable")=="true"),None)
-            if expand: tap(expand)
-            time.sleep(.5)
-    else: raise RuntimeError("System UI did not expose the configuration action")
+    change = notification_action()
     screen("android-system-notification")
     tap(change)
     find(["Конфиг или папка"],pkg,tries=6)
