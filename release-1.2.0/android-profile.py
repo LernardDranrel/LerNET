@@ -16,6 +16,12 @@ def find(select, description, scroll=False):
         tree = ElementTree.fromstring(adb("exec-out","cat","/sdcard/lernet-ui.xml"))
         nodes = [row.attrib for row in tree.iter("node") if row.get("package") == sys.argv[2]]
         last = [row.get("text") or row.get("content-desc") for row in nodes]
+        if any(label and label.startswith("Доступен LerNET ") for label in last):
+            later = named("Позже")(nodes)
+            if later:
+                print("Deferred the previous client's public update offer to seed its profile.")
+                tap(later)
+                continue
         if sys.argv[1] == "check" and "Прошлый сеанс LerNET оборвался" in last:
             close = named("Закрыть")(nodes)
             if close:
