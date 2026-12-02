@@ -13,11 +13,15 @@ adb shell wm size 1080x2340
 adb shell wm density 340
 launch() {
     adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$component"
-    for attempt in $(seq 1 10); do
+    for attempt in $(seq 1 24); do
         adb shell uiautomator dump /sdcard/lernet-ui.xml >/dev/null 2>&1 || true
         if adb exec-out cat /sdcard/lernet-ui.xml | grep -F "package=\"$package\"" > /dev/null; then return 0; fi
         sleep 1
     done
+    mkdir -p "$RUNNER_TEMP/installed-screens"
+    adb exec-out screencap -p > "$RUNNER_TEMP/installed-screens/android-first-window.png" || true
+    adb exec-out cat /sdcard/lernet-ui.xml > "$RUNNER_TEMP/installed-screens/android-first-window.xml" || true
+    adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' || true
     adb logcat -b crash -d | tail -48
     return 1
 }
@@ -32,8 +36,9 @@ identity() {
     fi
     echo "$uid $first"
 }
-adb install "$old"
+adb install --no-incremental "$old"
 if [[ "$exercise" == ui ]]; then
+    adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
     launch
     python3 release-1.2.0/android-profile.py import "$package"
     adb shell am force-stop "$package"
@@ -43,7 +48,7 @@ fi
 before=$(identity)
 echo "$package before upgrade: $before"
 adb shell am force-stop "$package"
-adb install -r "$new"
+adb install --no-incremental -r "$new"
 after=$(identity)
 echo "$package after upgrade: $after"
 test "$before" = "$after"

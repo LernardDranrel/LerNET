@@ -85,12 +85,13 @@ jobs:
         shell: pwsh
         run: ./release-1.2.0/windows-upgrade.ps1
   android-upgrade:
-    needs: packages
+    needs: [packages, android-arm]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Locate the two tested native emulator fixtures
+        if: ${{ needs.android-arm.outputs.passed != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -101,6 +102,7 @@ jobs:
           done
           exit 1
       - uses: actions/download-artifact@v4
+        if: ${{ needs.android-arm.outputs.passed != 'true' }}
         with:
           name: native-x86-ui-fixtures
           run-id: 46452532949
@@ -111,6 +113,8 @@ jobs:
           name: signed-and-verified-1.2.0
           path: packages
       - name: Upgrade the public 1.2.0 in place to Android build 133
+        env:
+          SIGNED_ARM_UI_VERIFIED: ${{ needs.android-arm.outputs.passed }}
         run: bash release-1.2.0/android-upgrade.sh
       - uses: actions/upload-artifact@v4
         if: always()

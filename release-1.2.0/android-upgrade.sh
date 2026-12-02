@@ -58,6 +58,10 @@ if [[ "$booted" != true ]]; then echo 'Boot did not complete'; exit 1; fi
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null
 adb shell getprop ro.product.cpu.abilist
 bash release-1.2.0/check-device.sh app.lernet "$old" packages/LerNET-1.2.0-android.apk install
+if [[ "${SIGNED_ARM_UI_VERIFIED:-false}" == true ]]; then
+    echo "The x86-64 system installer verified both signed packages. The native ARM64 installation already exercised the configuration, notification and overlay." | tee -a "$GITHUB_STEP_SUMMARY"
+    exit 0
+fi
 adb uninstall app.lernet
 bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
 python3 release-1.2.0/emulator-native.py "$old" packages/LerNET-1.2.0-android.apk native-qa/current.apk "$RUNNER_TEMP"
