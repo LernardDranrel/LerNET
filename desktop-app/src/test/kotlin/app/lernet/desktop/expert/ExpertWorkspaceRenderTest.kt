@@ -47,7 +47,7 @@ class ExpertWorkspaceRenderTest {
                 assertThat(heading.boundsInRoot.left).isAtLeast(218f)
                 assertThat(heading.boundsInRoot.right).isAtMost(width - 22f)
                 // The v3 sections (m3): the same five as the phone, then «Защита и DNS» under «Настройки».
-                listOf("Схема", "Конфиги", "Проверка пути", "События", "Защита и DNS").forEach { title ->
+                listOf("Схема", "Выходы", "Проверка пути", "События", "Защита и DNS").forEach { title ->
                     val inMenu = openExpertNavigation(scene)
                     val navigation = nodes(scene).first {
                         title in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null

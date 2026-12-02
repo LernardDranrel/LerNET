@@ -157,7 +157,7 @@ class ExpertOffscreenTest {
             screenshot(scene, "overview")
             assertThat(nodes(scene).any { texts(it).contains("Общий") }).isTrue()
             // v3 sections (m3): «Выходы» became «Конфиги», connections live in «События», protection is «Защита и DNS».
-            listOf("Схема", "Проверка пути", "Конфиги", "События", "Защита и DNS").forEach { title ->
+            listOf("Схема", "Проверка пути", "Выходы", "События", "Защита и DNS").forEach { title ->
                 openExpertNavigation(scene)
                 val navigation = nodes(scene).first {
                     texts(it).contains(title) && it.config.getOrNull(SemanticsActions.OnClick) != null
@@ -168,7 +168,7 @@ class ExpertOffscreenTest {
                     when (title) {
                         "Схема" -> "schema"
                         "Проверка пути" -> "preview"
-                        "Конфиги" -> "exits"
+                        "Выходы" -> "exits"
                         "События" -> "events"
                         else -> "protection"
                     }

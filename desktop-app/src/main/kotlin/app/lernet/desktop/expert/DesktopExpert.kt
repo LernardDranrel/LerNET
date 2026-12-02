@@ -60,7 +60,7 @@ import androidx.compose.ui.draw.clip
 internal enum class ExpertPage(val title: String) {
     OVERVIEW("Пульт"),
     ROUTES("Схема"),
-    EXITS("Конфиги"),
+    EXITS("Выходы"),
     PREVIEW("Проверка пути"),
     EVENTS("События"),
     PROTECTION("Защита и DNS"),

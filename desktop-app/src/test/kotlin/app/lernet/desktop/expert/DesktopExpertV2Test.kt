@@ -27,8 +27,8 @@ import org.junit.Test
 class DesktopExpertV2Test {
     @Test
     fun `the side column lists the five expert sections and settings stay aside`() {
-        // UI v3 (mockup 3): the sections moved to the left column; the simulator is «Проверка пути» (N7).
-        assertThat(ExpertNavPages.map { it.title }).containsExactly("Пульт", "Схема", "Конфиги", "Проверка пути", "События").inOrder()
+        // UI v3 (mockup 3): the sections use the bottom navigation; the simulator is «Проверка пути» (N7).
+        assertThat(ExpertNavPages.map { it.title }).containsExactly("Пульт", "Схема", "Выходы", "Проверка пути", "События").inOrder()
         assertThat(ExpertNavPages).doesNotContain(ExpertPage.PROTECTION)
     }
 
@@ -80,8 +80,8 @@ class DesktopExpertV2Test {
             assertThat(brand.boundsInRoot.top).isAtMost(40f)
             val vpnTab = nodes(scene).first { "VPN" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
             assertThat(vpnTab.boundsInRoot.left).isAtLeast(196f)
-            // N1: the sections live in the left column (196 dp), not in a strip at the bottom.
-            listOf("Схема" to "schema", "Конфиги" to "configs", "Проверка пути" to "rules", "События" to "events").forEach { (title, file) ->
+            // N1: the bottom navigation leaves the library at the left.
+            listOf("Схема" to "schema", "Выходы" to "configs", "Проверка пути" to "rules", "События" to "events").forEach { (title, file) ->
                 val inMenu = openExpertNavigation(scene)
                 val tab = nodes(scene).first { title in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 assertThat(tab.boundsInRoot.right).isAtMost(if (inMenu) 1440f else 196f)
@@ -151,7 +151,7 @@ class DesktopExpertV2Test {
             }
         }
         try {
-            val tab = nodes(scene).first { "Конфиги" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            val tab = nodes(scene).first { "Выходы" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
             tab.config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "windows-expert-subscription-configs")
             assertThat(nodes(scene).any { "Подписка · example.com" in texts(it) }).isTrue()
@@ -187,7 +187,7 @@ class DesktopExpertV2Test {
             }
         }
         try {
-            val tab = nodes(scene).first { "Конфиги" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            val tab = nodes(scene).first { "Выходы" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
             tab.config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "windows-expert-v2-configs-table")
             listOf("КОНФИГ", "СОСТОЯНИЕ", "ОТКЛИК", "Amsterdam", "42 мс", "Разбудить", "Усыпить").forEach { word ->

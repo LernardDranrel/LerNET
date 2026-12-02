@@ -49,7 +49,7 @@ fun FolderConnectionDialog(
             { assign = false }) { member = it }
         return
     }
-    AlertDialog(onDismissRequest = close, title = { Text(name) }, text = {
+    ExpertFormDialog(onDismissRequest = close, title = { Text(name) }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("При выборе выхода", style = MaterialTheme.typography.labelLarge)
             InstrumentTabs(MemberOrder.entries, draft.order, ::orderLabel, { draft = draft.copy(order = it) })
@@ -79,24 +79,28 @@ fun FolderConnectionDialog(
                     LightGuideKey("Страны выходов · ${draft.countries.size}", { assign = true }, Modifier.fillMaxWidth())
             }
         }
-    }, confirmButton = { LightGuideKey("Сохранить", { save(swap, draft.copy(countries =
-        draft.countries.filterKeys { id -> members.any { it.first == id } })) }, primary = true) },
-        dismissButton = { LightGuideKey("Отмена", close) })
+    }, confirmButton = {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LightGuideKey("Отмена", close, Modifier.weight(1f))
+            LightGuideKey("Сохранить", { save(swap, draft.copy(countries =
+                draft.countries.filterKeys { id -> members.any { it.first == id } })) }, Modifier.weight(1f), primary = true)
+        }
+    })
 }
 
 @Composable
 private fun ChoiceSheet(title: String, choices: List<Pair<String, String>>, close: () -> Unit, pick: (String) -> Unit) {
     var search by remember(title) { mutableStateOf("") }
-    AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
-        Column {
+    ExpertFormDialog(onDismissRequest = close, title = { Text(title) }, text = {
+        Column(Modifier.fillMaxWidth()) {
             OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Поиск") }, singleLine = true)
             val visible = choices.filter { it.first.contains(search, true) || it.second.contains(search, true) }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().height((choices.size.coerceIn(1, 6) * 46).dp)) {
                 items(visible, key = { it.first }) { (id, label) ->
                     Text(label, Modifier.fillMaxWidth().clickable(role = Role.Button) { pick(id) }.padding(12.dp))
                 }
                 if (visible.isEmpty()) item { Text("Совпадений нет", Modifier.padding(12.dp)) }
             }
         }
-    }, confirmButton = { LightGuideKey("Назад", close) })
+    }, confirmButton = { LightGuideKey("Назад", close, Modifier.fillMaxWidth()) })
 }

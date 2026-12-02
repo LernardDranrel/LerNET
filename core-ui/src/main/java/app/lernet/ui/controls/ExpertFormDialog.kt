@@ -24,7 +24,7 @@ fun ExpertFormDialog(
     title: @Composable () -> Unit,
     text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit,
-    dismissButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
 ) {
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -36,7 +36,7 @@ fun ExpertFormDialog(
                 ProvideTextStyle(MaterialTheme.typography.titleLarge) { title() }
                 Box(Modifier.weight(1f, fill = false).fillMaxWidth()) { text() }
                 confirmButton()
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { dismissButton() }
+                if (dismissButton != null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { dismissButton() }
             }
         }
     }
