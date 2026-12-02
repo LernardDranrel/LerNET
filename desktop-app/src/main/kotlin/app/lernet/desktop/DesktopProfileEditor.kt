@@ -90,7 +90,7 @@ internal fun DesktopProfileEditor(
 
     val parsedPort = port.toIntOrNull()?.takeIf { it in 1..65535 }
     val effectiveDnsPolicy = if (dnsPolicy == "SYSTEM") saved.defaultDnsPolicy else dnsPolicy
-    val dnsValid = effectiveDnsPolicy != "PROFILE" || dnsRows.all { !DnsDraft.needsAddress(it) || it.server.isNotBlank() }
+    val dnsValid = effectiveDnsPolicy != "PROFILE" || dnsRows.all(DnsDraft::valid)
     val valid = name.isNotBlank() && server.isNotBlank() && parsedPort != null && dnsValid && metadata.isSuccess
     val candidate = remember(
         name, server, port, sni, path, transportMode, fingerprint, runMode, dnsPolicy, dnsRows, metadata, saved.defaultDnsPolicy,
@@ -102,7 +102,7 @@ internal fun DesktopProfileEditor(
         } else {
             outbound.singBoxJson
         }
-        val dns = if (effectiveDnsPolicy == "PROFILE") DnsDraft.write(profile.dnsJson, dnsRows) else profile.dnsJson
+        val dns = if (effectiveDnsPolicy == "PROFILE") DnsDraft.writeAll(profile.dnsJson, dnsRows) else profile.dnsJson
         profile.copy(
             name = name.trim(),
             outbounds = profile.outbounds.map { if (it.id == profile.selectedOutboundId) it.copy(singBoxJson = patched) else it },
@@ -186,25 +186,7 @@ internal fun DesktopProfileEditor(
                                     changes.forEach { Text("• $it", color = editorMuted, fontSize = 12.sp) }
                                 }
                                 if (effectiveDnsPolicy == "PROFILE") {
-                                    dnsRows.forEachIndexed { index, entry ->
-                                        androidx.compose.runtime.key(entry.index) {
-                                            var typeMenu by remember { mutableStateOf(false) }
-                                            fun change(next: DnsServerDraft) { dnsRows = dnsRows.toMutableList().also { it[index] = next } }
-                                            InstrumentPlate {
-                                                Text(entry.tag.ifBlank { "Сервер " + (index + 1) }, fontWeight = FontWeight.SemiBold)
-                                                Box {
-                                                    InstrumentKey({ typeMenu = true }) { Text(EditorWords.DNS_TYPE + " · " + entry.type.uppercase()) }
-                                                    InstrumentMenu(typeMenu, { typeMenu = false }) {
-                                                        (listOf("udp","tcp","tls","https","quic","h3","local") + entry.type).distinct().forEach { type ->
-                                                            InstrumentMenuItem({ Text(type) }, { change(entry.copy(type = type)); typeMenu = false })
-                                                        }
-                                                    }
-                                                }
-                                                if (DnsDraft.needsAddress(entry) || entry.server.isNotBlank())
-                                                    NetworkHostField(EditorWords.DNS_ADDRESS, entry.server, { change(entry.copy(server = it)) })
-                                            }
-                                        }
-                                    }
+                                    app.lernet.ui.controls.DnsServersEditor(dnsRows) { dnsRows = it }
                                 }
                             }
                             ProfileProperty.EXTENSIONS -> ProfileExtensionsEditor(extensions) { extensions = it }

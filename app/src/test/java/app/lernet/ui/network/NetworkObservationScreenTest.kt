@@ -94,11 +94,23 @@ class NetworkObservationScreenTest {
         rule.runOnIdle { assertThat(asks).isEqualTo(1) }
     }
 
-    private fun capture(name: String) {
+    @Test fun exportSelectsConnectionEvidenceBeforeOpeningTheFilePicker() {
+        var selected: app.lernet.engine.net.observation.ReportContents? = null
+        rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot), {}, {}, {}, { selected = it }) } }
+        rule.onNodeWithContentDescription("Сохранить снимок в файл").performClick()
+        rule.onNodeWithText("Сведения о соединениях").performClick()
+        capture("android-network-export.png", dialog = true)
+        rule.onNodeWithText("Сохранить в файл").performClick()
+        rule.runOnIdle { assertThat(selected).isEqualTo(app.lernet.engine.net.observation.ReportContents(connections = true)) }
+    }
+
+    private fun capture(name: String, dialog: Boolean = false) {
         val file = File("build/reports/ui/$name")
         file.parentFile?.mkdirs()
         rule.runOnIdle {
-            val view = rule.activity.window.decorView
+            val view = if (dialog) android.view.inspector.WindowInspector.getGlobalWindowViews().last {
+                it.isShown && it.width > 0 && it.height > 0 && it !== rule.activity.window.decorView
+            } else rule.activity.window.decorView
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

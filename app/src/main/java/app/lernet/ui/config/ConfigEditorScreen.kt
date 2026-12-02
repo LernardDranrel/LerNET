@@ -345,9 +345,7 @@ private fun DnsCard(
             }
         }
         if (state.dnsPolicy == DnsPolicy.PROFILE) {
-            state.dnsServers.forEach { draft ->
-                DnsEditor(draft, state.fieldError, onIntent)
-            }
+            app.lernet.ui.controls.DnsServersEditor(state.dnsServers) { onIntent(ConfigEditorIntent.DnsRows(it)) }
         }
     }
 }
@@ -377,27 +375,6 @@ private fun RadioLine(selected: Boolean, label: String, onClick: () -> Unit) {
         InstrumentRadio(selected = selected, onClick = onClick)
         Text(label, style = MaterialTheme.typography.bodyMedium)
     }
-}
-
-@Composable
-private fun DnsEditor(
-    draft: DnsServerDraft,
-    fieldError: ConfigFieldError?,
-    onIntent: (ConfigEditorIntent) -> Unit,
-) {
-    val title = draft.tag.ifBlank { stringResource(R.string.cfg_dns_servers) }
-    Text(title, style = MaterialTheme.typography.labelLarge)
-    ChoiceField(
-        label = stringResource(R.string.cfg_dns_type),
-        value = draft.type,
-        options = (listOf("udp", "tcp", "tls", "https", "quic", "h3", "local") + draft.type).distinct(),
-        onSelect = { onIntent(ConfigEditorIntent.DnsType(draft.index, it)) },
-        hint = stringResource(R.string.cfg_dns_type_help),
-    )
-    if (DnsDraft.needsAddress(draft) || draft.server.isNotBlank())
-        NetworkHostField(stringResource(R.string.cfg_dns_address), draft.server,
-            { onIntent(ConfigEditorIntent.DnsServer(draft.index, it)) },
-            if (fieldError == ConfigFieldError.DNS && draft.server.isBlank()) stringResource(R.string.cfg_dns_error) else null)
 }
 
 @Composable

@@ -149,6 +149,9 @@ class UiV3ScreensTest {
         show(app.lernet.ui.nav.Dest.Config) {
                 ConfigEditorScreen(
                     ConfigEditorUiState(loading = false, profileName = "Нидерланды", server = "nl.example.net", port = "443",
+                        dnsPolicy = app.lernet.config.model.DnsPolicy.PROFILE,
+                        dnsServers = listOf(app.lernet.engine.compile.DnsServerDraft(0, "tls", "Основной", "192.0.2.53", "", "853"),
+                            app.lernet.engine.compile.DnsServerDraft(1, "udp", "Резервный", "192.0.2.54", "")),
                         sni = "www.microsoft.com", hasTransport = true, transportType = "xhttp", mode = "auto",
                         hasTls = true, fingerprint = "chrome"),
                     {}, {}, {}, MutableSharedFlow(),

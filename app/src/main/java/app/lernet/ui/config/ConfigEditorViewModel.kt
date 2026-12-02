@@ -97,6 +97,8 @@ sealed class ConfigEditorIntent {
 
     data class Fingerprint(val value: String) : ConfigEditorIntent()
 
+    data class DnsRows(val rows: List<DnsServerDraft>) : ConfigEditorIntent()
+
     data class DnsServer(val index: Int, val value: String) : ConfigEditorIntent()
 
     data class DnsType(val index: Int, val value: String) : ConfigEditorIntent()
@@ -158,6 +160,7 @@ class ConfigEditorViewModel @Inject constructor(
             is ConfigEditorIntent.Mode,
             is ConfigEditorIntent.Fingerprint,
             -> edit { withField(it, intent).copy(fieldError = null) }
+            is ConfigEditorIntent.DnsRows -> edit { it.copy(dnsServers = intent.rows, fieldError = null) }
             is ConfigEditorIntent.DnsServer -> editDns(intent.index) { it.copy(server = intent.value) }
             is ConfigEditorIntent.DnsType -> editDns(intent.index) { it.copy(type = intent.value) }
             ConfigEditorIntent.TunnelDns -> edit {
@@ -345,14 +348,18 @@ class ConfigEditorViewModel @Inject constructor(
                         base.json, current.server, port, current.sni, current.path, current.mode,
                         changedFingerprint(base.json, current.fingerprint),
                     ) to
-                        DnsDraft.write(base.dnsJson, current.dnsServers)
+                        if (current.dnsPolicy == DnsPolicy.PROFILE) DnsDraft.writeAll(base.dnsJson, current.dnsServers) else base.dnsJson
                 }
                 repository.saveEditor(profileId, base.outboundId, json, dns, current.dnsPolicy, current.extensions,
                     app.lernet.config.repo.EditorRevision(base.json, base.dnsJson, base.policy, base.extensionsJson))
                 baseline = base.copy(json = json, dnsJson = dns, policy = current.dnsPolicy,
                     extensionsJson = app.lernet.config.model.ProfileExtensions.stored(current.extensions))
-                savedDraft = DraftSnapshot.of(current)
-                _state.update { it.copy(fieldError = null, dirty = DraftSnapshot.of(it) != savedDraft) }
+                val committed = current.copy(dnsServers = DnsDraft.read(dns))
+                savedDraft = DraftSnapshot.of(committed)
+                _state.update { edited ->
+                    val next = if (edited.dnsServers == current.dnsServers) edited.copy(dnsServers = committed.dnsServers) else edited
+                    next.copy(fieldError = null, dirty = DraftSnapshot.of(next) != savedDraft)
+                }
                 schedulePreview()
                 _events.emit(ConfigEditorEvent.Saved)
             } catch (error: CancellationException) {
@@ -372,7 +379,7 @@ class ConfigEditorViewModel @Inject constructor(
         val port = state.port.toIntOrNull()
         if (port == null || port !in 1..65535) return ConfigFieldError.PORT
         val missingDns = state.dnsPolicy == DnsPolicy.PROFILE &&
-            state.dnsServers.any { DnsDraft.needsAddress(it) && it.server.isBlank() }
+            state.dnsServers.any { !DnsDraft.valid(it) }
         if (missingDns) return ConfigFieldError.DNS
         return null
     }
@@ -388,18 +395,18 @@ class ConfigEditorViewModel @Inject constructor(
             )
         }
         if (state.dnsPolicy == DnsPolicy.PROFILE &&
-            state.dnsServers.any { DnsDraft.needsAddress(it) && it.server.isBlank() }
+            state.dnsServers.any { !DnsDraft.valid(it) }
         ) {
             return state.copy(
                 engineJson = "", fullEngineJson = "",
-                assembleError = "Укажите адрес DNS конфига"
+                assembleError = "Проверьте адрес и порт DNS профиля"
             )
         }
         val json = OutboundPatch.write(
             base.json, state.server, port, state.sni, state.path, state.mode,
             changedFingerprint(base.json, state.fingerprint),
         )
-        val dns = DnsDraft.write(base.dnsJson, state.dnsServers)
+        val dns = if (state.dnsPolicy == DnsPolicy.PROFILE) DnsDraft.writeAll(base.dnsJson, state.dnsServers) else base.dnsJson
         val outbound = NormalizedOutbound(base.outboundId, base.tag, base.type, json)
         val preview = ConfigTruth.preview(
             outbound = outbound,

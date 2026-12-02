@@ -15,12 +15,33 @@ data class DnsServerDraft(
     val tag: String,
     val server: String,
     val detour: String,
+    val port: String = "",
+    val referenced: Boolean = false,
 )
 
 object DnsDraft {
     private val needsAddress = setOf("udp", "tcp", "tls", "https", "quic", "h3")
 
     fun needsAddress(draft: DnsServerDraft): Boolean = draft.type.lowercase() in needsAddress
+
+    fun valid(draft: DnsServerDraft): Boolean = !needsAddress(draft) ||
+        draft.server.isNotBlank() && (draft.port.isEmpty() || draft.port.toIntOrNull() in 1..65535)
+
+    fun add(drafts: List<DnsServerDraft>): List<DnsServerDraft> {
+        val tags = drafts.mapTo(mutableSetOf()) { it.tag }
+        val suffix = generateSequence(1) { it + 1 }.first { "dns-$it" !in tags }
+        val id = (drafts.minOfOrNull { it.index } ?: 0).coerceAtMost(0) - 1
+        return drafts + DnsServerDraft(id, "udp", "dns-$suffix", "", "")
+    }
+
+    private fun references(element: JsonElement?, tag: String): Boolean = when (element) {
+        is JsonObject -> element.any { (key, value) ->
+            (key in setOf("server", "domain_resolver", "address_resolver") && (value as? JsonPrimitive)?.contentOrNull == tag) ||
+                references(value, tag)
+        }
+        is JsonArray -> element.any { references(it, tag) }
+        else -> false
+    }
 
     fun read(dnsJson: String?): List<DnsServerDraft> {
         if (dnsJson.isNullOrBlank()) return emptyList()
@@ -34,6 +55,9 @@ object DnsDraft {
                 tag = text(server, "tag"),
                 server = text(server, "server"),
                 detour = text(server, "detour"),
+                port = text(server, "server_port"),
+                referenced = text(server, "tag").let { tag -> tag.isNotBlank() && (references(dns["rules"], tag) ||
+                    servers.any { it !== server && references(it, tag) }) },
             )
         }
     }
@@ -52,30 +76,41 @@ object DnsDraft {
         return JsonObject(next).toString()
     }
 
+    /** Rebuilds the editor's complete list while retaining TLS and resolver options from each original row. */
+    fun writeAll(dnsJson: String?, drafts: List<DnsServerDraft>): String? {
+        if (drafts.isEmpty()) return dnsJson
+        val base = if (dnsJson.isNullOrBlank()) emptyDns() else DnsBlock.normalize(dnsJson)
+        val original = base["servers"] as? JsonArray
+        val servers = drafts.map { draft -> serverObject(original?.getOrNull(draft.index) as? JsonObject, draft) }
+        val tags = drafts.map { it.tag }.filter(String::isNotBlank)
+        return JsonObject(base.toMutableMap().apply {
+            put("servers", JsonArray(servers))
+            val final = (get("final") as? JsonPrimitive)?.contentOrNull
+            if (final !in tags && tags.isNotEmpty()) put("final", JsonPrimitive(tags.first()))
+        }).toString()
+    }
+
     private fun applyDraft(existing: MutableList<JsonElement>, draft: DnsServerDraft) {
         val current = existing.getOrNull(draft.index) as? JsonObject
+        val next = serverObject(current, draft)
+        if (draft.index in existing.indices) existing[draft.index] = next else existing += next
+    }
+
+    private fun serverObject(current: JsonObject?, draft: DnsServerDraft): JsonObject {
         val type = draft.type.ifBlank { "udp" }
-        val server = draft.server.trim()
-        val next = if (current == null) {
-            buildJsonObject {
-                put("type", type)
-                if (draft.tag.isNotBlank()) put("tag", draft.tag)
-                if (server.isNotBlank()) put("server", server)
-                if (draft.detour.isNotBlank()) put("detour", draft.detour)
-            }
-        } else {
-            JsonObject(
-                current.toMutableMap().apply {
-                    put("type", JsonPrimitive(type))
-                    if (server.isNotBlank() || needsAddress(draft)) put("server", JsonPrimitive(server))
-                },
-            )
+        val fields = current.orEmpty().toMutableMap()
+        fields["type"] = JsonPrimitive(type)
+        if (draft.tag.isNotBlank()) fields["tag"] = JsonPrimitive(draft.tag)
+        if (draft.detour.isNotBlank()) fields["detour"] = JsonPrimitive(draft.detour)
+        if (needsAddress(draft)) {
+            fields["server"] = JsonPrimitive(draft.server.trim())
+            val port = draft.port.toIntOrNull()
+            if (port == null) fields.remove("server_port") else fields["server_port"] = JsonPrimitive(port)
+        } else if (current != null && text(current, "type") != type) {
+            fields.remove("server")
+            fields.remove("server_port")
         }
-        if (draft.index < existing.size) {
-            existing[draft.index] = next
-        } else {
-            existing += next
-        }
+        return JsonObject(fields)
     }
 
     private fun emptyDns(): JsonObject = buildJsonObject {

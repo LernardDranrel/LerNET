@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,7 +25,7 @@ fun ProfileDnsPanel(dnsJson: String?, proxy: String, policy: DnsPolicy, directSe
         (plan["servers"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
             .sortedByDescending { (it["tag"] as? JsonPrimitive)?.contentOrNull == final }
     }
-    InstrumentPlate(modifier) {
+    InstrumentPlate(modifier.testTag("profile_dns_plan")) {
         Text("DNS выбранного профиля", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 142.dp)) {
             itemsIndexed(servers) { index, server ->

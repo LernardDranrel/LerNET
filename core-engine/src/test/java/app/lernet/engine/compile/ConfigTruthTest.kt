@@ -170,6 +170,24 @@ class ConfigTruthTest {
     }
 
     @Test
+    fun editorAddsRemovesAndKeepsCustomDnsPortsAndUntouchedOptions() {
+        val original = """{"final":"a","servers":[{"type":"tls","tag":"a","server":"192.0.2.1","server_port":8853},{"type":"https","tag":"b","server":"192.0.2.2","tls":{"server_name":"resolver.example"}}]}"""
+        val rows = DnsDraft.read(original)
+        assertThat(rows.first().port).isEqualTo("8853")
+        val edited = DnsDraft.add(rows.drop(1)).toMutableList().apply {
+            this[lastIndex] = last().copy(server = "192.0.2.3", port = "1053")
+        }
+        val written = json.parseToJsonElement(checkNotNull(DnsDraft.writeAll(original, edited))).jsonObject
+        assertThat(written["final"]!!.jsonPrimitive.content).isEqualTo("b")
+        val servers = written["servers"]!!.jsonArray
+        assertThat(servers.size).isEqualTo(2)
+        assertThat(servers[0].jsonObject["tls"]!!.jsonObject["server_name"]!!.jsonPrimitive.content).isEqualTo("resolver.example")
+        assertThat(servers[1].jsonObject["server_port"]!!.jsonPrimitive.isString).isFalse()
+        assertThat(servers[1].jsonObject["server_port"]!!.jsonPrimitive.content).isEqualTo("1053")
+        assertThat(DnsDraft.valid(edited.last().copy(port = "65536"))).isFalse()
+    }
+
+    @Test
     fun dnsWriteKeepsDetourAndFinal() {
         val original = TLS_DNS
         val drafts = DnsDraft.read(original).map { it.copy(server = "9.9.9.9") }

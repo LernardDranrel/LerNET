@@ -46,16 +46,22 @@ class NetworkObservationRenderTest {
         val destination = File("build/observation-previews").apply { mkdirs() }
         for (width in listOf(1240, 780, 560)) {
             frameTime = 0L
+            var exported: ReportContents? = null
             val scene = ImageComposeScene(width = width, height = 900) {
                 MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
                     DesktopNetworkObservation(snapshot, null, false, null,
-                        onRefresh = {}, onExport = {}, onProbe = {}, probeResult = null,
+                        onRefresh = {}, onExport = { exported = it }, onProbe = {}, probeResult = null,
                         onStartTrace = {}, onStopTrace = {}, traceRunning = false, traceStatus = "")
                 }
             }
             try {
                 pumpFrames(scene)
                 saveFrame(scene, File(destination, "network-$width.png"))
+                clickText(scene, "Состав отчёта")
+                clickText(scene, "Сведения о соединениях")
+                saveFrame(scene, File(destination, "network-$width-export.png"))
+                clickText(scene, "Сохранить в файл")
+                assertTrue(exported == ReportContents(connections = true))
                 clickTag(scene, "network-finding-inactive-route", scroll = true)
                 assertText(scene, "Как мы это определили")
                 assertText(scene, "На что это может повлиять")

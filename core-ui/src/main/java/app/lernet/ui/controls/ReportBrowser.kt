@@ -32,7 +32,7 @@ private val TabShape = GenericShape { size, _ ->
     val shoulder = minOf(size.width * .12f, size.height * .28f)
     moveTo(0f, size.height)
     lineTo(shoulder * .45f, shoulder)
-    quadraticBezierTo(shoulder * .55f, 0f, shoulder * 1.5f, 0f)
+    quadraticTo(shoulder * .55f, 0f, shoulder * 1.5f, 0f)
     lineTo(size.width - shoulder, 0f)
     lineTo(size.width, size.height)
     close()

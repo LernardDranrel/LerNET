@@ -14,20 +14,20 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun InstrumentNumberField(label: String, value: String, set: (String) -> Unit, range: IntRange,
-    modifier: Modifier = Modifier, unit: String = "", error: String? = null, hint: String? = null) {
+    modifier: Modifier = Modifier, unit: String = "", error: String? = null, hint: String? = null, initial: Int = range.first) {
     val number = value.toIntOrNull()
-    val bounded = (number ?: range.first).coerceIn(range)
+    val bounded = (number ?: initial).coerceIn(range)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = LightGuide.muted)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            InstrumentIconKey({ set((bounded - 1).coerceIn(range).toString()) },
-                Modifier.semantics { contentDescription = "Уменьшить — $label" }, enabled = number != null && number > range.first) { Text("−") }
+            InstrumentIconKey({ set((if (number != null && number > range.last) range.last else (bounded - 1).coerceIn(range)).toString()) },
+                Modifier.semantics { contentDescription = "Уменьшить — $label" }, enabled = (number ?: initial) > range.first) { Text("−") }
             InstrumentField(value, { next -> if (next.length <= range.last.toString().length && next.all { it in '0'..'9' }) set(next) },
                 Modifier.weight(1f).semantics { contentDescription = label }, singleLine = true,
                 suffix = if (unit.isEmpty()) null else { { Text(unit) } }, isError = error != null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            InstrumentIconKey({ set(if (number == null || number !in range) bounded.toString() else (bounded + 1).toString()) },
-                Modifier.semantics { contentDescription = "Увеличить — $label" }, enabled = number == null || number < range.last) { Text("+") }
+            InstrumentIconKey({ set((if (number != null && number < range.first) range.first else (bounded + 1).coerceIn(range)).toString()) },
+                Modifier.semantics { contentDescription = "Увеличить — $label" }, enabled = (number ?: initial) < range.last) { Text("+") }
         }
         (error ?: hint)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (error == null) LightGuide.muted else LightGuide.problem) }
     }

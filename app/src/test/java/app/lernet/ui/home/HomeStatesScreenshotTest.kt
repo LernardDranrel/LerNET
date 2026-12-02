@@ -90,7 +90,9 @@ class HomeStatesScreenshotTest {
             bitmap.recycle()
         }
         val texts = texts()
-        listOf("TCP", "HTTPS", "B/s", "KiB", "Exception", "null.", "хоп").forEach { word ->
+        val outsideDns = texts(excludeDns = true)
+        listOf("TCP", "HTTPS").forEach { word -> assertThat(outsideDns.filter { word in it }).isEmpty() }
+        listOf("B/s", "KiB", "Exception", "null.", "хоп").forEach { word ->
             assertThat(texts.filter { word in it }.map { "$name: $it" }).isEmpty()
         }
         // One action per state: «Выключить VPN» replaces the «Отключить» caption, «Повторить» replaces «Подключить».
@@ -98,8 +100,10 @@ class HomeStatesScreenshotTest {
         if ("Повторить" in texts) assertThat(texts.filter { it == "Подключить" }.map { "$name: $it" }).isEmpty()
     }
 
-    private fun texts(): List<String> {
-        fun flatten(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::flatten)
+    private fun texts(excludeDns: Boolean = false): List<String> {
+        fun flatten(node: SemanticsNode): List<SemanticsNode> =
+            if (excludeDns && node.config.getOrNull(SemanticsProperties.TestTag) == "profile_dns_plan") emptyList()
+            else listOf(node) + node.children.flatMap(::flatten)
         return flatten(rule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
             .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
     }

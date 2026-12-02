@@ -114,7 +114,12 @@ class DesktopStatesRenderTest {
                 }
             }
             val all = texts(scene)
-            listOf("TCP", "Канал HTTP", "B/s", "хоп", "Required value", "Exception", "null.", "sing-box JSON", "VPN/TUN").forEach { word ->
+            val dns = nodes(scene).firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "profile_dns_plan" }
+            fun subtree(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::subtree)
+            val dnsNodeIds = dns?.let(::subtree).orEmpty().map { it.id }.toSet()
+            val outsideDns = nodes(scene).filterNot { it.id in dnsNodeIds }.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+            assertThat(outsideDns.filter { "TCP" in it.text }).isEmpty()
+            listOf("Канал HTTP", "B/s", "хоп", "Required value", "Exception", "null.", "sing-box JSON", "VPN/TUN").forEach { word ->
                 assertThat(all.filter { word in it }.map { "$name: $it" }).isEmpty()
             }
             if (preview.page == null) {
@@ -316,7 +321,9 @@ class DesktopStatesRenderTest {
     @Test
     fun editorAndSettingsOpenInsideTheWorkspaceAndNarrowPanelsKeepTheirOwnEdges() {
         val store = DesktopStore(Files.createTempDirectory("lernet-workspace-frame"))
-        store.save(sample().copy(mode = "PROXY"))
+        val state = sample()
+        val dns = """{"servers":[{"type":"tls","tag":"main","server":"192.0.2.53","server_port":853},{"type":"udp","tag":"backup","server":"192.0.2.54"}],"final":"main"}"""
+        store.save(state.copy(mode = "PROXY", profiles = state.profiles.map { if (it.id == "nl") it.copy(dnsJson = dns, dnsPolicy = "PROFILE") else it }))
         val controller = DesktopController(store)
         try {
             for (width in listOf(1280, 690)) {
