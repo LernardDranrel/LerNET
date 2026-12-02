@@ -1,0 +1,26 @@
+{
+  "ref": "dfbccf36006c11bdfd5c166183957d3c8560d611",
+  "id": 465648786,
+  "assets": {
+    "LerNET-1.2.0-android.apk": {
+      "id": 819906279,
+      "digest": "sha256:ae34e6b9d9ba697f83fa8129ce163ac7033dc675aa5e31720a56da20fecb0e11"
+    },
+    "LerNET-1.2.0-install.exe": {
+      "id": 819906284,
+      "digest": "sha256:1c04bc7585e23746dde420f36a90a3a6b9e3eda77a7316ca3d41a997a1ffffc6"
+    },
+    "LerNET-1.2.0-native-review.pdf": {
+      "id": 819906286,
+      "digest": "sha256:414e108520ac1c87e8adc387323438951fe06a3fcb40267657b48ca91b390c68"
+    },
+    "LerNET-1.2.0-windows-portable.zip": {
+      "id": 819906283,
+      "digest": "sha256:e6ba37f0815259cce201e34b5fd34673150053b5d49172b75e843a794fb72d81"
+    },
+    "SHA256SUMS-1.2.0.txt": {
+      "id": 819906287,
+      "digest": "sha256:5012aa4fa973915a189355fef31a134e6056eaaca88863077615b5101b29f713"
+    }
+  }
+}

@@ -1,10 +1,10 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') { throw 'This check requires a disposable Windows runner' }
 $repo = 'LernardDranrel/LerNET'
-$release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/tags/v1.1.12"
-$old = $release.assets | Where-Object name -eq 'LerNET-1.1.12-install.exe'
+$release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/tags/v1.2.0"
+$old = $release.assets | Where-Object name -eq 'LerNET-1.2.0-install.exe'
 if ($old.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing published installer digest' }
-$previous = Join-Path $env:RUNNER_TEMP 'previous-1.1.12.exe'
+$previous = Join-Path $env:RUNNER_TEMP 'previous-1.2.0.exe'
 Invoke-WebRequest $old.browser_download_url -OutFile $previous
 if ('sha256:' + (Get-FileHash $previous).Hash.ToLowerInvariant() -ne $old.digest) { throw 'Previous installer checksum differs' }
 $install = Join-Path $env:RUNNER_TEMP 'installed-LerNET'
@@ -23,9 +23,18 @@ foreach ($build in @($previous,$current)) {
     $p = Start-Process $build -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$install`"" -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "Installer failed with $($p.ExitCode)" }
     if (-not (Test-Path -LiteralPath (Join-Path $install 'LerNET.exe'))) { throw 'Installed executable missing' }
+    $startupMarker = Join-Path $env:RUNNER_TEMP ("lernet-started-" + [guid]::NewGuid().ToString('N'))
+    $client = Start-Process -FilePath (Join-Path $install 'LerNET.exe') -ArgumentList "--verify-startup=`"$startupMarker`"" -PassThru -WindowStyle Hidden
+    if (-not $client.WaitForExit(45000)) {
+        $client.Kill()
+        throw 'Installed client timed out before finishing the startup check'
+    }
+    if ($client.ExitCode -ne 0 -or (Get-Content -Raw -LiteralPath $startupMarker) -ne 'ready') {
+        throw 'Installed client did not finish opening its workspace'
+    }
     & $java -cp "$install/app/*" $sourceFile $fixture
     if ($LASTEXITCODE) { throw 'The installed DesktopStore did not recover the selected profile and folder' }
 }
 $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{F503F0CF-7CE2-4ECB-96F5-841508E0992B}_is1'
 if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne '1.2.0') { throw 'Unexpected installed version' }
-'The Windows installer upgraded 1.1.12 in place. Both installed clients read the same selected profile and automatic folder.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
+'The Windows installer upgraded 1.2.0 in place. Both installed clients read the same selected profile and automatic folder.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY

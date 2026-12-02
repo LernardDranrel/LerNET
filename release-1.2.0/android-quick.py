@@ -21,7 +21,9 @@ def find(labels, package=None, scroll=False, tries=5):
     for i in range(tries):
         last=[n for n in nodes() if not package or n.get("package")==package]
         for n in last:
-            if any(label in (n.get("text"), n.get("content-desc")) for label in labels): return n
+            visible = [part.strip() for key in ("text", "content-desc")
+                       for part in n.get(key, "").splitlines()]
+            if any(label in visible for label in labels): return n
         if scroll: adb("shell","input","swipe","530","1810","530","640","260")
         time.sleep(.45)
     raise RuntimeError(f"Missing {labels}. Visible labels: {[n.get('text') or n.get('content-desc') for n in last if n.get('text') or n.get('content-desc')][:35]}")
@@ -105,10 +107,16 @@ try:
     adb("shell","cmd","appops","set",pkg,"ACTIVATE_VPN","allow",check=False)
     start()
     tap(find(["Настройки"],pkg))
+    tap(find(["Программы через VPN"],pkg,scroll=True,tries=11))
+    find(["Показать системные"],pkg)
+    screen("android-installed-app-selection")
+    adb("shell","input","keyevent","KEYCODE_BACK")
+    tap(find(["Системная интеграция"],pkg,scroll=True,tries=11))
     toggle=find(["Поверх экрана: beta"],pkg,scroll=True,tries=11)
     tap(toggle)
     adb("shell","input","keyevent","KEYCODE_BACK")
-    tap(find(["Подключить","Включить VPN","Нажмите, чтобы подключить"],pkg,tries=6))
+    adb("shell","input","keyevent","KEYCODE_BACK")
+    tap(find(["Подключить","Включить VPN"],pkg,tries=6))
     time.sleep(.5)
     for row in nodes():
         if row.get("package") in ("com.android.vpndialogs","com.android.permissioncontroller") and row.get("text") in ("OK","ОК","Разрешить","Allow"):
@@ -142,5 +150,10 @@ try:
             if any(k in line for k in ("Window #", "APPLICATION_OVERLAY", "appop=SYSTEM_ALERT_WINDOW", "Frames:", "frame=", "mFrame=", "mCurrentFocus", "mHasSurface=")):
                 print(line.strip())
         raise RuntimeError("The Android window manager did not report a visible LerNET edge marker.")
+except Exception:
+    screen("android-system-check-failure")
+    (out / "android-system-check-window.txt").write_text(
+        "\n".join(f"{n.get('package')} {n.get('bounds')} {n.get('text')} {n.get('content-desc')}" for n in nodes()))
+    raise
 finally:
     stop()

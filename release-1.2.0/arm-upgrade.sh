@@ -30,7 +30,7 @@ export ANDROID_SERIAL=127.0.0.1:5555
 adb shell getprop ro.product.cpu.abi | grep -q arm64-v8a
 echo "ready=true" >> "$GITHUB_OUTPUT"
 old="$RUNNER_TEMP/previous.apk"
-curl -fsSL --retry 3 "https://github.com/LernardDranrel/LerNET/releases/download/v1.1.12/LerNET-1.1.12-android.apk" -o "$old"
-echo "bfa39e9b71f2dfe886686524c70d185abb73f42dd2d30d486e2ee76a3dfd5ddb  $old" | sha256sum --check -
+curl -fsSL --retry 3 "https://github.com/LernardDranrel/LerNET/releases/download/v1.2.0/LerNET-1.2.0-android.apk" -o "$old"
+echo "ae34e6b9d9ba697f83fa8129ce163ac7033dc675aa5e31720a56da20fecb0e11  $old" | sha256sum --check -
 bash release-1.2.0/check-device.sh app.lernet "$old" packages/LerNET-1.2.0-android.apk ui
 echo "passed=true" >> "$GITHUB_OUTPUT"

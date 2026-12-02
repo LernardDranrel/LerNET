@@ -48,7 +48,7 @@ after=$(identity)
 echo "$package after upgrade: $after"
 test "$before" = "$after"
 grep -Fq 'versionName=1.2.0' "$RUNNER_TEMP/device-package-info"
-grep -Fq 'versionCode=132' "$RUNNER_TEMP/device-package-info"
+grep -Fq 'versionCode=133' "$RUNNER_TEMP/device-package-info"
 echo "$package upgraded in place with its UID and first installation time preserved." | tee -a "$GITHUB_STEP_SUMMARY"
 if [[ "$exercise" == ui ]]; then
     launch

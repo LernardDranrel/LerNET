@@ -2,6 +2,7 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.png binary
+release-1.2.0/native-review.pdf binary
 *.ico binary
 *.jar binary
 *.idx binary

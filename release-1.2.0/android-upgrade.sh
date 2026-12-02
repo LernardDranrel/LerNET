@@ -9,8 +9,8 @@ export ANDROID_USER_HOME="$RUNNER_TEMP/lernet-android"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 old="$RUNNER_TEMP/previous.apk"
-curl --fail --silent --show-error --location --retry 3 "https://github.com/LernardDranrel/LerNET/releases/download/v1.1.12/LerNET-1.1.12-android.apk" --output "$old"
-echo "bfa39e9b71f2dfe886686524c70d185abb73f42dd2d30d486e2ee76a3dfd5ddb  $old" | sha256sum --check -
+curl --fail --silent --show-error --location --retry 3 "https://github.com/LernardDranrel/LerNET/releases/download/v1.2.0/LerNET-1.2.0-android.apk" --output "$old"
+echo "ae34e6b9d9ba697f83fa8129ce163ac7033dc675aa5e31720a56da20fecb0e11  $old" | sha256sum --check -
 api=34
 image="system-images;android-$api;google_apis;x86_64"
 install_sdk_part() {
