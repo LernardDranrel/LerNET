@@ -30,6 +30,25 @@ def find(labels, package=None, scroll=False, tries=5):
 def tap(n):
     x1,y1,x2,y2 = map(int,re.findall(r"\d+",n["bounds"]))
     adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2))
+
+def vpn_tab():
+    # Both the mode selector and the footer say VPN. Use the tab on the same row as Network.
+    for _ in range(8):
+        rows = [n for n in nodes() if n.get("package") == pkg]
+        def exact(node, label):
+            return any(label == part.strip() for key in ("text","content-desc")
+                       for part in node.get(key,"").splitlines())
+        def mid_y(node):
+            left, top, right, bottom = map(int, re.findall(r"\d+",node["bounds"]))
+            return (top+bottom)//2
+        network = next((n for n in reversed(rows) if exact(n,"Сеть")), None)
+        if network:
+            tab = next((n for n in rows if exact(n,"VPN") and abs(mid_y(n)-mid_y(network)) < 45), None)
+            if tab:
+                tap(tab)
+                return
+        time.sleep(.5)
+    raise RuntimeError("The installed footer did not expose its VPN tab.")
 def screen(name):
     data = subprocess.check_output(["adb","exec-out","screencap","-p"],timeout=12)
     assert data.startswith(b"\x89PNG")
@@ -114,8 +133,7 @@ try:
     tap(find(["Системная интеграция"],pkg,scroll=True,tries=11))
     toggle=find(["Поверх экрана: beta"],pkg,scroll=True,tries=11)
     tap(toggle)
-    adb("shell","input","keyevent","KEYCODE_BACK")
-    adb("shell","input","keyevent","KEYCODE_BACK")
+    vpn_tab()
     tap(find(["Подключить","Включить VPN"],pkg,tries=6))
     time.sleep(.5)
     for row in nodes():
