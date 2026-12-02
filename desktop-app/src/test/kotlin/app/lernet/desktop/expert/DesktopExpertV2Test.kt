@@ -26,7 +26,7 @@ import org.junit.Test
 @OptIn(ExperimentalComposeUiApi::class)
 class DesktopExpertV2Test {
     @Test
-    fun `the side column lists the five expert sections and settings stay aside`() {
+    fun `the bottom bar lists the five expert sections`() {
         // UI v3 (mockup 3): the sections use the bottom navigation; the simulator is «Проверка пути» (N7).
         assertThat(ExpertNavPages.map { it.title }).containsExactly("Пульт", "Схема", "Выходы", "Проверка пути", "События").inOrder()
         assertThat(ExpertNavPages).doesNotContain(ExpertPage.PROTECTION)
@@ -151,8 +151,7 @@ class DesktopExpertV2Test {
             }
         }
         try {
-            val tab = nodes(scene).first { "Выходы" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
-            tab.config[SemanticsActions.OnClick].action!!.invoke()
+            openExits(scene)
             screenshot(scene, "windows-expert-subscription-configs")
             assertThat(nodes(scene).any { "Подписка · example.com" in texts(it) }).isTrue()
             assertThat(nodes(scene).any { "Сингапур" in texts(it) }).isTrue()
@@ -187,8 +186,7 @@ class DesktopExpertV2Test {
             }
         }
         try {
-            val tab = nodes(scene).first { "Выходы" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
-            tab.config[SemanticsActions.OnClick].action!!.invoke()
+            openExits(scene)
             screenshot(scene, "windows-expert-v2-configs-table")
             listOf("КОНФИГ", "СОСТОЯНИЕ", "ОТКЛИК", "Amsterdam", "42 мс", "Разбудить", "Усыпить").forEach { word ->
                 assertThat(nodes(scene).any { word in texts(it) }).isTrue()
@@ -224,6 +222,12 @@ class DesktopExpertV2Test {
         } finally {
             scene.close()
         }
+    }
+
+    private fun openExits(scene: ImageComposeScene) {
+        repeat(3) { scene.render(it * 50_000_000L).close() }
+        val tab = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == ExpertPage.EXITS.title }
+        tab.config[SemanticsActions.OnClick].action!!.invoke()
     }
 
     private fun screenshot(scene: ImageComposeScene, name: String) {

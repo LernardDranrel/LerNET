@@ -7,6 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import app.lernet.config.model.CountryFallback
@@ -43,7 +45,13 @@ class DeviceDialogRenderTest {
                 }
             }
         }
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText("Стабильность", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         capture("android-folder-policy")
+        val label = layouts.single()
+        assertEquals(false, label.isLineEllipsized(0))
+        assertEquals(label.layoutInput.text.length, label.getLineEnd(0, visibleEnd = true))
         rule.onNodeWithText("Страны выходов · 3").performClick()
         rule.onNodeWithText("Роттердам · NL").assertIsDisplayed()
         capture("android-folder-countries")
