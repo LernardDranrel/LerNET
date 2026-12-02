@@ -1,12 +1,15 @@
 package app.lernet.ui.audit
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +29,7 @@ import app.lernet.ui.home.DrawerActions
 import app.lernet.ui.importcfg.ImportScreen
 import app.lernet.ui.importcfg.ImportUiState
 import app.lernet.ui.settings.SettingsScreen
+import app.lernet.ui.settings.AppsThroughVpnScreen
 import app.lernet.ui.settings.SettingsUiState
 import app.lernet.ui.theme.LerNetTheme
 import java.io.File
@@ -88,6 +92,24 @@ class UiV3ScreensTest {
         show(app.lernet.ui.nav.Dest.Settings) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
         rule.onNodeWithTag("settings_open_vpn-apps").assertExistsCompat()
         shot("android-settings-basic")
+    }
+
+    @Test fun settingsAppsThroughVpn() {
+        val packages = org.robolectric.Shadows.shadowOf(rule.activity.packageManager)
+        val browser = "org.example.browser"
+        val office = "org.example.office"
+        listOf(browser to "Браузер", office to "Офисный клиент").forEach { (id, label) ->
+            packages.installPackage(PackageInfo().apply {
+                packageName = id
+                applicationInfo = ApplicationInfo().apply { packageName = id; nonLocalizedLabel = label }
+            })
+        }
+        val bypass = androidx.compose.runtime.mutableStateOf(setOf(office))
+        show(app.lernet.ui.nav.Dest.Apps) { AppsThroughVpnScreen(bypass.value, { bypass.value = it }, {}) }
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("app_" + office).fetchSemanticsNodes().isNotEmpty() }
+        shot("android-settings-vpn-apps")
+        rule.onNodeWithTag("app_" + office).performClick()
+        rule.runOnIdle { org.junit.Assert.assertTrue(bypass.value.isEmpty()) }
     }
 
     @Test fun settingsAdvanced() {

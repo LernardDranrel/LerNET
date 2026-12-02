@@ -4,6 +4,8 @@ import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentKey
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,6 +41,7 @@ import app.lernet.engine.policy.VpnTone
 import app.lernet.engine.text.HomeWords
 import app.lernet.ui.controls.LightGuideKey
 import app.lernet.ui.controls.ProfileSelector
+import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.status.HopPathLine
 import app.lernet.ui.theme.LerNetOk
 
@@ -234,9 +237,10 @@ internal fun JournalRow(onOpen: () -> Unit) {
  */
 @Composable
 internal fun AttentionZone(items: List<@Composable ColumnScope.() -> Unit>) {
-    if (items.isEmpty()) return
     var all by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().testTag("home_attention"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val resize = if (rememberReduceMotion()) Modifier else Modifier.animateContentSize(tween(190))
+    val tag = if (items.isEmpty()) Modifier else Modifier.testTag("home_attention")
+    Column(Modifier.fillMaxWidth().then(resize).then(tag), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         (if (all) items else items.take(1)).forEach { it() }
         if (items.size > 1) {
             InstrumentAuxKey({ all = !all }, Modifier.heightIn(min = 48.dp).testTag("home_attention_more")) {

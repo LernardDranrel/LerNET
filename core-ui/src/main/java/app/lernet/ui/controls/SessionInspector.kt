@@ -18,6 +18,14 @@ import androidx.compose.ui.unit.dp
 
 data class InspectorReading(val label: String, val value: String, val tone: Color = LightGuide.muted)
 
+@Composable
+fun InstrumentLamp(tone: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(9.dp)) {
+        drawCircle(LightGuide.well)
+        drawCircle(Brush.radialGradient(listOf(tone, tone.copy(alpha = .45f))), size.minDimension * .34f)
+    }
+}
+
 /** Details scroll inside the panel. Its heading and report action retain their positions. */
 @Composable
 fun SessionInspector(
@@ -31,10 +39,7 @@ fun SessionInspector(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             readings.forEach { reading ->
                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Canvas(Modifier.padding(top = 5.dp).size(9.dp)) {
-                        drawCircle(LightGuide.well)
-                        drawCircle(Brush.radialGradient(listOf(reading.tone, reading.tone.copy(alpha = .45f))), size.minDimension * .34f)
-                    }
+                    InstrumentLamp(reading.tone, Modifier.padding(top = 5.dp))
                     Column {
                         Text(reading.label, style = MaterialTheme.typography.labelLarge, color = LightGuide.ink)
                         Text(reading.value, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)

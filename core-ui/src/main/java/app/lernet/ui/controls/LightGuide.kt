@@ -20,7 +20,7 @@ object LightGuide {
     val warning = Color(0xFFF2C584)
     val hold = Color(0xFFF0A93B)
     val problem = Color(0xFFFFABA6)
-    val errorContainer = Color(0xFF8C1D18)
+    val errorContainer = Color(0xFF392B2C)
     val onErrorContainer = Color(0xFFFFDAD6)
     val well = Color(0xFF10181B)
     val rim = Color(0xFF465158)

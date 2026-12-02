@@ -8,6 +8,9 @@ import app.lernet.ui.controls.InstrumentCard
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentLamp
+import app.lernet.ui.controls.InstrumentPlate
+import app.lernet.ui.controls.LightGuide
 
 import app.lernet.config.net.LocalProxyAccess
 
@@ -38,7 +41,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -454,57 +456,44 @@ private fun FailedCard(
     var expanded by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val detail = cause?.technicalDetail()
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            Modifier.padding(LerNetDimens.contentPadding),
-            verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
-        ) {
-            Text(cause?.titleRu() ?: stringResource(R.string.state_failed), style = MaterialTheme.typography.titleMedium)
-            if (!detail.isNullOrBlank()) {
-                InstrumentAuxKey(onClick = { expanded = !expanded }, modifier = Modifier.lernetButton(),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
-                    Text(stringResource(if (expanded) R.string.hide_details else R.string.details))
-                }
-                AnimatedVisibility(visible = expanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-                        Text(detail, style = MaterialTheme.typography.bodySmall)
-                        InstrumentAuxKey(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(detail))
-                                copied = true
-                            },
-                            modifier = Modifier.lernetButton(),
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                        ) {
-                            Icon(LerNetSymbols.copy(), contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(8.dp))
-                            Text(stringResource(if (copied) R.string.copied else R.string.copy))
-                        }
+    InstrumentPlate {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            InstrumentLamp(LightGuide.problem)
+            Text(cause?.titleRu() ?: stringResource(R.string.state_failed),
+                color = LightGuide.problem, style = MaterialTheme.typography.titleMedium)
+        }
+        if (!detail.isNullOrBlank()) {
+            InstrumentAuxKey(onClick = { expanded = !expanded }, modifier = Modifier.lernetButton()) {
+                Text(stringResource(if (expanded) R.string.hide_details else R.string.details))
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
+                    Text(detail, style = MaterialTheme.typography.bodySmall)
+                    InstrumentAuxKey(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(detail))
+                            copied = true
+                        },
+                        modifier = Modifier.lernetButton(),
+                    ) {
+                        Icon(LerNetSymbols.copy(), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text(stringResource(if (copied) R.string.copied else R.string.copy))
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-                InstrumentCommand(
-                    onClick = onRetry,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    modifier = Modifier.weight(1f).lernetButton(),
-                ) { Text(stringResource(R.string.retry)) }
-                InstrumentKey(onClick = onProfiles, modifier = Modifier.weight(1f).lernetButton()) {
-                    Text(stringResource(R.string.to_profiles))
-                }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
+            InstrumentCommand(
+                onClick = onRetry,
+                modifier = Modifier.weight(1f).lernetButton(),
+            ) { Text(stringResource(R.string.retry)) }
+            InstrumentKey(onClick = onProfiles, modifier = Modifier.weight(1f).lernetButton()) {
+                Text(stringResource(R.string.to_profiles))
             }
-            InstrumentAuxKey(onClick = onShareLogs, modifier = Modifier.fillMaxWidth().lernetButton(),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
-                Text(stringResource(R.string.share_logs))
-            }
+        }
+        InstrumentAuxKey(onClick = onShareLogs, modifier = Modifier.fillMaxWidth().lernetButton()) {
+            Text(stringResource(R.string.share_logs))
         }
     }
 }

@@ -140,15 +140,19 @@ class HomeStatesScreenshotTest {
     fun connectingWholeScroll() = render("phone-connecting-full",
         base(ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTING, activeProfileId = "nl"), good))
 
+    @Test fun holdingOnPhone() = showFailover("phone-holding")
+
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
-    fun holdingWholeScroll() {
+    fun holdingWholeScroll() = showFailover("phone-holding-full")
+
+    private fun showFailover(name: String) {
         val now = System.currentTimeMillis()
         val report = app.lernet.engine.policy.FailoverReport("Работа", listOf(
             // The same attempts as the Windows pair (DesktopStatesRenderTest.holding).
             app.lernet.engine.policy.FailoverAttempt("Нидерланды", "сервер отвечает, но трафик через него не идёт", now - 60_000),
             app.lernet.engine.policy.FailoverAttempt("Германия", "нет ответа · время истекло", now - 30_000)), "30 с")
-        render("phone-holding-full", base(ConnectionSnapshot.idle().copy(state = ConnectionState.RECONNECTING,
+        render(name, base(ConnectionSnapshot.idle().copy(state = ConnectionState.RECONNECTING,
             activeProfileId = "nl", tried = report)).copy(skippedRules = listOf("Блокнот на работе")))
     }
 
