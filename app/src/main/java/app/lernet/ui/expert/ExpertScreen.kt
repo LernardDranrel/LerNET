@@ -1,5 +1,6 @@
 package app.lernet.ui.expert
 
+import app.lernet.config.transfer.TransferBundle
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCheck
 import app.lernet.ui.controls.InstrumentCommand
@@ -319,6 +320,7 @@ internal fun ExpertScreen(
     fun selectSection(value: ExpertSection) {
         if (onSectionChange != null) onSectionChange(value) else localSection = value
     }
+    var requestedDeviceRule by rememberSaveable(state.selectedTemplateId) { mutableStateOf<String?>(null) }
     var archiveMenu by remember { mutableStateOf(false) }
     var simulationConnection by rememberSaveable(state.selectedTemplateId, stateSaver = ExpertObservationSaver) {
         mutableStateOf<ExpertConnectionObservation?>(null)
@@ -407,7 +409,7 @@ internal fun ExpertScreen(
                             )
                         }
                         androidx.compose.runtime.key(state.selectedTemplateId) {
-                            ExpertSchema(runtime, bundle, onIntent, Modifier.weight(1f), onSaveDraft)
+                            ExpertSchema(runtime, bundle, onIntent, Modifier.weight(1f), onSaveDraft, requestedDeviceRule) { requestedDeviceRule = null }
                         }
                     }
                 } else if (visible == ExpertSection.OVERVIEW) {
@@ -430,6 +432,10 @@ internal fun ExpertScreen(
                         ExpertTemplateState(state, onIntent) { selectSection(ExpertSection.SCHEMA) }
                         ExpertStatus(state, onIntent, onStart, reduced)
                         ExpertTiles(runtime, state, ::selectSection)
+                        DeviceRuleOverview(runtime.draft, bundle) { id ->
+                            requestedDeviceRule = id
+                            selectSection(ExpertSection.SCHEMA)
+                        }
                         ExpertPultSettings(
                             policy = runtime.draft,
                             onOpenDns = { dnsEditor = runtime.draft.dns },
@@ -766,6 +772,23 @@ internal fun ExpertUptimeLine(runtime: app.lernet.engine.policy.ExpertRuntimeSta
             color = MaterialTheme.colorScheme.tertiary,
         )
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
+    }
+}
+
+@Composable
+private fun DeviceRuleOverview(policy: NetworkPolicy, bundle: TransferBundle, open: (String?) -> Unit) {
+    val roots = remember(policy.device) {
+        app.lernet.routing.policy.PolicyBranchEditing.displayTree(policy.device).nodes
+            .filter { it.parentId == null && !it.detached }.sortedWith(compareBy({ it.sortIndex }, { it.id }))
+    }
+    app.lernet.ui.controls.InstrumentPlate(Modifier.testTag("pult_device_rules")) {
+        Text("Правила устройства", style = MaterialTheme.typography.titleMedium)
+        roots.take(3).forEach { node ->
+            app.lernet.ui.controls.InstrumentJackRow(app.lernet.ui.routes.branchRuleTitle(node),
+                app.lernet.ui.routes.branchRuleCondition(node), targetTitle(node.target, bundle, policy),
+                { open(node.id) }, Modifier.testTag("pult_rule_" + node.id))
+        }
+        InstrumentAuxKey({ open(null) }, Modifier.fillMaxWidth()) { Text("Вся схема") }
     }
 }
 

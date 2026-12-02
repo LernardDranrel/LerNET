@@ -1,11 +1,10 @@
 package app.lernet.desktop.expert
 
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.HealthValueField
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -14,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.lernet.routing.policy.PolicyHealthSettings
 import java.math.BigDecimal
@@ -89,25 +87,20 @@ internal fun ExpertHealthSettings(state: ExpertUiState, onIntent: (ExpertIntent)
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            HealthSecondsField("Минимальный интервал, секунды", minimum, readOnly) { minimum = it }
-            HealthSecondsField("Максимальный интервал, секунды", maximum, readOnly) { maximum = it }
+            HealthValueField("Минимальный интервал, секунды", minimum, 60, true, !readOnly) { minimum = it }
+            HealthValueField("Максимальный интервал, секунды", maximum, 60, true, !readOnly) { maximum = it }
             Text(
                 "Следующая проверка получает случайную задержку в этом диапазоне. Оба значения: 1–60 секунд; " +
                     "максимум не меньше минимума. Можно указать дробь, например 3,5.",
                 color = ExpertColors.muted,
             )
-            HealthSecondsField("Ожидание ответа активной проверки, секунды", timeout, readOnly) { timeout = it }
+            HealthValueField("Ожидание ответа активной проверки, секунды", timeout, 15, true, !readOnly) { timeout = it }
             Text(
                 "1–15 секунд. Это время ожидания ответа, а не интервал между проверками. Большое значение " +
                     "терпимее к медленной сети, но увеличивает время обнаружения обрыва.",
                 color = ExpertColors.muted,
             )
-            InstrumentField(
-                failures, { failures = it }, Modifier.fillMaxWidth(),
-                label = { Text("Неудачных проверок подряд до восстановления") },
-                readOnly = readOnly, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            )
+            HealthValueField("Неудачных проверок подряд до восстановления", failures, 10, false, !readOnly) { failures = it }
             Text("От 1 до 10. Успешный ответ сбрасывает счётчик неудач.", color = ExpertColors.muted)
         }
         if (settings == null) {
@@ -125,12 +118,4 @@ internal fun ExpertHealthSettings(state: ExpertUiState, onIntent: (ExpertIntent)
                 "Случайный интервал не гарантирует незаметность туннеля для сети.",
         )
     }
-}
-
-@Composable
-private fun HealthSecondsField(label: String, value: String, readOnly: Boolean, onChange: (String) -> Unit) {
-    InstrumentField(
-        value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, readOnly = readOnly, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-    )
 }

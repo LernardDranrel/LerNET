@@ -1,5 +1,7 @@
 package app.lernet.ui.home
 
+import app.lernet.ui.components.InstrumentSheet
+
 import app.lernet.ui.controls.FirstProfilePanel
 import app.lernet.ui.controls.InstrumentHeading
 import app.lernet.ui.controls.ProfileDnsPanel
@@ -45,7 +47,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -116,8 +117,8 @@ fun HomeScreen(
     ObserveConnectionFeedback(snapshot.state)
     KeepAwakeWhileConnecting(isConnecting(snapshot.state))
     BackHandler(enabled = isSessionActive(snapshot.state)) { confirmExit = true }
-    if (state.pendingSwitch != null) {
-        SwitchConfirmSheet(name = state.pendingSwitch.name, onIntent = onIntent)
+    state.nextSourceName?.let { next ->
+        SwitchConfirmSheet(next, onIntent, state.currentSourceName)
     }
     if (state.pendingMode != null) {
         ModeSwitchSheet(mode = state.pendingMode, onIntent = onIntent)
@@ -174,7 +175,9 @@ private fun HomeBody(
     val emptyFolder = selectedFolder?.takeIf { folder -> folder.subscriptionUrl == null && state.profiles.none { it.id in folder.profileIds } }
     if ((state.profiles.isEmpty() || emptyFolder != null) && vpn.action == VpnAction.CONNECT) {
         FirstProfilePanel(onFirstImport, { onIntent(HomeIntent.CreateGroup(it)) }, onRestore,
-            modifier, folderName = (emptyFolder ?: state.groups.singleOrNull { it.subscriptionUrl == null })?.name)
+            modifier, folderName = (emptyFolder ?: state.groups.singleOrNull { it.subscriptionUrl == null })?.name) { receive ->
+            app.lernet.ui.importcfg.FirstConfigFile(receive)
+        }
         return
     }
     val context = LocalContext.current
@@ -587,8 +590,8 @@ private fun ProxyLine(label: String, value: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SwitchConfirmSheet(name: String, onIntent: (HomeIntent) -> Unit) {
-    ModalBottomSheet(
+internal fun SwitchConfirmSheet(name: String, onIntent: (HomeIntent) -> Unit, current: String? = null) {
+    InstrumentSheet(
         onDismissRequest = { onIntent(HomeIntent.DismissSwitch) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
@@ -599,19 +602,10 @@ internal fun SwitchConfirmSheet(name: String, onIntent: (HomeIntent) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
         ) {
             Text(stringResource(R.string.switch_title), style = MaterialTheme.typography.titleLarge)
+            app.lernet.ui.controls.SourceChange(current, name)
             Text(stringResource(R.string.switch_body, name), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            InstrumentCommand(
-                onClick = { onIntent(HomeIntent.ConfirmSwitch) },
-                modifier = Modifier.fillMaxWidth().lernetButton(),
-            ) {
-                Text(stringResource(R.string.switch_confirm))
-            }
-            InstrumentAuxKey(
-                onClick = { onIntent(HomeIntent.DismissSwitch) },
-                modifier = Modifier.fillMaxWidth().lernetButton(),
-            ) {
-                Text(stringResource(R.string.cancel))
-            }
+            app.lernet.ui.controls.SpringCommand(stringResource(R.string.cancel), stringResource(R.string.switch_confirm),
+                true, { onIntent(HomeIntent.DismissSwitch) }, { onIntent(HomeIntent.ConfirmSwitch) })
         }
     }
 }
@@ -624,7 +618,7 @@ private fun ModeSwitchSheet(mode: RunMode, onIntent: (HomeIntent) -> Unit) {
     } else {
         stringResource(R.string.mode_vpn)
     }
-    ModalBottomSheet(
+    InstrumentSheet(
         onDismissRequest = { onIntent(HomeIntent.DismissModeSwitch) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {

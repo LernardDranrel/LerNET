@@ -175,6 +175,27 @@ class ExpertScreenTest {
     }
 
     @Test
+    fun pultOpensTheSelectedDeviceRuleWithoutStartingTheNetwork() {
+        val node = PolicyNode("office", title = "Внутренние сайты", conditions = app.lernet.routing.RuleConditions(
+            blocks = listOf(app.lernet.routing.ConditionBlock(app.lernet.routing.ConditionKind.DOMAIN, listOf("office.example")))))
+        val policy = NetworkPolicy().let { it.copy(device = it.device.copy(nodes = listOf(node))) }
+        val runtime = ExpertRuntimeState(saved = policy)
+        val commands = mutableListOf<ExpertIntent>()
+        rule.setContent {
+            FixtureTheme {
+                ExpertScreen(ExpertUiState(runtime, bundle), remember { SnackbarHostState() }, {}, commands::add,
+                    { error("Просмотр не запускает сеанс") }, {}, {}, false)
+            }
+        }
+        rule.onNodeWithTag("pult_rule_office").performScrollTo()
+        capture("android-pult-device-rules.png")
+        rule.onNodeWithTag("pult_rule_office").performClick()
+        rule.onNodeWithTag("expert_rule_save_draft").assertExists()
+        rule.onAllNodesWithText("Внутренние сайты", substring = true).onFirst().assertExists()
+        rule.runOnIdle { assertThat(commands).isEmpty() }
+    }
+
+    @Test
     fun ruleCanBeCommittedWithVisibleCheckWithoutKeyboardDone() {
         var committed: PolicyNode? = null
         // Since the «ИНАЧЕ» model a new rule needs a condition (an empty one is the otherwise branch).

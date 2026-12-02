@@ -1,5 +1,7 @@
 package app.lernet.ui.diag
 
+import app.lernet.ui.components.InstrumentSheet
+
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCard
 import app.lernet.ui.controls.InstrumentChoice
@@ -73,7 +75,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -218,7 +219,7 @@ fun DiagScreen(
         }
         val selected = rows.firstOrNull { it.id == selectedId }
         if (selected != null) {
-            ModalBottomSheet(onDismissRequest = { selectedId = null }) {
+            InstrumentSheet(onDismissRequest = { selectedId = null }) {
                 JournalDetails(selected, title(selected), if (state.pingId == selected.id) state.pingText else null) {
                     onIntent(DiagIntent.Ping(selected))
                 }

@@ -729,11 +729,9 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
         if (showInspector) {
             val vpn = ui.vpnStatus(tunnel)
             val readings = buildList {
-                add(InspectorReading("Соединение", vpn.text, vpnColor(vpn.tone)))
-                val member = ui.saved.profiles.firstOrNull { it.id == ui.saved.selectedProfileId }
-                val measured = ui.probes[member?.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs
-                add(InspectorReading("Сервер", measured?.let { "$it мс" } ?: "Нет измерения"))
-                add(InspectorReading("Через VPN", ui.tunnelLatencyMs?.let { "$it мс" } ?: "Нет измерения"))
+                val member = (if (preview == null) controller.runningProfileId() else preview.runningProfileId) ?: ui.saved.selectedProfileId
+                val measured = ui.probes[member]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs
+                addAll(app.lernet.ui.controls.pathReadings(ui.waitingForNetwork, measured, ui.reachability, ui.tunnelLatencyMs))
                 ui.connectionError?.let { add(InspectorReading("Причина", it.message, LightGuide.problem)) }
             }
             val contextTitle = when (tab) {
@@ -760,7 +758,8 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                     InspectorReading("Изменения", if (editorDirty) "Черновик" else "Сохранено"))
             }
             DesktopInspector(if (profile == null) contextTitle else "Свойства профиля", profileReadings ?: details, onOpenNetwork,
-                inspectorOpen, { inspectorOpen = false }, dockInspector)
+                inspectorOpen, { inspectorOpen = false }, dockInspector,
+                if (tab == Tab.PROFILES && profile == null) ({ navigate { tab = Tab.DIAGNOSTICS } }) else null)
         }
     }
     if (!dockLibrary && libraryOpen) DesktopSideSheet(true, { libraryOpen = false }, library)
@@ -1129,7 +1128,13 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
             ?: saved.groups.singleOrNull { it.subscriptionUrl == null }
         FirstProfilePanel(onFirstImport ?: { onImport(folder?.id) },
             onFirstFolder ?: { controller.addGroup(it); Unit }, onRestore ?: { chooseTransferFile(false)?.let(controller::importFrom); Unit },
-            folderName = folder?.name)
+            folderName = folder?.name) { receive ->
+            var fileError by remember { mutableStateOf<String?>(null) }
+            app.lernet.ui.controls.EmptyCassetteSlot({
+                chooseConfigText()?.onSuccess { fileError = null; receive(it) }
+                    ?.onFailure { fileError = app.lernet.engine.text.UserText.of(it, "Не удалось прочитать файл") }
+            }, fileError)
+        }
         return
     }
     val endpoint = remember(selected.selectedOutbound?.singBoxJson) {
@@ -1229,11 +1234,17 @@ internal fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapsho
         InstrumentDialog(
             onDismissRequest = { pendingSwitchId = null },
             title = { Text("Сменить и переподключить?") },
-            text = { Text("Сейчас активна сессия. Переключить источник на «$name»?") },
-            confirmButton = {
-                InstrumentAuxKey(onClick = { pendingSwitchId = null; onSelect(id) }) { Text("Сменить") }
+            text = {
+                val current = saved.groups.firstOrNull { it.id == saved.selectedFolderId }?.name
+                    ?: saved.profiles.firstOrNull { it.id == saved.selectedProfileId }?.name
+                app.lernet.ui.controls.SourceChange(current, name)
             },
-            dismissButton = { InstrumentAuxKey(onClick = { pendingSwitchId = null }) { Text("Отмена") } },
+            confirmButton = {
+                app.lernet.ui.controls.SpringCommand("Отмена", "Сменить", true, { pendingSwitchId = null }) {
+                    pendingSwitchId = null
+                    onSelect(id)
+                }
+            },
         )
     }
 
@@ -2621,17 +2632,8 @@ internal fun ImportDialog(
                             .getOrElse { error = "Не удалось прочитать буфер обмена"; value }
                     }) { Text(ImportWords.PASTE) }
                     InstrumentAuxKey(modifier = Modifier.weight(1f), onClick = {
-                        val picker = FileDialog(null as Frame?, "Выбрать конфигурацию", FileDialog.LOAD)
-                        picker.isVisible = true
-                        picker.file?.let { name ->
-                            val file = Path.of(picker.directory, name)
-                            runCatching {
-                                check(Files.size(file) <= 20_000_000) { "Файл больше 20 МБ" }
-                                Files.readString(file)
-                            }.onSuccess { value = it; error = "" }
-                                .onFailure { error = app.lernet.engine.text.UserText.of(it, "Не удалось прочитать файл") }
-                        }
-                        picker.dispose()
+                        chooseConfigText()?.onSuccess { value = it; error = "" }
+                            ?.onFailure { error = app.lernet.engine.text.UserText.of(it, "Не удалось прочитать файл") }
                     }) { Text(ImportWords.FROM_FILE) }
                     InstrumentAuxKey(modifier = Modifier.weight(1f), onClick = {
                         val picker = FileDialog(null as Frame?, ImportWords.FROM_QR, FileDialog.LOAD)
@@ -2690,6 +2692,20 @@ internal fun vpnColor(tone: VpnTone): Color = when (tone) {
 
 private fun copyToClipboard(value: String) {
     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(value), null)
+}
+
+private fun chooseConfigText(): Result<String>? {
+    val picker = FileDialog(null as Frame?, "Выбрать конфигурацию", FileDialog.LOAD)
+    return try {
+        picker.isVisible = true
+        picker.file?.let { name ->
+            runCatching {
+                val file = Path.of(picker.directory, name)
+                check(Files.size(file) <= 20_000_000) { "Файл больше 20 МБ" }
+                Files.readString(file)
+            }
+        }
+    } finally { picker.dispose() }
 }
 
 private fun chooseTransferFile(save: Boolean, suggestedName: String = ""): Path? {

@@ -30,7 +30,8 @@ internal fun InspectorAction() {
 
 @Composable
 internal fun SessionInspectorDrawer(
-    title: String, readings: List<InspectorReading>, onReport: () -> Unit, content: @Composable () -> Unit,
+    title: String, readings: List<InspectorReading>, onReport: () -> Unit, onJournal: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val direction = LocalLayoutDirection.current
@@ -44,7 +45,9 @@ internal fun SessionInspectorDrawer(
                     SessionInspector(title, readings, {
                         scope.launch { drawer.close() }
                         onReport()
-                    }, Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing))
+                    }, Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing), onJournal?.let { openJournal ->
+                        { scope.launch { drawer.close() }; openJournal() }
+                    })
                 }
             }
         }) {

@@ -362,28 +362,48 @@ private fun modePlaceholder(mode: ImportMode?): String =
         null -> stringResource(R.string.import_input_example)
     }
 
-/** Audit N16: file through the system picker, QR code from a picture; both just fill the field. */
+private fun ImportSources.Result.deliver(receive: (String) -> Unit): Int? = when (this) {
+    is ImportSources.Result.Text -> { receive(value); null }
+    ImportSources.Result.TooLarge -> R.string.import_file_too_large
+    ImportSources.Result.Unreadable -> R.string.import_file_unreadable
+    ImportSources.Result.NoQr -> R.string.import_qr_none
+}
+
+@Composable
+private fun configFilePicker(onResult: (ImportSources.Result) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ImportSources.readText(context.contentResolver, uri) }
+            onResult(result)
+        }
+    }
+    return { picker.launch(arrayOf("text/*", "application/json", "application/octet-stream")) }
+}
+
+@Composable
+internal fun FirstConfigFile(receive: (String) -> Unit) {
+    var error by remember { mutableStateOf<Int?>(null) }
+    val choose = configFilePicker { error = it.deliver(receive) }
+    app.lernet.ui.controls.EmptyCassetteSlot(choose, error?.let { stringResource(it) })
+}
+
+/** File and QR both fill the draft before the user saves anything. */
 @Composable
 private fun ImportSourceButtons(state: ImportUiState, onIntent: (ImportIntent) -> Unit) {
     val context = LocalContext.current
     var problem by remember { mutableStateOf<Int?>(null) }
     fun take(result: ImportSources.Result) {
-        problem = when (result) {
-            is ImportSources.Result.Text -> { onIntent(ImportIntent.SetInput(result.value)); null }
-            ImportSources.Result.TooLarge -> R.string.import_file_too_large
-            ImportSources.Result.Unreadable -> R.string.import_file_unreadable
-            ImportSources.Result.NoQr -> R.string.import_qr_none
-        }
+        problem = result.deliver { onIntent(ImportIntent.SetInput(it)) }
     }
-    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) take(ImportSources.readText(context.contentResolver, uri))
-    }
+    val file = configFilePicker(::take)
     val picture = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) take(ImportSources.readQr(context.contentResolver, uri))
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
         InstrumentKey(
-            onClick = { file.launch(arrayOf("text/*", "application/json", "application/octet-stream")) },
+              onClick = file,
             enabled = !state.busy,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_from_file"),
         ) {

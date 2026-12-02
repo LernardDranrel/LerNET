@@ -42,6 +42,10 @@ import androidx.compose.ui.window.rememberDialogState
 import app.lernet.engine.compile.DnsDraft
 import app.lernet.engine.compile.DnsServerDraft
 import app.lernet.engine.compile.OutboundPatch
+import app.lernet.engine.compile.ConfigTruth
+import app.lernet.engine.compile.TruthInput
+import app.lernet.config.model.DnsPolicy
+import app.lernet.ui.controls.EffectiveConfigPanel
 import app.lernet.engine.compile.TlsHandshake
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
@@ -112,9 +116,18 @@ internal fun DesktopProfileEditor(
             modeOverride = runMode.takeUnless { it == "SYSTEM" },
         )
     }
-    val preview = remember(candidate, saved.rules, saved.mode, saved.tunMtu, saved.xmuxChannels, saved.directDnsServer) {
+    val preview = remember(candidate, saved, valid) {
         if (valid) runCatching { controller.preview(profile.id, candidate) }.getOrNull() else null
     }
+    val fields = remember(candidate, preview, saved, effectiveDnsPolicy) {
+        val edited = candidate.selectedOutbound
+        if (edited == null || preview?.isValid != true) emptyList() else ConfigTruth.fields(TruthInput(
+            edited.singBoxJson, candidate.dnsJson,
+            DnsPolicy.entries.firstOrNull { it.name == effectiveDnsPolicy } ?: DnsPolicy.DEFAULT,
+            saved.logLevel, preview.json, preview.notes, saved.engineDefaults(),
+        ))
+    }
+    var showJson by rememberSaveable(profile.id) { mutableStateOf(false) }
 
     val changed = name != profile.name || server != original.server || port != original.port || sni != original.sni ||
         path != original.path || transportMode != original.mode || fingerprint != original.fingerprint || dnsRows != originalDns ||
@@ -218,6 +231,7 @@ internal fun DesktopProfileEditor(
                                 }
                             }
                             ProfileProperty.PREVIEW -> {
+                                EffectiveConfigPanel(fields)
                                 Row {
                                     Text(EditorWords.ENGINE, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                     InstrumentAuxKey(onClick = {
@@ -226,7 +240,8 @@ internal fun DesktopProfileEditor(
                                 }
                                 Text(EditorWords.JSON_SECRET, color = editorMuted, fontSize = 12.sp)
                                 if (preview?.isValid == true) {
-                                    SelectionContainer { Text(preview.json, fontFamily = FontFamily.Monospace, color = editorMuted, fontSize = 12.sp) }
+                                    InstrumentAuxKey({ showJson = !showJson }) { Text(if (showJson) "Скрыть полный JSON" else "Показать полный JSON") }
+                                    if (showJson) SelectionContainer { Text(preview.json, fontFamily = FontFamily.Monospace, color = editorMuted, fontSize = 12.sp) }
                                 } else Text(preview?.errors?.joinToString("; ") ?: "Заполните адрес и порт сервера", color = desktopColors.error)
                             }
                         }

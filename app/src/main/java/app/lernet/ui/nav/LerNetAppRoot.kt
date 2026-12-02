@@ -228,12 +228,11 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                 add(InspectorReading("Ревизия схемы", runtime?.appliedRevision?.toString() ?: "Применение не подтверждено"))
                 add(InspectorReading("Библиотека", "${homeState.profiles.size} конфигов"))
             } else {
-                homeState.activeProfile?.let { add(InspectorReading("Конфиг", it.name)) }
-                add(InspectorReading("Соединение", snapshot.vpnStatus.text))
-                add(InspectorReading("Сервер", snapshot.serverTcpMs?.let { "$it мс · TCP" } ?: "Нет измерения"))
+                addAll(app.lernet.ui.controls.pathReadings(snapshot.waitingForNetwork, snapshot.serverTcpMs, snapshot.reachability))
             }
         }
-        SessionInspectorDrawer(if (expertMode) "Эксперт" else "Проверка пути", readings, { openAppPage(Dest.Network.route) }) {
+        SessionInspectorDrawer(if (expertMode) "Эксперт" else "Проверка пути", readings, { openAppPage(Dest.Network.route) },
+            onJournal = { openAppPage(Dest.Diag.route) }) {
         CompositionLocalProvider(LocalWorkspaceStatus provides stripStatus(homeState.snapshot, homeState.activeProfile?.name, expertState.runtime)) {
         val showSections = !expertMode && homeState.profiles.isNotEmpty()
         WorkspaceFrame(secondary, showSections, header = {

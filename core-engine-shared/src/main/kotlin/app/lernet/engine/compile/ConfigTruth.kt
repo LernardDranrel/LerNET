@@ -111,6 +111,9 @@ object ConfigTruth {
 
     fun fields(input: TruthInput): List<FieldView> {
         val owned = OutboundPatch.read(input.outboundJson)
+        val config = root(input.assembledJson)
+        val tun = (config?.get("inbounds") as? JsonArray)?.filterIsInstance<JsonObject>()?.firstOrNull { text(it, "type") == "tun" }
+        val level = text(config?.get("log") as? JsonObject, "level")
         val assembledOutbound = proxyOutbound(input.assembledJson)
         return listOf(
             textField(TruthFieldId.SERVER, owned.server, text(assembledOutbound, "server")),
@@ -120,9 +123,9 @@ object ConfigTruth {
             dnsField(input),
             modeField(owned, assembledOutbound),
             xmuxField(input, owned),
-            systemPlain(TruthFieldId.TUN_STACK, ConfigAssembler.TUN_STACK),
-            globalPlain(TruthFieldId.TUN_MTU, input.defaults.tunMtu.toString()),
-            logField(input.logLevel),
+            systemPlain(TruthFieldId.TUN_STACK, text(tun, "stack")),
+            FieldView(TruthFieldId.TUN_MTU, "", input.defaults.tunMtu.toString(), text(tun, "mtu"), FieldSource.GLOBAL, false, null, null),
+            logField(input.logLevel, level),
             systemPlain(TruthFieldId.ROUTE_PREFIX, ROUTE_PREFIX_EFFECTIVE),
         )
     }
@@ -187,9 +190,8 @@ object ConfigTruth {
         )
     }
 
-    private fun logField(logLevel: String): FieldView {
-        val effective = if (logLevel == "warn" || logLevel == "error") "info" else logLevel
-        val raised = effective != logLevel
+    private fun logField(logLevel: String, effective: String): FieldView {
+        val raised = effective == "info" && logLevel in setOf("warn", "error")
         return FieldView(
             id = TruthFieldId.LOG_LEVEL,
             profileValue = "",
@@ -248,9 +250,6 @@ object ConfigTruth {
             reasonDetail = null,
         )
 
-    private fun globalPlain(id: TruthFieldId, effective: String): FieldView =
-        FieldView(id, "", effective, effective, FieldSource.GLOBAL, false, null, null)
-
     fun prettyEngineJson(raw: String): String =
         runCatching { pretty.encodeToString(JsonElement.serializer(), json.parseToJsonElement(raw)) }
             .getOrDefault(raw)
@@ -297,6 +296,7 @@ object ConfigTruth {
             append(type)
             if (tag.isNotBlank()) append(' ').append(tag)
             if (host.isNotBlank()) append(' ').append(host)
+            text(server, "server_port").takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
             if (detour.isNotBlank()) append(" detour=").append(detour)
         }
     }

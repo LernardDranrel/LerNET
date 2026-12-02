@@ -14,7 +14,7 @@ import app.lernet.engine.text.HomeWords
 @Composable
 fun FirstProfilePanel(
     onImport: (String) -> Unit, onCreateFolder: (String) -> Unit, onRestore: () -> Unit,
-    modifier: Modifier = Modifier, folderName: String? = null,
+    modifier: Modifier = Modifier, folderName: String? = null, fileSlot: @Composable ((String) -> Unit) -> Unit,
 ) {
     // Imported connection strings may contain credentials. Keep drafts in memory.
     var input by remember { mutableStateOf("") }
@@ -23,12 +23,14 @@ fun FirstProfilePanel(
         Column(Modifier.widthIn(max = 680.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             InstrumentHeading("Начало работы", "Подключение")
             InstrumentPlate {
-            Text(folderName?.let { "Папка «$it»" } ?: HomeWords.NO_CONFIGS_TITLE,
+            Text(folderName?.let { "Добавить в папку «$it»" } ?: "Первый конфиг",
                 Modifier.testTag("home_no_configs"), style = MaterialTheme.typography.headlineSmall)
             Text(HomeWords.NO_CONFIGS_BODY, style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted)
+            fileSlot { input = it }
             InstrumentField(input, { input = it }, Modifier.fillMaxWidth(), label = { Text("Ссылка или JSON") },
                 minLines = 2, maxLines = 4)
-            LightGuideKey(HomeWords.ADD_CONFIG, { onImport(input) }, Modifier.fillMaxWidth(), primary = true)
+            LightGuideKey("Проверить", { onImport(input) }, Modifier.fillMaxWidth().testTag("first_review"),
+                enabled = input.isNotBlank(), primary = true)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LightGuideKey("Создать папку", { creating = true }, Modifier.weight(1f))

@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import app.lernet.config.model.Group
 import app.lernet.config.model.Profile
 import app.lernet.config.model.ProfileSource
@@ -167,10 +169,39 @@ class UiV3ScreensTest {
         shot("android-import")
     }
 
+    @Test fun firstFileCanBeReviewedBeforeImport() {
+        var accepted: String? = null
+        val sample = """{"outbounds":[]}"""
+        show(app.lernet.ui.nav.Dest.Home) {
+            app.lernet.ui.controls.FirstProfilePanel({ accepted = it }, {}, {}) { receive ->
+                app.lernet.ui.controls.EmptyCassetteSlot({ receive(sample) })
+            }
+        }
+        rule.onNodeWithTag("first_review").assertIsNotEnabled()
+        rule.onNodeWithText("Выбрать файл").performClick()
+        rule.onNodeWithTag("first_review").assertIsEnabled()
+        rule.runOnIdle { check(accepted == null) }
+        rule.onNodeWithTag("first_review").performClick()
+        rule.runOnIdle { check(accepted == sample) }
+    }
+
+    @Test fun reachableServerDoesNotMarkTunnelHealthy() {
+        val readings = app.lernet.ui.controls.pathReadings(false, 24L, app.lernet.engine.policy.TunnelReachability.NO_REPLY)
+        check(readings.single { it.label == "Сервер VPN" }.value == "Ответ за 24 мс")
+        check(readings.single { it.label == "Трафик через VPN" }.value == "Нет ответа")
+    }
+
     @Test fun configEditor() {
+        val out = app.lernet.config.model.NormalizedOutbound("proxy", "proxy", "vless",
+            """{"type":"vless","tag":"proxy","server":"nl.example.net","server_port":443,"tls":{"enabled":true,"server_name":"www.microsoft.com"}}""")
+        val preview = app.lernet.engine.compile.ConfigTruth.preview(out,
+            app.lernet.routing.CompiledRoute(emptyList(), app.lernet.routing.RouteAction.PROXY, emptyList()),
+            app.lernet.engine.RunMode.FULL_VPN, "warn",
+            """{"servers":[{"type":"tls","tag":"Основной","server":"192.0.2.53","server_port":853}]}""",
+            app.lernet.config.model.DnsPolicy.PROFILE)
         show(app.lernet.ui.nav.Dest.Config) {
                 ConfigEditorScreen(
-                    ConfigEditorUiState(loading = false, profileName = "Нидерланды", server = "nl.example.net", port = "443",
+                    ConfigEditorUiState(loading = false, fields = preview.fields, engineJson = preview.engineJson, profileName = "Нидерланды", server = "nl.example.net", port = "443",
                         dnsPolicy = app.lernet.config.model.DnsPolicy.PROFILE,
                         dnsServers = listOf(app.lernet.engine.compile.DnsServerDraft(0, "tls", "Основной", "192.0.2.53", "", "853"),
                             app.lernet.engine.compile.DnsServerDraft(1, "udp", "Резервный", "192.0.2.54", "")),
@@ -182,6 +213,9 @@ class UiV3ScreensTest {
         shot("android-config-editor")
         app.lernet.ui.controls.ProfileProperty.entries.filter { it != app.lernet.ui.controls.ProfileProperty.DETAILS }.forEach { page ->
             rule.onNodeWithTag("profile_open_" + page.screenId).performScrollTo().performClick()
+            if (page.screenId == "config-preview") {
+                rule.onNodeWithTag("effective_SERVER").performScrollTo().performClick()
+            }
             shot("android-editor-" + page.screenId)
             rule.onNodeWithContentDescription(rule.activity.getString(app.lernet.R.string.back)).performClick()
         }

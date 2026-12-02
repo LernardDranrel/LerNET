@@ -1,5 +1,7 @@
 package app.lernet.ui.status
 
+import app.lernet.ui.components.InstrumentSheet
+
 import app.lernet.ui.controls.InstrumentAuxKey
 
 import androidx.compose.animation.core.LinearEasing
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -290,7 +291,7 @@ private fun AwaitingPulse() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HopCardsSheet(cards: List<HopCard>, target: String, onDismiss: () -> Unit) {
-    ModalBottomSheet(
+    InstrumentSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {

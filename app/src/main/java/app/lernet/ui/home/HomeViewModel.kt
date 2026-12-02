@@ -70,6 +70,7 @@ data class HomeUiState(
     val engineAvailable: Boolean = false,
     val loading: Boolean = true,
     val pendingSwitch: Profile? = null,
+    val pendingFolder: Group? = null,
     val pendingMode: RunMode? = null,
     val offerLastLogs: Boolean = false,
     val probes: Map<String, ProfileProbe> = emptyMap(),
@@ -81,6 +82,8 @@ data class HomeUiState(
     /** Rules of the active profile that are skipped on Android, with the condition that cannot work here. */
     val skippedRules: List<String> = emptyList(),
 ) {
+    val currentSourceName: String? get() = groups.firstOrNull { it.id == settings.selectedFolderId }?.name ?: activeProfile?.name
+    val nextSourceName: String? get() = pendingFolder?.name ?: pendingSwitch?.name
     val effectiveMode: RunMode get() = RunMode.resolve(activeProfile?.modeOverride, settings.mode)
 }
 
@@ -361,6 +364,7 @@ class HomeViewModel @Inject constructor(
             activeProfile = active,
             engineAvailable = controller.engineAvailable,
             loading = false,
+            pendingFolder = extra.pendingFolderId?.takeIf { extra.pendingSwitchId != null }?.let { id -> groups.firstOrNull { it.id == id } },
             pendingSwitch = extra.pendingSwitchId?.let { id -> profiles.firstOrNull { it.id == id } },
             pendingMode = extra.pendingMode,
             offerLastLogs = extra.offerLastLogs,
@@ -429,7 +433,7 @@ class HomeViewModel @Inject constructor(
                 }
                 is HomeIntent.SetFolderConnection -> repository.setFolderConnection(intent.id, intent.autoSwap, intent.policy)
                 HomeIntent.ConfirmSwitch -> confirmSwitch()
-                HomeIntent.DismissSwitch -> overlay.update { it.copy(pendingSwitchId = null) }
+                HomeIntent.DismissSwitch -> overlay.update { it.copy(pendingSwitchId = null, pendingFolderId = null) }
                 HomeIntent.ConfirmModeSwitch -> confirmModeSwitch()
                 HomeIntent.DismissModeSwitch -> overlay.update { it.copy(pendingMode = null) }
                 HomeIntent.DismissBanner -> {

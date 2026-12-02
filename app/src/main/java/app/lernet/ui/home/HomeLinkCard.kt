@@ -1,5 +1,7 @@
 package app.lernet.ui.home
 
+import app.lernet.ui.components.InstrumentSheet
+
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentKey
@@ -17,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -193,7 +194,7 @@ internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSna
         )
     } }
     if (pathSheet) {
-        ModalBottomSheet(onDismissRequest = { pathSheet = false }) {
+        InstrumentSheet(onDismissRequest = { pathSheet = false }) {
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
                 HopPathLine(snapshot = hopSnapshot, onRefresh = onRefreshHop, enabled = profileId != null)
             }

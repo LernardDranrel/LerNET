@@ -64,6 +64,8 @@ internal fun ExpertSchema(
     onIntent: (ExpertIntent) -> Unit,
     modifier: Modifier = Modifier,
     onSaveDraft: (suspend (NetworkPolicy, NetworkPolicy) -> String?)? = null,
+    requestedDeviceRule: String? = null,
+    onRuleOpened: () -> Unit = {},
 ) {
     var scope by rememberSaveable(stateSaver = ExpertScopeSaver) { mutableStateOf<PolicyScope>(PolicyScope.Device) }
     var chooseScope by remember { mutableStateOf(false) }
@@ -74,6 +76,12 @@ internal fun ExpertSchema(
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var channelDetail by remember { mutableStateOf<String?>(null) }
     val policy = runtime.draft
+    LaunchedEffect(requestedDeviceRule) {
+        val id = requestedDeviceRule ?: return@LaunchedEffect
+        scope = PolicyScope.Device
+        editing = PolicyBranchEditing.displayTree(policy.device).nodes.firstOrNull { it.id == id }
+        onRuleOpened()
+    }
     val scopedTrees = policy.trees.map { it.scope }
     val scopes = remember(bundle.groups, bundle.profiles, scopedTrees) {
         buildList {

@@ -150,6 +150,15 @@ internal fun DesktopBranchList(
                         )
                     }
                     badges(node)
+                    if (reorder != null && !node.otherwise) {
+                        val siblings = branches.children[node.parentId].orEmpty()
+                        val slot = siblings.indexOfFirst { it.id == node.id }
+                        app.lernet.ui.controls.PriorityArrows(
+                            slot > 0 && !siblings[slot - 1].otherwise,
+                            slot >= 0 && siblings.getOrNull(slot + 1)?.otherwise == false,
+                            { reorder(node, -1) }, { reorder(node, 1) },
+                        )
+                    }
                 }
             }
         }

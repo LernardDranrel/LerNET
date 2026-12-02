@@ -58,15 +58,15 @@ internal fun DesktopSideSheet(left: Boolean, close: () -> Unit, content: @Compos
 @Composable
 internal fun DesktopInspector(
     title: String, readings: List<InspectorReading>, onReport: () -> Unit, expanded: Boolean, close: () -> Unit,
-    docked: Boolean,
+    docked: Boolean, onJournal: (() -> Unit)? = null,
 ) {
     val contextual = LocalDesktopInspector.current?.content
     if (docked) Box(Modifier.width(228.dp).fillMaxHeight().background(LightGuide.surface)) {
         if (contextual != null) contextual(Modifier.fillMaxWidth(), null)
-        else SessionInspector(title, readings, onReport, Modifier.fillMaxSize())
+        else SessionInspector(title, readings, onReport, Modifier.fillMaxSize(), onJournal)
     } else if (expanded) DesktopSideSheet(false, close) {
         if (contextual != null) contextual(Modifier.fillMaxWidth(), null)
-        else SessionInspector(title, readings, { close(); onReport() }, Modifier.fillMaxSize())
+        else SessionInspector(title, readings, { close(); onReport() }, Modifier.fillMaxSize(), onJournal?.let { { close(); it() } })
     }
 }
 

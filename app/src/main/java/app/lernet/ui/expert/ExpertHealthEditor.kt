@@ -2,7 +2,7 @@ package app.lernet.ui.expert
 
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.HealthValueField
 
 import app.lernet.ui.controls.ExpertFormDialog
 import androidx.compose.foundation.layout.Arrangement
@@ -51,26 +51,10 @@ internal fun ExpertHealthEditor(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ExpertHint(R.string.expert_health_hint)
-                InstrumentField(
-                    minimum, { minimum = it }, Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                    label = { Text(stringResource(R.string.expert_health_minimum)) },
-                )
-                InstrumentField(
-                    maximum, { maximum = it }, Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                    label = { Text(stringResource(R.string.expert_health_maximum)) },
-                )
-                InstrumentField(
-                    timeout, { timeout = it }, Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                    label = { Text(stringResource(R.string.expert_health_timeout)) },
-                )
-                InstrumentField(
-                    failures, { failures = it }, Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                    label = { Text(stringResource(R.string.expert_health_failures)) },
-                )
+                HealthValueField(stringResource(R.string.expert_health_minimum), minimum, 60, true, !busy) { minimum = it }
+                HealthValueField(stringResource(R.string.expert_health_maximum), maximum, 60, true, !busy) { maximum = it }
+                HealthValueField(stringResource(R.string.expert_health_timeout), timeout, 15, true, !busy) { timeout = it }
+                HealthValueField(stringResource(R.string.expert_health_failures), failures, 10, false, !busy) { failures = it }
                 if (next == null) {
                     Text(
                         stringResource(R.string.expert_health_invalid),

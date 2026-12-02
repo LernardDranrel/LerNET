@@ -1,5 +1,7 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.components.InstrumentSheet
+
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentIconKey
@@ -21,7 +23,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -146,6 +147,13 @@ internal fun RuleBranchList(
                         }
                         Icon(LerNetSymbols.chevronRight(), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (onReorder != null && !node.otherwise) {
+                        app.lernet.ui.controls.PriorityArrows(
+                            position > 0 && !children[position - 1].otherwise,
+                            children.getOrNull(position + 1)?.otherwise == false,
+                            { onReorder(node, -1) }, { onReorder(node, 1) },
+                        )
+                    }
                     nodeMenu(node)
                 }
             }
@@ -164,7 +172,7 @@ internal fun RuleBranchPath(
     onDismiss: () -> Unit,
 ) {
     val path = remember(index, parentId) { listOf(null) + index.path(parentId) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    InstrumentSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text(
             stringResource(R.string.expert_branch_path_title), Modifier.padding(horizontal = 20.dp),
             style = MaterialTheme.typography.titleLarge

@@ -233,7 +233,10 @@ private fun ConfigBody(
                 DisguiseCard(state, onIntent, byId[TruthFieldId.REALITY])
             }
             ProfileProperty.DNS -> DnsCard(state, onIntent, byId[TruthFieldId.DNS])
-            ProfileProperty.PREVIEW -> EngineCard(state, onIntent)
+            ProfileProperty.PREVIEW -> {
+                app.lernet.ui.controls.EffectiveConfigPanel(state.fields)
+                EngineCard(state, onIntent)
+            }
             ProfileProperty.EXTENSIONS -> ProfileExtensionsEditor(state.extensions) { onIntent(ConfigEditorIntent.Extensions(it)) }
         }
     }

@@ -16,6 +16,18 @@ class ConfigTruthTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
+    fun propertiesUseThePlatformSnapshotForProxyModeLogAndDnsPort() {
+        val dns = """{"servers":[{"type":"tls","tag":"office","server":"192.0.2.53","server_port":8853}]}"""
+        val fields = ConfigTruth.fields(TruthInput(xhttpOutbound(false).singBoxJson, dns, DnsPolicy.PROFILE,
+            "warn", """{"dns":$dns,"inbounds":[{"type":"mixed"}],"log":{"level":"warn"}}""", emptyList()))
+            .associateBy { it.id }
+        assertThat(fields.getValue(TruthFieldId.LOG_LEVEL).effectiveValue).isEqualTo("warn")
+        assertThat(fields.getValue(TruthFieldId.TUN_MTU).effectiveValue).isEmpty()
+        assertThat(fields.getValue(TruthFieldId.TUN_STACK).effectiveValue).isEmpty()
+        assertThat(fields.getValue(TruthFieldId.DNS).effectiveValue).contains("8853")
+    }
+
+    @Test
     fun fullPreviewMatchesEffectiveConfigAndKeepsAccessKeys() {
         val outbound = xhttpOutbound(withMux = false)
         val preview = ConfigTruth.preview(
@@ -24,6 +36,9 @@ class ConfigTruthTest {
         )
         val full = json.parseToJsonElement(preview.fullEngineJson).jsonObject
         assertThat(full["log"]!!.jsonObject["level"]!!.jsonPrimitive.content).isEqualTo("info")
+        val log = preview.fields.single { it.id == TruthFieldId.LOG_LEVEL }
+        assertThat(log.reason).isEqualTo(OverrideReason.LOG_RAISED)
+        assertThat(log.effectiveValue).isEqualTo("info")
         assertThat(full["inbounds"]!!.jsonArray.first().jsonObject["mtu"]!!.jsonPrimitive.content)
             .isEqualTo("1400")
         assertThat(preview.fullEngineJson).contains("uuid")
@@ -82,9 +97,9 @@ class ConfigTruthTest {
         assertThat(xmux.source).isEqualTo(FieldSource.GLOBAL)
         assertThat(xmux.effectiveValue).isEqualTo(XhttpMode.channelsRange(XhttpMode.DEFAULT_CHANNELS))
         val log = fields.single { it.id == TruthFieldId.LOG_LEVEL }
-        assertThat(log.overridden).isTrue()
+        assertThat(log.overridden).isFalse()
         assertThat(log.globalValue).isEqualTo("warn")
-        assertThat(log.effectiveValue).isEqualTo("info")
+        assertThat(log.effectiveValue).isEqualTo(root["log"]!!.jsonObject["level"]!!.jsonPrimitive.content)
     }
 
     @Test

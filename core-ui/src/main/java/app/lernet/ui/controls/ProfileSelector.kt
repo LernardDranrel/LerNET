@@ -34,6 +34,30 @@ import androidx.compose.ui.unit.dp
 
 private data class CassetteLabel(val id: String, val kind: String, val name: String, val detail: String)
 
+@Composable
+fun EmptyCassetteSlot(choose: () -> Unit, error: String? = null) {
+    val edge = RoundedCornerShape(8.dp)
+    Column(Modifier.fillMaxWidth().background(LightGuide.panel, edge).border(2.dp, LightGuide.rim, edge)
+        .padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(LightGuide.well)
+            .clickable(role = Role.Button, onClickLabel = "Выбрать файл конфига", onClick = choose)
+            .testTag("first_file_slot").padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            CassetteLatch(1f)
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)
+                .background(Brush.verticalGradient(listOf(LightGuide.background, LightGuide.glass)), edge)
+                .border(1.dp, LightGuide.rim, edge).heightIn(min = 60.dp).padding(6.dp),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Выбрать файл", color = LightGuide.ink, style = MaterialTheme.typography.titleSmall)
+                Text("JSON или текстовый файл", color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
+            }
+            CassetteLatch(1f)
+        }
+        Box(Modifier.fillMaxWidth().heightIn(min = 16.dp).background(LightGuide.glass, edge).padding(horizontal = 8.dp)) {
+            if (error != null) Text(error, color = LightGuide.problem, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 /** Source identity drives the mechanism. Measurements only update the fixed display below it. */
 @Composable
 fun ProfileSelector(

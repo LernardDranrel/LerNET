@@ -57,7 +57,7 @@ class QuickPanelActivity : ComponentActivity() {
                     sources, if (expert) expertNeedsAttention(expertSignal) else status.needsAttention, choose,
                     pick = { home.onIntent(if (it.folder) HomeIntent.SelectFolder(it.id) else HomeIntent.SelectProfile(it.id)) },
                     close = ::finish, expertExits = if (expert) ({ startActivity(exitsIntent(this)); finish() }) else null)
-                state.pendingSwitch?.let { SwitchConfirmSheet(it.name, home::onIntent) }
+                state.nextSourceName?.let { SwitchConfirmSheet(it, home::onIntent, state.currentSourceName) }
             }
         }
     }

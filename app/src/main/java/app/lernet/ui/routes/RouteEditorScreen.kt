@@ -1,5 +1,7 @@
 package app.lernet.ui.routes
 
+import app.lernet.ui.components.InstrumentSheet
+
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
@@ -26,7 +28,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -259,7 +260,7 @@ private fun RoutesLockedCard(state: RouteEditorUiState, onIntent: (RouteEditorIn
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SchemaHelpSheet(onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    InstrumentSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier
                 .padding(horizontal = LerNetDimens.contentPadding)
