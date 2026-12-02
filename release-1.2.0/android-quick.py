@@ -35,6 +35,23 @@ def screen(name):
 def start():
     adb("shell","am","start","-W","-f","0x10008000","-n",pkg+"/app.lernet.MainActivity")
 def stop(): adb("shell","am","force-stop",pkg,check=False)
+
+def edge_point():
+    # UI Automator usually dumps the focused launcher only. Inspect visible application
+    # overlays from WindowManager, then tap their measured bounds like a user would.
+    windows = adb("shell", "dumpsys", "window", "windows")
+    for window in re.split(r"(?m)(?=^\s*Window #\d+ Window\{)", windows):
+        if not re.search(r"ty=(?:APPLICATION_OVERLAY|2038)\b", window):
+            continue
+        if not re.search(r"\bpackage=app\.lernet\b", window) or "mHasSurface=true" not in window:
+            continue
+        frame = re.search(r"\b(?:frame|mFrame)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", window)
+        if frame:
+            x1, y1, x2, y2 = map(int, frame.groups())
+            if 0 <= x1 < x2 <= 250 and 35 <= y2-y1 <= 300:
+                return (x1+x2)//2, (y1+y2)//2
+    return None
+
 try:
     adb("shell","pm","grant",pkg,"android.permission.POST_NOTIFICATIONS",check=False)
     adb("shell","cmd","appops","set",pkg,"SYSTEM_ALERT_WINDOW","allow")
@@ -66,16 +83,25 @@ try:
     screen("android-system-quick-panel")
     print("System notification opened the installed quick configuration picker.",flush=True)
     adb("shell","input","keyevent","KEYCODE_HOME")
-    for i in range(24):
-        hit=next((x for x in nodes() if x.get("package")==pkg and x.get("content-desc","").startswith("LerNET · ")),None)
-        if hit:
+    adb("shell", "cmd", "statusbar", "collapse")
+    for i in range(65):
+        point = edge_point()
+        if point:
             screen("android-system-edge")
-            tap(hit)
+            print(f"Android reports a visible LerNET overlay at {point}.", flush=True)
+            adb("shell", "input", "tap", str(point[0]), str(point[1]))
             find(["Сменить конфиг"],pkg)
             screen("android-system-edge-status")
             print("Connection loss displayed the edge marker; tapping it opened the installed status panel.",flush=True)
             break
-        time.sleep(.7)
-    else: print("Edge overlay not observed by this guest's System UI.",flush=True)
+        time.sleep(.65)
+    else:
+        screen("android-edge-search")
+        # A shell only has access to this disposable guest and its single test profile.
+        windows = adb("shell", "dumpsys", "window", "windows")
+        for line in windows.splitlines():
+            if any(k in line for k in ("Window #", "APPLICATION_OVERLAY", "appop=SYSTEM_ALERT_WINDOW", "Frames:", "frame=", "mFrame=", "mCurrentFocus", "mHasSurface=")):
+                print(line.strip())
+        raise RuntimeError("The Android window manager did not report a visible LerNET edge marker.")
 finally:
     stop()

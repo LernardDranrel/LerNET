@@ -59,7 +59,11 @@ if [[ "$exercise" == ui ]]; then
     adb exec-out screencap -p > "$RUNNER_TEMP/installed-screens/android-network.png"
     echo "$package opened both versions and retained the selected VLESS profile across the update." | tee -a "$GITHUB_STEP_SUMMARY"
     if [[ -x "$(command -v adb)" ]]; then
-        python3 release-1.2.0/android-quick.py > "$RUNNER_TEMP/installed-screens/system-surfaces.txt" 2>&1 || echo "See system-surfaces.txt for this guest's notification observations."
+        surface_result=0
+        python3 release-1.2.0/android-quick.py > "$RUNNER_TEMP/installed-screens/system-surfaces.txt" 2>&1 || surface_result=$?
         tail -4 "$RUNNER_TEMP/installed-screens/system-surfaces.txt"
+        if [[ "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" == arm64-v8a ]]; then
+            test "$surface_result" = 0
+        fi
     fi
 fi
