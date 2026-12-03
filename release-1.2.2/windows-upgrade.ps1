@@ -1,0 +1,45 @@
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') { throw 'This check requires a disposable Windows runner' }
+$repo = 'LernardDranrel/LerNET'
+$release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/tags/v1.2.1"
+$old = $release.assets | Where-Object name -eq 'LerNET-1.2.1-install.exe'
+if ($old.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing published installer digest' }
+$previous = Join-Path $env:RUNNER_TEMP 'previous-1.2.1.exe'
+Invoke-WebRequest $old.browser_download_url -OutFile $previous
+if ('sha256:' + (Get-FileHash $previous).Hash.ToLowerInvariant() -ne $old.digest) { throw 'Previous installer checksum differs' }
+$install = Join-Path $env:RUNNER_TEMP 'installed-LerNET'
+$fixture = Join-Path $env:APPDATA 'LerNET'
+$java = Join-Path $env:JAVA_HOME_21_X64 'bin/java.exe'
+$sample = @{
+    profiles = @(@{ id='qa-work'; name='Upgrade sample'; source='VLESS'; selectedOutboundId='a'; groupId='work';
+        outbounds=@(@{ id='a'; tag='proxy'; type='vless'; singBoxJson='{"type":"vless","tag":"proxy","server":"192.0.2.42","server_port":443,"uuid":"11111111-1111-4111-8111-111111111111"}' }) })
+    groups = @(@{ id='work'; name='Work'; autoSwap=$true }); selectedProfileId='qa-work'
+}
+New-Item $fixture -ItemType Directory -Force | Out-Null
+$sample | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8NoBOM (Join-Path $fixture 'state.json')
+. (Join-Path $PSScriptRoot 'window-capture.ps1')
+$screenFolder = Join-Path $env:RUNNER_TEMP 'installed-windows'
+New-Item $screenFolder -ItemType Directory -Force | Out-Null
+$sourceFile = Join-Path $PSScriptRoot 'WindowsProfileCheck.java'
+$current = (Resolve-Path 'packages/LerNET-1.2.2-install.exe').Path
+foreach ($build in @($previous,$current)) {
+    $p = Start-Process $build -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$install`"" -WindowStyle Hidden -PassThru -Wait
+    if ($p.ExitCode -ne 0) { throw "Installer failed with $($p.ExitCode)" }
+    if (-not (Test-Path -LiteralPath (Join-Path $install 'LerNET.exe'))) { throw 'Installed executable missing' }
+    $startupMarker = Join-Path $env:RUNNER_TEMP ("lernet-started-" + [guid]::NewGuid().ToString('N'))
+    $client = Start-Process -FilePath (Join-Path $install 'LerNET.exe') -ArgumentList "--verify-startup=`"$startupMarker`"" -PassThru -WindowStyle Hidden
+    if (-not $client.WaitForExit(45000)) {
+        $client.Kill()
+        throw 'Installed client timed out before finishing the startup check'
+    }
+    if ($client.ExitCode -ne 0 -or (Get-Content -Raw -LiteralPath $startupMarker) -ne 'ready') {
+        throw 'Installed client did not finish opening its workspace'
+    }
+    & $java -cp "$install/app/*" $sourceFile $fixture
+    if ($LASTEXITCODE) { throw 'The installed DesktopStore did not recover the selected profile and folder' }
+    $version = if ($build -eq $previous) { '1.2.1' } else { '1.2.2' }
+    Save-InstalledWindow (Join-Path $install 'LerNET.exe') (Join-Path $screenFolder "windows-$version.png")
+}
+$key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{F503F0CF-7CE2-4ECB-96F5-841508E0992B}_is1'
+if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne '1.2.2') { throw 'Unexpected installed version' }
+'The Windows installer upgraded 1.2.1 in place. Both installed clients read the same selected profile and automatic folder.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
