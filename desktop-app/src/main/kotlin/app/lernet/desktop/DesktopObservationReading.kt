@@ -87,55 +87,6 @@ internal fun PageReadingGuide(title: String, steps: List<String>, reducedMotion:
     }
 }
 
-@Composable
-internal fun SourceReadingGuide(source: ObservationSource, reducedMotion: Boolean) {
-    var expanded by remember(source.id) { mutableStateOf(false) }
-    val guide = ObservationGuide.source(source.id)
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ReadingBlock("Результат чтения", ObservationGuide.availability(source))
-        if (source.detail.isNotBlank()) {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(10.dp)) {
-                SelectionContainer { Column(Modifier.padding(12.dp)) {
-                    Text("Причина, указанная источником", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                    Text(source.detail, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
-                } }
-            }
-        }
-        InstrumentAuxKey({ expanded = !expanded }, Modifier.testTag("network-guide-${source.id}")) {
-            Text(if (expanded) "Скрыть инструкцию ↑" else "Как читать эти данные ↓")
-        }
-        ReadingDisclosure(expanded, reducedMotion) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                ReadingBlock("На что смотрим", guide.inspect)
-                ReadingBlock("Когда стоит проверить", guide.attention)
-                ReadingBlock("Чего эти данные не доказывают", guide.limits)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ExplainedFields(fields: Map<String, String>) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        InstrumentAuxKey({ expanded = !expanded }) { Text(if (expanded) "Скрыть технические поля ↑" else "Поля и их смысл · ${fields.size} ↓") }
-        if (expanded) fields.forEach { (key, value) ->
-            val guide = ObservationGuide.field(key)
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(guide.label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    }
-                    SelectionContainer { Text(ObservationGuide.fieldValue(key, value), fontSize = 14.sp) }
-                    Text(guide.meaning, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 18.sp)
-                    SelectionContainer { Text("Поле ОС: $key${if (ObservationGuide.fieldValue(key, value) != value) " · исходное: $value" else ""}",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FindingFilters(findings: List<NetworkFinding>, selected: FindingKind?, onSelect: (FindingKind?) -> Unit) {

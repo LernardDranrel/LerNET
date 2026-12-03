@@ -1,6 +1,7 @@
 package app.lernet.desktop.expert
 
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentSearch
+import app.lernet.ui.controls.LibraryProfileDetails
 import app.lernet.ui.controls.InstrumentIconKey
 
 import androidx.compose.foundation.clickable
@@ -30,9 +31,14 @@ internal fun ExpertLibraryRail(state: ExpertUiState, inspect: (LibraryObject) ->
     val collapsed = remember { mutableStateMapOf<String, Boolean>() }
     val grouped = remember(state.profiles) { state.profiles.groupBy { it.folderId } }
     val search = query.trim()
-    Text("Конфиги", style = MaterialTheme.typography.titleMedium)
-    InstrumentField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 7.dp), singleLine = true,
-        label = { Text("Поиск по библиотеке") })
+    Box(Modifier.heightIn(min = 31.dp), contentAlignment = Alignment.CenterStart) {
+        Text("Конфиги · ${state.profiles.size}", style = MaterialTheme.typography.titleMedium)
+    }
+    if (state.profiles.isNotEmpty() || state.folders.isNotEmpty()) {
+        InstrumentSearch(query, { query = it }, "Поиск по библиотеке", Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp))
+    }
+    HorizontalDivider(color = app.lernet.ui.controls.LightGuide.outlineMuted)
+    Spacer(Modifier.height(6.dp))
     LazyColumn(Modifier.fillMaxSize()) {
         state.folders.forEach { directory ->
             val members = grouped[directory.id].orEmpty()
@@ -42,6 +48,8 @@ internal fun ExpertLibraryRail(state: ExpertUiState, inspect: (LibraryObject) ->
                 val expanded = search.isNotEmpty() || collapsed[directory.id] != true
                 item("folder/${directory.id}") {
                     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                        app.lernet.ui.controls.FolderDisclosure(expanded, { collapsed[directory.id] = expanded },
+                            "library_expand_" + directory.id, enabled = search.isEmpty())
                         Row(Modifier.weight(1f).clickable(role = Role.Button) { inspect(LibraryObject(directory.id, true)) }
                             .padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -52,9 +60,7 @@ internal fun ExpertLibraryRail(state: ExpertUiState, inspect: (LibraryObject) ->
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        InstrumentIconKey({ collapsed[directory.id] = expanded }, Modifier.semantics {
-                            contentDescription = if (expanded) "Свернуть папку" else "Раскрыть папку"
-                        }, enabled = search.isEmpty()) { FolderChevron(expanded) }
+
                     }
                 }
                 if (expanded) items(visible, key = { "profile/${it.id}" }) { member -> LibraryProfile(member, true, inspect) }
@@ -74,13 +80,15 @@ internal fun ExpertLibraryRail(state: ExpertUiState, inspect: (LibraryObject) ->
 @Composable
 private fun LibraryProfile(profile: ExpertProfile, nested: Boolean, inspect: (LibraryObject) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 37.dp).clickable(role = Role.Button) { inspect(LibraryObject(profile.id, false)) }
-        .padding(start = if (nested) 18.dp else 2.dp, end = 3.dp, top = 4.dp, bottom = 4.dp),
+        .padding(start = if (nested) 49.dp else 2.dp, end = 3.dp, top = 4.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         ProfileGlyph()
         Column {
             Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            if (profile.protocol.isNotBlank()) Text(profile.protocol, style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LibraryProfileDetails(profile.name) {
+                if (profile.protocol.isNotBlank()) Text(profile.protocol, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

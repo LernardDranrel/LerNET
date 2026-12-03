@@ -36,7 +36,7 @@ internal fun BindDesktopInspector(content: InspectorContent) {
 }
 
 @Composable
-internal fun DesktopSideSheet(left: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun DesktopSideSheet(left: Boolean, close: () -> Unit, width: Dp, content: @Composable () -> Unit) {
     val position = remember(left) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
@@ -44,36 +44,30 @@ internal fun DesktopSideSheet(left: Boolean, close: () -> Unit, content: @Compos
         }
     }
     Popup(position, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
-        Column(Modifier.width(300.dp).fillMaxHeight().background(LightGuide.surface)) {
+        Column(Modifier.width(width).fillMaxHeight().instrumentRail()) {
             Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(if (left) "Библиотека" else "Инспектор", Modifier.padding(start = 9.dp), color = LightGuide.ink)
                 InstrumentAuxKey(close, Modifier.testTag("panel_close")) { Text("Закрыть") }
             }
-            Box(Modifier.weight(1f)) { content() }
+            androidx.compose.material3.HorizontalDivider(color = LightGuide.rim)
+            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
         }
     }
 }
 
 @Composable
 internal fun DesktopInspector(
-    title: String, readings: List<InspectorReading>, onReport: () -> Unit, expanded: Boolean, close: () -> Unit,
-    docked: Boolean, onJournal: (() -> Unit)? = null,
+    title: String, readings: List<InspectorReading>, onReport: (() -> Unit)?, expanded: Boolean, close: () -> Unit,
+    docked: Boolean, width: Dp, onJournal: (() -> Unit)? = null,
 ) {
     val contextual = LocalDesktopInspector.current?.content
-    if (docked) Box(Modifier.width(228.dp).fillMaxHeight().background(LightGuide.surface)) {
-        if (contextual != null) contextual(Modifier.fillMaxWidth(), null)
+    if (docked) Box(Modifier.width(width).fillMaxHeight().instrumentRail().testTag("workspace_inspector")) {
+        if (contextual != null) contextual(Modifier.fillMaxSize(), null)
         else SessionInspector(title, readings, onReport, Modifier.fillMaxSize(), onJournal)
-    } else if (expanded) DesktopSideSheet(false, close) {
-        if (contextual != null) contextual(Modifier.fillMaxWidth(), null)
-        else SessionInspector(title, readings, { close(); onReport() }, Modifier.fillMaxSize(), onJournal?.let { { close(); it() } })
-    }
-}
-
-
-@Composable
-internal fun LibraryPanelKey(open: () -> Unit) {
-    InstrumentIconKey(open, Modifier.testTag("library_open").semantics { contentDescription = "Открыть библиотеку" }) {
-        FolderGlyph()
+        androidx.compose.material3.VerticalDivider(Modifier.align(Alignment.CenterStart), color = LightGuide.rim)
+    } else if (expanded) DesktopSideSheet(false, close, width) {
+        if (contextual != null) contextual(Modifier.fillMaxSize(), null)
+        else SessionInspector(title, readings, onReport?.let { { close(); it() } }, Modifier.fillMaxSize(), onJournal?.let { { close(); it() } })
     }
 }

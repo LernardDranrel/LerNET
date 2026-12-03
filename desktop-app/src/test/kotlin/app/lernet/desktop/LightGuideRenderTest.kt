@@ -13,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -44,6 +45,8 @@ import app.lernet.desktop.expert.ExpertUiState
 import app.lernet.desktop.expert.DesktopExpert
 import app.lernet.desktop.expert.ExpertDnsSettings
 import app.lernet.desktop.expert.ExpertIntent
+import app.lernet.desktop.protection.SimpleTunnelGuard
+import app.lernet.engine.compile.XhttpMode
 import app.lernet.engine.policy.ExpertTunnelHealth
 import app.lernet.engine.policy.VpnAction
 import app.lernet.engine.policy.VpnStatus
@@ -51,6 +54,7 @@ import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyDnsMode
 import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.ui.controls.ConnectionPowerButton
+import app.lernet.ui.controls.DnsIpv4Field
 import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.NetworkLever
 import app.lernet.ui.controls.NetworkLeverLamp
@@ -58,6 +62,7 @@ import com.google.common.truth.Truth.assertThat
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.file.Files
 import javax.imageio.ImageIO
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Test
@@ -65,6 +70,43 @@ import org.junit.Test
 /** The fixture renders production widgets without a window, controller or network service. */
 @OptIn(ExperimentalComposeUiApi::class)
 class LightGuideRenderTest {
+    @Test
+    fun receiverBankLatchesOneKeyAndReleasesItsNeighbourWithoutMovingTheSockets() {
+        val keys = listOf("Пульт", "Маршруты", "Выходы", "Проверка", "События")
+        val selected = mutableStateOf(keys.first())
+        val commands = mutableListOf<String>()
+        val panel = scene(560, 84) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                app.lernet.ui.controls.InstrumentTabs(keys, selected.value, { it }, {
+                    commands += it
+                    selected.value = it
+                })
+            }
+        }
+        val output = File("build/light-guide-preview/radio-motion").apply { mkdirs() }
+        fun frame(ms: Int) = panel.render(ms * 1_000_000L).use { image ->
+            requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes }
+        }
+        try {
+            frame(0)
+            val sockets = keys.map { tag(panel, it).boundsInRoot }
+            val resting = frame(40)
+            output.resolve("00.png").writeBytes(resting)
+            tag(panel, "Маршруты").config[SemanticsActions.OnClick].action!!.invoke()
+            val travel = (0..10).map { i ->
+                val bytes = frame(50 + i*20)
+                output.resolve("${(i+1).toString().padStart(2,'0')}.png").writeBytes(bytes)
+                bytes.contentHashCode()
+            }
+            assertThat(travel.distinct().size).isAtLeast(4)
+            assertThat(keys.filter { tag(panel,it).config[SemanticsProperties.Selected] }).containsExactly("Маршруты")
+            assertThat(keys.map { tag(panel,it).boundsInRoot }).isEqualTo(sockets)
+            tag(panel,"Маршруты").config[SemanticsActions.OnClick].action!!.invoke()
+            assertThat(commands).containsExactly("Маршруты")
+            assertThat(app.lernet.ui.controls.RoutePresentation.restore("CANVAS")).isEqualTo(app.lernet.ui.controls.RoutePresentation.MAP)
+        } finally { panel.close() }
+    }
+
     @Test
     fun powerKeepsItsBoundsAndStatusColours() {
         val state = mutableStateOf(VpnStatus.OFF)
@@ -135,26 +177,28 @@ class LightGuideRenderTest {
             }
             pointer(PointerEventType.Move, start)
             pointer(PointerEventType.Press, start, true)
-            for (shift in 4..22 step 2) pointer(PointerEventType.Move, start + Offset(0f, shift.toFloat()), true)
+            for (shift in 4..22 step 2) pointer(PointerEventType.Move, start + Offset(0f, -shift.toFloat()), true)
             val middle = bitmap(capture(scene, time))
             assertThat(middle.getRGB(lampX, lampY)).isEqualTo(before.getRGB(lampX, lampY))
-            assertThat(middle.getRGB(lampX, (bounds.top + 38).toInt()))
-                .isNotEqualTo(before.getRGB(lampX, (bounds.top + 38).toInt()))
+            assertThat((32..95).any { dy ->
+                val y = bounds.top.toInt() + dy
+                middle.getRGB(lampX, y) != before.getRGB(lampX, y)
+            }).isTrue()
             assertThat(requests).isEmpty()
             time += 720
-            pointer(PointerEventType.Release, start + Offset(0f, 22f))
+            pointer(PointerEventType.Release, start + Offset(0f, -22f))
             assertThat(requests).isEmpty()
             pointer(PointerEventType.Move, start)
             pointer(PointerEventType.Press, start, true)
-            for (shift in 4..55 step 3) pointer(PointerEventType.Move, start + Offset(0f, shift.toFloat()), true)
-            pointer(PointerEventType.Release, start + Offset(0f, 55f))
+            for (shift in 4..55 step 3) pointer(PointerEventType.Move, start + Offset(0f, -shift.toFloat()), true)
+            pointer(PointerEventType.Release, start + Offset(0f, -55f))
             assertThat(requests).containsExactly(false)
             assertThat(node(scene, "Постоянный туннель").config.getOrNull(SemanticsProperties.ToggleableState))
                 .isEqualTo(ToggleableState.On)
             focus.requestFocus()
-            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyDown))
             assertThat(requests).containsExactly(false)
-            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyUp))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyUp))
             assertThat(requests).containsExactly(false, false)
         } finally {
             scene.close()
@@ -319,6 +363,104 @@ class LightGuideRenderTest {
         }
     }
 
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun octetInkFollowsThePointerBeforeTheAddressIsCommitted() {
+        val address = mutableStateOf("192.0.2.128")
+        val edits = mutableListOf<String>()
+        val scene = scene(460, 220) {
+            Box(Modifier.fillMaxSize().padding(16.dp)) {
+                DnsIpv4Field(address.value, { edits.add(it); address.value = it }, true)
+            }
+        }
+        try {
+            val before = bitmap(capture(scene, 0))
+            val drum = tag(scene, "dns_ipv4_3").boundsInRoot
+            val anchor = drum.center
+            val cx = anchor.x.toInt()
+            val cy = anchor.y.toInt()
+            fun engraved(image: BufferedImage, x: Int, y: Int) = (image.getRGB(x, y) shr 8 and 255) > 180
+            val ink = (cy - 10..cy + 10).flatMap { y ->
+                (cx - 21..cx + 21).filter { x -> engraved(before, x, y) }.map { x -> x to y }
+            }
+            assertThat(ink.size).isGreaterThan(35)
+            var time = 600L
+            fun pointer(type: PointerEventType, travelY: Int, down: Boolean = false) {
+                time += 17
+                scene.sendPointerEvent(type, anchor + Offset(0f, travelY.toFloat()), timeMillis = time,
+                    buttons = PointerButtons(isPrimaryPressed = down))
+                scene.render(time * 1_000_000L).close()
+            }
+            pointer(PointerEventType.Move, 0)
+            pointer(PointerEventType.Press, 0, true)
+            for (shift in 2..12 step 2) pointer(PointerEventType.Move, shift, true)
+            val moving = bitmap(capture(scene, time))
+            // Match the engraved numeral in both images. A spinning rim around stationary type fails here.
+            val shift = (-14..14).maxBy { dy -> ink.count { (x, y) -> engraved(moving, x, y + dy) } }
+            assertThat(shift).isGreaterThan(2)
+            assertThat(edits).isEmpty()
+            time += 500
+            for (travel in 14..34 step 2) pointer(PointerEventType.Move, travel, true)
+            pointer(PointerEventType.Release, 34)
+            capture(scene, time)
+            assertThat(edits).containsExactly("192.0.2.129")
+            scene.sendPointerEvent(PointerEventType.Scroll, anchor, scrollDelta = Offset(0f, -1f), timeMillis = time + 500)
+            capture(scene, time + 520)
+            assertThat(address.value).isEqualTo("192.0.2.130")
+            tag(scene, "dns_ipv4_3").config[SemanticsActions.SetProgress].action!!.invoke(255f)
+            capture(scene, time + 1020)
+            tag(scene, "dns_ipv4_3").config[SemanticsActions.RequestFocus].action!!.invoke()
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyDown))
+            assertThat(address.value).isEqualTo("192.0.2.255")
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyDown))
+            assertThat(address.value).isEqualTo("192.0.2.254")
+        } finally { scene.close() }
+    }
+
+    @Test fun settingsSwitchesKeepTheirBoundsAndSaveIndependently() {
+        val store = DesktopStore(Files.createTempDirectory("lernet-settings-keys"))
+        store.save(StoredState(autostart = false))
+        val controller = DesktopController(store, SimpleTunnelGuard({ error("firewall") }, { error("adapter") }, { error("DHCP") }))
+        val scene = scene(750, 775) {
+            Box(Modifier.fillMaxSize().padding(22.dp)) { Settings(controller.state.collectAsState().value.saved, controller, {}) }
+        }
+        val out = File("build/light-guide-preview").apply { mkdirs() }
+        fun press(key: String) { tag(scene, key).config[SemanticsActions.OnClick].action!!.invoke() }
+        try {
+            capture(scene, 0)
+            press("settings_open_defaults")
+            val off = capture(scene, 550)
+            val first = tag(scene, "settings_xmux_single").boundsInRoot
+            val second = tag(scene, "settings_tls_fragment").boundsInRoot
+            assertThat(first.height).isAtLeast(44f)
+            assertThat(second.top).isAtLeast(first.bottom)
+            fun photo(state: String, data: ByteArray) {
+                out.resolve("windows-transport-$state.png").writeBytes(data)
+                val rows = bitmap(data).getSubimage(first.left.toInt(), first.top.toInt(), first.width.toInt(),
+                    (second.bottom - first.top).toInt())
+                ImageIO.write(rows, "png", out.resolve("windows-switch-$state.png"))
+            }
+            photo("off", off)
+            press("settings_xmux_single")
+            val single = bitmap(capture(scene, 1100))
+            val idle = bitmap(off)
+            fun socket(frame: BufferedImage, row: Rect) =
+                frame.getRGB(row.left.toInt(), row.top.toInt(), 62, row.height.toInt(), null, 0, 62)
+            assertThat(socket(single, first).contentEquals(socket(idle, first))).isFalse()
+            assertThat(socket(single, second).contentEquals(socket(idle, second))).isTrue()
+            press("settings_tls_fragment")
+            val on = capture(scene, 1650)
+            photo("on", on)
+            assertThat(tag(scene, "settings_xmux_single").boundsInRoot).isEqualTo(first)
+            assertThat(tag(scene, "settings_tls_fragment").boundsInRoot).isEqualTo(second)
+            assertThat(store.load().xmuxChannels).isEqualTo(XhttpMode.SINGLE_CHANNEL)
+            assertThat(store.load().tlsRecordFragment).isTrue()
+            press("settings_xmux_single")
+            assertThat(store.load().xmuxChannels).isEqualTo(XhttpMode.DEFAULT_CHANNELS)
+            assertThat(store.load().tlsRecordFragment).isTrue()
+        } finally { scene.close(); controller.close() }
+    }
+
     private fun scene(width: Int, height: Int, content: @Composable () -> Unit) =
         ImageComposeScene(width, height, Density(1f)) {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
@@ -338,6 +480,37 @@ class LightGuideRenderTest {
             }
             try { dir.resolve("windows-edge-$name.png").writeBytes(capture(marker, 0)) } finally { marker.close() }
         }
+    }
+
+    @Test fun rapidCassetteChangesKeepTelemetryWithTheSeatedProfile() {
+        val source = mutableStateOf(1)
+        val reduced = mutableStateOf(false)
+        val scene = scene(520, 270) {
+            val id = source.value
+            app.lernet.ui.controls.ProfileSelector("Профиль $id", "VLESS", "Сменить", "Правила", {}, {},
+                sourceId = id.toString(), latencyMs = id * 17L, activeExit = "Выход $id", verified = true,
+                reducedMotion = reduced.value)
+        }
+        fun labels() = nodes(scene).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        fun frame(ms: Int) = scene.render(ms * 1_000_000L).close()
+        try {
+            for (ms in 0..96 step 16) frame(ms)
+            val lcd = tag(scene, "source_telemetry").boundsInRoot
+            assertThat(labels()).contains("17 мс")
+            source.value = 2
+            for (ms in 112..160 step 16) frame(ms)
+            assertThat(labels()).contains("Смена…")
+            assertThat(labels()).doesNotContain("34 мс")
+            source.value = 3
+            for (ms in 176..880 step 16) frame(ms)
+            assertThat(labels()).containsAtLeast("Профиль 3", "51 мс", "Выход 3")
+            assertThat(tag(scene, "source_telemetry").boundsInRoot).isEqualTo(lcd)
+            reduced.value = true
+            source.value = 4
+            for (ms in 896..944 step 16) frame(ms)
+            assertThat(labels()).containsAtLeast("Профиль 4", "68 мс", "Выход 4")
+            assertThat(labels()).doesNotContain("Смена…")
+        } finally { scene.close() }
     }
 
     private fun capture(scene: ImageComposeScene, startMs: Long): ByteArray {

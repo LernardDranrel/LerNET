@@ -1,5 +1,6 @@
 package app.lernet.ui.expert
 
+import app.lernet.ui.controls.instrumentDesk
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCheck
@@ -338,7 +339,7 @@ internal fun ExpertScreen(
     // «Защита и DNS» opens from ⋮ and is not in the bottom menu: Back returns to the pult.
     androidx.activity.compose.BackHandler(enabled = section == ExpertSection.SAFETY) { selectSection(ExpertSection.OVERVIEW) }
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             app.lernet.ui.nav.WorkspaceToolbar(true, onOpenDrawer, onOpenDiag, onSettings, onVpn, {}) {

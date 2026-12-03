@@ -1,5 +1,7 @@
 package app.lernet.ui.controls
 
+import androidx.compose.foundation.background
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -62,7 +64,7 @@ fun EffectiveConfigPanel(fields: List<FieldView>) {
     if (fields.isEmpty()) return
     var expanded by rememberSaveable { mutableStateOf<TruthFieldId?>(null) }
     InstrumentPlate(Modifier.testTag("effective_parameters")) {
-        Text("Что получит ядро", style = MaterialTheme.typography.titleMedium, color = LightGuide.ink)
+        GroupLegend("Что получит ядро")
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 500.dp
             Column {
@@ -71,12 +73,12 @@ fun EffectiveConfigPanel(fields: List<FieldView>) {
                         Text(it, Modifier.weight(1f), color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
                     }
                 }
-                fields.forEach { field ->
+                fields.forEachIndexed { index, field ->
                     HorizontalDivider(color = LightGuide.rim)
                     val open = expanded == field.id
                     val original = field.display(field.profileValue.ifBlank { field.globalValue.orEmpty() })
                     val effective = field.display(field.effectiveValue)
-                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = if (open) null else field.id }
+                    Column(Modifier.fillMaxWidth().then(if(index%2==0) Modifier.background(LightGuide.well.copy(alpha=.48f)) else Modifier).clickable(role = Role.Button) { expanded = if (open) null else field.id }
                         .semantics { stateDescription = if (open) "Подробно" else "Свёрнуто" }
                         .testTag("effective_" + field.id.name).padding(vertical = 7.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {

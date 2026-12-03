@@ -389,11 +389,10 @@ internal fun ExpertEvents(
     // «События»: connections (search, filters, history) moved here from the pult, plus what LerNET did.
     var tab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // m6: one segment «Соединения | Действия LerNET», the same on both platforms.
-            InstrumentChoice(tab == 0, { tab = 0 }, label = { Text("Соединения · ${state.connections.count { it.active == true }}") })
-            InstrumentChoice(tab == 1, { tab = 1 }, label = { Text("Действия LerNET · ${state.events.size}") })
-        }
+        app.lernet.ui.controls.InstrumentTabs(listOf(0, 1), tab, {
+            if (it == 0) "Соединения · ${state.connections.count { c -> c.active == true }}"
+            else "Действия LerNET · ${state.events.size}"
+        }, { tab = it })
         if (tab == 0) {
             ExpertLiveStreams(state, Modifier.weight(1f), simulate, showPath)
             return@Column

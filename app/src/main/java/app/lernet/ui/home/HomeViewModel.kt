@@ -13,7 +13,7 @@ import app.lernet.config.model.Profile
 import app.lernet.config.repo.ConfigRepository
 import app.lernet.config.subscription.SubscriptionFolders
 import app.lernet.subscription.SubscriptionAutoRefresh
-import app.lernet.config.repo.RuleNodeRecord
+import app.lernet.config.repo.DeletedProfile
 import app.lernet.engine.ConnectionController
 import app.lernet.ui.expert.ExpertCoordinator
 import app.lernet.config.policy.PolicyWorkspace
@@ -103,6 +103,7 @@ data class ProfileProbe(
 
 sealed class HomeIntent {
     data object ToggleConnect : HomeIntent()
+    data object Disconnect : HomeIntent()
 
     data class SetMode(val mode: RunMode) : HomeIntent()
 
@@ -187,11 +188,6 @@ private data class HomeOverlay(
     /** Connection waiting for the answer to the notification question. */
     val connectAfterNotificationAsk: Boolean = false,
     val profileAwaitingNotifications: String? = null,
-)
-
-private data class DeletedSnapshot(
-    val profile: Profile,
-    val nodes: List<RuleNodeRecord>,
 )
 
 @HiltViewModel
@@ -282,7 +278,7 @@ class HomeViewModel @Inject constructor(
         HomeOverlay(offerLastLogs = (appContext as LerNetApp).logStore.offerBanner),
     )
     private val probeRequestIds = AtomicLong()
-    private var lastDeleted: DeletedSnapshot? = null
+    private var lastDeleted: DeletedProfile? = null
 
     init {
         viewModelScope.launch {
@@ -419,11 +415,12 @@ class HomeViewModel @Inject constructor(
 
     fun onIntent(intent: HomeIntent) {
         if (intent is HomeIntent.SetMode || intent is HomeIntent.SelectProfile || intent is HomeIntent.SelectFolder || intent in setOf(
-                HomeIntent.ToggleConnect, HomeIntent.ConfirmSwitch, HomeIntent.ConfirmModeSwitch, HomeIntent.ConfirmApplyRoutes,
+                HomeIntent.ToggleConnect, HomeIntent.Disconnect, HomeIntent.ConfirmSwitch, HomeIntent.ConfirmModeSwitch, HomeIntent.ConfirmApplyRoutes,
             )) expertCoordinator.noteSimpleModeIntent()
         viewModelScope.launch {
             when (intent) {
                 HomeIntent.ToggleConnect -> toggleConnect()
+                HomeIntent.Disconnect -> disconnect()
                 is HomeIntent.SetMode -> requestMode(intent.mode)
                 is HomeIntent.SelectProfile -> requestSelect(intent.id)
                 is HomeIntent.SelectFolder -> {
@@ -727,18 +724,15 @@ class HomeViewModel @Inject constructor(
     }
 
     private suspend fun deleteProfile(id: String) {
-        val profile = repository.getProfile(id) ?: return
-        if (SubscriptionFolders.owned(profile.subscriptionUrl)) return
-        val nodes = repository.listRuleNodes(id)
-        lastDeleted = DeletedSnapshot(profile, nodes)
-        if (!repository.deleteProfile(id)) return
-        events.emit(HomeEvent.ProfileDeleted(profile.name))
+        val deleted = repository.deleteForUndo(id) ?: return
+        lastDeleted = deleted
+        events.emit(HomeEvent.ProfileDeleted(deleted.name))
     }
 
     private suspend fun restoreDeleted() {
         val snapshot = lastDeleted ?: return
-        lastDeleted = null
-        repository.restoreProfile(snapshot.profile, snapshot.nodes)
+        repository.undoDelete(snapshot)
+        if (lastDeleted === snapshot) lastDeleted = null
     }
 
     private suspend fun toggleConnect() {
@@ -746,13 +740,19 @@ class HomeViewModel @Inject constructor(
         val action = current.snapshot.vpnStatus.action
         if (action == VpnAction.WAIT) return
         if (action == VpnAction.DISCONNECT) {
-            LerNetLog.i(TAG, "ui disconnect state=${current.snapshot.state}")
-            controller.disconnect()
-            (appContext as LerNetApp).logStore.markClean()
+            disconnect()
             return
         }
         CrashTrail.mark("ui connect tap")
         requestConnection()
+    }
+
+    private suspend fun disconnect() {
+        val snapshot = controller.snapshot.value
+        if (snapshot.vpnStatus.action != VpnAction.DISCONNECT) return
+        LerNetLog.i(TAG, "ui disconnect state=${snapshot.state}")
+        controller.disconnect()
+        (appContext as LerNetApp).logStore.markClean()
     }
 
     private fun folderMember(folder: Group, profiles: List<Profile>): String? {

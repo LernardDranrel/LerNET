@@ -25,7 +25,7 @@ internal fun WorkspaceToolbar(expert: Boolean, library: () -> Unit, journal: () 
     vpnMode: () -> Unit, expertMode: (() -> Unit)?, more: (@Composable () -> Unit)? = null) {
     val status = LocalWorkspaceStatus.current
     val inspector = LocalOpenInspector.current
-    Column(Modifier.fillMaxWidth().background(LightGuide.surface).statusBarsPadding()) {
+    Column(Modifier.fillMaxWidth().instrumentRail().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 45.dp).padding(horizontal = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             InstrumentIconKey(library) { Icon(LerNetSymbols.menu(), stringResource(R.string.cd_configs)) }

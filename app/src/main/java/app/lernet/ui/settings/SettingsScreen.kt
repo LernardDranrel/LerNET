@@ -1,5 +1,6 @@
 package app.lernet.ui.settings
 
+import app.lernet.ui.controls.instrumentDesk
 import app.lernet.ui.controls.InstrumentHeading
 import app.lernet.ui.controls.SettingPanel
 import app.lernet.ui.controls.SettingsDirectory
@@ -8,16 +9,14 @@ import app.lernet.ui.controls.AppearanceControls
 
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentChoice
-import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentKey
-import app.lernet.ui.controls.InstrumentRadio
 import app.lernet.ui.controls.InstrumentSwitch
+import app.lernet.ui.controls.EngineDefaultsPanel
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -66,7 +65,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.lernet.BuildConfig
 import app.lernet.R
-import app.lernet.config.model.DnsPolicy
 import app.lernet.engine.RunMode
 import app.lernet.ui.components.PanelCard
 import app.lernet.ui.icons.LerNetSymbols
@@ -91,7 +89,7 @@ fun SettingsScreen(
     var page by rememberSaveable { mutableStateOf<SettingPanel?>(null) }
     val back = { if (page == null) onBack() else page = null }
     BackHandler(enabled = page != null) { page = null }
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snackbar) },
+    Scaffold(modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Row(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -125,7 +123,6 @@ private fun SettingsPage(page: SettingPanel, state: SettingsUiState, onIntent: (
     snackbar: SnackbarHostState, onShareLogs: () -> Unit, onOpenNetwork: () -> Unit, onOpenDiag: () -> Unit) {
     val context = LocalContext.current
     val reconnect = state.settings.reconnect
-    var dnsDialog by rememberSaveable { mutableStateOf(false) }
     when (page) {
         SettingPanel.RUNTIME -> SettingsGroup(Modifier.testTag("settings_run_mode")) {
             Text(stringResource(R.string.settings_mode_row), style = MaterialTheme.typography.titleMedium)
@@ -145,20 +142,12 @@ private fun SettingsPage(page: SettingPanel, state: SettingsUiState, onIntent: (
                 ProxyCredentialsFields(state, onIntent)
 
         }
-        SettingPanel.DEFAULTS -> {
-            SettingsGroup {
-            LinkRow(stringResource(R.string.settings_dns_row), stringResource(when (state.settings.defaultDnsPolicy) {
-                DnsPolicy.TUNNEL -> R.string.settings_dns_tunnel_short
-                DnsPolicy.UNDERLAY -> R.string.settings_dns_system_short
-                DnsPolicy.PROFILE -> R.string.settings_dns_profile_short
-            }), tag = "settings_dns") { dnsDialog = true }
-            }
-            Text(stringResource(R.string.settings_defaults_scope), style = MaterialTheme.typography.bodySmall)
-            DnsDefaultsCard(state, onIntent)
-            XmuxDefaultsCard(state, onIntent)
-            MtuDefaultsCard(state, onIntent)
-            TlsHandshakeCard(state, onIntent)
-        }
+        SettingPanel.DEFAULTS -> EngineDefaultsPanel(state.settings.engineDefaults, state.settings.defaultDnsPolicy,
+            onDnsPolicy = { onIntent(SettingsIntent.SetDefaultDnsPolicy(it)) },
+            onDnsServer = { onIntent(SettingsIntent.SetDirectDnsServer(it)) }, onMtu = { onIntent(SettingsIntent.SetTunMtu(it)) },
+            onSingleChannel = { onIntent(SettingsIntent.SetXmuxSingleChannel(it)) },
+            onFragmentTls = { onIntent(SettingsIntent.SetTlsRecordFragment(it)) },
+            onKeyShare = { onIntent(SettingsIntent.SetRealityKeyShare(it)) })
         SettingPanel.PROTECTION -> SettingsGroup(Modifier.testTag("settings_startup")) {
             LinkRow(stringResource(R.string.settings_leaks_row), stringResource(R.string.settings_leaks_value), tag = "settings_leaks") {
                 runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }
@@ -169,13 +158,13 @@ private fun SettingsPage(page: SettingPanel, state: SettingsUiState, onIntent: (
         SettingPanel.RECOVERY -> {
         PanelCard {
             Text(stringResource(R.string.settings_connection), style = MaterialTheme.typography.titleMedium)
-            SettingNumberRow(stringResource(R.string.max_attempts), reconnect.maxAttempts, stringResource(R.string.settings_attempts_help)) {
+            SettingNumberRow(stringResource(R.string.max_attempts), reconnect.maxAttempts, 1..20, stringResource(R.string.settings_attempts_help)) {
                 onIntent(SettingsIntent.SetMaxAttempts(it))
             }
-            SettingNumberRow(stringResource(R.string.watchdog_seconds), (reconnect.watchdogTimeoutMs / 1000L).toInt(), stringResource(R.string.settings_watchdog_help)) {
+            SettingNumberRow(stringResource(R.string.watchdog_seconds), (reconnect.watchdogTimeoutMs / 1000L).toInt(), 5..120, stringResource(R.string.settings_watchdog_help)) {
                 onIntent(SettingsIntent.SetWatchdogSeconds(it))
             }
-            SettingNumberRow(stringResource(R.string.backoff_cap_seconds), (reconnect.backoffCapMs / 1000L).toInt(), stringResource(R.string.settings_backoff_help)) {
+            SettingNumberRow(stringResource(R.string.backoff_cap_seconds), (reconnect.backoffCapMs / 1000L).toInt(), 2..120, stringResource(R.string.settings_backoff_help)) {
                 onIntent(SettingsIntent.SetBackoffCapSeconds(it))
             }
         }
@@ -199,7 +188,6 @@ private fun SettingsPage(page: SettingPanel, state: SettingsUiState, onIntent: (
         SettingPanel.UPDATES -> SettingsGroup { UpdatesRows(); HorizontalDivider(); AboutRows(state, snackbar) }
         SettingPanel.APPS -> Unit
     }
-    if (dnsDialog) DnsPolicyDialog(state.settings.defaultDnsPolicy, { onIntent(SettingsIntent.SetDefaultDnsPolicy(it)); dnsDialog = false }) { dnsDialog = false }
 }
 
 /** Inside the «Журнал» card, as on Windows: how detailed, what each level means, what is cut out. */
@@ -278,31 +266,6 @@ private fun BootRestoreRow() {
 }
 
 @Composable
-private fun DnsPolicyDialog(current: DnsPolicy, onSelect: (DnsPolicy) -> Unit, onDismiss: () -> Unit) {
-    InstrumentDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.settings_dns_row)) },
-        text = {
-            Column(Modifier.selectableGroup()) {
-                listOf(DnsPolicy.TUNNEL to R.string.cfg_dns_tunnel, DnsPolicy.UNDERLAY to R.string.cfg_keep_system,
-                    DnsPolicy.PROFILE to R.string.cfg_use_profile).forEach { (policy, label) ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.RadioButton) { onSelect(policy) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        InstrumentRadio(current == policy, onClick = null)
-                        Text(stringResource(label), Modifier.padding(start = 12.dp))
-                    }
-                }
-                Text(stringResource(R.string.settings_dns_default_help), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-            }
-        },
-        confirmButton = { InstrumentAuxKey(onDismiss) { Text(stringResource(R.string.done)) } },
-    )
-}
-
-@Composable
 private fun DebugPipeCard(onIntent: (SettingsIntent) -> Unit) {
     if (!BuildConfig.DEBUG) return
     PanelCard(Modifier.padding(top = 16.dp)) {
@@ -345,38 +308,12 @@ private fun AboutRows(state: SettingsUiState, snackbar: SnackbarHostState) {
 }
 
 @Composable
-private fun SettingNumberRow(label: String, value: Int, help: String, onChange: (Int) -> Unit) {
-    var draft by remember(label) { mutableStateOf(value.toString()) }
-    val commit: () -> Unit = {
-        val parsed = draft.toIntOrNull()
-        if (parsed == null) {
-            draft = value.toString()
-        } else if (parsed != value) {
-            onChange(parsed)
-        }
-    }
-    LaunchedEffect(value) {
-        if (draft.toIntOrNull() != value) draft = value.toString()
-    }
-    ListItem(
-        headlineContent = { Text(label, maxLines = 2) },
-        supportingContent = { Text(help, style = MaterialTheme.typography.bodySmall) },
-        trailingContent = {
-            InstrumentField(
-                value = draft,
-                onValueChange = { raw ->
-                    if (raw.length <= 6 && raw.all(Char::isDigit)) {
-                        draft = raw
-                    }
-                },
-                modifier = Modifier.width(96.dp).onFocusChanged { focus ->
-                    if (!focus.isFocused) commit()
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { commit() }),
-                singleLine = true,
-            )
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
+private fun SettingNumberRow(label: String, value: Int, range: IntRange, help: String, onChange: (Int) -> Unit) {
+    var draft by remember(label, value) { mutableStateOf(value.toString()) }
+    app.lernet.ui.controls.InstrumentNumberField(label, draft, { draft = it }, range, hint = help,
+        trailingKeys = true, onCommit = { raw ->
+            val next = raw.toIntOrNull()?.coerceIn(range) ?: value
+            draft = next.toString()
+            if (next != value) onChange(next)
+        })
 }

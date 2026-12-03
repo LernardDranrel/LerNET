@@ -1,9 +1,12 @@
 package app.lernet.ui.settings
 
+import app.lernet.ui.controls.instrumentDesk
+import app.lernet.ui.components.InstrumentPageBar
+
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCheck
 import app.lernet.ui.controls.InstrumentChoice
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentIconKey
 
 import android.content.pm.ApplicationInfo
@@ -24,8 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,14 +83,14 @@ fun AppsThroughVpnScreen(bypass: Set<String>, onChange: (Set<String>) -> Unit, o
         onChange(next)
     }
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
-            TopAppBar(
+            InstrumentPageBar(
                 title = { Text(stringResource(R.string.apps_title)) },
                 navigationIcon = {
                     InstrumentIconKey(onBack) { Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back)) }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+
             )
         },
     ) { padding ->
@@ -107,8 +108,7 @@ fun AppsThroughVpnScreen(bypass: Set<String>, onChange: (Set<String>) -> Unit, o
                     color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 4.dp))
             }
             item {
-                InstrumentField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-                    placeholder = { Text(stringResource(R.string.apps_search)) })
+                InstrumentSearch(query, { query = it }, stringResource(R.string.apps_search), Modifier.fillMaxWidth().padding(top = 8.dp), wellHeight = 46.dp)
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

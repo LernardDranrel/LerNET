@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src about: 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>LerNET · Световод · Рабочий атлас</title><style>
+:root{color-scheme:dark;--bg:#111a1a;--fg:#edeada;--line:#45544d;--paper:#e1d4ad;font:14px/1.45 "Segoe UI",Roboto,system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;color:var(--fg);background:var(--bg)}button,select,input{font:inherit;color:inherit}button,select{cursor:pointer}
+button,select,input{border:1px solid #536459;background:#27342f;border-radius:6px;min-height:36px;padding:5px 10px}button:hover,select:hover{border-color:#a6ac91}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #e6c692;outline-offset:2px}
+button[aria-pressed=true]{background:var(--paper);color:#29332b;border-color:#dbd0aa;font-weight:650}button:disabled{opacity:.42;cursor:default}
+header{height:58px;padding:0 16px;display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--line);background:#202b27}
+header .brand{font:700 20px/1 "Bahnschrift",system-ui;letter-spacing:-.04em}header .identity{color:#c6ccb9;border-left:1px solid #5a6858;padding-left:13px;font-size:15px}
+.platform{display:flex;gap:3px;margin-left:auto}.platform button{min-width:76px}#openindex{display:none}
+main{display:grid;grid-template-columns:224px minmax(0,1fr);height:calc(100dvh - 58px)}
+#catalog{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:#18231f}
+#catalog input{margin:12px;width:calc(100% - 24px);background:#0d1915;height:38px}#entries{overflow:auto;scrollbar-width:thin;padding:0 8px 18px;scrollbar-color:#556254 #17221f}
+#entries h2{color:#b4c1ab;font:650 12px/1.3 "Segoe UI",sans-serif;margin:19px 8px 5px}
+#entries button{display:block;width:100%;text-align:left;background:transparent;border:0;border-left:3px solid transparent;line-height:1.22;color:#e3e7d8;min-height:32px;padding:6px 9px;border-radius:0 5px 5px 0}
+#entries button[aria-current=page]{background:#32483d;border-left-color:#d4be85;color:#fcf5dd}
+.work{min-width:0;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.bar{min-width:0;display:flex;align-items:center;gap:7px;min-height:51px;border-bottom:1px solid var(--line);padding:6px 12px;background:#1a2622}
+.bar h1{flex:1;min-width:0;margin:0;font:600 clamp(14px,1.3vw,19px)/1.22 "Bahnschrift","Segoe UI",sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar select{max-width:min(40%,260px);font-size:13px}
+#stage{display:grid;position:relative;place-items:center;overflow:hidden;min-height:0;background:radial-gradient(ellipse at 42% 26%,#34463e,#111c1a 78%)}
+#frame-wrap{position:relative;flex:none;box-shadow:0 5px 30px #0005}#frame-wrap.android{border-radius:11px;overflow:hidden;outline:1px solid #69766b}
+iframe{position:absolute;inset:0;border:0;transform-origin:top left;background:#162223}
+dialog{background:linear-gradient(145deg,#26362e,#19251f);color:#ececdb;border:1px solid #7a8975;border-radius:12px;padding:0;width:min(760px,94vw);max-height:88dvh;box-shadow:0 22px 70px #0008}
+dialog::backdrop{background:#07120dd1}.dialog-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;background:#27362c;padding:12px 18px;border-bottom:1px solid var(--line)}
+.dialog-head h2{font:650 19px "Bahnschrift",sans-serif;margin:0}.notes{padding:0 19px 17px}.notes h3{margin:20px 0 5px;font-size:17px;color:#ead7a4}.notes p{margin:5px 0;color:#d4ddce}.notes strong{color:#f0edde}
+#closeindex{display:none}.disclosure{font-size:12px;color:#aab8a7;padding:8px 16px;margin-top:auto;border-top:1px solid #39483e}
+@media(min-width:950px){body.spacious main{grid-template-columns:1fr}body.spacious #catalog{display:none}}
+@media(max-width:949px){main{grid-template-columns:1fr}#openindex,#closeindex{display:block}#catalog{position:fixed;inset:58px auto 0 0;width:min(92vw,320px);z-index:4;box-shadow:12px 0 40px #0007}body:not(.catalog-visible) #catalog{display:none}#closeindex{margin:0 12px 9px}#entries button{min-height:39px}}
+@media(max-width:600px){header{height:50px;padding:0 6px;gap:5px}.identity{display:none}main{height:calc(100dvh - 50px)}#catalog{top:50px}.platform button{min-width:0;padding:5px 7px}.brand{font-size:16px!important}header button{font-size:12px}.bar{min-height:46px;padding:4px 5px;gap:4px}.bar #expand{display:none}.bar select{max-width:37%;min-width:0}.bar>button{padding:4px 7px;min-width:31px}.notes{padding-inline:13px}}
+</style></head>
+<body><header><button id="openindex" aria-controls="catalog" aria-expanded="false">Экраны</button><b class="brand">LerNET</b><span class="identity">Световод · рабочий атлас</span>
+<div class="platform" role="group" aria-label="Платформа"><button data-platform="windows">Windows</button><button data-platform="android">Android</button></div><button id="feel">Разбор</button><button id="parts">Механика</button></header>
+<main><aside id="catalog" aria-label="Указатель экранов"><input id="find" type="search" aria-label="Поиск по экранам" placeholder="Найти экран…"><button id="closeindex">Закрыть указатель</button><div id="entries"></div><small class="disclosure" id="count"></small></aside>
+<section class="work"><div class="bar"><button id="prev" aria-label="Предыдущий экран">‹</button><button id="next" aria-label="Следующий экран">›</button><h1 id="screenname"></h1><select id="state" aria-label="Сценарий"></select><button id="expand" aria-label="Свернуть или открыть указатель">Во всю ширину</button></div>
+<div id="stage"><div id="frame-wrap"><iframe title="Интерактивный экран LerNET" id="screenframe"></iframe></div></div></section></main>
+<dialog id="detail"><div class="dialog-head"><h2 id="modal-title"></h2><button id="close">Закрыть</button></div><div class="notes" id="notes"></div></dialog>
+<script id="data" type="application/json">__BUNDLE__</script>
+<script>
+"use strict";
+const M=JSON.parse(document.getElementById("data").textContent), $=id=>document.getElementById(id);
+const appFrame=$("screenframe"), box=$("frame-wrap"), stage=$("stage");
+const escapeText=v=>String(v).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let platform,screen,variant,study,phase=0,timer=null,filtered=[];
+const byId=Object.fromEntries(M.screens.map(s=>[s.id,s]));
+function parse(){const [p,id,state]=decodeURIComponent(location.hash.slice(1)).split("/");return {p:["windows","android"].includes(p)?p:(innerWidth<=650?"android":"windows"),id:byId[id]?id:({"graph-layout":"graph","expert-schema":"routes"}[id]||"profile"),state:state||"ready"};}
+function select(p,id,state="ready"){
+  platform=p;screen=id;variant=byId[id].variants.includes(state)?state:"ready";
+  try{history.replaceState(null,"","#"+[p,id,variant].join("/"));}catch{}
+  buildIndex();sync();
+  const boot={platform:p,route:"#"+id+(variant==="ready"?"":"?state="+variant)};
+  const code="<script>window.lerWorkbench="+JSON.stringify(boot)+";window.workbenchMedia="+JSON.stringify(M.media)+";<"+"/script>";
+  appFrame.srcdoc=M.document.replace("<!--WORKBENCH_BOOT-->",code);
+  resize();
+}
+function sync(){
+  document.querySelectorAll("[data-platform]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.platform===platform));
+  $("screenname").textContent=byId[screen].title;
+  $("state").innerHTML=byId[screen].variants.map(v=>'<option value="'+v+'">'+escapeText(M.states[v]||v)+'</option>').join("");$("state").value=variant;
+  $("state").disabled=byId[screen].variants.length===1;
+  document.querySelectorAll("#entries [data-screen]").forEach(b=>{if(b.dataset.screen===screen)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
+}
+function buildIndex(){
+  const q=$("find").value.toLocaleLowerCase("ru").trim();
+  filtered=M.screens.filter(s=>(s.title+" "+s.group+" "+s.purpose).toLocaleLowerCase("ru").includes(q));
+  $("entries").innerHTML=M.groups.map(group=>{
+    const list=filtered.filter(s=>s.group===group);
+    return list.length?'<h2>'+escapeText(group)+'</h2>'+list.map(s=>'<button data-screen="'+s.id+'">'+escapeText(s.title)+'</button>').join(""):"";
+  }).join("")||"<p>Совпадений нет.</p>";
+  $("count").textContent=filtered.length+" из "+M.screens.length+" экранов · учебные данные";
+}
+function resize(){
+  const width=stage.clientWidth,height=stage.clientHeight;if(!width||!height)return;
+  const android=platform==="android";box.className=android?"android":"";
+  const w=android?Math.min(width,412):Math.max(1080,width), h=android?Math.min(height,900):Math.max(682,height);
+  const scale=Math.min(1,width/w,height/h);
+  box.style.width=Math.floor(w*scale)+"px";box.style.height=Math.floor(h*scale)+"px";
+  Object.assign(appFrame.style,{width:w+"px",height:h+"px",transform:"scale("+scale+")"});
+}
+function catalogue(show){document.body.classList.toggle("catalog-visible",show);$("openindex").setAttribute("aria-expanded",show);if(show)$("find").focus();}
+function step(amount){if(!filtered.length)return;const i=filtered.findIndex(s=>s.id===screen);select(platform,filtered[(i+amount+filtered.length)%filtered.length].id);}
+$("find").oninput=()=>{buildIndex();sync()};$("entries").onclick=e=>{const b=e.target.closest("[data-screen]");if(b){select(platform,b.dataset.screen);catalogue(false)}};
+document.querySelectorAll("[data-platform]").forEach(b=>b.onclick=()=>select(b.dataset.platform,screen,variant));
+$("state").onchange=e=>select(platform,screen,e.target.value);$("prev").onclick=()=>step(-1);$("next").onclick=()=>step(1);
+$("openindex").onclick=()=>catalogue(true);$("closeindex").onclick=()=>catalogue(false);
+$("expand").onclick=()=>{document.body.classList.toggle("spacious");$("expand").textContent=document.body.classList.contains("spacious")?"Указатель":"Во всю ширину";resize()};
+function textNotes(){
+ const gallery=M.native?.length?'<details style="margin-top:16px"><summary>Кадры локальной сборки · '+M.native.length+'</summary>'+M.native.map(s=>'<figure style="margin:15px 0;padding:0 0 10px;border-bottom:1px solid #485b50"><figcaption style="margin-bottom:5px">'+escapeText(s.title)+'</figcaption><img loading="lazy" alt="'+escapeText(s.title)+'" src="'+s.image+'" style="max-width:100%;max-height:70vh;display:block;margin:auto"></figure>').join("")+'</details>':'';
+ return gallery+M.feel.map(([name,gesture,tradeoff])=>'<section><h3>'+escapeText(name)+'</h3><p>'+escapeText(gesture)+'</p><p><strong>Что ещё проверить.</strong> '+escapeText(tradeoff)+'</p></section>').join("");
+}
+$("feel").onclick=()=>{$("modal-title").textContent="Как ощущается управление";$("notes").innerHTML=textNotes();$("detail").showModal()};
+const studies={radio:{title:"Клавиша приёмника",seq:Array.from({length:7},(_,i)=>"radio-"+i),text:["Верхний упор","Свободный ход","Ход вниз","Середина хода","Захват защёлки","Посадка","Зафиксирована"]},deck:{title:"Ход кассеты",seq:["deck","deck-7","deck-12","deck-17","deck-28","deck-34"],text:["Кассета зафиксирована","Кулачки открываются","Носитель поднимается","Кассета выведена из паза","Носитель входит в направляющие","Замки закрыты"]},
+lever:{title:"Постоянный туннель",seq:["lever","lever-6","lever-12","lever-18"],text:["Верхний упор · выключено","Поворот оси","Ход вниз","Нижний упор · включено"]},
+drums:{title:"Барабан IPv4",seq:["drums","drums-6","drums-11"],text:["Октет 53","Промежуток между гранями","Октет 54"]},
+folder:{title:"Обложка папки",seq:["folder","folder-14"],text:["Папка закрыта","Папка раскрыта"]},
+power:{title:"Ход кнопки",seq:["power-neutral","power-neutral-8"],text:["Клавиша отпущена","Клавиша утоплена"]}};
+function showPart(key){clearInterval(timer);timer=null;study=key;phase=0;const spec=studies[key];
+  $("notes").innerHTML='<div style="display:flex;flex-wrap:wrap;gap:5px;margin:12px 0">'+Object.entries(studies).map(([id,s])=>'<button data-study="'+id+'" aria-pressed="'+(id===key)+'">'+s.title+'</button>').join("")+'</div><figure style="margin:0;padding:10px;background:#12201e;border-radius:8px"><img id="phase" alt="" style="display:block;width:100%;height:min(40vh,285px);object-fit:contain"><figcaption id="phase-title" style="text-align:center;margin:8px"></figcaption></figure><div style="display:flex;gap:9px;align-items:center;margin-top:12px"><button id="play">Воспроизвести</button><input id="scrub" aria-label="Фаза механизма" type="range" min="0" max="'+(spec.seq.length-1)+'" step="1" value="0" style="flex:1"></div>';
+  function draw(){ $("phase").src=M.media[spec.seq[phase]];$("phase-title").textContent=spec.text[phase];$("scrub").value=phase }
+  $("notes").querySelectorAll("[data-study]").forEach(b=>b.onclick=()=>showPart(b.dataset.study));
+  $("scrub").oninput=e=>{clearInterval(timer);timer=null;$("play").textContent="Воспроизвести";phase=Number(e.target.value);draw()};
+  $("play").onclick=()=>{if(timer){clearInterval(timer);timer=null;$("play").textContent="Воспроизвести"}else{$("play").textContent="Остановить";timer=setInterval(()=>{phase=(phase+1)%spec.seq.length;draw()},400)}};draw();
+}
+$("parts").onclick=()=>{$("modal-title").textContent="Механика · Blender";showPart("deck");$("detail").showModal()};
+$("close").onclick=()=>$("detail").close();$("detail").onclose=()=>{clearInterval(timer);timer=null};
+window.addEventListener("message",e=>{const m=e.data;if(e.source!==appFrame.contentWindow||m?.kind!=="lernet-design"||!byId[m.screen])return;
+  screen=m.screen;variant=m.variant;try{history.replaceState(null,"","#"+[platform,screen,variant].join("/"));}catch{}sync();});
+window.addEventListener("hashchange",()=>{const r=parse();select(r.p,r.id,r.state)});
+new ResizeObserver(resize).observe(stage);const first=parse();select(first.p,first.id,first.state);
+</script></body></html>

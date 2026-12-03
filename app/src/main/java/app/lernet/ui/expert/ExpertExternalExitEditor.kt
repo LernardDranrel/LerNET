@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -173,7 +171,6 @@ internal fun ExpertExternalExitEditor(
                 },
                 enabled = !busy && errors.isEmpty() && kind != ExternalExitKind.CORPORATE_INTERFACE,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF275C47), contentColor = Color.White),
             ) { Text(stringResource(if (busy) R.string.expert_external_saving else R.string.expert_node_accept)) }
         },
         dismissButton = { InstrumentAuxKey(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } },

@@ -38,10 +38,12 @@ data class PolicyDnsSettings(
         (mode == PolicyDnsMode.SYSTEM || validServer(server))
 
     companion object {
-        fun validServer(value: String): Boolean {
+        fun validServer(value: String): Boolean = validIpv4(value, unicastOnly = true)
+
+        fun validIpv4(value: String, unicastOnly: Boolean = false): Boolean {
             val parts = value.split('.')
             return parts.size == 4 && parts.withIndex().all { (index, part) ->
-                serverPartIssue(part, first = index == 0) == null
+                serverPartIssue(part, first = unicastOnly && index == 0) == null
             }
         }
 

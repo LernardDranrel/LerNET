@@ -68,7 +68,7 @@ class DesktopHomeV3RenderTest {
             shot(scene, "windows-v3-home")
             val all = texts(scene)
             listOf("Конфиги · 4", "Работа", "Дом", "Отключено", "Правила", "Журнал",
-                "Пропущенные условия", "Анализ сети ↗").forEach { assertThat(all).contains(it) }
+                "Пропущенные условия", "Сеть").forEach { assertThat(all).contains(it) }
             assertThat(all).doesNotContain("Последние запросы")
             assertThat(all).doesNotContain("Режим подключения")
             assertThat(all.any { "Telegram с телефона" in it && "не работает" in it }).isTrue()
@@ -184,7 +184,7 @@ class DesktopHomeV3RenderTest {
             File("build/expert-ui-review/windows-vpn-sidebar-subscription.png")
                 .copyTo(File("/workspace/projects/LerNET-ui3/out/vpn-sidebar/windows-vpn-sidebar-subscription.png"), overwrite = true)
             val all = texts(scene)
-            listOf("Конфиги · 4", "Работа", "Подписка · example.com", "Сингапур", "Токио", "Анализ сети ↗").forEach {
+            listOf("Конфиги · 4", "Работа", "Подписка · example.com", "Сингапур", "Токио", "Сеть").forEach {
                 assertThat(all).contains(it)
             }
         } finally {

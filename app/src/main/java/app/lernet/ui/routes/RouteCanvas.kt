@@ -1,17 +1,15 @@
 package app.lernet.ui.routes
 
-import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentIconKey
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -32,11 +30,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -51,7 +50,6 @@ import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.theme.LerNetAccent
 import app.lernet.ui.theme.LerNetDimens
 import app.lernet.ui.theme.LerNetWarn
-import app.lernet.ui.theme.lernetButton
 import io.github.xingray.compose.infinitecanvas.AnchorPosition
 import io.github.xingray.compose.infinitecanvas.CanvasMode
 import io.github.xingray.compose.infinitecanvas.CanvasNode
@@ -64,15 +62,14 @@ internal class LayoutCapture {
     var latest: Map<String, CanvasPoint> = emptyMap()
 }
 
-private data class RuleDragGhost(val id: String, val delta: Offset)
 
 @Composable
 internal fun RouteCanvas(
     state: RouteEditorUiState,
     capture: LayoutCapture,
     onIntent: (RouteEditorIntent) -> Unit,
-    onHelp: () -> Unit,
     modifier: Modifier = Modifier,
+    focusBranch: String? = null, initialSelection: String? = null,
 ) {
     val canvasState = rememberSchemaCanvasState(state.ownerId)
     var centerRequest by remember { mutableStateOf(0) }
@@ -85,17 +82,16 @@ internal fun RouteCanvas(
     val row = with(density) { 300.dp.toPx() }
     val ruleWidth = with(density) { 210.dp.toPx() }
     val pipeWidth = with(density) { 180.dp.toPx() }
-    val points = remember(visible, pipes, state.layout, column, row, ruleWidth, pipeWidth) {
-        CanvasGraph.layout(visible, pipes, state.layout, column, row, ruleWidth, pipeWidth)
+    val points = remember(visible, pipes, state.layout, column, row, ruleWidth, pipeWidth, density.density) {
+        CanvasGraph.layout(visible, pipes, state.layout, column, row, ruleWidth, pipeWidth, density.density)
     }
     val board = remember { AnchorBoard() }
-    var dragGhost by remember { mutableStateOf<RuleDragGhost?>(null) }
+    LaunchedEffect(state.ownerId, focusBranch) { initialSelection?.let { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it))) } }
     var openChannel by remember(state.ownerId) { mutableStateOf<String?>(null) }
     val freePipes = state.extraPipes.filter { name -> state.nodes.none { it.pipeName == name } }.toSet()
     val nodes = canvasNodes(
         visible, pipes, freePipes, points, holders, board, state.canvasSelection,
-        canvasState.viewport.scale, state.routesLocked, canvasState.canvasMode == CanvasMode.Pan,
-        onIntent, onDragGhost = { dragGhost = it },
+        state.routesLocked || state.saving, onIntent,
         onOpenChannel = { name ->
             onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.pipe(name)))
             openChannel = name
@@ -128,11 +124,16 @@ internal fun RouteCanvas(
         }
     }
     Column(modifier.fillMaxSize()) {
-        SchemaCanvasControls(canvasState, onHelp = onHelp, onCenter = { centerRequest++ },
+        SchemaCanvasControls(canvasState, onCenter = { centerRequest++ },
+            overview = { BoardOverview(canvasState, nodes.map { node ->
+                Rect(Offset(node.state.x,node.state.y), Size((if (CanvasIds.isPipe(node.id)) 180f else 210f)*density.density,
+                    (board.sizes[node.id]?.second ?: (104f*density.density))))
+            },canvasSize) },
+            onAlign = if (state.layout.keys.any { it.startsWith("pin:") }) ({ onIntent(RouteEditorIntent.ClearPins); centerRequest++ }) else null,
             modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding),
             zoomAnchor = Offset(canvasSize.width / 2f, canvasSize.height / 2f))
         CanvasNotices(state, onIntent)
-        CanvasBoard(canvasState, nodes, board, points, visible, canvasState.canvasMode == CanvasMode.Pan, state, dragGhost, centerRequest, canvasSize, { canvasSize = it }, onIntent)
+        CanvasBoard(canvasState, nodes, board, points, visible, canvasState.canvasMode == CanvasMode.Pan, state, centerRequest, canvasSize, { canvasSize = it }, onIntent, focusBranch)
     }
     openChannel?.let { name ->
         ChannelDetailsDialog(name, state.nodes) {
@@ -151,11 +152,10 @@ private fun ColumnScope.CanvasBoard(
     visible: List<RuleNodeRecord>,
     panning: Boolean,
     state: RouteEditorUiState,
-    dragGhost: RuleDragGhost?,
     centerRequest: Int,
     canvasSize: IntSize,
     onSize: (IntSize) -> Unit,
-    onIntent: (RouteEditorIntent) -> Unit,
+    onIntent: (RouteEditorIntent) -> Unit, focusBranch: String?,
 ) {
     val vertical = CanvasGraph.isVertical(state.layout)
     val viewport = canvasState.viewport
@@ -163,18 +163,16 @@ private fun ColumnScope.CanvasBoard(
     val offset = viewport.offset
     val rects = canvasScreenRects(board, scale, offset.x, offset.y)
     var handledCenterRequest by remember { mutableStateOf(0) }
-    var centered by remember(state.ownerId) { mutableStateOf(false) }
+    var centered by remember(state.ownerId, focusBranch) { mutableStateOf(false) }
     val density = LocalDensity.current
-    LaunchedEffect(canvasSize, state.loading, points[CanvasIds.ROOT], centerRequest) {
-        val root = points[CanvasIds.ROOT] ?: return@LaunchedEffect
-        if (!centered && viewport.offset != Offset.Zero) centered = true
-        if (!state.loading && (!centered || centerRequest != handledCenterRequest) && canvasSize.width > 0) {
-            val halfCard = with(density) { 105.dp.toPx() }
-            viewport.offset = Offset(
-                canvasSize.width / 2f - (root.x + halfCard) * viewport.scale,
-                22f - root.y * viewport.scale
-            )
-            centered = true
+    LaunchedEffect(canvasSize, state.loading, focusBranch, centerRequest) {
+        if (!state.loading && (!centered || centerRequest != handledCenterRequest)) {
+            val keys = listOf(focusBranch?.let(CanvasIds::rule) ?: CanvasIds.ROOT) +
+                visible.filter { it.parentId == focusBranch }.map { CanvasIds.rule(it.id) }
+            val cards = keys.mapNotNull { key -> points[key]?.let {
+                Rect(Offset(it.x,it.y), Size(210f*density.density, 160f*density.density))
+            } }
+            centered = frameBranch(canvasState, canvasSize, cards, 12f*density.density)
             handledCenterRequest = centerRequest
         }
     }
@@ -195,7 +193,7 @@ private fun ColumnScope.CanvasBoard(
             ),
     ) {
         SchemaCanvas(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().testTag("expert-branch-map"),
             state = canvasState,
             nodes = nodes,
         )
@@ -209,34 +207,6 @@ private fun ColumnScope.CanvasBoard(
             canBreak = !state.routesLocked,
             onBreak = { edge -> onIntent(RouteEditorIntent.RequestBreakEdge(edge)) },
         )
-        val draggedNode = dragGhost?.let { ghost -> visible.firstOrNull { it.id == ghost.id } }
-        val draggedRect = draggedNode?.let { rects[CanvasIds.rule(it.id)] }
-        if (dragGhost != null && draggedNode != null && draggedRect != null) {
-            val branching = visible.any { it.parentId == draggedNode.id }
-            Box(
-                Modifier
-                    .offset {
-                        IntOffset(
-                            (draggedRect.left + dragGhost.delta.x * scale).roundToInt(),
-                            (draggedRect.top + dragGhost.delta.y * scale).roundToInt(),
-                        )
-                    }
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        shadowElevation = 16.dp.toPx()
-                    }
-                    .width(210.dp)
-                    .border(3.dp, LerNetAccent, RoundedCornerShape(8.dp)),
-            ) {
-                RuleNodeContent(
-                    draggedNode, RouteFolders.priorityRank(visible, draggedNode), branching,
-                    unavailable = draggedNode.id in androidInactiveRuleIds(visible),
-                    onEdit = {}, onDelete = {}
-                )
-            }
-        }
         val selectedNode = visible.firstOrNull { CanvasIds.rule(it.id) == state.canvasSelection }
         val selectedRect = state.canvasSelection?.let { rects[it] }
         val buttonSize = with(density) { LerNetDimens.iconButtonSize.toPx() }
@@ -250,7 +220,7 @@ private fun ColumnScope.CanvasBoard(
                 }
             }
         }
-        if (!state.routesLocked && dragGhost == null && selectedNode != null && selectedRect != null) {
+        if (!state.routesLocked && selectedNode != null && selectedRect != null) {
             val buttonTop = selectedRect.bottom + buttonGap
             if (selectedRect.bottom > 0f &&
                 selectedRect.right > 0f &&
@@ -315,11 +285,8 @@ private fun canvasNodes(
     holders: MutableMap<String, CanvasNodeState>,
     board: AnchorBoard,
     selectedId: String?,
-    scale: Float,
     locked: Boolean,
-    panning: Boolean,
     onIntent: (RouteEditorIntent) -> Unit,
-    onDragGhost: (RuleDragGhost?) -> Unit,
     onOpenChannel: (String) -> Unit,
 ): List<CanvasNode> {
     val inactive = androidInactiveRuleIds(nodes)
@@ -328,7 +295,7 @@ private fun canvasNodes(
     val root = CanvasNode(
         id = CanvasIds.ROOT,
         modifier = Modifier
-            .width(210.dp)
+            .width(210.dp).boardDrag(CanvasIds.ROOT, rootState, locked, onIntent).testTag("branch-map-root")
             .then(selectionBorder(selectedId == CanvasIds.ROOT))
             .clickable { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.ROOT)) }
             .trackNode(board, CanvasIds.ROOT),
@@ -345,12 +312,7 @@ private fun canvasNodes(
             holder(holders, CanvasIds.rule(node.id), points, fixed = true),
             onIntent,
             selected = selectedId == CanvasIds.rule(node.id),
-            siblings = RouteFolders.children(nodes, node.parentId),
-            points = points,
-            scale = scale,
             locked = locked,
-            panning = panning,
-            onDragGhost = onDragGhost,
         )
     }
     val pipeNodes = pipes.map { name ->
@@ -360,7 +322,7 @@ private fun canvasNodes(
         CanvasNode(
             id = CanvasIds.pipe(name),
             modifier = Modifier
-                .width(180.dp)
+                .width(180.dp).boardDrag(CanvasIds.pipe(name), pipeState, locked, onIntent)
                 .border(2.dp, LerNetWarn, RoundedCornerShape(8.dp))
                 .then(selectionBorder(selectedId == CanvasIds.pipe(name)))
                 .trackNode(board, CanvasIds.pipe(name)),
@@ -425,61 +387,13 @@ private fun ruleNode(
     nodeState: CanvasNodeState,
     onIntent: (RouteEditorIntent) -> Unit,
     selected: Boolean,
-    siblings: List<RuleNodeRecord>,
-    points: Map<String, CanvasPoint>,
-    scale: Float,
     locked: Boolean,
-    panning: Boolean,
-    onDragGhost: (RuleDragGhost?) -> Unit,
 ): CanvasNode {
-    var dragging by remember(node.id) { mutableStateOf(false) }
-    var dragDelta by remember(node.id) { mutableStateOf(Offset.Zero) }
-    val latestIntent by rememberUpdatedState(onIntent)
-    val latestGhost by rememberUpdatedState(onDragGhost)
-    val siblingIds = siblings.filterNot { it.isElseRule() }.map { it.id }
-    val drag = if (locked || panning || node.isElseRule()) {
-        Modifier
-    } else {
-        Modifier.pointerInput(node.id, siblingIds, scale) {
-            var origin = Offset.Zero
-            detectDragGestures(
-                onDragStart = {
-                    origin = Offset(nodeState.x, nodeState.y)
-                    dragDelta = Offset.Zero
-                    dragging = true
-                    latestGhost(RuleDragGhost(node.id, dragDelta))
-                    latestIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(node.id)))
-                },
-                onDrag = { change, amount ->
-                    change.consume()
-                    dragDelta += amount
-                    latestGhost(RuleDragGhost(node.id, dragDelta))
-                },
-                onDragEnd = {
-                    val landedX = origin.x + dragDelta.x
-                    val to = siblingIds.filterNot { it == node.id }.count { id ->
-                        (points[CanvasIds.rule(id)]?.x ?: Float.MAX_VALUE) < landedX
-                    }
-                    dragging = false
-                    latestGhost(null)
-                    val from = siblingIds.indexOf(node.id)
-                    if (from != to) {
-                        latestIntent(RouteEditorIntent.ReorderSiblings(node.parentId, movedIds(siblingIds, from, to)))
-                    }
-                },
-                onDragCancel = {
-                    dragging = false
-                    latestGhost(null)
-                },
-            )
-        }
-    }
     board.bind(CanvasIds.rule(node.id), nodeState)
     return CanvasNode(
         id = CanvasIds.rule(node.id),
         modifier = Modifier
-            .width(210.dp)
-            .graphicsLayer { alpha = if (dragging) .35f else 1f }
+            .width(210.dp).testTag("branch-map-node:" + node.id)
             .border(
                 2.dp,
                 if (unavailable ||
@@ -493,18 +407,13 @@ private fun ruleNode(
                 },
                 RoundedCornerShape(8.dp)
             )
-            .then(selectionBorder(selected || dragging))
-            .then(drag)
+            .then(selectionBorder(selected))
+            .boardDrag(CanvasIds.rule(node.id), nodeState, locked, onIntent)
             .clickable { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(node.id))) }
             .trackNode(board, CanvasIds.rule(node.id)),
         state = nodeState,
         content = {
-            RuleNodeContent(
-                node, rank, branching,
-                unavailable = unavailable,
-                onEdit = { onIntent(RouteEditorIntent.Edit(node.id)) },
-                onDelete = { onIntent(RouteEditorIntent.RequestDelete(node.id)) }
-            )
+            RuleNodeContent(node, rank, branching, unavailable)
         },
     )
 }
@@ -514,8 +423,6 @@ private fun RuleNodeContent(
     node: RuleNodeRecord,
     rank: Int,
     branching: Boolean,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
     unavailable: Boolean = false
 ) {
     SchemaNodeSurface {
@@ -561,23 +468,7 @@ private fun RuleNodeContent(
         } else {
             OutcomeStub(node.action, node.pipeName, branching)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            InstrumentAuxKey(
-                onClick = onEdit,
-                modifier = Modifier.weight(1f).lernetButton(),
-            ) {
-                Icon(LerNetSymbols.edit(), contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.canvas_properties))
-            }
-            InstrumentIconKey(onClick = onDelete) {
-                Icon(
-                    LerNetSymbols.delete(),
-                    contentDescription = stringResource(R.string.rule_delete_node),
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
+
     }
 }
 
@@ -639,5 +530,26 @@ private fun SyncCanvasLinks(
                     )
                 }
             }
+    }
+}
+
+/** Deliberate node movement edits its position only. The list owns rule priority. */
+@Composable
+private fun Modifier.boardDrag(key: String, node: CanvasNodeState, locked: Boolean, onIntent: (RouteEditorIntent) -> Unit): Modifier {
+    val send by rememberUpdatedState(onIntent)
+    if (locked) return this
+    return pointerInput(key, node) {
+        var start = Offset.Zero
+        detectDragGesturesAfterLongPress(
+            onDragStart = { start = Offset(node.x, node.y); send(RouteEditorIntent.SelectCanvas(key)) },
+            onDragCancel = { node.x = start.x; node.y = start.y },
+            onDragEnd = {
+                if (node.x != start.x || node.y != start.y) send(RouteEditorIntent.PinNode(key, CanvasPoint(node.x / density, node.y / density)))
+            }
+        ) { change, amount ->
+            change.consume()
+            node.x = (node.x + amount.x).coerceIn(-100000f*density, 100000f*density)
+            node.y = (node.y + amount.y).coerceIn(-100000f*density, 100000f*density)
+        }
     }
 }

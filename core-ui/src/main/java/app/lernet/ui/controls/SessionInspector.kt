@@ -20,7 +20,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.lernet.engine.policy.TunnelReachability
 
-data class InspectorReading(val label: String, val value: String, val tone: Color = LightGuide.muted, val evidence: String? = null)
+data class InspectorReading(val label: String, val value: String, val tone: Color = LightGuide.muted, val evidence: String? = null,
+    val serverDelay: ServerDelay? = null)
+
+data class ServerDelay(val millis: Long?)
 
 fun pathReadings(noNetwork: Boolean, serverMs: Long?, reachability: TunnelReachability, tunnelMs: Long? = null): List<InspectorReading> {
     val network = when {
@@ -29,8 +32,9 @@ fun pathReadings(noNetwork: Boolean, serverMs: Long?, reachability: TunnelReacha
             "Соединение с сервером измерялось через исходную сеть.")
         else -> InspectorReading("Исходная сеть", "Нет измерения")
     }
-    val server = if (serverMs == null) InspectorReading("Сервер VPN", "Нет измерения") else
-        InspectorReading("Сервер VPN", "Ответ за $serverMs мс", LightGuide.success, "Измерено время установки TCP-соединения до сервера.")
+    val server = if (serverMs == null) InspectorReading("Сервер VPN", "Нет измерения", serverDelay = ServerDelay(null)) else
+        InspectorReading("Сервер VPN", "Ответ за $serverMs мс", LightGuide.success,
+            "Измерено время установки TCP-соединения до сервера.", ServerDelay(serverMs))
     val tunnel = when (reachability) {
         TunnelReachability.UNCHECKED -> InspectorReading("Трафик через VPN", "Нет измерения")
         TunnelReachability.RETRYING -> InspectorReading("Трафик через VPN", "Повторная проверка", LightGuide.warning)
@@ -53,33 +57,39 @@ fun InstrumentLamp(tone: Color, modifier: Modifier = Modifier) {
 /** Details scroll inside the panel. Its heading and report action retain their positions. */
 @Composable
 fun SessionInspector(
-    title: String, readings: List<InspectorReading>, onReport: () -> Unit, modifier: Modifier = Modifier, onJournal: (() -> Unit)? = null,
+    title: String, readings: List<InspectorReading>, onReport: (() -> Unit)?, modifier: Modifier = Modifier, onJournal: (() -> Unit)? = null,
 ) {
     var expanded by rememberSaveable(title) { mutableStateOf<String?>(null) }
     Column(modifier.fillMaxHeight().instrumentRail().padding(14.dp).testTag("session_inspector"),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = LightGuide.ink)
-        HorizontalDivider(color = LightGuide.rim)
+        PrintedDivider()
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            readings.firstOrNull { it.serverDelay != null }?.let { server ->
+                DelayMeter(requireNotNull(server.serverDelay).millis, server.evidence?.let {
+                    { expanded = if (expanded == server.label) null else server.label }
+                })
+            }
             readings.forEach { reading ->
                 val detail = reading.evidence
                 val open = expanded == reading.label
                 val inspect = if (detail == null) Modifier else Modifier.clickable(role = Role.Button) {
                     expanded = if (open) null else reading.label
                 }.testTag("evidence_" + reading.label)
-                Row(Modifier.fillMaxWidth().then(inspect).padding(vertical = 3.dp), verticalAlignment = Alignment.Top,
+                Row(Modifier.fillMaxWidth().then(inspect).padding(vertical = 10.dp), verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     InstrumentLamp(reading.tone, Modifier.padding(top = 5.dp))
                     Column {
                         Text(reading.label, style = MaterialTheme.typography.labelLarge, color = LightGuide.ink)
-                        Text(reading.value, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
+                        Text(reading.value, style = MaterialTheme.typography.bodySmall, color = LightGuide.phosphor)
                         if (open && detail != null) Text(detail, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodySmall, color = LightGuide.accent)
                     }
                 }
+                HorizontalDivider(color=LightGuide.outlineMuted)
             }
         }
         if (onJournal != null) LightGuideKey("Журнал сеанса", onJournal, Modifier.fillMaxWidth().testTag("inspector_journal"))
-        LightGuideKey("Открыть отчёт сети", onReport, Modifier.fillMaxWidth())
+        if (onReport != null) LightGuideKey("Открыть отчёт сети", onReport, Modifier.fillMaxWidth())
     }
 }

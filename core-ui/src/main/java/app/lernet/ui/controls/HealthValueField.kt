@@ -24,11 +24,11 @@ fun HealthValueField(label: String, value: String, maximum: Int, seconds: Boolea
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         InstrumentIconKey({ step(-1) }, Modifier.semantics { contentDescription = "Уменьшить — $label" },
-            enabled = enabled && (number == null || number > BigDecimal.ONE)) { Text("−") }
+            enabled = enabled && (number == null || number > BigDecimal.ONE)) { KeyIcon(KeyGlyph.Remove) }
         InstrumentField(value, { if (mask.matches(it)) change(it) }, Modifier.weight(1f), label = { Text(label) },
             singleLine = true, readOnly = !enabled, isError = number == null || number < BigDecimal.ONE || number > limit,
             keyboardOptions = KeyboardOptions(keyboardType = if (seconds) KeyboardType.Decimal else KeyboardType.Number))
         InstrumentIconKey({ step(1) }, Modifier.semantics { contentDescription = "Увеличить — $label" },
-            enabled = enabled && (number == null || number < limit)) { Text("+") }
+            enabled = enabled && (number == null || number < limit)) { KeyIcon(KeyGlyph.Add) }
     }
 }

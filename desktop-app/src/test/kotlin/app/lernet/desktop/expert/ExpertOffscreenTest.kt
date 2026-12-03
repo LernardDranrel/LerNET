@@ -82,7 +82,7 @@ class ExpertOffscreenTest {
         }
         try {
             repeat(3) { scene.render(0).close() }
-            click(scene, "Схема")
+            click(scene, "Маршруты")
             val view = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
             view.config[SemanticsActions.OnClick].action!!.invoke()
             repeat(3) { scene.render(0).close() }
@@ -160,8 +160,8 @@ class ExpertOffscreenTest {
             screenshot(scene, "overview")
             assertThat(nodes(scene).any { texts(it).contains("Общий") }).isTrue()
             // v3 sections (m3): «Выходы» became «Конфиги», connections live in «События», protection is «Защита и DNS».
-            listOf("Схема", "Проверка пути", "Выходы", "События", "Защита и DNS").forEach { title ->
-                openExpertNavigation(scene)
+            listOf("Маршруты", "Проверка пути", "Выходы", "События", "Защита и DNS").forEach { title ->
+                if (title == "Защита и DNS") openExpertNavigation(scene)
                 val navigation = nodes(scene).first {
                     texts(it).contains(title) && it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
@@ -169,23 +169,29 @@ class ExpertOffscreenTest {
                 screenshot(
                     scene,
                     when (title) {
-                        "Схема" -> "schema"
+                        "Маршруты" -> "schema"
                         "Проверка пути" -> "preview"
                         "Выходы" -> "exits"
                         "События" -> "events"
                         else -> "protection"
                     }
                 )
-                if (title == "Схема") {
-                    assertThat(nodes(scene).any { "Схема правил" in texts(it) }).isTrue()
-                    click(scene, "Расположение")
-                    assertThat(
-                        nodes(scene).count { node ->
-                            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any {
-                                it.startsWith("Канал: Общий выход.")
-                            }
-                        }
-                    ).isEqualTo(1)
+                if (title == "Маршруты") {
+                    fun tab(tag: String) = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+                    fun selected(tag: String) = tab(tag).config[SemanticsProperties.Selected]
+                    assertThat(selected("branch-map-open")).isTrue()
+                    tab("branch-list-open").config[SemanticsActions.OnClick].action!!.invoke()
+                    repeat(4) { scene.render(0).close() }
+                    assertThat(selected("branch-list-open")).isTrue()
+                    assertThat(nodes(scene).none { "Расположение" in texts(it) }).isTrue()
+                    tab("branch-map-open").config[SemanticsActions.OnClick].action!!.invoke()
+                    screenshot(scene, "routing-board")
+                    assertThat(selected("branch-map-open")).isTrue()
+                    assertThat(selected("branch-list-open")).isFalse()
+                    val fit = nodes(scene).firstOrNull { "Вписать" in texts(it) }
+                    fit?.config?.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+                    repeat(4) { scene.render(0).close() }
+                    assertThat(nodes(scene).any { "Общий выход" in texts(it) }).isTrue()
                 }
             }
             assertThat(intents).isEmpty()
@@ -542,7 +548,8 @@ class ExpertOffscreenTest {
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun openExpertNavigation(scene: ImageComposeScene): Boolean {
     fun find(node: SemanticsNode): SemanticsNode? {
-        if (node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Разделы ▾" } &&
+        if ((node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Инструменты ▾" } ||
+                "Инструменты" in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()) &&
             node.config.getOrNull(SemanticsActions.OnClick) != null) return node
         return node.children.firstNotNullOfOrNull(::find)
     }

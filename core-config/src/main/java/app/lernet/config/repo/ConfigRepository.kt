@@ -62,6 +62,15 @@ data class RuleNodeRecord(
     val processes: List<String> = emptyList(),
 )
 
+class DeletedProfile internal constructor(
+    internal val profile: ProfileEntity,
+    internal val outbounds: List<OutboundEntity>,
+    internal val rules: List<RuleNodeEntity>,
+    internal val memberships: List<GroupMemberEntity>,
+) {
+    val name: String get() = profile.name
+}
+
 class ConfigRepository(
     private val profileDao: ProfileDao,
     private val outboundDao: OutboundDao,
@@ -141,13 +150,7 @@ class ConfigRepository(
                 canvasLayout = profile.canvasLayout,
                 modeOverride = profile.modeOverride,
             ) },
-            rules = chosenRules.map { rule -> TransferRule(
-                id = rule.id, ownerId = rule.profileId, parentId = rule.parentId,
-                enabled = rule.enabled, sortIndex = rule.sortIndex, action = rule.action,
-                pipeName = rule.pipeName, title = rule.title, apps = rule.apps,
-                processes = rule.processes,
-                domains = rule.domains, domainSuffixes = rule.domainSuffixes,
-                ipCidrs = rule.ipCidrs, geoip = rule.geoip, blocksJson = rule.blocksJson,
+            rules = chosenRules.map { rule -> rule.toTransferRule(
                 position = TransferCodec.pointInLayout(layouts[rule.profileId], rule.id),
             ) },
         ).withSelection(selectedProfileId, selectedFolderId))
@@ -479,6 +482,30 @@ class ConfigRepository(
         if (SubscriptionFolders.owned(profile.subscriptionUrl)) return false
         eraseProfile(profileId)
         return true
+    }
+
+    suspend fun deleteForUndo(profileId: String): DeletedProfile? = requireNotNull(database).withTransaction {
+        val profile = profileDao.getProfile(profileId) ?: return@withTransaction null
+        if (SubscriptionFolders.owned(profile.subscriptionUrl)) return@withTransaction null
+        val deleted = DeletedProfile(profile, outboundDao.listForProfile(profileId),
+            ruleNodeDao.listForProfile(profileId), groupMemberDao.listForProfile(profileId))
+        eraseProfile(profileId)
+        deleted
+    }
+
+    suspend fun undoDelete(deleted: DeletedProfile) = requireNotNull(database).withTransaction {
+        val id = deleted.profile.id
+        if (profileDao.getProfile(id) != null) return@withTransaction
+        profileDao.upsertProfile(deleted.profile)
+        outboundDao.upsertAll(deleted.outbounds)
+        ruleNodeDao.upsertAll(deleted.rules)
+        val editableFolders = groupDao.listGroups().filterNot { SubscriptionFolders.owned(it.subscriptionUrl) }.map { it.id }.toSet()
+        for (membership in deleted.memberships.filter { it.groupId in editableFolders }) {
+            val current = groupMemberDao.listForGroup(membership.groupId).toMutableList()
+            val position = current.indexOfFirst { it.sortIndex >= membership.sortIndex }
+            current.add(if (position < 0) current.size else position, membership)
+            groupMemberDao.replaceMembers(membership.groupId, current.mapIndexed { index, member -> member.copy(sortIndex = index) })
+        }
     }
 
     private suspend fun eraseProfile(profileId: String) {

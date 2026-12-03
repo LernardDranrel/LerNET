@@ -40,7 +40,7 @@ fun QuickConnectionPanel(status: String, detail: String?, active: String?, sourc
             if (expertExits != null) LightGuideKey("Открыть выходы схемы", expertExits, Modifier.fillMaxWidth())
             else if (!library) LightGuideKey("Сменить конфиг", { library = true }, Modifier.fillMaxWidth(), enabled = sources.isNotEmpty())
             else {
-                InstrumentField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Конфиг или папка") })
+                InstrumentSearch(query, { query = it }, "Конфиг или папка", Modifier.fillMaxWidth())
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
                     if (rows.isEmpty()) item { Text("Нет подходящих источников", Modifier.padding(12.dp), color = LightGuide.muted) }
                     items(rows, key = { (if (it.folder) "g:" else "p:") + it.id }) { row ->

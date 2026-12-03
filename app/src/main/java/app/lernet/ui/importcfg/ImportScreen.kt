@@ -1,5 +1,8 @@
 package app.lernet.ui.importcfg
 
+import app.lernet.ui.controls.instrumentDesk
+import app.lernet.ui.components.InstrumentPageBar
+
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentChoice
 import app.lernet.ui.controls.InstrumentCommand
@@ -35,8 +38,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,7 +114,7 @@ fun ImportScreen(
     ObserveImportClipboard(clipboard) { clipOffer = it }
     ObserveImportSaved(events, snackbar, onOpenRoutes, onSaved)
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = { ImportTopBar(requestBack) },
     ) { padding ->
@@ -169,14 +170,14 @@ private fun ObserveImportSaved(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ImportTopBar(onBack: () -> Unit) {
-    TopAppBar(
+    InstrumentPageBar(
         title = { Text(stringResource(R.string.import_title)) },
         navigationIcon = {
             InstrumentIconKey(onClick = onBack) {
                 Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back))
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+
     )
 }
 

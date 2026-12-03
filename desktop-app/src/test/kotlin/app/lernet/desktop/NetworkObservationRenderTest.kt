@@ -1,12 +1,20 @@
 package app.lernet.desktop
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import app.lernet.engine.net.observation.*
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Test
@@ -16,6 +24,35 @@ import java.io.File
 /** Detached render only: no window, controller, VPN service, system command or network request. */
 class NetworkObservationRenderTest {
     private var frameTime = 0L
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun theLastDnsRecordUsesTheWholeViewportAtLargeType() {
+        val base = fixtureSnapshot()
+        val dns = base.sources.first { it.id == "dns" }.copy(rows = (1..180).map {
+            EvidenceRow("row-$it", "DNS · интерфейс $it", mapOf("ServerAddresses" to "192.0.2.$it"))
+        })
+        val scene = ImageComposeScene(670, 520) {
+            app.lernet.ui.controls.InstrumentAppearance(150, true) {
+                MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                    DesktopNetworkObservation(base.copy(sources = listOf(dns)), null, false, null, {}, {}, {}, null, {}, {}, false, "")
+                }
+            }
+        }
+        try {
+            pumpFrames(scene)
+            clickTag(scene, "Сетевой путь")
+            clickTag(scene, "network-nav-DNS")
+            val page = allNodes(scene).single { tag(it) == "report_pages" }
+            assertTrue(page.boundsInRoot.height >= 515f)
+            checkNotNull(page.config[SemanticsActions.ScrollBy].action).invoke(0f, 45000f)
+            pumpFrames(scene)
+            val last = allNodes(scene).single { tag(it) == "network-row-row-180" }
+            assertTrue(last.boundsInRoot.top >= 0f && last.boundsInRoot.bottom <= 520f)
+            assertTrue(allNodes(scene).none { tag(it) == "network-menu" })
+            assertTrue(allNodes(scene).count { it.config.contains(SemanticsProperties.VerticalScrollAxisRange) } == 1)
+            saveFrame(scene, File("build/observation-previews/network-large-type-last.png"))
+        } finally { scene.close() }
+    }
     @OptIn(ExperimentalComposeUiApi::class)
     @Test fun renderPinnedBeforeAndAfterWithoutOpeningApplication() {
         File("build/observation-previews").mkdirs()
@@ -57,40 +94,125 @@ class NetworkObservationRenderTest {
             try {
                 pumpFrames(scene)
                 saveFrame(scene, File(destination, "network-$width.png"))
+                val menuKey = allNodes(scene).single { tag(it) == "network-menu" }
+                assertTrue(menuKey.config[SemanticsProperties.ContentDescription].contains("Меню отчёта"))
+                assertTrue(allNodes(scene).none { tag(it) == "network-export" })
+                val tabs = allNodes(scene).single { tag(it) == "Выводы" }.boundsInRoot
+                assertTrue(menuKey.boundsInRoot.bottom <= tabs.top)
+                val center = menuKey.boundsInRoot.center
+                scene.sendPointerEvent(PointerEventType.Press, center, buttons = PointerButtons(isPrimaryPressed = true))
+                scene.sendPointerEvent(PointerEventType.Release, center)
+                pumpFrames(scene)
+                assertTrue(allNodes(scene).single { tag(it) == "Выводы" }.boundsInRoot == tabs)
+                saveFrame(scene, File(destination, "network-$width-menu.png"))
                 clickText(scene, "Состав отчёта")
                 clickText(scene, "Сведения о соединениях")
                 saveFrame(scene, File(destination, "network-$width-export.png"))
                 clickText(scene, "Сохранить в файл")
                 assertTrue(exported == ReportContents(connections = true))
+                val indexList = allNodes(scene).first { node ->
+                    (node.config.getOrElseNullable(SemanticsProperties.IndexForKey) { null }?.invoke("finding:inactive-route") ?: -1) >= 0
+                }
+                val itemIndex = indexList.config[SemanticsProperties.IndexForKey]("finding:inactive-route")
+                checkNotNull(indexList.config[SemanticsActions.ScrollToIndex].action).invoke(itemIndex)
+                pumpFrames(scene)
                 clickTag(scene, "network-finding-inactive-route", scroll = true)
                 assertText(scene, "Как мы это определили")
                 assertText(scene, "На что это может повлиять")
-                scroll(scene, 510f)
                 saveFrame(scene, File(destination, "network-$width-explanation.png"))
+                clickTag(scene, "report_finding_close")
+                clickTag(scene, "network-finding-inactive-route", scroll = true)
+                clickTag(scene, "report-source-routes", scroll = true)
                 val pages = linkedMapOf("ADAPTERS" to "adapters", "APPS" to "vpn-user", "ROUTES" to "routes",
                     "DNS" to "dns", "FILTERS" to "wfp", "SYSTEM" to "bindings", "EVENTS" to "events")
                 pages.forEach { (page, source) ->
+                    scroll(scene, -10000f)
+                    pumpFrames(scene)
                     clickTag(scene, if (page in setOf("APPS", "SYSTEM", "EVENTS")) "Устройство" else "Сетевой путь")
                     clickTag(scene, "network-nav-$page")
                     assertTrue(allNodes(scene).any { tag(it) == "network-nav-$page" &&
                         it.config.getOrElseNullable(SemanticsProperties.Selected) { null } == true })
-                    clickTag(scene, "network-source-$source", scroll = true)
+                    val list = allNodes(scene).first { tag(it) == "report_pages" }
+                    if (list.config[SemanticsProperties.IndexForKey]("source:$source") >= 0)
+                        clickTag(scene, "network-source-$source", scroll = true)
                     clickTag(scene, "network-guide-$source", scroll = true)
                     assertText(scene, "На что смотрим")
+                    clickText(scene, "К записям")
                     if (page == "DNS") {
                         clickTag(scene, "network-row-wifi-dns", scroll = true)
-                        clickText(scene, "Поля и их смысл")
                         assertText(scene, "DNS-серверы")
+                        saveFrame(scene, File(destination, "network-$width-dns-record.png"))
+                        clickText(scene, "К записям")
                     }
                     if (page == "DNS") scroll(scene, 520f)
                     if (page == "ADAPTERS" || page == "DNS") saveFrame(scene, File(destination, "network-$width-${source}-guide.png"))
                 }
+                scroll(scene, -10000f)
+                pumpFrames(scene)
                 clickTag(scene, "Сетевой путь")
                 clickTag(scene, "network-nav-ROUTES")
                 saveFrame(scene, File(destination, "network-$width-routes.png"))
                 assertTrue(allNodes(scene).any { tag(it) == "network-route-playground" })
             } finally { scene.close() }
         }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun reportMenuFollowsCollectionStateAndCopiesTheCurrentSnapshot() {
+        val report = mutableStateOf<NetworkSnapshot?>(null)
+        val busy = mutableStateOf(false)
+        var refreshCount = 0
+        var cancelCount = 0
+        val clipboard = object : ClipboardManager {
+            private var contents: AnnotatedString? = null
+            override fun setText(annotatedString: AnnotatedString) { contents = annotatedString }
+            override fun getText() = contents
+        }
+        val scene = ImageComposeScene(460, 580) {
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) {
+                app.lernet.ui.controls.InstrumentAppearance(150, true) {
+                    MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                        DesktopNetworkObservation(report.value, null, busy.value, null,
+                            onRefresh = { refreshCount++; busy.value = true }, onExport = {}, onProbe = {}, probeResult = null,
+                            onStartTrace = {}, onStopTrace = {}, traceRunning = false, traceStatus = "",
+                            onCancel = { cancelCount++; busy.value = false })
+                    }
+                }
+            }
+        }
+        fun disabled(id: String) = allNodes(scene).single { tag(it) == id }.config.contains(SemanticsProperties.Disabled)
+        try {
+            pumpFrames(scene)
+            val menuBounds = allNodes(scene).single { tag(it) == "network-menu" }.boundsInRoot
+            clickTag(scene, "network-menu")
+            assertTrue(disabled("network-copy-all") && disabled("network-export"))
+            clickText(scene, "Исследовать")
+            assertTrue(refreshCount == 1 && busy.value)
+            clickTag(scene, "network-menu")
+            assertTrue(allNodes(scene).none { tag(it) == "network-refresh" })
+            clickText(scene, "Отменить сбор")
+            assertTrue(cancelCount == 1 && !busy.value)
+
+            report.value = fixtureSnapshot()
+            pumpFrames(scene)
+            assertTrue(allNodes(scene).single { tag(it) == "network-menu" }.boundsInRoot == menuBounds)
+            clickTag(scene, "network-menu")
+            clickText(scene, "Обновить")
+            assertTrue(refreshCount == 2 && busy.value)
+            clickTag(scene, "network-menu")
+            assertTrue(!disabled("network-copy-all") && disabled("network-export"))
+            clickText(scene, "Скопировать всё")
+            val text = clipboard.getText()?.text.orEmpty()
+            assertTrue(text.startsWith("Анализ сети · Windows") && text.contains("192.0.2.1"))
+            assertTrue(allNodes(scene).none { tag(it) == "network-copy-all" })
+            clickTag(scene, "network-menu")
+            val outside = Offset(20f, 20f)
+            scene.sendPointerEvent(PointerEventType.Press, outside, buttons = PointerButtons(isPrimaryPressed = true))
+            scene.sendPointerEvent(PointerEventType.Release, outside)
+            pumpFrames(scene)
+            assertTrue(allNodes(scene).none { tag(it) == "network-cancel" })
+            assertTrue(busy.value && cancelCount == 1)
+        } finally { scene.close() }
     }
 
     @OptIn(ExperimentalComposeUiApi::class)

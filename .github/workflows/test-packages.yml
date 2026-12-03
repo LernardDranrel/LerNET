@@ -2,7 +2,7 @@ name: Verify release packages
 on:
   workflow_dispatch:
   push:
-    branches: [codex/connection-state-audit, codex/lernet-1.2.0, codex/lernet-1.2.0-complete, codex/lernet-1.2.1]
+    branches: [codex/connection-state-audit, codex/lernet-1.2.0, codex/lernet-1.2.0-complete, codex/lernet-1.2.1, codex/lernet-1.2.2]
 permissions:
   contents: read
 jobs:

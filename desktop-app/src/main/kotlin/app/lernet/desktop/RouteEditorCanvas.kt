@@ -1,5 +1,8 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentIconKey
@@ -269,9 +272,9 @@ internal fun RouteEditorCanvas(
             }
         } else Surface(Modifier.align(Alignment.TopEnd).padding(10.dp), color = LightGuide.panel, shape = RoundedCornerShape(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                InstrumentAuxKey(onClick = { zoom(transform.zoom - .15f) }) { Text("−") }
+                InstrumentIconKey(onClick = { zoom(transform.zoom - .15f) }) { KeyIcon(KeyGlyph.Remove, description = "Уменьшить масштаб") }
                 Text("${(transform.zoom * 100).roundToInt()}%", color = LightGuide.muted, fontSize = 12.sp)
-                InstrumentAuxKey(onClick = { zoom(transform.zoom + .15f) }) { Text("+") }
+                InstrumentIconKey(onClick = { zoom(transform.zoom + .15f) }) { KeyIcon(KeyGlyph.Add, description = "Увеличить масштаб") }
                 InstrumentAuxKey(onClick = {
                     transform = RouteCanvasTransform.fit(bounds, viewport, density)
                     fitted = true
@@ -319,7 +322,7 @@ internal fun RouteEditorNodeActions(selected: Boolean, onAdd: (() -> Unit)?, con
                 onClick = onAdd,
                 modifier = Modifier.offset(x = 83.dp, y = 82.dp).size(44.dp)
                     .semantics { contentDescription = "Добавить дочернее правило" },
-            ) { Text("+", fontSize = 20.sp) }
+            ) { KeyIcon(KeyGlyph.Add) }
         }
     }
 }
@@ -415,47 +418,34 @@ internal fun RouteEditorModal(
     showCancel: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val panel: @Composable () -> Unit = {
-        Surface(
-            modifier = Modifier.width(800.dp).heightIn(max = 720.dp).onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) {
-                    false
-                } else {
-                    when {
-                        event.key == Key.Escape -> {
-                            onDismiss()
-                            true
-                        }
-                        event.key == Key.Enter && event.isCtrlPressed && canSave -> {
-                            onSave()
-                            true
-                        }
-                        else -> false
-                    }
+    val scroll = rememberScrollState()
+    app.lernet.ui.controls.InstrumentDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            when {
+                event.type != KeyEventType.KeyDown -> false
+                event.key == Key.Escape -> {
+                    onDismiss()
+                    true
                 }
-            },
-            color = LightGuide.panel, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, LightGuide.outline),
-        ) {
-            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(title, color = LightGuide.ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                HorizontalDivider(color = LightGuide.outline)
-                val scroll = rememberScrollState()
-                Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(end = 14.dp).verticalScroll(scroll),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) { content() }
-                    Box(Modifier.matchParentSize()) {
-                        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
-                    }
+                event.key == Key.Enter && event.isCtrlPressed && canSave -> {
+                    onSave()
+                    true
                 }
-                HorizontalDivider(color = LightGuide.outline)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    if (showCancel) InstrumentAuxKey(onClick = onDismiss) { Text("Отмена · Esc") }
-                    InstrumentCommand(onClick = onSave, enabled = canSave) { Text("$saveText · Ctrl+Enter") }
+                else -> false
+            }
+        },
+        title = { Text(title) },
+        text = {
+            Box(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(end = 14.dp).verticalScroll(scroll),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+                Box(Modifier.matchParentSize()) {
+                    VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                 }
             }
-        }
-    }
-    if (LocalInspectionMode.current) panel() else Dialog(onDismissRequest = onDismiss) { panel() }
+        },
+        dismissButton = if (showCancel) ({ InstrumentAuxKey(onDismiss) { Text("Отмена · Esc") } }) else null,
+        confirmButton = { InstrumentCommand(onSave, enabled = canSave) { Text("$saveText · Ctrl+Enter") } },
+    )
 }

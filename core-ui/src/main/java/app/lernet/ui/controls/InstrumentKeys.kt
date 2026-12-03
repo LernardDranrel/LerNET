@@ -16,6 +16,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 private enum class Cap { COMMAND, AUXILIARY, CHOICE, ICON }
@@ -27,32 +30,36 @@ private fun InstrumentCap(onClick: () -> Unit, modifier: Modifier, enabled: Bool
     colors: ButtonColors? = null, selected: Boolean? = null, padding: PaddingValues, content: @Composable RowScope.() -> Unit) {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
-    val focus by source.collectIsFocusedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val focus = focused && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard
     val hover by source.collectIsHoveredAsState()
-    val travel by animateFloatAsState(if (down && enabled) 1f else 0f, tween(80), label = "key-travel")
+    val travel by animateFloatAsState(if (down && enabled || selected == true) 1f else 0f,
+        tween(if (LocalInstrumentMotionReduced.current) 0 else 90), label = "key-travel")
     val primary = kind == Cap.COMMAND
     val supplied = colors?.containerColor?.takeIf { it.alpha > 0f }
     val capTop = when {
+        !enabled -> LightGuide.panel
         supplied != null -> supplied
         primary -> LightGuide.paper
-        selected == true -> Color(0xff495d5e)
-        hover && enabled -> Color(0xff4a5659)
-        else -> Color(0xff404c50)
+        selected == true -> Color(0xff496a69)
+        hover && enabled -> Color(0xff4a5a55)
+        else -> Color(0xff3d4c47)
     }
     val capFace = when {
+        !enabled -> LightGuide.surface
         supplied != null -> androidx.compose.ui.graphics.lerp(supplied, LightGuide.well, .16f)
         primary -> LightGuide.paperShade
-        selected == true -> Color(0xff334649)
-        else -> Color(0xff2e393e)
+        selected == true -> Color(0xff29494c)
+        else -> Color(0xff293835)
     }
     val rim = when {
         focus -> LightGuide.accent
         selected == true -> Color(0xff78918e)
-        primary -> Color(0xffa99e81)
-        else -> Color(0xff59676b)
+        primary && enabled -> Color(0xffa99e81)
+        else -> LightGuide.rim
     }
     val ink = when {
-        !enabled -> LightGuide.muted.copy(alpha = .62f)
+        !enabled -> LightGuide.muted
         colors != null -> colors.contentColor
         primary -> LightGuide.paperInk
         else -> LightGuide.ink
@@ -65,10 +72,10 @@ private fun InstrumentCap(onClick: () -> Unit, modifier: Modifier, enabled: Bool
         else -> Modifier.heightIn(min = 39.dp)
     }
     Box(modifier.then(size).clip(capShape).hoverable(source, enabled).then(press)
-        .background(Color(0xff0f1518)).padding(start = 2.dp, end = 2.dp, top = 1.dp, bottom = 3.dp),
+        .background(LightGuide.well).padding(start = 2.dp, end = 2.dp, top = 1.dp, bottom = 3.dp),
         contentAlignment = Alignment.Center, propagateMinConstraints = true) {
         Row(Modifier.graphicsLayer { translationY = travel * 1.65.dp.toPx() }
-            .background(Brush.verticalGradient(listOf(capTop, capFace, capFace)), capShape)
+            .background(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(capTop,LightGuide.metal,.10f),capTop,capFace)), capShape)
             .border(if (focus) 2.dp else 1.dp, rim, capShape).padding(padding),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             CompositionLocalProvider(LocalContentColor provides ink) {
@@ -102,3 +109,49 @@ fun InstrumentIconKey(onClick: () -> Unit, modifier: Modifier = Modifier, enable
 fun InstrumentChoice(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true) =
     InstrumentCap(onClick, modifier, enabled, Cap.CHOICE, selected = selected, padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)) { label() }
+
+data class InstrumentAction(val label: String, val act: () -> Unit, val enabled: Boolean, val tag: String, val primary: Boolean = false)
+
+@Composable
+fun InstrumentActions(commands: List<InstrumentAction>) {
+    if (commands.isEmpty()) return
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val count = (maxWidth / (124.dp * scale)).toInt().coerceIn(1, commands.size)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            commands.chunked(count).forEach { group ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    group.forEach { command ->
+                        val box = Modifier.weight(1f).heightIn(min = 43.dp).fillMaxHeight().testTag(command.tag)
+                        val label: @Composable RowScope.() -> Unit = { Text(command.label, textAlign = TextAlign.Center) }
+                        if (command.primary) InstrumentCommand(command.act, box, command.enabled, content = label)
+                        else InstrumentKey(command.act, box, command.enabled, content = label)
+                    }
+                    repeat(count - group.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LinkCheckHeader(title: String, quickLabel: String, quickEnabled: Boolean, fullEnabled: Boolean,
+    quick: () -> Unit, full: () -> Unit) {
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val commands = listOf(
+        InstrumentAction(quickLabel, quick, quickEnabled, "home_link_check"),
+        InstrumentAction(app.lernet.engine.policy.LinkCheck.FULL_LABEL, full, fullEnabled, "home_link_check_full"))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 397.dp * scale) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Box(Modifier.width(268.dp * scale)) { InstrumentActions(commands) }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                InstrumentActions(commands)
+            }
+        }
+    }
+}

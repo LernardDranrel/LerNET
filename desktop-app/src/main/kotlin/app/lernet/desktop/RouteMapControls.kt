@@ -1,5 +1,8 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -97,20 +100,20 @@ internal fun BoxScope.RouteMapControls(
     Surface(Modifier.align(Alignment.BottomEnd).padding(12.dp), color = Color(0xFF1C2838),
         border = BorderStroke(1.dp, border), shape = shape) {
         Row(Modifier.padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            MapControl("−", "Уменьшить масштаб") { onZoom(1f / 1.2f) }
+            MapControl("Уменьшить масштаб", { onZoom(1f / 1.2f) }) { KeyIcon(KeyGlyph.Remove) }
             Text("${(transform.zoom * 100).roundToInt()}%", color = Color(0xFFDEE8FB), fontSize = 12.sp)
-            MapControl("+", "Увеличить масштаб") { onZoom(1.2f) }
+            MapControl("Увеличить масштаб", { onZoom(1.2f) }) { KeyIcon(KeyGlyph.Add) }
             Spacer(Modifier.width(1.dp).height(16.dp).background(border))
-            MapControl("Вписать", "Вписать видимые правила", onFit)
+            MapControl("Вписать видимые правила", onFit) { Text("Вписать", color = Color(0xFFE1EBFF), fontSize = 12.sp) }
         }
     }
 }
 
 @Composable
-private fun MapControl(label: String, description: String, action: () -> Unit) {
+private fun MapControl(description: String, action: () -> Unit, content: @Composable () -> Unit) {
     Box(Modifier.height(30.dp).widthIn(min = 30.dp).clip(RoundedCornerShape(5.dp))
         .clickable(role = Role.Button, onClick = action).semantics { contentDescription = description }
         .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = Color(0xFFE1EBFF), fontSize = if (label.length == 1) 17.sp else 12.sp)
+        content()
     }
 }

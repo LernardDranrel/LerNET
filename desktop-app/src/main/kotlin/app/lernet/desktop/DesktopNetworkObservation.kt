@@ -1,11 +1,25 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.instrumentDesk
+
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+
 import app.lernet.ui.controls.ReportContentsDialog
-import app.lernet.ui.controls.ReportSearch
+import app.lernet.ui.controls.findingDossier
+import app.lernet.ui.controls.rememberReportMatches
+import app.lernet.ui.controls.reportSearch
+import app.lernet.ui.controls.reportSource
+import app.lernet.ui.controls.InstrumentJackRow
+import app.lernet.ui.controls.ReportSections
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
 import app.lernet.ui.controls.ReportTabs
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentKey
 import app.lernet.ui.controls.InstrumentSwitch
@@ -16,6 +30,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -39,12 +57,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,11 +114,20 @@ internal fun DesktopNetworkObservation(
     var page by remember { mutableStateOf(ObservationPage.OVERVIEW) }
     val sectionListState = remember(page) { LazyListState() }
     var query by remember { mutableStateOf("") }
-    var reducedMotion by remember { mutableStateOf(false) }
+    val snapshotId = snapshot?.id
+    var linkedSource by remember(snapshotId) { mutableStateOf<String?>(null) }
+    fun selectPage(next: ObservationPage) {
+        linkedSource = null
+        query = ""
+        page = next
+    }
+    val reducedMotion = app.lernet.ui.controls.LocalInstrumentMotionReduced.current
     var chooseExport by remember { mutableStateOf(false) }
     var confirmProbe by remember { mutableStateOf(false) }
     var findingFilter by remember { mutableStateOf<FindingKind?>(null) }
     var confirmTrace by remember { mutableStateOf(false) }
+    val searchWholeReport = page == ObservationPage.OVERVIEW || page == ObservationPage.CHANGES
+    val matches = rememberReportMatches(snapshot, if (searchWholeReport) query else "")
     val sources = snapshot?.sources.orEmpty()
     val changes = remember(previous, comparisonSnapshot) {
         if (previous != null && comparisonSnapshot != null) NetworkObservationAnalysis.compare(previous, comparisonSnapshot) else emptyList()
@@ -108,58 +137,74 @@ internal fun DesktopNetworkObservation(
         onExport(it)
     }
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val compact = maxWidth < 850.dp
-        Row(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f).fillMaxHeight().padding(if (compact) 16.dp else 28.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Анализ сети", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        BoxWithConstraints(Modifier.fillMaxSize().instrumentDesk()) {
+            val compact = maxWidth < 850.dp
+            LazyColumn(Modifier.fillMaxSize().testTag("report_pages"), state = sectionListState,
+                contentPadding = PaddingValues(horizontal = if (compact) 16.dp else 28.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item("report-title") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Анализ сети", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.SemiBold)
+                            ReportActionsMenu(snapshot, busy, onRefresh, onCancel, onChooseContents = { chooseExport = true })
+                        }
                         Text(if (snapshot == null) "Посмотрим, как устроено подключение" else
                             "${snapshot.platform} · снимок ${observationTime(snapshot.finishedAt)} · ${if (snapshot.elevated) "права администратора" else "обычные права"}",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
-                    if (snapshot != null) {
-                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                        InstrumentKey({
-                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(NetworkTable.copyText(snapshot, NetworkTable.build(snapshot),
-                                "Анализ сети · ${snapshot.platform} · снимок ${observationTime(snapshot.finishedAt)}")))
-                        }, modifier = Modifier.testTag("network-copy-all")) { Text("Скопировать всё") }
+                }
+                item("report-navigation") { Column {
+                    val chapter = reportPages.entries.first { page in it.value }
+                    ReportTabs(reportPages.keys.toList(), chapter.key, { it }, { selectPage(reportPages.getValue(it).first()) })
+                    if (chapter.value.size > 1) ReportSections(chapter.value, page, { it.title }, ::selectPage,
+                        tag = { "network-nav-${it.name}" })
+                } }
+                if (searchWholeReport) {
+                    snapshot?.let { reportSearch(it, query, matches) { value -> query = value } }
+                }
+                item("report-heading") { Column {
+                    if (busy) {
+                        if (reducedMotion) LinearProgressIndicator(progress = { 0f }, modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        Text("Читаем доступные источники Windows. Предыдущий снимок остаётся видимым.", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (!compact) InstrumentKey({ chooseExport = true }, enabled = snapshot != null && !busy) { Text("Состав отчёта") }
-                    if (busy && onCancel != null) InstrumentAuxKey(onCancel) { Text("Отменить") }
-                    InstrumentCommand(onRefresh, enabled = !busy) { Text(if (busy) "Читаем…" else if (snapshot == null) "Исследовать" else "Обновить") }
-                }
-                Spacer(Modifier.height(18.dp))
-                val chapter = reportPages.entries.first { page in it.value }
-                ReportTabs(reportPages.keys.toList(), chapter.key, { it }, { page = reportPages.getValue(it).first(); query = "" })
-                if (chapter.value.size > 1) ReportTabs(chapter.value, page, { it.title }, { page = it; query = "" },
-                    tag = { "network-nav-${it.name}" })
-                Spacer(Modifier.height(6.dp))
-                snapshot?.let { ReportSearch(it) }
-                run {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (compact) InstrumentAuxKey({ chooseExport = true }, enabled = snapshot != null && !busy) { Text("Состав отчёта") }
-                        Spacer(Modifier.weight(1f))
-                        Text(app.lernet.engine.text.NetworkWords.LESS_MOTION, fontSize = 12.sp)
-                        InstrumentSwitch(reducedMotion, { reducedMotion = it }, Modifier.semantics { contentDescription = app.lernet.engine.text.NetworkWords.LESS_MOTION })
-                    }
-                }
-                if (busy) {
-                    if (reducedMotion) LinearProgressIndicator(progress = { 0f }, modifier = Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(8.dp))
-                    Text("Читаем доступные источники Windows. Предыдущий снимок остаётся видимым.", fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (!error.isNullOrBlank()) Notice("Действие не завершилось", error, MaterialTheme.colorScheme.error)
-                Spacer(Modifier.height(12.dp))
-                Text(page.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(page.help, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp, bottom = 16.dp))
+                    if (!error.isNullOrBlank()) Notice("Действие не завершилось", error, MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(12.dp))
+                    Text(page.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(page.help, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp, bottom = 16.dp))
+                } }
                 if (snapshot == null) {
-                    EmptyObservation(busy)
+                    item { EmptyObservation(busy) }
                 } else when (page) {
-                    ObservationPage.OVERVIEW -> LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    ObservationPage.OVERVIEW -> {
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Что стоит заметить", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                Text("Наблюдения · ${snapshot.findings.size}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (snapshot.findings.isEmpty()) item { Notice("Из доступных данных конфликт не найден",
+                            "Это не проверка работоспособности VPN. Маршрут и ответ сервера проверяются отдельно.", observationMint) }
+                        item { FindingFilters(snapshot.findings, findingFilter) { findingFilter = it } }
+                        val visible = snapshot.findings.filter { findingFilter == null || it.kind == findingFilter }
+                        findingDossier(snapshot, visible) { sourceId ->
+                            page = ObservationPage.entries.firstOrNull {
+                                it != ObservationPage.OVERVIEW && it != ObservationPage.ALL && sourceMatches(it, sourceId)
+                            } ?: ObservationPage.ALL
+                            linkedSource = sourceId
+                            query = ""
+                        }
+                        item {
+                            val missing = sources.count { it.state !in setOf(SourceState.AVAILABLE, SourceState.EMPTY) }
+                            Text("Доступно ${sources.size - missing} из ${sources.size} источников · сбор ${((snapshot.finishedAt - snapshot.startedAt).coerceAtLeast(0)) / 1000.0} с",
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Снимок описывает настройки на момент чтения. Он не доказывает, что пакеты дошли до интернета.", fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                        }
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Внешний адрес", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -169,65 +214,51 @@ internal fun DesktopNetworkObservation(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             if (!probeResult.isNullOrBlank()) SelectionContainer { Text(probeResult, modifier = Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurface) }
                         }
-                        item {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Что стоит заметить", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                Text("${snapshot.findings.size} наблюдений", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        if (snapshot.findings.isEmpty()) item { Notice("Из доступных данных конфликт не найден",
-                            "Это не проверка работоспособности VPN. Маршрут и ответ сервера проверяются отдельно.", observationMint) }
-                        item { FindingFilters(snapshot.findings, findingFilter) { findingFilter = it } }
-                        items(snapshot.findings.filter { findingFilter == null || it.kind == findingFilter }, key = { it.code }) { finding -> FindingDetail(ObservationFindingGuide.explain(snapshot, finding), reducedMotion, sources.associate { it.id to it.title }) { sourceId ->
-                            page = ObservationPage.ALL; query = sourceId
-                        } }
-                        item {
-                            val missing = sources.count { it.state !in setOf(SourceState.AVAILABLE, SourceState.EMPTY) }
-                            Text("Доступно ${sources.size - missing} из ${sources.size} источников · сбор ${((snapshot.finishedAt - snapshot.startedAt).coerceAtLeast(0)) / 1000.0} с",
-                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("Снимок описывает настройки на момент чтения. Он не доказывает, что пакеты дошли до интернета.", fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                        }
                         item { DesktopNetworkTable(snapshot, compact) }
                     }
                     ObservationPage.CHANGES -> {
-                        Column(Modifier.fillMaxWidth()) {
+                            item { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Notice("До и после отключения VPN", "1. Снимите состояние с работающим VPN и зафиксируйте «до». 2. Штатно отключите другой клиент, когда безопасно потерять сеть. 3. Нажмите «Обновить». 4. Сохраните полный разбор: оба снимка, изменения и журнал LerNET останутся в одном JSON-файле.")
                             if (onPinBaseline != null) InstrumentKey(onPinBaseline, enabled = !busy) {
                                 Text(if (baselinePinned) "Перезаписать снимок «до»" else "Зафиксировать текущий снимок «до»")
                             }
                             if (baselinePinned && previous != null) Text("Снимок «до» закреплён: ${observationTime(previous.finishedAt)}. Обновления его не заменяют.", fontSize = 12.sp)
-                            if (previous == null) Notice("Нужен второй снимок", "Нажмите «Обновить» после изменения подключения. Будет показано сравнение с предыдущим или закреплённым снимком.")
-                            else if (changes.isEmpty()) Notice("Настройки совпадают", "В прочитанных источниках изменений не найдено. Состояние самого канала могло измениться без изменения настроек.", observationMint)
-                            else LazyColumn(state = sectionListState, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                            } }
+                            if (previous == null) item { Notice("Нужен второй снимок", "Нажмите «Обновить» после изменения подключения. Будет показано сравнение с предыдущим или закреплённым снимком.") }
+                            else if (changes.isEmpty()) item { Notice("Настройки совпадают", "В прочитанных источниках изменений не найдено. Состояние самого канала могло измениться без изменения настроек.", observationMint) }
+                            else {
                                 item { PageReadingGuide(page.title, pageReadingPlan(page), reducedMotion) }
                                 item { NetworkChangeSummary(previous, comparisonSnapshot ?: snapshot) }
                                 item { Text("${observationTime(previous.finishedAt)} → ${observationTime(snapshot.finishedAt)} · ${changes.size} изменений", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 items(changes) { change -> ChangeDetail(change) }
                             }
-                        }
                     }
                     else -> {
-                        InstrumentField(query, { query = it }, singleLine = true, label = { Text("Найти в этом разделе") },
-                            modifier = Modifier.fillMaxWidth(), trailingIcon = { if (query.isNotEmpty()) InstrumentAuxKey({ query = "" }) { Text("Сбросить") } })
-                        Spacer(Modifier.height(12.dp))
+                        item { InstrumentSearch(query, { query = it }, "Найти в этом разделе", Modifier.fillMaxWidth()) }
                         val selected = sources.filter { sourceMatches(page, it.id) }.filter { source ->
                             query.isBlank() || source.id.contains(query, true) || source.title.contains(query, true) ||
                                 source.rows.any { it.title.contains(query, true) || it.fields.any { (k, v) -> k.contains(query, true) || v.contains(query, true) } }
                         }
-                        if (selected.isEmpty()) Notice(if (query.isBlank()) "Нет источников в этом разделе" else "Совпадений не найдено",
-                            if (query.isBlank()) "Посмотрите «Все источники»: доступность зависит от версии Windows и прав." else "Попробуйте имя адаптера, адрес, процесс или название правила.")
-                        else LazyColumn(state = sectionListState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            item { PageReadingGuide(page.title, pageReadingPlan(page), reducedMotion) }
+                        if (selected.isEmpty()) item { Notice(if (query.isBlank()) "Нет источников в этом разделе" else "Совпадений не найдено",
+                            if (query.isBlank()) "Посмотрите «Все источники»: доступность зависит от версии Windows и прав." else "Попробуйте имя адаптера, адрес, процесс или название правила.") }
+                        else {
                             if (page == ObservationPage.ROUTES) item { RoutePlayground(snapshot) }
                             if (page == ObservationPage.EVENTS) item { TraceControls(traceRunning, traceStatus, onStart = { confirmTrace = true }, onStopTrace) }
-                            items(selected, key = { it.id }) { source -> SourceDetail(source, query, reducedMotion, snapshot) }
+                            val current = selected.firstOrNull { it.id == linkedSource } ?: selected.singleOrNull()
+                            if (current != null) {
+                                if (selected.size > 1) item { InstrumentAuxKey({ linkedSource = null }) { Text("К источникам раздела") } }
+                                item { Text(current.title, style = MaterialTheme.typography.titleMedium) }
+                                reportSource(current, snapshot, query, "Windows", pageReadingPlan(page)) { row -> ProcessMark(row) }
+                            } else items(selected, key = { "source:" + it.id }) { source ->
+                                InstrumentJackRow(source.title, sourceStateLabel(source.state), source.rows.size.toString(),
+                                    { linkedSource = source.id }, Modifier.testTag("network-source-${source.id}"))
+                            }
                         }
                     }
                 }
             }
+            VerticalScrollbar(rememberScrollbarAdapter(sectionListState), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 5.dp))
         }
-    }
     }
     if (confirmProbe) InstrumentDialog(onDismissRequest = { confirmProbe = false }, title = { Text(SecurityTexts.IP_CHECK_TITLE) },
         text = { Text(SecurityTexts.IP_CHECK_BODY) },
@@ -237,6 +268,51 @@ internal fun DesktopNetworkObservation(
         text = { Text("Запишем системные события TCP/IP в течение 45 секунд, до 32 МБ на устройстве. Запись общая для компьютера, а не только для выбранной программы. После старта воспроизведите сбой обычным способом. Эта кнопка не включает VPN. Содержимое пакетов и расшифровка HTTPS не запрашиваются. Данные останутся на устройстве.") },
         confirmButton = { InstrumentCommand({ confirmTrace = false; onStartTrace() }) { Text("Начать запись") } },
         dismissButton = { InstrumentAuxKey({ confirmTrace = false }) { Text("Отмена") } })
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReportActionsMenu(snapshot: NetworkSnapshot?, busy: Boolean, onRefresh: () -> Unit,
+                              onCancel: (() -> Unit)?, onChooseContents: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val label = "Меню отчёта"
+    Box {
+        TooltipArea(tooltip = { if (!expanded) HoverHint(label) }) {
+            InstrumentIconKey({ expanded = true }, Modifier.size(40.dp).testTag("network-menu")) {
+                KeyIcon(KeyGlyph.Menu, description = label)
+            }
+        }
+        InstrumentMenu(expanded, { expanded = false }, Modifier.widthIn(min = 176.dp)) {
+            InstrumentMenuItem(text = { Text("Скопировать всё") }, onClick = {
+                expanded = false
+                snapshot?.let {
+                    val title = "Анализ сети · ${it.platform} · снимок ${observationTime(it.finishedAt)}"
+                    clipboard.setText(AnnotatedString(NetworkTable.copyText(it, NetworkTable.build(it), title)))
+                }
+            }, enabled = snapshot != null, modifier = Modifier.testTag("network-copy-all"))
+            InstrumentMenuItem(text = { Text("Состав отчёта") }, onClick = {
+                expanded = false
+                onChooseContents()
+            }, enabled = snapshot != null && !busy, modifier = Modifier.testTag("network-export"))
+            if (busy && onCancel != null) {
+                InstrumentMenuItem(text = { Text("Отменить сбор") }, onClick = {
+                    expanded = false
+                    onCancel()
+                }, modifier = Modifier.testTag("network-cancel"))
+            } else {
+                val refreshLabel = when {
+                    busy -> "Читаем…"
+                    snapshot == null -> "Исследовать"
+                    else -> "Обновить"
+                }
+                InstrumentMenuItem(text = { Text(refreshLabel) }, onClick = {
+                    expanded = false
+                    onRefresh()
+                }, enabled = !busy, modifier = Modifier.testTag("network-refresh"))
+            }
+        }
+    }
 }
 
 @Composable
@@ -289,115 +365,7 @@ private fun RoutePlayground(snapshot: NetworkSnapshot) {
 }
 
 @Composable
-private fun FindingDetail(finding: NetworkFinding, reducedMotion: Boolean, sourceTitles: Map<String, String>, onSource: (String) -> Unit) {
-    var expanded by remember(finding.code) { mutableStateOf(false) }
-    val tint = when (finding.kind) {
-        FindingKind.FACT -> observationMint
-        FindingKind.POTENTIAL_CONFLICT -> observationAmber
-        FindingKind.INSUFFICIENT_DATA -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val label = when (finding.kind) { FindingKind.FACT -> "Факт"; FindingKind.POTENTIAL_CONFLICT -> "Возможный конфликт"; FindingKind.INSUFFICIENT_DATA -> "Не хватает данных" }
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, tint.copy(alpha = .28f))) {
-        Column(Modifier.padding(16.dp)) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { expanded = !expanded }
-                .testTag("network-finding-${finding.code}").semantics { stateDescription = if (expanded) "Доказательства раскрыты" else "Показать доказательства" }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).background(tint, CircleShape))
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(label, color = tint, fontSize = 12.sp)
-                    Text(finding.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 3.dp))
-                }
-                Text(if (expanded) "−" else "+", color = tint, fontSize = 22.sp)
-            }
-            Text(finding.explanation, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-            if (finding.relatedItems.isNotEmpty()) Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                finding.relatedItems.take(3).forEach { item ->
-                    Surface(color = tint.copy(alpha = .08f), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, tint.copy(alpha = .2f))) {
-                        Text(item.title, color = tint, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-                    }
-                }
-                if (finding.relatedItems.size > 3) Text("+${finding.relatedItems.size - 3}", color = tint, modifier = Modifier.padding(6.dp), fontSize = 12.sp)
-            }
-            ReadingDisclosure(expanded, reducedMotion) { FindingEvidence(finding, sourceTitles, onSource) }
-        }
-    }
-}
-
-@Composable
-private fun FindingEvidence(finding: NetworkFinding, sourceTitles: Map<String, String>, onSource: (String) -> Unit) {
-    var count by remember(finding.code) { mutableStateOf(4) }
-    Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HorizontalDivider()
-        ReadingBlock("Как мы это определили", finding.reason)
-        ReadingBlock("На что это может повлиять", finding.impact)
-        ReadingSteps(finding.nextSteps)
-        if (finding.relatedItems.isNotEmpty()) {
-            Text("Конкретные объекты · ${finding.relatedItems.size}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            finding.relatedItems.take(count).forEach { item ->
-                Surface(modifier = Modifier.fillMaxWidth(), color = observationInk, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(item.title, fontWeight = FontWeight.SemiBold)
-                        SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            item.fields.forEach { (key, value) ->
-                                Text(key, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                                Text(value, fontSize = 12.sp)
-                            }
-                        } }
-                    }
-                }
-            }
-            if (count < finding.relatedItems.size) InstrumentAuxKey({ count += 8 }) { Text("Показать ещё ${minOf(8, finding.relatedItems.size - count)} объектов") }
-        } else if (finding.evidence.isNotEmpty()) {
-            Text("Основания из снимка", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { finding.evidence.take(count).forEach { Text(it, fontSize = 12.sp) } } }
-            if (count < finding.evidence.size) InstrumentAuxKey({ count += 8 }) { Text("Показать ещё основания") }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            finding.sourceIds.forEach { source -> InstrumentAuxKey({ onSource(source) }) { Text("Открыть: ${sourceTitles[source] ?: source}", fontSize = 12.sp) } }
-        }
-    }
-}
-
-@Composable
-private fun SourceDetail(source: ObservationSource, query: String, reducedMotion: Boolean, snapshot: NetworkSnapshot) {
-    var expanded by remember(source.id) { mutableStateOf(false) }
-    var displayCount by remember(source.id, query) { mutableStateOf(12) }
-    val stateColor = when (source.state) { SourceState.AVAILABLE -> observationMint; SourceState.EMPTY, SourceState.UNSUPPORTED -> MaterialTheme.colorScheme.onSurfaceVariant; else -> observationAmber }
-    val rows = remember(source, query) {
-        if (query.isBlank() || source.id.contains(query, true) || source.title.contains(query, true)) source.rows
-        else source.rows.filter { it.title.contains(query, true) || it.fields.any { (k, v) -> k.contains(query, true) || v.contains(query, true) } }
-    }
-    val body: @Composable () -> Unit = {
-        Column(Modifier.padding(top = 12.dp)) {
-            SourceReadingGuide(source, reducedMotion)
-            Spacer(Modifier.height(12.dp))
-            if (rows.isEmpty()) Text(if (source.state == SourceState.EMPTY) "Источник прочитан; записей нет." else "Нет записей для отображения.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            rows.take(displayCount).forEach { row ->
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f))
-                EvidenceDetail(row, source.id, snapshot, reducedMotion)
-            }
-            if (rows.size > displayCount) InstrumentAuxKey({ displayCount += 12 }) { Text("Ещё ${minOf(12, rows.size - displayCount)} из ${rows.size - displayCount}") }
-        }
-    }
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Column(Modifier.padding(16.dp)) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).testTag("network-source-${source.id}").clickable(role = Role.Button) { expanded = !expanded }
-                .semantics { stateDescription = if (expanded) "Источник раскрыт" else "Показать записи источника" }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(source.title, fontWeight = FontWeight.SemiBold)
-                    Text("${sourceStateLabel(source.state)}${if (!source.complete) " · неполная выборка" else ""} · ${source.rows.size} записей · ${observationTime(source.capturedAt)}", color = stateColor, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                }
-                Text(if (expanded) "−" else "+", fontSize = 22.sp, color = MaterialTheme.colorScheme.primary)
-            }
-            Text(ObservationGuide.source(source.id).meaning, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-            ReadingDisclosure(expanded || query.isNotBlank(), reducedMotion) { body() }
-        }
-    }
-}
-
-@Composable
-private fun EvidenceDetail(row: EvidenceRow, sourceId: String, snapshot: NetworkSnapshot, reducedMotion: Boolean) {
-    var expanded by remember(row.id) { mutableStateOf(false) }
-    val reading = remember(sourceId, row, snapshot) { ObservationGuide.row(sourceId, row, snapshot) }
+private fun ProcessMark(row: EvidenceRow) {
     val executable = row.fields["ExecutablePath"].orEmpty()
     val identity by produceState<ProcessIdentity?>(null, executable) {
         value = null
@@ -405,26 +373,10 @@ private fun EvidenceDetail(row: EvidenceRow, sourceId: String, snapshot: Network
             runCatching { WindowsProcessIdentity.resolveObservation(executable) }.getOrNull()
         }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).clickable(role = Role.Button) { expanded = !expanded }
-            .testTag("network-row-${row.id}")
-            .semantics { stateDescription = if (expanded) "Пояснения раскрыты" else "Показать пояснения" }
-            .heightIn(min = 48.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (executable.isNotBlank()) {
-                val icon = identity?.icon
-                if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(28.dp))
-                else ReadingMark("◈", MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-            }
-            Text(reading.summary, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
-            Text(if (expanded) "Свернуть ↑" else "Разобраться ↓", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp))
-        }
-        ReadingDisclosure(expanded, reducedMotion) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ReadingBlock("Что означает эта запись", reading.interpretation)
-                ExplainedFields(row.fields)
-            }
-        }
+    if (executable.isNotBlank()) {
+        val icon = identity?.icon
+        if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(28.dp))
+        else ReadingMark("◈", MaterialTheme.colorScheme.primary)
     }
 }
 

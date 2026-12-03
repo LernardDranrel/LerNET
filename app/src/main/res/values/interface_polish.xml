@@ -10,7 +10,7 @@
     <string name="settings_dns_explained">Куда отправлять запросы имён сайтов. По умолчанию — через VPN: сеть не видит, какие сайты вы открываете. Если на каком-то сервере DNS через VPN не отвечает, выберите для него «DNS напрямую».</string>
     <string name="settings_dns_multiple_help">В этом поле поддерживается один IPv4-адрес. Несколько DNS можно задать в JSON конфига вместе с правилами выбора и включить «DNS из конфига». Список адресов через запятую здесь не применяется.</string>
     <string name="settings_xmux_explained">Сколько соединений с сервером держит XHTTP. По умолчанию два: все запросы идут по ним, новые соединения не открываются пачкой.</string>
-    <string name="settings_xmux_single">Один канал</string>
+    <string name="settings_xmux_single">Один канал XHTTP</string>
     <string name="settings_xmux_tuning">Включите «Один канал», если в вашей сети глушат новые соединения: весь трафик пойдёт одним соединением. Минус: одна медленная загрузка может притормозить остальное.</string>
     <string name="settings_mtu_title">MTU · размер пакета</string>
     <string name="settings_mtu_range">1280–9000 байт · по умолчанию 1500</string>

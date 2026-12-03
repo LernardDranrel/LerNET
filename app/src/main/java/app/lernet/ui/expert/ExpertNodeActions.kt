@@ -1,15 +1,10 @@
 package app.lernet.ui.expert
 
-import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,10 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.routing.policy.PolicyBranchEditing
 import app.lernet.routing.policy.PolicyNode
@@ -29,21 +21,6 @@ import app.lernet.routing.policy.PolicyTree
 import app.lernet.ui.icons.LerNetSymbols
 
 /** Actions stay with their node; menu closures never act on a different selection. */
-@Composable
-internal fun ExpertNodeActions(
-    node: PolicyNode?, tree: PolicyTree, onEdit: () -> Unit, onAdd: () -> Unit,
-    onOtherwise: () -> Unit, onMove: (Int) -> Unit, onDelete: () -> Unit,
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        InstrumentAuxKey(onEdit, Modifier.weight(1f)) {
-            Icon(LerNetSymbols.edit(), contentDescription = null)
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.expert_selected_properties))
-        }
-        ExpertNodeMenu(node, tree, onAdd, onOtherwise, onMove, onDelete)
-    }
-}
-
 @Composable
 internal fun ExpertNodeMenu(
     node: PolicyNode?, tree: PolicyTree, onAdd: () -> Unit, onOtherwise: () -> Unit,

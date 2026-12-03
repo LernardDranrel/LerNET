@@ -113,7 +113,7 @@ function createLibraryView({state, html, btn, block, pick, hardware, springPair,
     });
     if(!only) {
       const unfiled=visible.filter(p=>p.group==null&&matches(p.name));
-      if(unfiled.length || (!query && !filtered && !inRail)){
+      if(unfiled.length || (!query && !filtered && (!inRail || list.folders.length))){
         groups.push('<div class="folder-row" data-library-drop="folder/root"><span class="name">'+
           libraryIcon("unfiled")+'<b>Без папки</b></span></div>');
         groups.push(...unfiled.map(item=>profileRow(item,inRail)));
@@ -274,22 +274,23 @@ function createLibraryView({state, html, btn, block, pick, hardware, springPair,
     const [kind, id]=source.split("/"), [targetKind, targetId]=target.split("/");
     if(kind==="folder")return targetKind==="folder" && Boolean(folder(targetId));
     const item=profile(id), destination=targetKind==="folder" ? folder(targetId) : folder(profile(targetId)?.group);
-    return Boolean(item && !folder(item.group)?.readonly && !destination?.readonly);
+    const exists=targetKind==="profile"?Boolean(profile(targetId)):targetKind==="folder"&&(targetId==="root"||Boolean(destination));
+    return Boolean(exists && item && !folder(item.group)?.readonly && !destination?.readonly);
   }
-  function move(source, target, returning=false) {
+  function move(source, target, returning=false, after=false) {
     if(!canDrop(source,target))return;
     const [kind,id]=source.split("/"), [targetKind,targetId]=target.split("/");
     undo=reviewModel.copy(list);
     if(kind==="folder"){
-      const to=list.folders.findIndex(item=>item.id===targetId);
       const [moved]=list.folders.splice(list.folders.findIndex(item=>item.id===id),1);
+      const to=list.folders.findIndex(item=>item.id===targetId)+(after?1:0);
       list.folders.splice(to,0,moved);
     }else{
       const targetItem=targetKind==="profile"?profile(targetId):null;
       const toGroup=targetItem?.group??(targetKind==="folder"&&targetId!=="root"?targetId:null);
       const [moved]=list.profiles.splice(list.profiles.findIndex(item=>item.id===id),1);
       moved.group=toGroup;
-      const to=targetItem?list.profiles.indexOf(targetItem):list.profiles.length;
+      const to=targetItem?list.profiles.indexOf(targetItem)+(after?1:0):list.profiles.length;
       list.profiles.splice(to,0,moved);
       if(folder(toGroup))folder(toGroup).open=true;
     }

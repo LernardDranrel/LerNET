@@ -60,11 +60,6 @@ internal class BranchNavigation(initial: BranchView) {
     }
 
     fun back(index: RuleBranchIndex): Boolean {
-        if (view != BranchView.LIST) {
-            view = BranchView.LIST
-            revealId = selectedId?.takeIf { index.parentId(it) == parentId && it != parentId }
-            return true
-        }
         val previous = parentId ?: return false
         reveal(index.parentId(previous), previous)
         return true
@@ -74,7 +69,7 @@ internal class BranchNavigation(initial: BranchView) {
 private val navigationSaver = listSaver<BranchNavigation, Any?>(
     save = { listOf(it.view.name, it.parentId, it.selectedId, it.revealId) },
     restore = { values ->
-        BranchNavigation(BranchView.valueOf(values[0] as String)).apply {
+        BranchNavigation(BranchView.restore(values[0] as? String)).apply {
             parentId = values[1] as String?
             selectedId = values[2] as String?
             revealId = values[3] as String?
@@ -83,7 +78,7 @@ private val navigationSaver = listSaver<BranchNavigation, Any?>(
 )
 
 @Composable
-internal fun rememberBranchNavigation(owner: Any, initial: BranchView = BranchView.LIST): BranchNavigation =
+internal fun rememberBranchNavigation(owner: Any, initial: BranchView = BranchView.default): BranchNavigation =
     rememberSaveable(owner, saver = navigationSaver) { BranchNavigation(initial) }
 
 @Composable
@@ -102,7 +97,7 @@ internal fun RuleBranchWorkspace(
     modifier: Modifier = Modifier,
     onReorder: ((PolicyNode, Int) -> Unit)? = null,
     header: @Composable (showSearch: () -> Unit) -> Unit,
-    fullMap: @Composable () -> Unit,
+    board: @Composable () -> Unit,
 ) {
     var path by rememberSaveable(owner) { mutableStateOf(false) }
     var search by rememberSaveable(owner) { mutableStateOf(false) }
@@ -119,24 +114,18 @@ internal fun RuleBranchWorkspace(
             onEdit(node)
         }
     }
-    BackHandler(enabled = !overlayOpen && !path && !search && (parent != null || navigation.view != BranchView.LIST)) {
+    BackHandler(enabled = !overlayOpen && !path && !search && parent != null) {
         navigation.back(index)
     }
     val listStates = key(owner) { rememberSaveableStateHolder() }
     Column(modifier) {
         header { search = true }
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (navigation.view != BranchView.LIST || parent != null) {
+            if (parent != null) {
                 InstrumentIconKey({ navigation.back(index) }, Modifier.testTag("branch-list-back")) {
                     Icon(
                         LerNetSymbols.arrowBack(),
-                        stringResource(
-                            if (navigation.view == BranchView.LIST) {
-                                R.string.expert_branch_parent
-                            } else {
-                                R.string.expert_branch_to_list
-                            }
-                        )
+                        stringResource(R.string.expert_branch_parent)
                     )
                 }
             }
@@ -159,18 +148,19 @@ internal fun RuleBranchWorkspace(
                     Modifier.weight(1f).fillMaxWidth(), onReorder
                 )
             }
-            BranchView.MAP -> RuleBranchMap(
-                owner, ownerTitle, index, targetLabel, inactive, parent?.id, navigation.selectedId,
-                onSelect = { navigation.selectedId = it }, onOpenBranch = { navigation.level(it, index) },
-                onEdit = onEdit, modifier = Modifier.weight(1f).fillMaxWidth()
-            )
-            BranchView.CANVAS -> Box(Modifier.weight(1f).fillMaxWidth()) { fullMap() }
+            BranchView.MAP -> {
+                Box(Modifier.weight(1f).fillMaxWidth()) { board() }
+                val selected = index.byId[navigation.selectedId]
+                BranchSelection(selected?.let { branchRuleTitle(it) } ?: ownerTitle,
+                    selected?.let { branchRuleCondition(it) } ?: app.lernet.engine.text.SchemaWords.ROOT_SUBTITLE,
+                    selected?.takeIf { it != parent && index.children(it.id).isNotEmpty() }?.let { { navigation.level(it.id, index) } },
+                    selected != null, actions = { nodeMenu(selected) }) { onEdit(selected) }
+            }
         }
     }
     if (path) {
         RuleBranchPath(index, parent?.id, ownerTitle, onPick = { id ->
             if (id != parent?.id) navigation.level(id, index)
-            if (navigation.view == BranchView.CANVAS) navigation.view = BranchView.MAP
             path = false
         }, onDismiss = { path = false })
     }
@@ -185,21 +175,20 @@ internal fun RuleBranchWorkspace(
 }
 
 @Composable
-internal fun RuleBranchHelp(view: BranchView, close: () -> Unit, openFullMap: () -> Unit) {
+internal fun RuleBranchHelp(view: BranchView, close: () -> Unit) {
     InstrumentDialog(
         onDismissRequest = close, title = { Text(stringResource(R.string.expert_schema_help)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf(
                     R.string.expert_priority_hint,
-                    if (view == BranchView.CANVAS) R.string.expert_canvas_hint else R.string.expert_branch_help,
+                    if (view == BranchView.MAP) R.string.expert_canvas_hint else R.string.expert_branch_help,
                     R.string.expert_otherwise_hint
                 ).forEach {
                     Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
-        dismissButton = { InstrumentAuxKey(openFullMap) { Text(stringResource(R.string.expert_branch_full_canvas)) } },
         confirmButton = { InstrumentAuxKey(close) { Text(stringResource(R.string.expert_node_accept)) } }
     )
 }

@@ -53,7 +53,7 @@ class ExpertChromeTest {
     @Test
     fun bottomMenuHasTheFiveExpertSectionsInOrder() {
         assertThat(ExpertBottomSections.map { rule.activity.getString(it.label) })
-            .containsExactly("Пульт", "Схема", "Выходы", "Проверка пути", "События").inOrder()
+            .containsExactly("Пульт", "Маршруты", "Выходы", "Проверка пути", "События").inOrder()
     }
 
     @Test

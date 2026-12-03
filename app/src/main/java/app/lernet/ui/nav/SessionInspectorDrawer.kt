@@ -30,7 +30,7 @@ internal fun InspectorAction() {
 
 @Composable
 internal fun SessionInspectorDrawer(
-    title: String, readings: List<InspectorReading>, onReport: () -> Unit, onJournal: (() -> Unit)? = null,
+    title: String, readings: List<InspectorReading>, onReport: (() -> Unit)?, onJournal: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -42,10 +42,10 @@ internal fun SessionInspectorDrawer(
         ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
                 ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
-                    SessionInspector(title, readings, {
+                    SessionInspector(title, readings, onReport?.let { report -> {
                         scope.launch { drawer.close() }
-                        onReport()
-                    }, Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing), onJournal?.let { openJournal ->
+                        report()
+                    } }, Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing), onJournal?.let { openJournal ->
                         { scope.launch { drawer.close() }; openJournal() }
                     })
                 }

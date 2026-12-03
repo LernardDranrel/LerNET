@@ -135,7 +135,7 @@ object StatusWords {
 object ConfigCheckWords {
     enum class Tone { OK, BAD, NEUTRAL }
 
-    data class Line(val text: String, val tone: Tone)
+    data class Line(val text: String, val tone: Tone, val compactText: String = text)
 
     const val CHECKING = "Проверяем…"
 
@@ -150,10 +150,11 @@ object ConfigCheckWords {
     ): Line? = when {
         budgetWaitMs != null -> Line(app.lernet.engine.policy.BudgetNotice.short(budgetWaitMs), Tone.NEUTRAL)
         checking -> Line(CHECKING, Tone.NEUTRAL)
-        tunnelMs != null -> Line("Работает · $tunnelMs мс", Tone.OK)
-        serverOk && tunnelFailed -> Line("Через VPN не работает", Tone.BAD)
-        serverOk -> Line(serverMs?.let { "Сервер отвечает · $it мс" } ?: "Сервер отвечает", Tone.NEUTRAL)
-        serverChecked -> Line("Сервер не отвечает", Tone.BAD)
+        tunnelMs != null -> Line("Работает · $tunnelMs мс", Tone.OK, "VPN · $tunnelMs мс")
+        serverOk && tunnelFailed -> Line("Через VPN не работает", Tone.BAD, "Сбой VPN")
+        serverOk -> Line(serverMs?.let { "Сервер отвечает · $it мс" } ?: "Сервер отвечает", Tone.NEUTRAL,
+            serverMs?.let { "$it мс" } ?: "Отвечает")
+        serverChecked -> Line("Сервер не отвечает", Tone.BAD, "Нет ответа")
         else -> null
     }
 }

@@ -193,7 +193,7 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                 activeProfileId = homeState.activeProfile?.id,
                 probes = homeState.probes,
                 onDragActiveChange = { drawerDragActive = it },
-                onNetworkAnalysis = { openAppPage(Dest.Network.route) },
+                activeFolderId = homeState.settings.selectedFolderId,
                 actions = drawerActions(
                     homeViewModel,
                     navController,
@@ -231,7 +231,7 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                 addAll(app.lernet.ui.controls.pathReadings(snapshot.waitingForNetwork, snapshot.serverTcpMs, snapshot.reachability))
             }
         }
-        SessionInspectorDrawer(if (expertMode) "Эксперт" else "Проверка пути", readings, { openAppPage(Dest.Network.route) },
+        SessionInspectorDrawer(if (expertMode) "Эксперт" else "Проверка пути", readings, if (expertMode) ({ openAppPage(Dest.Network.route) }) else null,
             onJournal = { openAppPage(Dest.Diag.route) }) {
         CompositionLocalProvider(LocalWorkspaceStatus provides stripStatus(homeState.snapshot, homeState.activeProfile?.name, expertState.runtime)) {
         val showSections = !expertMode && homeState.profiles.isNotEmpty()
@@ -573,6 +573,7 @@ private fun NavGraphBuilder.secondaryDestinations(
             onBack = { navController.popBackStack() },
             events = vm.events,
             onOpenNetwork = { navController.navigate(Dest.Network.route) },
+            readSessionJournal = vm::sessionJournal,
         )
     }
     composable(Dest.Network.route) {
@@ -602,13 +603,17 @@ private fun NavGraphBuilder.secondaryDestinations(
         }
         // Audit R4: whose rules these are is chosen in the editor header, as on Windows.
         val home by homeViewModel.state.collectAsStateWithLifecycle()
-        val owners = home.profiles.map { RouteOwnerChoice(it.id, it.name) } +
+        val folderOwners = remember(home.groups) { home.groups.flatMap { group ->
+            group.profileIds.map { it to RouteOwners.group(group.id) }
+        }.toMap() }
+        val owners = home.profiles.map { RouteOwnerChoice(it.id, it.name, routingOwner = folderOwners[it.id] ?: it.id) } +
             home.groups.map { RouteOwnerChoice(RouteOwners.group(it.id), it.name, folder = true) }
         RouteEditorScreen(
             state = state,
             onIntent = vm::onIntent,
             onBack = { navController.popBackStack() },
             owners = owners,
+            readScheme = vm::readScheme, importScheme = vm::importScheme,
             onOwner = { owner ->
                 if (owner != state.ownerId) {
                     navController.navigate(Dest.Routes.of(owner)) { popUpTo(Dest.Routes.route) { inclusive = true } }

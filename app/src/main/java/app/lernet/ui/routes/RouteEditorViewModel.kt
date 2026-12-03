@@ -1,5 +1,9 @@
 package app.lernet.ui.routes
 
+import app.lernet.config.transfer.RouteScheme
+import app.lernet.config.repo.toRuleRecord
+import app.lernet.config.repo.toTransferRule
+import app.lernet.routing.policy.PolicyCanvasPoint
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -96,6 +100,8 @@ sealed class RouteEditorIntent {
 
     data class Reparent(val id: String, val parentId: String?) : RouteEditorIntent()
 
+    data class PinNode(val key: String, val point: CanvasPoint) : RouteEditorIntent()
+    data object ClearPins : RouteEditorIntent()
     data class SetLayout(val layout: Map<String, CanvasPoint>) : RouteEditorIntent()
 
     data class ApplyGraph(
@@ -192,6 +198,16 @@ class RouteEditorViewModel @Inject constructor(
             RouteEditorIntent.DismissApply,
             RouteEditorIntent.RepairElse,
             -> onApplyIntent(intent)
+            is RouteEditorIntent.PinNode -> _state.update { state ->
+                val exists = intent.key == CanvasIds.ROOT ||
+                    state.nodes.any { CanvasIds.rule(it.id) == intent.key } ||
+                    CanvasGraph.pipeNames(state.nodes, state.extraPipes).any { CanvasIds.pipe(it) == intent.key }
+                if (!exists || state.routesLocked || state.saving || !intent.point.isValid()) state
+                else state.copy(layout = state.layout + (CanvasIds.pin(intent.key) to intent.point), saved = false)
+            }
+            RouteEditorIntent.ClearPins -> _state.update { state ->
+                if (state.routesLocked || state.saving) state else state.copy(layout = state.layout.filterKeys { !it.startsWith("pin:") }, saved = false)
+            }
             is RouteEditorIntent.SetLayout -> _state.update { state ->
                 val validIds = buildSet {
                     add(CanvasIds.AXIS)
@@ -203,7 +219,7 @@ class RouteEditorViewModel @Inject constructor(
                 val savedPipes = state.layout.filterKeys { id ->
                     CanvasIds.isPipe(id) && CanvasIds.pipeKey(id) in state.extraPipes
                 }
-                state.copy(layout = savedPipes + intent.layout.filterKeys { it in validIds })
+                state.copy(layout = savedPipes + intent.layout.filterKeys { it in validIds } + state.layout.filterKeys { it.startsWith("pin:") && it.removePrefix("pin:") in validIds })
             }
             is RouteEditorIntent.ApplyGraph -> applyGraph(intent)
             is RouteEditorIntent.AddPipe -> addPipe(intent.name)
@@ -264,6 +280,31 @@ class RouteEditorViewModel @Inject constructor(
             is RouteEditorIntent.PlaceOrphan -> dropOrphan(intent.id, intent.parentId)
             is RouteEditorIntent.ToggleAxis -> toggleAxis(intent.column, intent.row)
             else -> error("not a folder intent: $intent")
+        }
+    }
+
+    suspend fun readScheme(sourceId: String): RouteScheme {
+        val state = _state.value
+        if (sourceId == state.ownerId) return RouteScheme.vpn(state.profileName, state.nodes.map { it.toTransferRule() },
+            state.layout.mapValues { PolicyCanvasPoint(it.value.x, it.value.y) })
+        return withContext(Dispatchers.IO) {
+            val owner = if (RouteOwners.isGroup(sourceId)) sourceId else repository.routingOwnerForProfile(sourceId).first
+            val title = repository.ownerDisplayName(owner)
+            require(title.isNotBlank()) { "Источник схемы удалён" }
+            RouteScheme.vpn(title, repository.listRuleNodes(owner).map { it.toTransferRule() },
+                CanvasGraph.decode(repository.readCanvasLayout(owner)).mapValues { PolicyCanvasPoint(it.value.x, it.value.y) })
+        }
+    }
+
+    fun importScheme(owner: String, scheme: RouteScheme) {
+        val (rules, points) = scheme.forVpnOwner(owner)
+        val nodes = RouteFolders.seedMissingElse(rules.map { it.toRuleRecord() }, owner, ::newId)
+        val layout = points.mapValues { CanvasPoint(it.value.x, it.value.y) }
+        _state.update { current ->
+            check(owner == current.ownerId && !current.routesLocked && !current.saving && !current.loading) { "Владелец схемы изменился" }
+            current.copy(nodes = nodes, layout = layout, extraPipes = CanvasGraph.savedPipeNames(layout),
+                saved = false, fieldErrors = emptyList(), draftNodeIds = emptySet(), canvasSelection = null,
+                selectedEdge = null, editingId = null, confirmEdge = null, linkEpoch = current.linkEpoch + 1)
         }
     }
 

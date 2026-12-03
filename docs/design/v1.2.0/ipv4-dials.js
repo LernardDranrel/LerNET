@@ -1,6 +1,6 @@
 // The ordinary address input owns the value, validation and draft in both views.
 function createIpv4Dials({html}){
-  const preferences=new Map(), detent=Math.PI/24;
+  const preferences=new Map();
   const fitsWheels=value=>/^[\d.]*$/.test(value) && value.split(".").length<=4;
   const partsOf=value=>{
     const parts=fitsWheels(value)?value.split("."):[];
@@ -115,35 +115,45 @@ function createIpv4Dials({html}){
     event.preventDefault();
     adjust(dial,event.deltaY<0?1:-1);
   },{passive:false});
-  const angle=(event,grip)=>Math.atan2(event.clientY-grip.y,event.clientX-grip.x);
   document.addEventListener("pointerdown",event=>{
     const dial=event.target.closest(".octet-dial");
-    if(!dial || event.button!==0 || turn)return;
-    const face=dial.querySelector("input").getBoundingClientRect();
-    if(event.clientX>=face.left && event.clientX<=face.right && event.clientY>=face.top && event.clientY<=face.bottom)return;
+    if(!dial || event.button!==0 || turn || dial.querySelector("input").disabled)return;
     const box=dial.getBoundingClientRect();
-    turn={id:event.pointerId,dial,x:box.x+box.width/2,y:box.y+box.height/2,travel:0,moved:false};
-    turn.angle=angle(event,turn);
-    dial.setPointerCapture(event.pointerId);
-    event.preventDefault();
+    const number=Number(dial.querySelector("input").value)||0;
+    turn={id:event.pointerId,dial,x:event.clientX,y:event.clientY,middle:box.y+box.height/2,
+      pitch:Math.max(14,box.height*.28),start:number,preview:number,moved:false,sideways:false};
+    event.target.setPointerCapture(event.pointerId);
+    if(event.target.tagName!=="INPUT")event.preventDefault();
   });
   document.addEventListener("pointermove",event=>{
     if(!turn || event.pointerId!==turn.id)return;
-    const next=angle(event,turn);
-    let delta=next-turn.angle;
-    if(delta>Math.PI)delta-=2*Math.PI;
-    if(delta<-Math.PI)delta+=2*Math.PI;
-    turn.angle=next;turn.travel+=delta;
-    const steps=Math.trunc(turn.travel/detent);
-    if(steps){turn.moved=true;turn.travel-=steps*detent;adjust(turn.dial,steps);}
+    const dy=event.clientY-turn.y,dx=event.clientX-turn.x;
+    if(!turn.moved && Math.abs(dx)>8 && Math.abs(dx)>Math.abs(dy))turn.sideways=true;
+    if(turn.sideways || !turn.moved && Math.abs(dy)<5)return;
+    turn.moved=true;
+    const position=Math.max(0,Math.min(255,turn.start+dy/turn.pitch)),n=Math.round(position);
+    turn.preview=n;
+    const dial=turn.dial;
+    dial.style.setProperty("--drum-travel",((position-n)*28)+"%");
+    dial.querySelector("input").value=n;
+    dial.querySelector(".prev").textContent=n>0?String(n-1):"";
+    dial.querySelector(".next").textContent=n<255?String(n+1):"";
   });
   document.addEventListener("pointerup",event=>{
     if(!turn || event.pointerId!==turn.id)return;
-    if(!turn.moved)adjust(turn.dial,event.clientY<turn.y?-1:1);
+    const {dial,moved,sideways,preview,middle,pitch}=turn;
     turn=null;
+    dial.style.removeProperty("--drum-travel");
+    if(!dial.isConnected || sideways)return;
+    if(moved){adjust(dial,0,preview);sync(dial.closest(".address-module"));return;}
+    if(Math.abs(event.clientY-middle)>pitch*.69)adjust(dial,event.clientY<middle?1:-1);
+    else {const input=dial.querySelector("input");input.focus({preventScroll:true});input.select();}
   });
   for(const name of ["pointercancel","lostpointercapture"])document.addEventListener(name,event=>{
-    if(turn?.id===event.pointerId)turn=null;
+    if(turn?.id!==event.pointerId)return;
+    turn.dial.style.removeProperty("--drum-travel");
+    if(turn.dial.isConnected)sync(turn.dial.closest(".address-module"));
+    turn=null;
   });
   return {editor,refresh};
 }

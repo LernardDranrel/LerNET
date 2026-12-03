@@ -143,6 +143,8 @@ class DiagViewModel @Inject constructor(
         }
     }
 
+    suspend fun sessionJournal(): List<String> = withContext(Dispatchers.Default) { LerNetLog.buffer.snapshotLines() }
+
     private fun exportRecording() {
         viewModelScope.launch(Dispatchers.Default) {
             val text = feed.recordedText().ifBlank { feed.liveText() }

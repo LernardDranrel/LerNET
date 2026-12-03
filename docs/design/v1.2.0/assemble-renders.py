@@ -263,7 +263,7 @@ def console_review(raw):
     examples = [
         ("windows/profile-actions/ready", "Сервисная кассета · Windows", (295, 180, 945, 662), (28, 127), 1),
         ("android/network/reportPath", "Страницы снимка · Android", (24, 418, 726, 1382), (703, 127), 2),
-        ("windows/graph-layout/ready", "Монтажная плата · Windows", (295, 238, 945, 666), (28, 667), 1),
+        ("windows/graph/ready", "Монтажная плата · Windows", (295, 238, 945, 666), (28, 667), 1),
         ("android/conditions/compound", "Составное правило · Android", (24, 398, 726, 1072), (703, 667), 2),
     ]
     for name, caption, bounds, (x, y), scale in examples:

@@ -6,6 +6,19 @@ import org.junit.Test
 
 class CanvasGraphTest {
     @Test
+    fun manualPinMovesJustOneBlockAcrossDensitiesAndLeavesRulePriorityAlone() {
+        val rules = listOf(rule("mail"), rule("other"), rule("child", parentId = "mail", pipeName = "office"))
+        val key = CanvasIds.rule("child")
+        val ordinary = CanvasGraph.layout(rules, listOf("office"), emptyMap())
+        val pin = mapOf(CanvasIds.pin(key) to CanvasPoint(145f, -72f))
+        val fitted = CanvasGraph.layout(rules, listOf("office"), pin, pixelsPerDp = 2f)
+        assertThat(fitted).isEqualTo(ordinary + (key to CanvasPoint(290f,-144f)))
+        assertThat(CanvasGraph.layout(rules, listOf("office"), CanvasGraph.decode(CanvasGraph.encode(pin)))[key])
+            .isEqualTo(CanvasPoint(145f,-72f))
+        assertThat(CanvasGraph.links(rules)).contains(CanvasLink(CanvasIds.rule("mail"), key))
+    }
+
+    @Test
     fun linksAreTheTreeAndNamedPipesAreSeparate() {
         val nodes = listOf(
             rule("a", parentId = null),

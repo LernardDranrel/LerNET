@@ -1,5 +1,6 @@
 package app.lernet.ui.home
 
+import app.lernet.ui.controls.instrumentDesk
 import app.lernet.ui.components.InstrumentSheet
 
 import app.lernet.ui.controls.FirstProfilePanel
@@ -127,8 +128,8 @@ fun HomeScreen(
         ExitSessionDialog(onStay = { confirmExit = false }, onExit = { confirmExit = false })
     }
     Scaffold(
-        modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = modifier.instrumentDesk(),
+        containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical),
         topBar = {
             Column {
@@ -171,6 +172,7 @@ private fun HomeBody(
     val snapshot = state.snapshot
     // As on Windows: no configs — no power button and no link card, only what to add and the button that adds it.
     val vpn = snapshot.vpnStatus
+    val stop = app.lernet.ui.controls.confirmedSessionStop(vpn, snapshot.activeProfileId) { onIntent(HomeIntent.Disconnect) }
     val selectedFolder = state.groups.firstOrNull { it.id == state.settings.selectedFolderId }
     val emptyFolder = selectedFolder?.takeIf { folder -> folder.subscriptionUrl == null && state.profiles.none { it.id in folder.profileIds } }
     if ((state.profiles.isEmpty() || emptyFolder != null) && vpn.action == VpnAction.CONNECT) {
@@ -214,7 +216,7 @@ private fun HomeBody(
                 else -> vpn.text
             },
             enabled = vpn.action != VpnAction.WAIT && (state.activeProfile != null || vpn.action == VpnAction.DISCONNECT),
-            onToggle = { onIntent(HomeIntent.ToggleConnect) },
+            onToggle = { if (vpn.action == VpnAction.DISCONNECT) stop() else onIntent(HomeIntent.ToggleConnect) },
             // Holding: «Выключить VPN» is right below; failed: the error card has «Повторить».
             showAction = snapshot.tried == null && vpn != VpnStatus.FAILED && vpn != VpnStatus.STOPPING,
         ) {
@@ -227,6 +229,10 @@ private fun HomeBody(
             proxyMode = state.effectiveMode == RunMode.PROXY,
             sourceId = selectedFolder?.let { "folder/${it.id}" } ?: "profile/${state.activeProfile?.id.orEmpty()}",
             folderSource = selectedFolder != null,
+            assignedCountry = state.activeProfile?.let { profile ->
+                state.groups.firstOrNull { profile.id in it.profileIds }?.connection?.countries?.get(profile.id)
+            },
+            outboundJson = state.activeProfile?.selectedOutbound()?.singBoxJson,
             latencyMs = snapshot.serverTcpMs?.takeIf { snapshot.activeProfileId == state.activeProfile?.id && isSessionActive(snapshot.state) }
                 ?: state.probes[state.activeProfile?.id]?.tcpMs,
             verified = vpn == VpnStatus.ONLINE && snapshot.activeProfileId == state.activeProfile?.id,
@@ -249,7 +255,7 @@ private fun HomeBody(
                         report,
                         groupName = report.groupName ?: state.groups.firstOrNull { state.activeProfile?.id in it.profileIds }?.name,
                         onOtherFolder = onOpenDrawer,
-                        onTurnOff = { onIntent(HomeIntent.ToggleConnect) },
+                        onTurnOff = stop,
                     )
                 }
             }
@@ -591,23 +597,18 @@ private fun ProxyLine(label: String, value: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SwitchConfirmSheet(name: String, onIntent: (HomeIntent) -> Unit, current: String? = null) {
-    InstrumentSheet(
-        onDismissRequest = { onIntent(HomeIntent.DismissSwitch) },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = LerNetDimens.screenPadding, vertical = LerNetDimens.itemGap),
-            verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
-        ) {
-            Text(stringResource(R.string.switch_title), style = MaterialTheme.typography.titleLarge)
-            app.lernet.ui.controls.SourceChange(current, name)
-            Text(stringResource(R.string.switch_body, name), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val dismiss = { onIntent(HomeIntent.DismissSwitch) }
+    app.lernet.ui.controls.InstrumentDialog(onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.switch_title)) },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                app.lernet.ui.controls.SourceChange(current, name)
+                Text(stringResource(R.string.switch_body, name), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }, confirmButton = {
             app.lernet.ui.controls.SpringCommand(stringResource(R.string.cancel), stringResource(R.string.switch_confirm),
-                true, { onIntent(HomeIntent.DismissSwitch) }, { onIntent(HomeIntent.ConfirmSwitch) })
-        }
-    }
+                true, dismiss) { onIntent(HomeIntent.ConfirmSwitch) }
+        })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

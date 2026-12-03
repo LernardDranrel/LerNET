@@ -12,7 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import app.lernet.ui.controls.InstrumentSearch
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,19 +38,13 @@ import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyScope
 
 @Composable
-internal fun MapButton(label: String, onClick: () -> Unit, primary: Boolean = false, enabled: Boolean = true) {
-    val shape = RoundedCornerShape(7.dp)
-    Surface(color = if (primary) ExpertColors.blue else ExpertColors.panel, shape = shape,
-        border = if (primary) null else BorderStroke(1.dp, ExpertColors.border)) {
-        Box(Modifier.clip(shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 32.dp).padding(horizontal = 11.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = when {
-                !enabled -> ExpertColors.muted.copy(alpha = .65f)
-                primary -> ExpertColors.background
-                else -> ExpertColors.text
-            }, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+internal fun MapButton(label: String, onClick: () -> Unit, primary: Boolean = false, enabled: Boolean = true,
+    modifier: Modifier = Modifier) {
+    val caption: @Composable RowScope.() -> Unit = {
+        Text(label, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
+    if (primary) app.lernet.ui.controls.InstrumentCommand(onClick, modifier, enabled, content = caption)
+    else app.lernet.ui.controls.InstrumentKey(onClick, modifier, enabled, content = caption)
 }
 
 @Composable
@@ -68,11 +62,8 @@ internal fun MapSearch(
     val resultsScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(hit, results) { if (hit in results.indices) resultsScroll.scrollToItem(hit) }
     Box(modifier) {
-        Surface(color = ExpertColors.panel, border = BorderStroke(1.dp, ExpertColors.border), shape = RoundedCornerShape(7.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                SearchMark()
-                BasicTextField(query, setQuery, Modifier.weight(1f).focusRequester(requester).onFocusChanged { onFocus(it.isFocused) }
+        InstrumentSearch(query, setQuery, "Найти правило", Modifier.fillMaxWidth()
+                    .focusRequester(requester).onFocusChanged { onFocus(it.isFocused) }
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown || query.isEmpty()) false else when (event.key) {
                             Key.Escape -> { setQuery(""); true }
@@ -81,17 +72,7 @@ internal fun MapSearch(
                             Key.Enter, Key.NumPadEnter -> { results.getOrNull(hit)?.let(choose); true }
                             else -> false
                         }
-                    }
-                    .semantics { contentDescription = "Найти правило" }, singleLine = true, cursorBrush = SolidColor(ExpertColors.blue),
-                    textStyle = TextStyle(color = ExpertColors.text, fontSize = 13.sp),
-                    decorationBox = { inner ->
-                        Box { if (query.isEmpty()) Text("Найти правило", fontSize = 13.sp, color = ExpertColors.muted); inner() }
                     })
-                if (query.isNotEmpty()) Text("×", Modifier.clip(RoundedCornerShape(4.dp))
-                    .clickable(role = Role.Button) { setQuery("") }.semantics { contentDescription = "Очистить поиск" }.padding(4.dp),
-                    color = ExpertColors.muted)
-            }
-        }
         if (query.isNotBlank()) Box(Modifier.align(Alignment.BottomStart)) {
             Popup(Alignment.TopStart, onDismissRequest = { setQuery("") }, properties = PopupProperties(focusable = false)) {
                 Surface(Modifier.width(306.dp), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, ExpertColors.border),
@@ -116,16 +97,6 @@ internal fun MapSearch(
 }
 
 @Composable
-private fun SearchMark() {
-    androidx.compose.foundation.Canvas(Modifier.size(15.dp)) {
-        val unit = size.width / 16f
-        val center = androidx.compose.ui.geometry.Offset(6.5f * unit, 6.5f * unit)
-        drawCircle(ExpertColors.muted, 4.8f * unit, center, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f * unit))
-        drawLine(ExpertColors.muted, center * 1.55f, androidx.compose.ui.geometry.Offset(14 * unit, 14 * unit), 1.5f * unit)
-    }
-}
-
-@Composable
 internal fun MapBreadcrumbs(path: List<PolicyNode>, go: (String?) -> Unit, modifier: Modifier = Modifier) {
     val scroll = rememberScrollState()
     LaunchedEffect(path.lastOrNull()?.id, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
@@ -146,9 +117,7 @@ internal fun RuleInspector(
     title: String, subtitle: String, modifier: Modifier, close: (() -> Unit)?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(modifier, shape = RoundedCornerShape(10.dp), color = ExpertColors.panel,
-        border = BorderStroke(1.dp, ExpertColors.border)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(subtitle, Modifier.weight(1f), color = ExpertColors.muted, fontSize = 12.sp)
@@ -158,7 +127,6 @@ internal fun RuleInspector(
             Text(title, color = ExpertColors.text, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
             content()
         }
-    }
 }
 
 @Composable
@@ -175,15 +143,15 @@ internal fun BranchRuleInspector(
             if (children.isEmpty()) InspectorValue("Направить через", destination)
             status?.let { InspectorValue("Состояние", it) }
         }
-        if (children.isNotEmpty()) InspectorValue("Внутри", "Правил · ${children.size}")
+        if (children.isNotEmpty()) InspectorValue("Дочерние правила", children.size.toString())
         if (node == null) InspectorValue("По умолчанию", destination)
         HorizontalDivider(color = ExpertColors.border)
         if (node != null && children.isNotEmpty() && node.id != focusId) {
-            MapButton("В фокус", { go(node.id); close?.invoke() }, primary = true)
+            MapButton("В фокус", { go(node.id); close?.invoke() }, primary = true, modifier = Modifier.fillMaxWidth())
         }
         MapButton(if (node == null) "Настроить ИНАЧЕ" else "Редактировать",
-            { onEdit(); close?.invoke() }, primary = node != null && children.isEmpty())
-        if (onAdd != null) MapButton("+ Дочернее правило", { onAdd(); close?.invoke() })
+            { onEdit(); close?.invoke() }, primary = node != null && children.isEmpty(), modifier = Modifier.fillMaxWidth())
+        if (onAdd != null) MapButton("+ Дочернее правило", { onAdd(); close?.invoke() }, modifier = Modifier.fillMaxWidth())
         actions()
         HorizontalDivider(color = ExpertColors.border)
         InspectorTrail(branches.path(node?.id)) { go(it); close?.invoke() }

@@ -45,7 +45,8 @@ object WindowsElevation {
         check(executable.fileName.toString().equals("LerNET.exe", ignoreCase = true) && Files.isRegularFile(executable)) {
             "Запрос прав доступен в собранном LerNET.exe"
         }
-        val result = Shell32.INSTANCE.ShellExecute(null, "runas", executable.toString(), arguments,
+        val handoff = listOfNotNull(arguments, "--after-process=${ProcessHandle.current().pid()}").joinToString(" ")
+        val result = Shell32.INSTANCE.ShellExecute(null, "runas", executable.toString(), handoff,
             executable.parent.toString(), 1).toLong()
         check(result > 32) {
             if (result == 5L) "Запрос прав администратора отклонён. Продолжаем в режиме локального прокси."

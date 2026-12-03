@@ -6,6 +6,7 @@ import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCheck
 import app.lernet.ui.controls.InstrumentChoice
 import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentKey
 import app.lernet.ui.controls.InstrumentMenu
@@ -178,7 +179,8 @@ internal fun ExpertRuleEditor(
             }
         } else {
             RouteConditionsEditor(conditions, { conditions = it }, ConditionKind.entries,
-                onPickProcesses = { apps = it })
+                onPickProcesses = { apps = it },
+                destination = if (structural) "Дочерние правила" else ExpertPolicyEditing.targetName(target, state))
         }
         HorizontalDivider(color = ExpertColors.border)
         if (inheritedProtection) {
@@ -702,7 +704,7 @@ private fun ExpertApplicationPicker(
             (query.isBlank() || application.name.contains(query, true) || application.executable.contains(query, true))
     }.distinctBy { it.executable.lowercase() }.sortedBy { it.name.lowercase() }
     ExpertModal("Программы Windows", onDismiss, { onSave(selected) }, true, "Выбрать") {
-        InstrumentField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Имя программы или путь") }, singleLine = true)
+        InstrumentSearch(query, { query = it }, "Имя программы или путь", Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             InstrumentChoice(runningOnly, { runningOnly = !runningOnly }, label = { Text("Запущенные") })
             InstrumentChoice(installedOnly, { installedOnly = !installedOnly }, label = { Text("Установленные") })

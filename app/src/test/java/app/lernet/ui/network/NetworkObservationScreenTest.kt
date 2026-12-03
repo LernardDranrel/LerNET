@@ -5,14 +5,19 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToIndex
+import app.lernet.engine.net.observation.FindingKind
+import app.lernet.engine.net.observation.NetworkFinding
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -38,17 +43,21 @@ class NetworkObservationScreenTest {
         rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot), {}, {}, {}, {}) } }
         rule.onNodeWithText("Анализ сети").assertIsDisplayed()
         rule.onNodeWithText("Необычных значений нет").assertIsDisplayed()
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("192.0.2.10/24"))
+        rule.onNodeWithTag("report_pages").performScrollToNode(hasText("192.0.2.10/24"))
         rule.onNodeWithText("192.0.2.10/24").performScrollTo().assertIsDisplayed()
         capture("android-network-overview.png")
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Сетевой путь"))
+        rule.onNodeWithTag("report_pages").performScrollToNode(hasText("Сетевой путь"))
         rule.onNodeWithText("Сетевой путь").performClick()
+        if (rule.onAllNodesWithTag("report-section-picker").fetchSemanticsNodes().isNotEmpty())
+            rule.onNodeWithTag("report-section-picker").performClick()
         rule.onNodeWithText("DNS и прокси").performScrollTo().performClick()
+        rule.onNodeWithTag("report_pages").performScrollToNode(hasText("wlan0"))
         rule.onNodeWithText("wlan0").performScrollTo().performClick()
-        rule.onNodeWithText("Поля и их смысл · 3 ↓").performScrollTo().performClick()
         rule.onNodeWithText("1.1.1.1").performScrollTo().assertIsDisplayed()
+        capture("android-dns-record.png", dialog = true)
+        rule.onNodeWithText("К записям").performClick()
         capture("android-network-dns-explanation.png")
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("История"))
+        rule.onNodeWithTag("report_pages").performScrollToNode(hasText("История"))
         rule.onNodeWithText("История").performClick()
         rule.onNodeWithText("Нужны два снимка.", substring = true).assertIsDisplayed()
         capture("android-network-changes.png")
@@ -76,7 +85,7 @@ class NetworkObservationScreenTest {
         rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot), {}, {}, { checks++ }, {}) } }
         // This item starts outside LazyColumn's composed viewport. Find it through the list,
         // then interact with the actual button; no callback bypasses the confirmation dialog.
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Проверить внешний IP"))
+        rule.onNodeWithTag("report_pages").performScrollToNode(hasText("Проверить внешний IP"))
         rule.onNodeWithText("Проверить внешний IP").performScrollTo().performClick()
         rule.onNodeWithText("Проверить внешний IP?").assertIsDisplayed()
         rule.runOnIdle { assertThat(checks).isEqualTo(0) }
@@ -89,7 +98,7 @@ class NetworkObservationScreenTest {
         val withRadio = AndroidNetworkCollector(radioReader = { AndroidRadio(wifi = true, rssiDbm = -60, frequencyMhz = 2437) }) { emptyList() }.collect { 1000L }
         rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = withRadio), {}, {}, {}, {}, onAllowLocation = { asks++ }) } }
         rule.runOnIdle { assertThat(asks).isEqualTo(0) }
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Разрешить, чтобы видеть имя Wi-Fi"))
+        rule.onNodeWithTag("report_pages").performScrollToNode(hasText("Разрешить, чтобы видеть имя Wi-Fi"))
         rule.onNodeWithText("Разрешить, чтобы видеть имя Wi-Fi").performClick()
         rule.runOnIdle { assertThat(asks).isEqualTo(1) }
     }
@@ -102,6 +111,47 @@ class NetworkObservationScreenTest {
         capture("android-network-export.png", dialog = true)
         rule.onNodeWithText("Сохранить в файл").performClick()
         rule.runOnIdle { assertThat(selected).isEqualTo(app.lernet.engine.net.observation.ReportContents(connections = true)) }
+    }
+
+    @Test fun evidenceSheetReturnsToTheSelectedFindingInALongIndexAndOpensItsSource() {
+        val selected = snapshot.findings.first { finding -> finding.sourceIds.any { id -> snapshot.sources.any { it.id == id } } }
+        val findings = (1..28).map { number ->
+            if (number == 20) selected else NetworkFinding("fixture-$number", "Наблюдение $number", "Из текущего снимка", FindingKind.FACT,
+                sourceIds = listOf("dns"), reason = "Запись $number", impact = "Разрешение адреса")
+        }
+        val sample = snapshot.copy(findings = findings)
+        rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = sample), {}, {}, {}, {}) } }
+        rule.onNodeWithTag("report_pages").performScrollToNode(hasTestTag("network-finding-${selected.code}"))
+        val row = rule.onNodeWithTag("network-finding-${selected.code}")
+        row.assertIsDisplayed().performClick()
+        rule.onNodeWithText("Основания из снимка").assertIsDisplayed()
+        capture("android-finding-sheet.png", dialog = true)
+        rule.onNodeWithTag("report_finding_close").performClick()
+        row.assertIsDisplayed().performClick()
+        val source = sample.sources.first { it.id in selected.sourceIds }
+        rule.onNodeWithTag("report-source-${source.id}").performScrollTo().performClick()
+        if (rule.onAllNodesWithTag("report-section-picker").fetchSemanticsNodes().isNotEmpty())
+            rule.onNodeWithTag("report-section-picker").assertIsDisplayed()
+        else rule.onNodeWithTag(source.title).assertIsDisplayed()
+    }
+
+    @Test fun longDnsSourceScrollsAsOnePageAtLargeType() {
+        val dns = snapshot.sources.first { it.id == "dns" }.copy(rows = (1..180).map {
+            app.lernet.engine.net.observation.EvidenceRow("row-$it", "Интерфейс $it", mapOf("DNS" to "192.0.2.$it"))
+        })
+        rule.setContent { LerNetTheme { app.lernet.ui.controls.InstrumentAppearance(150, true) {
+            NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot.copy(sources = listOf(dns))), {}, {}, {}, {})
+        } } }
+        rule.onNodeWithText("Сетевой путь").performClick()
+        val page = rule.onNodeWithTag("report_pages")
+        page.performScrollToNode(hasTestTag("network-row-row-180"))
+        val row = rule.onNodeWithTag("network-row-row-180")
+        row.assertIsDisplayed()
+        capture("android-network-large-type-last.png")
+        row.performClick()
+        rule.onNodeWithText("192.0.2.180").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("К записям").performClick()
+        row.assertIsDisplayed()
     }
 
     private fun capture(name: String, dialog: Boolean = false) {

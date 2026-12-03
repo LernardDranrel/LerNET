@@ -1,12 +1,16 @@
 package app.lernet.desktop
 
-import app.lernet.ui.controls.LogicGate
+import app.lernet.config.transfer.RouteScheme
+import app.lernet.ui.controls.RouteSchemeDialog
+import app.lernet.ui.controls.rememberSchemeFiles
+import app.lernet.ui.controls.ConditionCircuit
 import app.lernet.ui.controls.PriorityArrows
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCheck
 import app.lernet.ui.controls.InstrumentChoice
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentKey
 import app.lernet.ui.controls.InstrumentMenu
@@ -14,13 +18,13 @@ import app.lernet.ui.controls.InstrumentMenuItem
 
 import app.lernet.ui.controls.LightGuide
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -46,7 +50,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,21 +57,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,12 +74,9 @@ import app.lernet.routing.ConditionKind
 import app.lernet.routing.MatchJoin
 import app.lernet.routing.PatternSign
 import app.lernet.routing.RouteCompiler
-import app.lernet.routing.RouteLayoutNode
-import app.lernet.routing.RouteTreeLayout
 import app.lernet.routing.RuleConditions
 import app.lernet.routing.RuleMatch
 import app.lernet.routing.policy.PolicyCanvasKeys
-import app.lernet.routing.policy.PolicyCanvasPoint
 import app.lernet.routing.policy.PolicyTree
 import app.lernet.routing.policy.vpnOwnerScope
 import app.lernet.routing.policy.vpnRuleBranch
@@ -100,7 +91,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val routeBackground = LightGuide.surface
 private val routeBorder = LightGuide.outline
 private val routeText = LightGuide.ink
 private val routeMuted = LightGuide.muted
@@ -129,6 +119,22 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
     val ownerProfile = saved.profiles.firstOrNull { it.id == activeOwner }
     val ownerGroup = ownerProfile?.groupId?.let { id -> saved.groups.firstOrNull { it.id == id } }
     var draft by remember(activeOwner) { mutableStateOf(controller.routeDraft(activeOwner)) }
+    var transferOpen by remember(activeOwner) { mutableStateOf(false) }
+    if (transferOpen) {
+        val editableOwners = owners.filter { (id, _) -> saved.profiles.none { it.id == id && it.groupId != null } }
+        RouteSchemeDialog(activeOwner, owners.first { it.first == activeOwner }.second, editableOwners, false, read = { id ->
+            val source = if (id == activeOwner) draft else {
+                val rules = saved.rules.filter { it.profileId == id }
+                val points = VpnRuleLayout.read(saved, id)
+                DesktopController.RuleDraft(rules, rules, points, points, VpnRuleLayout.extras(saved, id))
+            }
+            RouteScheme.vpn(owners.first { it.first == id }.second, source.rules.map { it.toTransferRule() }, VpnRuleLayout.archive(source))
+        }, apply = { document ->
+            val (rules, board) = document.forVpnOwner(activeOwner)
+            draft = VpnRuleLayout.import(draft, rules.map { it.toStoredRule() }, board)
+            controller.keepRuleDraft(activeOwner, draft)
+        }, close = { transferOpen = false }) { rememberSchemeFiles(it) }
+    }
     val rules = draft.rules
     val dirty = draft.dirty
     fun keep(next: DesktopController.RuleDraft) {
@@ -237,17 +243,29 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
     }
     Column(Modifier.fillMaxSize()) {
         if (dirty) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Есть несохранённые изменения", Modifier.weight(1f), color = routeMuted, fontSize = 13.sp)
-                MapButton("Отменить", {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val commands: @Composable (Modifier) -> Unit = { width ->
+                  Row(width, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MapButton("Отменить", {
                     controller.clearRuleDraft(activeOwner)
                     draft = controller.routeDraft(activeOwner)
                     selectedId = null
                     selectedChannel = null
                     draftError = null
-                })
-                MapButton("Сохранить", { saveDraft() }, primary = true)
+                    }, modifier = Modifier.weight(1f))
+                    MapButton("Сохранить", { saveDraft() }, primary = true, modifier = Modifier.weight(1f))
+                  }
+                }
+                val notice: @Composable (Modifier) -> Unit = { width ->
+                    Text("Есть несохранённые изменения", width, color = routeMuted, fontSize = 13.sp)
+                }
+                if (maxWidth < 470.dp) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    notice(Modifier.fillMaxWidth())
+                    commands(Modifier.fillMaxWidth())
+                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    notice(Modifier.weight(1f))
+                    commands(Modifier.width(214.dp))
+                }
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -279,6 +297,9 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
             overlayOpen = editing != null || deleting != null || pendingOwner != null,
             deleteSelected = selected?.let { { deleting = it } },
             scopePicker = ownerPicker,
+            menuItems = { close ->
+                InstrumentMenuItem(text = { Text("Перенос схемы…") }, onClick = { close(); transferOpen = true })
+            },
             reorder = { node, delta -> applyEdit(DesktopRouteTree.move(rules, node.id, delta)) },
             listExtras = { select ->
                 namedChannelSources(rules, activeOwner).forEach { (channel, sources) ->
@@ -290,13 +311,11 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
                     }
                 }
             },
-            fullView = { select ->
-                RouteScheme(activeOwner, rules, selectedId, selectedChannel, selectedId == null && selectedChannel == null,
-                    onSelect = { select(branches.byId[it]) }, onSelectChannel = { select(null); selectedChannel = it },
-                    onAddRoot = { add(null) }, onAddChild = { add(it.id) }, onReorder = { id, target, after ->
-                        applyEdit(DesktopRouteTree.reorder(rules, id, target, after))
-                    }, pins = draft.layout)
+            channels = namedChannelSources(rules, activeOwner).map { (name, sources) ->
+                app.lernet.desktop.expert.BoardChannel(name, name, actionLabelDesktop("PROXY"), sources.map { it.id })
             },
+            selectedChannel = selectedChannel,
+            openChannel = { selectedId = null; selectedChannel = it },
             inspector = { panel, close, focus, go ->
                 val channel = selectedChannel
                 val node = branches.byId[selectedId]
@@ -436,210 +455,6 @@ internal fun namedChannelSources(rules: List<StoredRule>, profileId: String): Ma
 }
 
 @Composable
-private fun ChannelPortalMark(count: Int) {
-    Canvas(Modifier.size(18.dp).semantics { contentDescription = "Общий канал, источников: $count" }) {
-        val stroke = 1.7.dp.toPx()
-        val middle = size.height / 2f
-        val left = size.width * .08f
-        val join = size.width * .47f
-        val ring = Offset(size.width * .73f, middle)
-        drawLine(routeAmber, Offset(left, size.height * .2f), Offset(join, middle), stroke, StrokeCap.Round)
-        drawLine(routeAmber, Offset(left, size.height * .8f), Offset(join, middle), stroke, StrokeCap.Round)
-        drawLine(routeAmber, Offset(join, middle), Offset(size.width * .57f, middle), stroke, StrokeCap.Round)
-        drawCircle(routeAmber, radius = size.width * .21f, center = ring, style = Stroke(stroke))
-    }
-}
-
-@Composable
-private fun RouteScheme(
-    profileId: String,
-    rules: List<StoredRule>,
-    selectedId: String?,
-    selectedChannel: String?,
-    rootSelected: Boolean,
-    onSelect: (String?) -> Unit,
-    onSelectChannel: (String) -> Unit,
-    onAddRoot: () -> Unit,
-    onAddChild: (StoredRule) -> Unit,
-    onReorder: (String, String, Boolean) -> Unit,
-    pins: Map<String, PolicyCanvasPoint>,
-) {
-    val nodeBounds = remember(profileId) { mutableStateMapOf<String, Rect>() }
-    var draggingId by remember(profileId) { mutableStateOf<String?>(null) }
-    var dragStart by remember(profileId) { mutableStateOf(Offset.Zero) }
-    var dragDelta by remember(profileId) { mutableStateOf(Offset.Zero) }
-    val sourceRule = rules.firstOrNull { it.id == draggingId }
-    val dropPoint = if (draggingId != null) dragStart + dragDelta else null
-    val hoverTarget = dropPoint?.let { point -> nodeBounds.entries.firstOrNull { entry ->
-        val candidate = rules.firstOrNull { it.id == entry.key }
-        candidate != null && candidate.id != draggingId && candidate.parentId == sourceRule?.parentId &&
-            !DesktopRouteTree.isElse(candidate) && entry.value.contains(point)
-    }?.key }
-    val layout = remember(rules, profileId) {
-        RouteTreeLayout.vertical(orderedTree(rules, profileId).map { (rule, _) ->
-            RouteLayoutNode(rule.id, rule.parentId)
-        }, column = 274f, row = 146f)
-    }
-    val root = pins[PolicyCanvasKeys.ROOT]?.let { RulePosition(it.x, it.y) } ?: RulePosition(layout.root.x, layout.root.y)
-    val positions = layout.nodes.mapValues { (id, point) ->
-        pins[PolicyCanvasKeys.node(id)]?.let { RulePosition(it.x, it.y) } ?: RulePosition(point.x, point.y)
-    }
-    val pipeSources = namedChannelSources(rules, profileId)
-    var previousPipeX = Float.NEGATIVE_INFINITY
-    val pipeY = (positions.values.maxOfOrNull { it.y } ?: root.y) + 146f
-    val pipePositions = pipeSources.map { (name, sources) ->
-        val preferred = sources.mapNotNull { positions[it.id]?.x?.plus(15f) }.average().toFloat()
-        name to preferred
-    }.sortedBy { it.second }.associate { (name, preferred) ->
-        val x = preferred.coerceAtLeast(previousPipeX + 210f)
-        previousPipeX = x
-        name to RulePosition(x, pipeY)
-    }
-    val points = positions.values + pipePositions.values + root
-    val bounds = Rect(points.minOf { it.x }, points.minOf { it.y }, points.maxOf { it.x } + 254f, points.maxOf { it.y } + 134f)
-    RouteEditorCanvas(profileId, bounds,
-        Modifier.fillMaxSize(),
-        connections = { transform ->
-            fun anchor(p: RulePosition, outgoing: Boolean) = Offset(
-                (p.x + 105f).dp.toPx() * transform.zoom + transform.pan.x,
-                (p.y + if (outgoing) 76f else 0f).dp.toPx() * transform.zoom + transform.pan.y,
-            )
-            rules.forEach { rule ->
-                val from = rule.parentId?.let(positions::get) ?: root
-                val to = positions[rule.id] ?: return@forEach
-                val start = anchor(from, true)
-                val end = anchor(to, false)
-                val bend = (start.y + end.y) / 2f
-                val path = Path().apply { moveTo(start.x, start.y); lineTo(start.x, bend); lineTo(end.x, bend); lineTo(end.x, end.y) }
-                drawPath(path, if (rule.id == selectedId) routeBlue else routeBorder, style = Stroke(width = if (rule.id == selectedId) 2.5.dp.toPx() else 1.5.dp.toPx()))
-                drawCircle(if (rule.id == selectedId) routeBlue else routeBorder, radius = 3.dp.toPx(), center = end)
-            }
-            pipeSources.forEach { (name, sources) ->
-                val target = pipePositions[name] ?: return@forEach
-                sources.sortedBy { positions[it.id]?.x ?: 0f }.forEachIndexed { index, source ->
-                    val origin = positions[source.id] ?: return@forEachIndexed
-                    val start = anchor(origin, true)
-                    val inletX = target.x + 180f * (index + 1) / (sources.size + 1)
-                    val end = Offset(inletX.dp.toPx() * transform.zoom + transform.pan.x,
-                        target.y.dp.toPx() * transform.zoom + transform.pan.y)
-                    val middleY = (start.y + end.y) / 2f
-                    val path = Path().apply {
-                        moveTo(start.x, start.y)
-                        lineTo(start.x, middleY)
-                        lineTo(end.x, middleY)
-                        lineTo(end.x, end.y)
-                    }
-                    val highlighted = selectedChannel == name
-                    drawPath(path, if (highlighted) routeAmber else routeBorder,
-                        style = Stroke(width = (if (highlighted) 2.5.dp else 1.5.dp).toPx()))
-                    drawCircle(if (highlighted) routeAmber else routeBorder,
-                        radius = (if (highlighted) 3.dp else 2.dp).toPx(), center = end)
-                }
-            }
-        }, content = { transform ->
-        @Composable fun positioned(position: RulePosition, z: Float = 0f, content: @Composable () -> Unit) {
-            RouteEditorPositioned(Offset(position.x, position.y), transform, z, content)
-        }
-        positioned(root) {
-            RouteEditorNodeActions(rootSelected, onAddRoot) {
-                RouteEditorNodeFace(app.lernet.engine.text.SchemaWords.ROOT_TITLE, app.lernet.engine.text.SchemaWords.ROOT_SUBTITLE, app.lernet.engine.text.SchemaWords.VPN_ROOT_TARGET, routeBlue,
-                    rootSelected, Modifier.clickable { onSelect(null) })
-            }
-        }
-        rules.forEach { rule ->
-            val position = positions[rule.id] ?: return@forEach
-            positioned(position, if (draggingId == rule.id) 10f else 0f) {
-                RouteNodeCard(
-                    rule = rule, selected = rule.id == selectedId,
-                    unavailable = rule.id in DesktopRouteTree.platformInactiveIds(rules),
-                    childCount = rules.count { it.parentId == rule.id },
-                    dragging = draggingId == rule.id, dropTarget = hoverTarget == rule.id, dragOffset = dragDelta / transform.zoom,
-                    zoom = transform.zoom,
-                    onBounds = { nodeBounds[rule.id] = it },
-                    onClick = { onSelect(rule.id) },
-                    onAddChild = { onAddChild(rule) },
-                    onDragStart = { local ->
-                        draggingId = rule.id
-                        dragStart = (nodeBounds[rule.id]?.topLeft ?: Offset.Zero) + local
-                        dragDelta = Offset.Zero
-                    },
-                    onDrag = { dragDelta += it },
-                    onDragEnd = {
-                        val targetId = hoverTarget
-                        if (targetId != null) onReorder(rule.id, targetId, dropPoint?.y?.let { y -> y > (nodeBounds[targetId]?.center?.y ?: y) } == true)
-                        draggingId = null; dragDelta = Offset.Zero
-                    },
-                    onDragCancel = { draggingId = null; dragDelta = Offset.Zero },
-                )
-            }
-        }
-        pipePositions.forEach { (name, position) ->
-            positioned(position) {
-                Surface(shape = RoundedCornerShape(10.dp), color = routeCard,
-                    border = androidx.compose.foundation.BorderStroke(if (selectedChannel == name) 2.dp else 1.dp, routeAmber),
-                    modifier = Modifier.width(180.dp).height(56.dp).clickable { onSelectChannel(name) }) {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalArrangement = Arrangement.Center) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(name, color = routeAmber, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
-                                modifier = Modifier.weight(1f))
-                            val count = pipeSources[name].orEmpty().size
-                            if (count > 1) ChannelPortalMark(count)
-                        }
-                        Text("Источников: ${pipeSources[name].orEmpty().size}", color = routeMuted, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-        if (rules.isEmpty()) {
-            Text("Добавьте первое правило. Схема и список используют одни данные.", color = routeMuted,
-                modifier = Modifier.align(Alignment.BottomStart).padding(20.dp))
-        }
-    })
-}
-
-@Composable
-private fun RouteNodeCard(rule: StoredRule, selected: Boolean, unavailable: Boolean, childCount: Int,
-    dragging: Boolean, dropTarget: Boolean, dragOffset: Offset, zoom: Float, onBounds: (Rect) -> Unit,
-    onClick: () -> Unit, onAddChild: () -> Unit, onDragStart: (Offset) -> Unit, onDrag: (Offset) -> Unit,
-    onDragEnd: () -> Unit, onDragCancel: () -> Unit) {
-    val tone = when {
-        unavailable || !rule.enabled -> routeMuted
-        childCount > 0 -> routeBlue
-        rule.action == "DIRECT" -> routeGreen
-        rule.action == "BLOCK" -> routeRed
-        rule.pipeName.isNotBlank() -> routeAmber
-        else -> routeBlue
-    }
-    RouteEditorNodeActions(selected && !dragging, if (!dragging) onAddChild else null) {
-        RouteNodeFace(rule, childCount, tone, selected, dropTarget,
-            Modifier.graphicsLayer { alpha = if (dragging) .35f else 1f }
-                .onGloballyPositioned { onBounds(it.routeEditorBounds()) }
-                .routeEditorDrag(rule.id, zoom, onDragStart, onDrag, onDragEnd, onDragCancel).clickable(onClick = onClick), unavailable = unavailable)
-        if (dragging) RouteNodeFace(rule, childCount, tone, selected = true, dropTarget = false,
-            modifier = Modifier.graphicsLayer {
-                translationX = dragOffset.x
-                translationY = dragOffset.y
-                shadowElevation = 22f
-            }, unavailable = unavailable)
-
-    }
-}
-
-@Composable
-private fun RouteNodeFace(rule: StoredRule, childCount: Int, tone: Color, selected: Boolean,
-    dropTarget: Boolean, modifier: Modifier = Modifier, unavailable: Boolean = false) {
-    RouteEditorNodeFace(
-        title = displayTitle(rule),
-        description = if (DesktopRouteTree.isElse(rule)) "Любой оставшийся трафик" else ruleSummary(rule),
-        target = if (unavailable) "Только Android · неактивно" else if (childCount > 0) "Развилка · $childCount ветвей"
-            else actionLabelDesktop(rule),
-        tone = tone, selected = selected, modifier = modifier, muted = unavailable || !rule.enabled,
-        highlighted = dropTarget, channel = false, ordinal = "${rule.sortIndex + 1}",
-    )
-}
-
-@Composable
 private fun RouteRuleEditor(draft: StoredRule, rules: List<StoredRule>, newOtherwise: Boolean, onClose: () -> Unit, onSave: (StoredRule) -> Unit) {
     val wasElse = newOtherwise || rules.firstOrNull { it.id == draft.id }?.let(DesktopRouteTree::isElse) == true
     var title by rememberSaveable(draft.id) { mutableStateOf(draft.title) }
@@ -685,7 +500,13 @@ private fun RouteRuleEditor(draft: StoredRule, rules: List<StoredRule>, newOther
                 color = routeMuted, fontSize = 12.sp)
         }
         if (!wasElse) {
-            RouteConditionsEditor(conditions, { conditions = it }, ConditionKind.entries.filterNot { it == ConditionKind.APP })
+            val destination = when {
+                hasChildren -> "Дочерние правила"
+                action == "PROXY" && namedPipe && pipeName.isNotBlank() -> pipeName
+                else -> actionLabelDesktop(action)
+            }
+            RouteConditionsEditor(conditions, { conditions = it }, ConditionKind.entries.filterNot { it == ConditionKind.APP },
+                destination = destination)
             if (!valid) Text(conditionErrors.joinToString("\n").ifBlank { "Добавьте хотя бы одно значение в каждый блок условия." }, color = routeRed, fontSize = 12.sp)
         } else Text("Правило срабатывает, когда ни одно предыдущее правило этого уровня не подошло.", color = routeMuted)
         if (hasChildren) {
@@ -726,16 +547,14 @@ private fun RouteRuleEditor(draft: StoredRule, rules: List<StoredRule>, newOther
 internal fun RouteConditionsEditor(
     conditions: RuleConditions, onChange: (RuleConditions) -> Unit, kinds: List<ConditionKind>,
     onPickProcesses: ((Int) -> Unit)? = null,
+    destination: String = "Действие правила",
 ) {
-    LogicGate(conditions.join, conditions.blocks.size) { onChange(conditions.copy(join = it)) }
-    conditions.blocks.forEachIndexed { index, block ->
-        key(index, block.kind) {
-            RouteConditionBlockEditor(block, onChange = { next ->
-                onChange(conditions.copy(blocks = conditions.blocks.toMutableList().also { it[index] = next }))
-            }, onRemove = {
-                onChange(conditions.copy(blocks = conditions.blocks.filterIndexed { i, _ -> i != index }))
-            }, onPickProcesses = onPickProcesses?.let { pick -> { pick(index) } })
-        }
+    ConditionCircuit(conditions, destination, { onChange(conditions.copy(join = it)) }) { index, block ->
+        RouteConditionBlockEditor(block, onChange = { next ->
+            onChange(conditions.copy(blocks = conditions.blocks.toMutableList().also { it[index] = next }))
+        }, onRemove = {
+            onChange(conditions.copy(blocks = conditions.blocks.filterIndexed { i, _ -> i != index }))
+        }, onPickProcesses = onPickProcesses?.let { pick -> { pick(index) } })
     }
     ExpertSelect<ConditionKind?>("Добавить условие", listOf(null to "Выбери тип") + kinds.map { it to conditionKindTitle(it) }, null) { kind ->
         if (kind != null) onChange(conditions.copy(blocks = conditions.blocks + ConditionBlock(kind,
@@ -845,7 +664,7 @@ internal fun CountryPickerDialog(initial: Set<String>, onClose: () -> Unit, onCo
         title = { Text("Страны и сети") },
         text = {
             Column {
-                InstrumentField(query, { query = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Поиск страны") }, singleLine = true)
+                InstrumentSearch(query, { query = it }, "Поиск страны", Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.height(350.dp)) {
                     if (showPrivate) {
@@ -902,7 +721,7 @@ private fun ProcessPickerDialog(initial: Set<String>, onClose: () -> Unit, onCon
         title = { Text("Выбрать программу") },
         text = {
             Column {
-                InstrumentField(search, { search = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Название или имя .exe") }, singleLine = true)
+                InstrumentSearch(search, { search = it }, "Название или имя .exe", Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("Все", "Запущенные", "Установленные").forEach { item ->

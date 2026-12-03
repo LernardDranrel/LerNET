@@ -61,8 +61,6 @@ data class ConfigPreview(
 )
 
 object ConfigTruth {
-    const val ROUTE_PREFIX_EFFECTIVE = "sniff 300ms; port 53 hijack-dns; protocol dns hijack-dns"
-
     private val json = Json { ignoreUnknownKeys = true }
     private val pretty = Json {
         prettyPrint = true
@@ -99,6 +97,7 @@ object ConfigTruth {
             assembledJson = assembled.json,
             notes = assembled.notes,
             defaults = defaults,
+            systemRoutePrefix = assembled.systemRoutePrefix,
         )
         return ConfigPreview(
             fields = fields(input),
@@ -126,7 +125,16 @@ object ConfigTruth {
             systemPlain(TruthFieldId.TUN_STACK, text(tun, "stack")),
             FieldView(TruthFieldId.TUN_MTU, "", input.defaults.tunMtu.toString(), text(tun, "mtu"), FieldSource.GLOBAL, false, null, null),
             logField(input.logLevel, level),
-            systemPlain(TruthFieldId.ROUTE_PREFIX, ROUTE_PREFIX_EFFECTIVE),
+            systemPlain(TruthFieldId.ROUTE_PREFIX, input.systemRoutePrefix.joinToString("\n") { rule ->
+                rule.entries.joinToString(" · ") { (key, value) ->
+                    val printed = when (value) {
+                        is JsonArray -> value.joinToString(", ") { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull ?: it.toString() }
+                        is kotlinx.serialization.json.JsonPrimitive -> value.contentOrNull.orEmpty()
+                        else -> value.toString()
+                    }
+                    "$key $printed"
+                }
+            }),
         )
     }
 
@@ -330,4 +338,5 @@ data class TruthInput(
     val assembledJson: String,
     val notes: List<String>,
     val defaults: EngineDefaults = EngineDefaults(),
+    val systemRoutePrefix: List<JsonObject> = emptyList(),
 )

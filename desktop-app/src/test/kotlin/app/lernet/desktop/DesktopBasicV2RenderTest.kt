@@ -9,7 +9,6 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
-import app.lernet.engine.text.SettingsWords
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.nio.file.Files
@@ -36,15 +35,16 @@ class DesktopBasicV2RenderTest {
         }
         try {
             screenshot(scene, "windows-basic-v2-home")
-            listOf("Правила", "Журнал", "Анализ сети ↗").forEach { word ->
+            listOf("Правила", "Журнал", "Сеть").forEach { word ->
                 assertThat(nodes(scene).any { texts(it).any { t -> t == word } }).isTrue()
             }
+            assertThat(nodes(scene).any { "Анализ сети ↗" in texts(it) }).isFalse()
             click(scene, "Настройки")
             screenshot(scene, "windows-basic-v2-settings")
-            assertThat(nodes(scene).any { SettingsWords.MTU_TITLE in texts(it) }).isFalse()
+            assertThat(nodes(scene).any { "MTU туннеля" in texts(it) }).isFalse()
             click(scene, "Параметры ядра по умолчанию")
             screenshot(scene, "windows-basic-v2-settings-advanced")
-            assertThat(nodes(scene).any { SettingsWords.MTU_TITLE in texts(it) }).isTrue()
+            assertThat(nodes(scene).any { "MTU туннеля" in texts(it) }).isTrue()
         } finally {
             scene.close()
             controller.close()
@@ -85,10 +85,13 @@ class DesktopBasicV2RenderTest {
         try {
             screenshot(scene, "vpn-branch-home")
             click(scene, "Правила")
+            assertThat(awaitNode(scene, "Схема по умолчанию") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
+                .config[SemanticsProperties.Selected]).isTrue()
+            click(scene, "Список")
             screenshot(scene, "vpn-branch-list")
             click(scene, "Схема")
             screenshot(scene, "vpn-branch-map")
-            assertThat(nodes(scene).any { "Схема правил" in texts(it) }).isTrue()
+            assertThat(nodes(scene).any { "Маршруты" in texts(it) }).isTrue()
             val fold = awaitNode(scene, "Раскрыть · Рабочие сервисы") { "Раскрыть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             fold.config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "vpn-branch-expanded")
@@ -109,6 +112,19 @@ class DesktopBasicV2RenderTest {
             val reopened = DesktopStore(dir).load()
             assertThat(reopened.rules.first { it.id == source.id }).isEqualTo(source.copy(title = "Вход в портал"))
             assertThat(reopened.rules.filter { it.profileId == "home" }).containsExactly(other)
+            click(scene, "Ещё")
+            click(scene, "Перенос схемы…")
+            screenshot(scene, "vpn-scheme-transfer")
+            click(scene, "Скопировать с…")
+            click(scene, "Конфиг: Дом")
+            screenshot(scene, "vpn-scheme-copy")
+            click(scene, "В черновик")
+            assertThat(store.load().rules).isEqualTo(reopened.rules)
+            click(scene, "Сохранить")
+            val copied = store.load().rules.single { it.profileId == folder }
+            assertThat(copied.id).isNotEqualTo(other.id)
+            assertThat(copied.copy(id = other.id, profileId = other.profileId)).isEqualTo(other)
+            assertThat(store.load().rules.filter { it.profileId == "home" }).containsExactly(other)
         } finally {
             scene.close()
             controller.close()

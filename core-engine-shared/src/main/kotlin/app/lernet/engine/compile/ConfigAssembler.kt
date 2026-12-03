@@ -34,6 +34,7 @@ data class AssembledConfig(
     val appProxy: LocalProxyAccess? = null,
     /** Folder backups carried only to be checked through this core: outbound id → tag. No rule routes to them. */
     val standbyTags: Map<String, String> = emptyMap(),
+    val systemRoutePrefix: List<JsonObject> = emptyList(),
 ) {
     val isValid: Boolean get() = errors.isEmpty()
 
@@ -124,8 +125,8 @@ object ConfigAssembler {
         val inbound = inboundFor(mode, defaults, platform, proxyAccess)
         val preparedDns = DnsBlock.prepare(dnsJson, outbound.tag, dnsPolicy, defaults.directDnsServer)
         val dns = preparedDns.dns
-        val rules = appRules(appProxy, outbound.tag) + platformRules(mode, platform, outbound.tag) +
-            bypassRules(mode, platform, defaults) +
+        val prefix = appRules(appProxy, outbound.tag) + platformRules(mode, platform, outbound.tag) + bypassRules(mode, platform, defaults)
+        val rules = prefix +
             RouteCompiler.toSingBoxRules(activeRoute, outbound.tag, pipeTags) +
             finalReject(activeRoute)
         val finalTag = when (activeRoute.finalAction) {
@@ -165,6 +166,7 @@ object ConfigAssembler {
             notes = notes,
             userProxy = proxyAccess,
             appProxy = appProxy,
+            systemRoutePrefix = prefix,
             standbyTags = standbyOutbounds.associate { (id, obj) -> id to obj.getValue("tag").jsonPrimitive.content },
         )
     }

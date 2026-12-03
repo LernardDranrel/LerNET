@@ -123,7 +123,7 @@ fun ExpertTemplatePicker(
                     { managing = true; pickRemoval = false }, enabled = available,
                     modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
                         .semantics { contentDescription = "Действия с шаблонами" }.testTag("expert_template_actions"),
-                ) { Text("⋯", style = MaterialTheme.typography.titleLarge) }
+                ) { KeyIcon(KeyGlyph.MoreHorizontal) }
                 if (dialog == null) InstrumentMenu(managing, { managing = false }) {
                     if (pickRemoval) {
                         removable.forEach { (id, label) ->

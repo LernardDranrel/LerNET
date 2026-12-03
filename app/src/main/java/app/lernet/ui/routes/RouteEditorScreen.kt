@@ -1,5 +1,10 @@
 package app.lernet.ui.routes
 
+import app.lernet.config.transfer.RouteScheme
+import app.lernet.ui.controls.RouteSchemeDialog
+import app.lernet.ui.controls.instrumentDesk
+import app.lernet.ui.components.InstrumentPageBar
+
 import app.lernet.ui.components.InstrumentSheet
 
 import app.lernet.ui.controls.InstrumentAuxKey
@@ -30,8 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,7 +73,15 @@ fun RouteEditorScreen(
     onBack: () -> Unit,
     owners: List<RouteOwnerChoice> = emptyList(),
     onOwner: (String) -> Unit = {},
+    readScheme: (suspend (String) -> RouteScheme)? = null,
+    importScheme: ((String, RouteScheme) -> Unit)? = null,
 ) {
+    var transferOpen by rememberSaveable(state.ownerId) { mutableStateOf(false) }
+    if (transferOpen && readScheme != null && importScheme != null) {
+        val choices = owners.filter { it.routingOwner == it.id }.map { it.id to (if (it.folder) "Папка · " else "Конфиг · ") + it.name }
+        RouteSchemeDialog(state.ownerId, state.profileName, choices, false, readScheme,
+            { importScheme(state.ownerId, it) }, { transferOpen = false }) { rememberSchemeFiles(it) }
+    }
     var confirmLeave by remember { mutableStateOf(false) }
     // Where to go after «Выйти» in the unsaved-changes dialog: back, or another owner's rules (R4).
     var leaveTo by remember { mutableStateOf<String?>(null) }
@@ -134,21 +145,19 @@ fun RouteEditorScreen(
     val header: @Composable ((() -> Unit)?) -> Unit = { search ->
         RouteTopBar(state.profileName, owners, state.ownerId, { requestLeave(it) },
             onBack = requestBack, backEnabled = !state.saving,
-            showClose = navigation.parentId != null || navigation.view != BranchView.LIST,
-            onHelp = { helpOpen = true }, onSearch = search)
+            showClose = navigation.parentId != null,
+            onHelp = { helpOpen = true }, onSearch = search,
+            transfer = if (readScheme != null && !state.routesLocked && !state.saving && !state.loading) ({ transferOpen = true }) else null)
     }
     RouteDialogs(state, onIntent)
     if (helpOpen) {
-        if (navigation.view == BranchView.CANVAS || state.routesLocked || state.loading) SchemaHelpSheet { helpOpen = false }
-        else RuleBranchHelp(navigation.view, { helpOpen = false }) {
-            helpOpen = false
-            navigation.view = BranchView.CANVAS
-        }
+        if (navigation.view == BranchView.MAP || state.routesLocked || state.loading) SchemaHelpSheet { helpOpen = false }
+        else RuleBranchHelp(navigation.view) { helpOpen = false }
     }
     openChannel?.let { name -> ChannelDetailsDialog(name, state.nodes) { openChannel = null } }
-    Scaffold(containerColor = MaterialTheme.colorScheme.background,
+    Scaffold(modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         bottomBar = {
-            if (!state.routesLocked && !state.loading && (!state.saved || navigation.view == BranchView.CANVAS)) {
+            if (!state.routesLocked && !state.loading && !state.saved) {
                 RouteSaveBar(capture, state.saving, onIntent)
             }
         },
@@ -159,7 +168,7 @@ fun RouteEditorScreen(
                 if (state.routesLocked) RoutesLockedCard(state, onIntent)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             } else {
-                val adoptParent = RouteFolders.selectedParent(state.nodes, navigation.view != BranchView.CANVAS,
+                val adoptParent = RouteFolders.selectedParent(state.nodes, navigation.view != BranchView.MAP,
                     navigation.parentId, state.canvasSelection)
                 OrphanHotbar(state, adoptParent, onIntent, Modifier.fillMaxSize()) {
                     RuleBranchWorkspace(
@@ -199,13 +208,13 @@ fun RouteEditorScreen(
                                 }
                             }
                         },
-                        fullMap = {
+                        board = {
                             RouteCanvas(state, capture, { intent ->
-                                if (intent is RouteEditorIntent.SelectCanvas && intent.id?.let(CanvasIds::isRule) == true) {
-                                    navigation.selectedId = CanvasIds.ruleKey(intent.id)
+                                if (intent is RouteEditorIntent.SelectCanvas && intent.id != null) {
+                                    navigation.selectedId = intent.id.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey)
                                 }
                                 onIntent(intent)
-                            }, { helpOpen = true }, Modifier.fillMaxSize())
+                            }, Modifier.fillMaxSize(), focusBranch = navigation.parentId, initialSelection = navigation.selectedId)
                         },
                     )
                 }
@@ -412,10 +421,10 @@ private fun RouteTopBar(
     onOwner: (String) -> Unit,
     onBack: () -> Unit,
     backEnabled: Boolean, showClose: Boolean,
-    onHelp: () -> Unit, onSearch: (() -> Unit)?,
+    onHelp: () -> Unit, onSearch: (() -> Unit)?, transfer: (() -> Unit)?,
 ) {
     var pick by remember { mutableStateOf(false) }
-    TopAppBar(
+    InstrumentPageBar(
         title = {
             Column(
                 Modifier.clickable(enabled = owners.size > 1 && backEnabled, onClickLabel = stringResource(R.string.routes_owner_pick)) { pick = true }
@@ -452,6 +461,7 @@ private fun RouteTopBar(
             }
         },
         actions = {
+            if (transfer != null) InstrumentIconKey(transfer) { Icon(LerNetSymbols.download(), "Перенос схемы") }
             if (onSearch != null) InstrumentIconKey(onSearch, Modifier.testTag("branch-search")) {
                 Icon(Icons.Outlined.Search, stringResource(R.string.expert_branch_search))
             }
@@ -459,7 +469,7 @@ private fun RouteTopBar(
                 Icon(LerNetSymbols.help(), contentDescription = stringResource(R.string.canvas_help))
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+
     )
 }
 
@@ -518,7 +528,7 @@ private fun RuleEditorSheet(
         if (node.isElseRule()) {
             Text(stringResource(R.string.rule_else_locked))
         } else {
-            RuleComposer(node, onIntent)
+            RuleComposer(node, nodes.any { it.parentId == node.id }, onIntent)
         }
         androidx.compose.material3.HorizontalDivider()
         Text(stringResource(R.string.expert_path), style = MaterialTheme.typography.titleMedium)
@@ -579,4 +589,4 @@ private fun RuleTitleField(node: RuleNodeRecord, onIntent: (RouteEditorIntent) -
 }
 
 /** Audit R4: a config or a folder whose rules can be opened from the editor header. */
-data class RouteOwnerChoice(val id: String, val name: String, val folder: Boolean = false)
+data class RouteOwnerChoice(val id: String, val name: String, val folder: Boolean = false, val routingOwner: String = id)

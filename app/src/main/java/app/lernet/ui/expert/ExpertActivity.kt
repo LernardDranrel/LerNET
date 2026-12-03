@@ -3,9 +3,10 @@ package app.lernet.ui.expert
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentChoice
 import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentSearch
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +50,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +67,7 @@ import app.lernet.engine.policy.FlowInspection
 import app.lernet.engine.policy.FlowTrafficRate
 import app.lernet.engine.policy.FlowTrafficSampler
 import app.lernet.ui.components.PanelCard
+import app.lernet.ui.controls.InstrumentShapes
 import app.lernet.ui.routes.InstalledApplicationIcon
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -141,10 +146,7 @@ internal fun ExpertActivity(
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { header(totalRate) }
             item {
-                InstrumentField(
-                    query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    placeholder = { Text(stringResource(R.string.expert_activity_search)) }
-                )
+                InstrumentSearch(query, { query = it }, stringResource(R.string.expert_activity_search), Modifier.fillMaxWidth(), wellHeight = 46.dp)
             }
             item {
                 Row(
@@ -294,7 +296,8 @@ private fun ActivityTrafficRow(
     now: Long,
     onDetails: () -> Unit,
 ) {
-    PanelCard {
+    val details = stringResource(R.string.expert_flow_details)
+    PanelCard(Modifier.clip(InstrumentShapes.medium).clickable(role = Role.Button, onClickLabel = details, onClick = onDetails)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             InstalledApplicationIcon(connection.packageNames.singleOrNull())
             Text(
@@ -302,6 +305,7 @@ private fun ActivityTrafficRow(
                 modifier = Modifier.weight(1f), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall,
             )
+            Text("›", style = MaterialTheme.typography.titleMedium, modifier = Modifier.clearAndSetSemantics {})
         }
         Text(connection.destination, style = MaterialTheme.typography.bodyMedium)
         Text(
@@ -330,7 +334,6 @@ private fun ActivityTrafficRow(
             },
             style = MaterialTheme.typography.labelSmall
         )
-        InstrumentAuxKey(onDetails) { Text(stringResource(R.string.expert_flow_details)) }
     }
 }
 

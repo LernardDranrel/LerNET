@@ -179,7 +179,8 @@ internal fun ExpertRuleEditor(
             Text(stringResource(R.string.expert_editor_conditions), style = MaterialTheme.typography.titleMedium)
             ConditionsComposer(edited.conditions, {
                 if (!busy) edited = edited.copy(conditions = it)
-            }, includeProcess = true, requireBlocks = false)
+            }, includeProcess = true, requireBlocks = false,
+                destination = if (hasChildren) "Дочерние правила" else targetTitle(edited.target, bundle, policy))
         }
         HorizontalDivider()
         Text(stringResource(R.string.expert_path), style = MaterialTheme.typography.titleMedium)

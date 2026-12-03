@@ -1,11 +1,15 @@
 package app.lernet.ui.expert
 
 import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentAction
+import app.lernet.ui.controls.InstrumentActions
 import app.lernet.ui.controls.InstrumentChoice
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentTabs
+import app.lernet.engine.text.PathCheckWords
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -135,20 +139,18 @@ internal fun ExpertSimulation(
     val inputLocked = busy || inputSource == SimulationInputSource.HISTORY
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ExpertHint(R.string.expert_simulation_hint)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InstrumentAuxKey({
+        InstrumentActions(listOf(
+            InstrumentAction(stringResource(if (editorOpen) R.string.expert_simulation_hide_editor else R.string.expert_simulation_edit_parameters), {
                 if (inputSource == SimulationInputSource.HISTORY) history?.let { load(it) }
                 inputSource = if (history == null) SimulationInputSource.NEW else SimulationInputSource.MODIFIED
                 editorOpen = !editorOpen; showHistoryPath = false; preview = null
-            }, enabled = !busy && (history != null || inputSource == SimulationInputSource.NEW)) {
-                Text(stringResource(if (editorOpen) R.string.expert_simulation_hide_editor else R.string.expert_simulation_edit_parameters))
-            }
-            InstrumentAuxKey({
+            }, enabled = !busy && (history != null || inputSource == SimulationInputSource.NEW), tag = "simulation_edit"),
+            InstrumentAction(stringResource(R.string.expert_simulation_create_example), {
                 inputSource = SimulationInputSource.NEW; history = null; editorOpen = true; showHistoryPath = false
                 domain = ""; address = ""; packageName = ""; processName = ""; country = ""; port = ""
                 sourceIp = ""; sourcePort = ""; network = null; protocol = null; preview = null; failure = null
-            }, enabled = !busy) { Text(stringResource(R.string.expert_simulation_create_example)) }
-        }
+            }, enabled = !busy, tag = "simulation_create"),
+        ))
         if (inputSource != SimulationInputSource.NEW) {
             InstrumentKey({ historyOpen = true }, Modifier.fillMaxWidth(), enabled = !busy) {
                 Text(history?.let { "${it.application ?: stringResource(R.string.expert_unknown_app)} → ${it.destination}" } ?: stringResource(R.string.expert_simulation_choose_history))
@@ -179,16 +181,13 @@ internal fun ExpertSimulation(
             }
         }
         if (history == null && inputSource == SimulationInputSource.HISTORY) ExpertHint(R.string.expert_simulation_history_first)
-        if (history != null || inputSource != SimulationInputSource.HISTORY) Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            InstrumentChoice(source != SimulationSource.DRAFT, {
-                source = SimulationSource.CURRENT
-                showHistoryPath = false
-            }, enabled = !busy, label = { Text(stringResource(R.string.expert_simulation_current_path)) })
-            if (runtime.hasDraftChanges) InstrumentChoice(source == SimulationSource.DRAFT, {
-                source = SimulationSource.DRAFT; showHistoryPath = false
-            }, enabled = !busy, label = { Text(stringResource(R.string.expert_simulation_with_edits)) })
+        if (history != null || inputSource != SimulationInputSource.HISTORY) {
+            val versions = if (runtime.hasDraftChanges) listOf(SimulationSource.CURRENT, SimulationSource.DRAFT)
+                else listOf(SimulationSource.CURRENT)
+            InstrumentTabs(versions, source,
+                title = { if (it == SimulationSource.DRAFT) PathCheckWords.DRAFT_KEY else PathCheckWords.CURRENT_KEY },
+                onSelect = { source = it; showHistoryPath = false },
+                enabled = { !busy }, reactivateSelected = true)
         }
         if (editorOpen) {
             Text(stringResource(inputSource.label), style = MaterialTheme.typography.titleSmall)

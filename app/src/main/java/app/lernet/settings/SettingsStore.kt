@@ -50,7 +50,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setLogLevel(level: String) = edit { it[LOG_LEVEL] = level }
 
-    suspend fun setEngineDefaults(defaults: EngineDefaults) = edit {
+    suspend fun setEngineDefaults(defaults: EngineDefaults) = updateEngineDefaults { defaults }
+
+    suspend fun updateEngineDefaults(change: (EngineDefaults) -> EngineDefaults) = edit {
+        val defaults = change(it.toSettings().engineDefaults)
         it[TUN_MTU] = defaults.tunMtu.coerceIn(1280, 9000)
         it[XMUX_CHANNELS] = defaults.xmuxChannels.coerceIn(1, 2)
         it[DIRECT_DNS_SERVER] = defaults.directDnsServer

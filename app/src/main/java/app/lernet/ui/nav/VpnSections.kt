@@ -48,7 +48,7 @@ internal fun VpnSections(nav: NavHostController, entry: NavBackStackEntry, home:
 internal fun VpnSectionBar(selected: Dest?, canOpenRules: Boolean, onSelect: (Dest) -> Unit) {
     val visible = if (canOpenRules) vpnSections else vpnSections.filter { it != Dest.Routes }
     InstrumentTabs<Dest?>(visible, selected, { when (it) {
-        Dest.Home -> "VPN"
+        Dest.Home -> "Подключение"
         Dest.Routes -> "Правила"
         Dest.Diag -> "Журнал"
         else -> "Сеть"

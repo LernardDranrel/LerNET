@@ -124,7 +124,7 @@ internal fun DesktopProfileEditor(
         if (edited == null || preview?.isValid != true) emptyList() else ConfigTruth.fields(TruthInput(
             edited.singBoxJson, candidate.dnsJson,
             DnsPolicy.entries.firstOrNull { it.name == effectiveDnsPolicy } ?: DnsPolicy.DEFAULT,
-            saved.logLevel, preview.json, preview.notes, saved.engineDefaults(),
+            saved.logLevel, preview.json, preview.notes, saved.engineDefaults(), preview.systemRoutePrefix,
         ))
     }
     var showJson by rememberSaveable(profile.id) { mutableStateOf(false) }

@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,43 +22,32 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import app.lernet.routing.MatchJoin
 
 /** Four pairs of metal contacts stay visible even when the circuit is idle. */
-fun Modifier.chipHousing(selected: Boolean = false): Modifier = drawWithCache {
-    val pin = 3.dp.toPx()
+fun Modifier.chipHousing(selected: Boolean = false, glyph: BranchGlyph? = null): Modifier = drawWithCache {
+    val pin = 4.dp.toPx()
     val corners = CornerRadius(4.dp.toPx())
     val body = Size((size.width - 2*pin).coerceAtLeast(0f), size.height)
-    val coat = Brush.verticalGradient(listOf(if (selected) LightGuide.selection else Color(0xff3d463b), Color(0xff242e29)))
+    val coat = Brush.verticalGradient(listOf(if (selected) LightGuide.selection else Color(0xff293e3b), Color(0xff192e31)))
     onDrawBehind {
         repeat(4) { index ->
             val y = size.height * (index + 1) / 5 - pin / 3
-            drawRect(Color(0xffacaa85), Offset(0f, y), Size(size.width, pin * .6f))
+            drawRect(Color(0xffc2aa79), Offset(0f, y), Size(size.width, pin * .6f))
         }
         drawRoundRect(coat, Offset(pin, 0f), body, corners)
+        if (glyph!=null) {
+            val x=size.width-3*pin
+            val y=2.3f*pin
+            drawLine(glyph.signal.copy(alpha=.65f),Offset(3*pin,size.height-1.6f*pin),Offset(size.width-3*pin,size.height-1.6f*pin),.8f*pin/3)
+            when(glyph) {
+                BranchGlyph.BLOCK -> { drawRoundRect(glyph.signal,Offset(x-pin,y-pin*.7f),Size(2*pin,1.4f*pin),CornerRadius(pin*.22f))
+                    drawLine(LightGuide.well,Offset(x-pin*.53f,y),Offset(x+pin*.53f,y),.25f*pin) }
+                BranchGlyph.BRANCH -> { val diamond=androidx.compose.ui.graphics.Path().apply { moveTo(x,y-pin);lineTo(x+pin,y);lineTo(x,y+pin);lineTo(x-pin,y);close() };drawPath(diamond,glyph.signal,style=Stroke(.27f*pin)) }
+                else -> { drawCircle(glyph.signal,pin,Offset(x,y));drawCircle(LightGuide.well,pin*.5f,Offset(x,y)) }
+            }
+        } else drawCircle(Color(0xffbea678),1.6f*pin/3,Offset(body.width-pin,2.1f*pin))
         drawRoundRect(if (selected) LightGuide.accent else Color(0xff667365), Offset(pin, 0f), body, corners,
             style = Stroke(1.dp.toPx()))
-    }
-}
-
-@Composable
-fun LogicGate(join: MatchJoin, blocks: Int, onChange: (MatchJoin) -> Unit) {
-    Column(Modifier.fillMaxWidth().chipHousing().padding(horizontal = 13.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Связь условий", Modifier.weight(1f), color = LightGuide.ink)
-            listOf(MatchJoin.AND to "И", MatchJoin.OR to "ИЛИ").forEach { (gate, name) ->
-                val active = gate == join
-                Box(Modifier.widthIn(min = 45.dp).heightIn(min = 38.dp).background(LightGuide.well, InstrumentShapes.small)
-                    .border(1.dp, if (active) LightGuide.accent else LightGuide.rim, InstrumentShapes.small)
-                    .selectable(active, role = Role.RadioButton) { onChange(gate) }.padding(4.dp), contentAlignment = Alignment.Center) {
-                    Text(name, color = if (active) LightGuide.phosphor else LightGuide.muted, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
-        Text((if (join == MatchJoin.AND) "Должны совпасть все условия" else "Достаточно одного совпадения") + " · блоков $blocks",
-            color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
     }
 }
 

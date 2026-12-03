@@ -1,5 +1,8 @@
 package app.lernet.desktop.expert
 
+import app.lernet.config.transfer.RouteScheme
+import app.lernet.ui.controls.RouteSchemeDialog
+import app.lernet.ui.controls.rememberSchemeFiles
 import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
 
@@ -58,6 +61,16 @@ internal fun ExpertRoutes(
 ) {
     val tree = remember(state.draft, state.selectedScope) {
         PolicyBranchEditing.displayTree(ExpertPolicyEditing.tree(state.draft, state.selectedScope))
+    }
+    var transferOpen by remember(tree.scope) { mutableStateOf(false) }
+    if (transferOpen) {
+        val scopes = listOf(PolicyScope.Device) + state.folders.map { PolicyScope.Folder(it.id) } + state.profiles.map { PolicyScope.Profile(it.id) }
+        val choices = scopes.map { it to ExpertPolicyEditing.scopeName(it, state) }
+        RouteSchemeDialog(tree.scope, ExpertPolicyEditing.scopeName(tree.scope, state), choices, true, read = { id ->
+            RouteScheme.expert(ExpertPolicyEditing.scopeName(id, state), ExpertPolicyEditing.tree(state.draft, id), state.draft)
+        }, apply = { scheme ->
+            onIntent(ExpertIntent.EditPolicy(scheme.forExpertScope(state.draft, tree.scope, state.inventory)))
+        }, close = { transferOpen = false }) { rememberSchemeFiles(it) }
     }
     val rootOtherwise = tree.nodes.first { it.parentId == null && !it.detached && PolicyOtherwise.isOtherwise(it) }
     val branches = remember(tree.nodes) { DesktopRuleBranches(tree) }
@@ -135,6 +148,7 @@ internal fun ExpertRoutes(
         layoutEnabled = !state.busy, overlayOpen = editing != null || deleting != null || editingChannel != null || folderSettings || profileSettings,
         deleteSelected = selected?.takeUnless(PolicyOtherwise::isOtherwise)?.let { { deleting = it } },
         menuItems = { close ->
+            InstrumentMenuItem(text = { Text("Перенос схемы…") }, enabled = !state.busy, onClick = { close(); transferOpen = true })
             InstrumentMenuItem(text = { Text("Новый канал") }, enabled = !state.busy, onClick = {
                 close()
                 editingChannel = PolicyChannel(UUID.randomUUID().toString(), "", tree.scope,
@@ -160,11 +174,13 @@ internal fun ExpertRoutes(
                 }
             }
         },
-        fullView = { select ->
-            ExpertGraph(tree, state, selectedId, Modifier.fillMaxSize(), { select(it) }, { editingChannel = it },
-                { select(null) }, { newNode(it) }, { newNode() }, highlightedNodeIds = highlightedNodeIds,
-                selectedRoot = selected == null, updateLayout = { points, clear -> onIntent(ExpertIntent.UpdateLayout(tree.scope, points, clear)) })
+        channels = state.draft.channels.filter { it.owner == tree.scope }.distinctBy { it.id }.map { channel ->
+            BoardChannel(channel.id, channel.name, ExpertPolicyEditing.targetName(channel.target, state),
+                tree.nodes.filter { it.target == PolicyTarget.Channel(channel.id) }.map { it.id },
+                (channel.target as? PolicyTarget.Channel)?.id)
         },
+        openChannel = { id -> editingChannel = state.draft.channels.firstOrNull { it.id == id } },
+        highlighted = highlightedNodeIds,
         inspector = { panelModifier, close, actualFocus, changeFocus ->
             val node = selected
             BranchRuleInspector(node, branches, panelModifier, close, actualFocus, changeFocus,

@@ -4,12 +4,15 @@ import app.lernet.config.repo.RuleNodeRecord
 import app.lernet.routing.RouteTree
 import app.lernet.routing.RouteLayoutNode
 import app.lernet.routing.RouteTreeLayout
+import app.lernet.routing.policy.PolicyCanvasPoint
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
-data class CanvasPoint(val x: Float, val y: Float)
+data class CanvasPoint(val x: Float, val y: Float) {
+    fun isValid(): Boolean = PolicyCanvasPoint(x, y).isValid()
+}
 
 data class CanvasLink(val fromId: String, val toId: String)
 
@@ -25,6 +28,8 @@ object CanvasIds {
 
     /** Kept for reading older saved layouts; the current diagram is always vertical. */
     const val AXIS = "axis"
+
+    fun pin(key: String) = "pin:$key"
 
     fun rule(id: String): String = "rule:$id"
 
@@ -135,11 +140,12 @@ object CanvasGraph {
     fun layout(
         nodes: List<RuleNodeRecord>,
         pipes: List<String>,
-        @Suppress("UNUSED_PARAMETER") saved: Map<String, CanvasPoint>,
+        saved: Map<String, CanvasPoint>,
         column: Float = COLUMN,
         row: Float = ROW,
         ruleWidth: Float = 210f,
         pipeWidth: Float = 180f,
+        pixelsPerDp: Float = 1f,
     ): Map<String, CanvasPoint> {
         val tree = RouteTreeLayout.vertical(
             nodes.sortedWith(compareBy({ it.sortIndex }, { it.id }))
@@ -172,6 +178,11 @@ object CanvasGraph {
             val x = preferredX.coerceAtLeast(previousX + column)
             placed[id] = CanvasPoint(x, pipeY)
             previousX = x
+        }
+        // Old snapshots contain automatically generated pixel positions. Only explicit dp pins override layout.
+        for (key in placed.keys) {
+            val point = saved[CanvasIds.pin(key)] ?: continue
+            if (point.isValid()) placed[key] = CanvasPoint(point.x * pixelsPerDp, point.y * pixelsPerDp)
         }
         return placed
     }

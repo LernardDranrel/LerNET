@@ -1,6 +1,6 @@
 package app.lernet.ui.routes
 
-import app.lernet.ui.controls.LogicGate
+import app.lernet.ui.controls.ConditionCircuit
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentIconKey
@@ -58,10 +58,10 @@ import app.lernet.ui.theme.LerNetOk
 import app.lernet.ui.theme.lernetButton
 
 @Composable
-internal fun RuleComposer(node: RuleNodeRecord, onIntent: (RouteEditorIntent) -> Unit) {
+internal fun RuleComposer(node: RuleNodeRecord, hasChildren: Boolean, onIntent: (RouteEditorIntent) -> Unit) {
     val conditions = node.shownConditions()
     val commit = { next: RuleConditions -> onIntent(RouteEditorIntent.Update(node.withConditions(next))) }
-    ConditionsComposer(conditions, commit)
+    ConditionsComposer(conditions, commit, destination = outcomeCaption(node.action, node.pipeName, hasChildren))
 }
 
 /** Shared condition controls; adapters retain the identity and storage of each editor's node. */
@@ -71,22 +71,16 @@ internal fun ConditionsComposer(
     onChange: (RuleConditions) -> Unit,
     includeProcess: Boolean = false,
     requireBlocks: Boolean = true,
+    destination: String = "Действие правила",
 ) {
     val commit = onChange
     Column(verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-        LogicGate(conditions.join, conditions.blocks.size) { commit(conditions.copy(join = it)) }
-        conditions.blocks.forEachIndexed { index, block ->
-            key(index, block.kind) {
-                BlockCard(
-                    block = block,
-                    onChange = { updated ->
-                        commit(conditions.copy(blocks = conditions.blocks.replaceAt(index, updated)))
-                    },
-                    onRemove = {
-                        commit(conditions.copy(blocks = conditions.blocks.filterIndexed { i, _ -> i != index }))
-                    },
-                )
-            }
+        ConditionCircuit(conditions, destination, { commit(conditions.copy(join = it)) }) { index, block ->
+            BlockCard(
+                block = block,
+                onChange = { updated -> commit(conditions.copy(blocks = conditions.blocks.replaceAt(index, updated))) },
+                onRemove = { commit(conditions.copy(blocks = conditions.blocks.filterIndexed { i, _ -> i != index })) },
+            )
         }
         AddBlockMenu(includeProcess) { kind ->
             commit(conditions.copy(blocks = conditions.blocks + ConditionBlock(kind, emptyList())))

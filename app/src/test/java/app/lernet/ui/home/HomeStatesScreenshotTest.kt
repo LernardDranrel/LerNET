@@ -7,11 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
@@ -22,6 +25,10 @@ import app.lernet.engine.ConnectionCause
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.policy.TunnelReachability
+import app.lernet.ui.controls.pathReadings
+import app.lernet.ui.nav.LocalWorkspaceStatus
+import app.lernet.ui.nav.SessionInspectorDrawer
+import app.lernet.ui.nav.stripStatus
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -65,13 +72,19 @@ class HomeStatesScreenshotTest {
     private fun render(name: String, state: HomeUiState) {
         rule.setContent {
             LerNetTheme {
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
-                        HomeScreen(state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                            onOpenRoutes = {}, onRefreshHop = {}, onOpenExpert = {})
+                val snapshot = state.snapshot
+                val readings = pathReadings(snapshot.waitingForNetwork, snapshot.serverTcpMs, snapshot.reachability)
+                SessionInspectorDrawer("Проверка пути", readings, onReport = null, onJournal = {}) {
+                    CompositionLocalProvider(LocalWorkspaceStatus provides stripStatus(snapshot, state.activeProfile?.name, null)) {
+                        Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
+                                HomeScreen(state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
+                                    onOpenRoutes = {}, onRefreshHop = {}, onOpenExpert = {})
+                            }
+                            if (state.profiles.isNotEmpty()) app.lernet.ui.nav.VpnSectionBar(app.lernet.ui.nav.Dest.Home,
+                                canOpenRules = homeRouteOwnerId(state) != null) {}
+                        }
                     }
-                    if (state.profiles.isNotEmpty()) app.lernet.ui.nav.VpnSectionBar(app.lernet.ui.nav.Dest.Home,
-                        canOpenRules = homeRouteOwnerId(state) != null) {}
                 }
             }
         }
@@ -258,6 +271,9 @@ class HomeStatesScreenshotTest {
             }
         }
         rule.mainClock.advanceTimeBy(2_000)
+        rule.onNodeWithTag("library_expand_work", useUnmergedTree = true).performClick()
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithText(nl.name).assertIsDisplayed()
         save("phone-drawer")
     }
 
@@ -285,7 +301,6 @@ class HomeStatesScreenshotTest {
                             ),
                             actions = DrawerActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
                                 { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }),
-                            onNetworkAnalysis = {},
                         )
                     }
                 }
@@ -293,8 +308,9 @@ class HomeStatesScreenshotTest {
         }
         rule.mainClock.advanceTimeBy(2_000)
         // Expand subscription folder so configs show in the VPN drawer shot.
-        rule.onNodeWithText("Подписка · example.com").performClick()
+        rule.onNodeWithTag("library_expand_sub", useUnmergedTree = true).performClick()
         rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText(sg.name).assertIsDisplayed()
         save("phone-drawer-subscription")
     }
 }

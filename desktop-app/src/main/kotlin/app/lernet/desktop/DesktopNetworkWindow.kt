@@ -33,7 +33,8 @@ import kotlinx.serialization.json.Json
 
 /** This window never owns the VPN controller. Closing it only cancels its own observation work. */
 @Composable
-internal fun DesktopNetworkWindow(onClose: (() -> Unit)?, useLerNetProxy: () -> LocalProxyAccess?, readClientContext: () -> ClientObservationContext, readDiagnosticLog: () -> List<String> = { emptyList() }) {
+internal fun DesktopNetworkWindow(onClose: (() -> Unit)?, useLerNetProxy: () -> LocalProxyAccess?, readClientContext: () -> ClientObservationContext,
+                                 readDiagnosticLog: () -> List<String> = { emptyList() }, scale: Int = 100, reducedMotion: Boolean = false) {
     val scope = rememberCoroutineScope()
     var history by remember { mutableStateOf(ObservationSnapshotHistory()) }
     val snapshot = history.report
@@ -81,7 +82,7 @@ internal fun DesktopNetworkWindow(onClose: (() -> Unit)?, useLerNetProxy: () -> 
     }
     val report: @Composable (java.awt.Frame?) -> Unit = { owner ->
         MaterialTheme(colorScheme = desktopColors, typography = desktopTypography,
-            shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(18.dp))) {
+            shapes = app.lernet.ui.controls.InstrumentShapes) {
             DesktopNetworkObservation(snapshot, history.comparisonBaseline, busy, error, refresh,
                 onExport = { selection ->
                     val current = history.exportReport(if (selection.connections && selection.routes) readDiagnosticLog() else emptyList())?.let(selection::select)
@@ -135,7 +136,7 @@ internal fun DesktopNetworkWindow(onClose: (() -> Unit)?, useLerNetProxy: () -> 
         Window(onCloseRequest = onClose, title = "Анализ сети · LerNET", icon = painterResource("lernet-icon.png"),
         state = rememberWindowState(size = DpSize(1220.dp, 840.dp))) {
             LaunchedEffect(window) { WindowsTitleBar.dark(window) }
-            report(window)
+            app.lernet.ui.controls.InstrumentAppearance(scale, reducedMotion) { report(window) }
         }
     }
 }

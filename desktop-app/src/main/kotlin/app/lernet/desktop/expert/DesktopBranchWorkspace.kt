@@ -68,10 +68,14 @@ internal fun DesktopBranchWorkspace(
     listExtras: androidx.compose.foundation.lazy.LazyListScope.(select: (PolicyNode?) -> Unit) -> Unit = {},
     listBadges: @Composable (PolicyNode) -> Unit = {},
     reorder: ((PolicyNode, Int) -> Unit)? = null,
-    fullView: @Composable (select: (PolicyNode?) -> Unit) -> Unit,
+    channels: List<BoardChannel> = emptyList(),
+    selectedChannel: String? = null,
+    openChannel: (String) -> Unit = {},
+    highlighted: Set<String> = emptySet(),
     inspector: @Composable (Modifier, close: (() -> Unit)?, focusId: String?, go: (String?) -> Unit) -> Unit,
 ) {
-    var view by rememberSaveable(tree.scope) { mutableStateOf(RoutePresentation.LIST) }
+    var savedView by rememberSaveable(tree.scope) { mutableStateOf(RoutePresentation.default.name) }
+    val view = RoutePresentation.restore(savedView)
     var focusId by rememberSaveable(tree.scope) { mutableStateOf<String?>(null) }
     var expandedIds by rememberSaveable(tree.scope) { mutableStateOf(emptyList<String>()) }
     var collapsedOrigin by rememberSaveable(tree.scope) { mutableStateOf(false) }
@@ -93,7 +97,7 @@ internal fun DesktopBranchWorkspace(
     val actualFocus = focusId?.takeIf { it in branches.byId }
     fun changeFocus(id: String?) {
         go(id, branches.children[id]?.firstOrNull()?.id ?: id)
-        view = RoutePresentation.MAP
+        savedView = RoutePresentation.MAP.name
     }
     val inspectorHost = app.lernet.desktop.LocalDesktopInspector.current
     app.lernet.desktop.BindDesktopInspector { panel, close -> inspector(panel, close, actualFocus, ::changeFocus) }
@@ -137,16 +141,15 @@ internal fun DesktopBranchWorkspace(
         val selectFromSearch: (PolicyNode) -> Unit = { node ->
             query = ""
             go(branches.path(node.id).dropLast(1).lastOrNull()?.id, node.id)
-            view = RoutePresentation.MAP
+            savedView = RoutePresentation.MAP.name
             openInspector()
             focus.requestFocus()
         }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val title: @Composable () -> Unit = {
                 Column {
-                    Text("Маршрутизация", color = ExpertColors.muted, fontSize = 12.sp)
                     Text(
-                        "Схема правил", color = ExpertColors.text, fontSize = if (narrow) 24.sp else 30.sp,
+                        "Маршруты", color = ExpertColors.text, fontSize = if (small) 24.sp else 30.sp,
                         lineHeight = 34.sp, fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -158,7 +161,7 @@ internal fun DesktopBranchWorkspace(
             ) {
                 if (!small) Box(Modifier.weight(1f)) { title() }
                 MapSearch(
-                    branches, if (small) Modifier.weight(1f) else Modifier.width(if (narrow) 155.dp else 205.dp),
+                    branches, if (small) Modifier.weight(1f) else Modifier.width(if (narrow) 186.dp else 205.dp),
                     searchFocus, query, { query = it }, { searching = it }, selectFromSearch
                 )
                 val parent = branches.byId[actualFocus]
@@ -168,14 +171,15 @@ internal fun DesktopBranchWorkspace(
                 )
             }
             RouteViewSelector(effectiveView, { next ->
-                view = next
-                if (next == RoutePresentation.CANVAS) go(null)
+                savedView = next.name
             }, graphAvailable = graphProblem == null)
             graphProblem?.let { ExpertMessage("Схема показана списком", it, warning = true) }
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
-                    Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ExpertColors.border), color = ExpertColors.panel
+                    Modifier.weight(1f).fillMaxHeight(),
+                    shape = if (effectiveView == RoutePresentation.LIST) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(9.dp),
+                    border = if (effectiveView == RoutePresentation.LIST) null else BorderStroke(1.dp, ExpertColors.border),
+                    color = if (effectiveView == RoutePresentation.LIST) androidx.compose.ui.graphics.Color.Transparent else ExpertColors.panel
                 ) {
                     Column(Modifier.fillMaxSize().padding(1.dp)) {
                         Row(
@@ -222,7 +226,6 @@ internal fun DesktopBranchWorkspace(
                                     branches, selectedId, ::showSelection,
                                     targetName, inactiveReason, listBadges, reorder, listExtras
                                 )
-                                effectiveView == RoutePresentation.CANVAS -> fullView(::showSelection)
                                 else -> RuleBranchMap(
                                     tree, branches, targetName, inactiveReason, actualFocus, selectedId,
                                     expandedIds.toSet(), collapsedOrigin, cameraRequest,
@@ -237,7 +240,8 @@ internal fun DesktopBranchWorkspace(
                                             expandedIds = if (closing) expandedIds - id else expandedIds + id
                                         }
                                     },
-                                    move = move,
+                                    channels = channels, selectedChannel = selectedChannel, highlighted = highlighted, layoutEnabled = layoutEnabled,
+                                    openChannel = { id -> openChannel(id); openInspector() }, move = move,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

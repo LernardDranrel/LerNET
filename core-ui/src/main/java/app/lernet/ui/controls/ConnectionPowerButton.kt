@@ -23,10 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +76,8 @@ fun ConnectionPowerButton(
         sweep.snapTo(-127f)
         if (pending && !reducedMotion) sweep.animateTo(201f, tween(700, easing = FastOutSlowInEasing))
     }
+    val resting = instrumentPlate("power-neutral")
+    val depressed = instrumentPlate("power-neutral-8")
     val focusColor = MaterialTheme.colorScheme.primary
     Canvas(
         modifier.size(diameter).clip(CircleShape)
@@ -92,81 +94,22 @@ fun ConnectionPowerButton(
                 stateDescription = status
             },
     ) {
-        drawLightGuidePower(color, illumination, depth, pending, sweep.value)
+        val pixels = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        drawImage(resting, dstSize = pixels)
+        if (depth > 0f) drawImage(depressed, dstSize = pixels, alpha = depth)
+        // The socket has a fixed light guide. Its colour belongs to the acknowledged session state.
+        val radius = size.minDimension * (1.125f / 3.38f)
+        val line = size.minDimension * .020f
+        drawCircle(color.copy(alpha = .14f * illumination), radius = radius, style = Stroke(line * 2.6f))
+        drawCircle(color, radius = radius, style = Stroke(line * (.48f + .52f * illumination)))
+        if (pending) {
+            val diameter = size.minDimension * .89f
+            val offset = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+            drawArc(color, sweep.value, 45f, false, offset, Size(diameter, diameter),
+                style = Stroke(line * .55f, cap = StrokeCap.Round))
+        }
         if (focused && enabled) {
             drawCircle(focusColor, radius = size.minDimension * .462f, style = Stroke(size.minDimension * .012f))
         }
     }
-}
-
-private val SocketRecess = LightGuide.well
-private val SocketTop = LightGuide.bevel
-private val SocketMid = LightGuide.elevated
-private val GuideCover = LightGuide.ink
-private val FaceShadow = Color(0xFF0D1316)
-
-private fun DrawScope.drawLightGuidePower(signal: Color, lit: Float, depth: Float, pending: Boolean, sweep: Float) {
-    val unit = size.minDimension / 180f
-    val socket = center + Offset(0f, -2f * unit)
-    val rim = 73f * unit
-    val guide = 66f * unit
-    val face = (61f - 1.8f * depth) * unit
-    val faceCenter = socket + Offset(0f, (0.25f + 3.8f * depth) * unit)
-    val guideTop = socket.y - rim
-    fun ring(radius: Float, color: Color, width: Float = 1f) =
-        drawCircle(color, radius, socket, style = Stroke(width * unit))
-    fun path(radius: Float, start: Float, length: Float, color: Color, width: Float) =
-        drawArc(color, start, length, false, socket - Offset(radius, radius), Size(2 * radius, 2 * radius),
-            style = Stroke(width * unit, cap = StrokeCap.Round))
-
-    // The light pipe is in the stationary rim. The face and its shadow can move independently.
-    drawCircle(
-        Brush.radialGradient(listOf(signal.copy(alpha = .17f * lit), signal.copy(alpha = 0f)), socket, 89f * unit),
-        89f * unit,
-        socket,
-    )
-    drawCircle(SocketRecess.copy(alpha = .73f), rim + 2.4f * unit, socket + Offset(0f, 4f * unit))
-    drawCircle(
-        Brush.verticalGradient(
-            0f to SocketTop, .16f to SocketMid, .56f to SocketRecess, .88f to SocketMid, 1f to SocketRecess,
-            startY = guideTop, endY = socket.y + rim,
-        ),
-        rim,
-        socket,
-    )
-    ring(rim - 1.3f * unit, SocketTop.copy(alpha = .65f), .85f)
-    ring(guide, SocketRecess, 8f)
-    ring(guide, signal.copy(alpha = .10f + .18f * lit), 7f)
-    ring(guide, signal.copy(alpha = .44f + .48f * lit), 3.2f)
-    path(guide + .55f * unit, 215f, 114f, GuideCover.copy(alpha = .32f + .41f * lit), 1f)
-    if (pending) path(rim + 4f * unit, sweep, 45f, signal.copy(alpha = .91f), 1.8f)
-
-    drawCircle(SocketRecess, face + .9f * unit, faceCenter + Offset(0f, (2.1f - 1.5f * depth) * unit))
-    val faceHighlight = faceCenter - Offset(13f * unit, 25f * unit)
-    drawCircle(
-        Brush.radialGradient(
-            0f to LightGuide.bevel, .37f to LightGuide.elevated, .75f to LightGuide.surface, 1f to SocketRecess,
-            center = faceHighlight, radius = 86f * unit,
-        ),
-        face,
-        faceCenter,
-    )
-    drawCircle(GuideCover.copy(alpha = .36f - .16f * depth), face, faceCenter, style = Stroke(.85f * unit))
-    drawCircle(
-        Brush.radialGradient(listOf(signal.copy(alpha = .25f * lit), signal.copy(alpha = 0f)), faceCenter, 40f * unit),
-        40f * unit,
-        faceCenter,
-    )
-    val markCenter = faceCenter + Offset(0f, 6f * unit)
-    val markRadius = 19f * unit
-    val markerBounds = Size(2 * markRadius, 2 * markRadius)
-    val markerStroke = 3.65f * unit
-    fun symbol(color: Color, offset: Offset, width: Float) {
-        drawArc(color, -42f, 264f, false, markCenter + offset - Offset(markRadius, markRadius), markerBounds,
-            style = Stroke(width, cap = StrokeCap.Round))
-        drawLine(color, faceCenter + offset - Offset(0f, 21f * unit), markCenter + offset,
-            strokeWidth = width, cap = StrokeCap.Round)
-    }
-    symbol(FaceShadow.copy(alpha = .87f), Offset(0f, 1f * unit), markerStroke + 1.3f * unit)
-    symbol(signal, Offset.Zero, markerStroke)
 }

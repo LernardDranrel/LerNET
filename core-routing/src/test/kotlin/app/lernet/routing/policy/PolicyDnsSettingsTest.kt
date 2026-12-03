@@ -30,6 +30,11 @@ class PolicyDnsSettingsTest {
     }
 
     @Test fun `field guidance follows the same bounds as the policy`() {
+        assertTrue(PolicyDnsSettings.validIpv4("0.0.0.0"))
+        assertTrue(PolicyDnsSettings.validIpv4("255.255.255.255"))
+        assertFalse(PolicyDnsSettings.validIpv4("192.0.2.01"))
+        assertFalse(PolicyDnsSettings.validIpv4("192.0.2.256"))
+        assertFalse(PolicyDnsSettings.validServer("224.0.0.1"))
         assertTrue(PolicyDnsSettings.validServer("1.0.0.0"))
         assertTrue(PolicyDnsSettings.validServer("223.255.255.255"))
         assertEquals(DnsIpv4PartIssue.RANGE, PolicyDnsSettings.serverPartIssue("224", first = true))

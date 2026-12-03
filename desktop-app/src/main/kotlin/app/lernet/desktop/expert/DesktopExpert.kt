@@ -2,6 +2,10 @@
 
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.instrumentDesk
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+
 
 import app.lernet.ui.controls.InspectorReading
 import app.lernet.ui.controls.InstrumentIconKey
@@ -62,7 +66,7 @@ import androidx.compose.ui.draw.clip
 
 internal enum class ExpertPage(val title: String) {
     OVERVIEW("Пульт"),
-    ROUTES("Схема"),
+    ROUTES("Маршруты"),
     EXITS("Выходы"),
     PREVIEW("Проверка пути"),
     EVENTS("События"),
@@ -81,9 +85,10 @@ fun DesktopExpert(
     onIntent: (ExpertIntent) -> Unit,
     modifier: Modifier = Modifier,
     configLibrary: (@Composable (Modifier) -> Unit)? = null,
+    libraryRail: (@Composable ((String, Boolean) -> Unit) -> Unit)? = null,
     appSettings: (@Composable (Modifier) -> Unit)? = null,
     /** Global mode switch and tunnel status provided by the desktop window. */
-    topChrome: @Composable () -> Unit = {},
+    topChrome: @Composable () -> Unit = { app.lernet.desktop.DesktopModeTabs(true, {}) },
     onCopyProfile: ((String) -> Unit)? = null,
     onRenameFolder: ((String, String) -> Unit)? = null,
     onDeleteFolder: ((String) -> Unit)? = null,
@@ -115,19 +120,22 @@ fun DesktopExpert(
     val validation = remember(state.draft, state.profiles, state.folders) { ExpertPolicyEditing.validation(state) }
     var libraryOpen by rememberSaveable { mutableStateOf(false) }
     var inspectorOpen by rememberSaveable { mutableStateOf(false) }
-    val inspectorHost = remember { app.lernet.desktop.DesktopInspectorHost { inspectorOpen = true } }
+    val paneSettings = app.lernet.desktop.LocalWorkspacePanes.current ?: remember { app.lernet.desktop.WorkspacePaneSettings() }
+    val inspectorHost = remember(paneSettings) { app.lernet.desktop.DesktopInspectorHost { paneSettings.inspectorHidden = false; inspectorOpen = true } }
     androidx.compose.runtime.CompositionLocalProvider(app.lernet.desktop.LocalDesktopInspector provides inspectorHost) {
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
-    val docked = maxWidth >= 1120.dp
-    val dockLibrary = maxWidth >= 780.dp
-    val libraryWidth = if (!dockLibrary) 300.dp else if (maxWidth < 1100.dp) 216.dp else 252.dp
+    val panes = app.lernet.desktop.DesktopPaneWidths(maxWidth, paneSettings)
+    val docked = panes.dockInspector
+    val dockLibrary = panes.dockLibrary
     val library: @Composable () -> Unit = {
-        DesktopWorkspaceSidebar({ onIntent(ExpertIntent.OpenNetworkObservation) }, width = libraryWidth, showBrand = showSidebarBrand) {
-            ExpertLibraryRail(state) { item -> libraryOpen = false; inspectObject = item; openPage(ExpertPage.EXITS) }
+        DesktopWorkspaceSidebar(width = panes.library, showBrand = showSidebarBrand) {
+            val inspect: (LibraryObject) -> Unit = { item -> libraryOpen = false; inspectObject = item; openPage(ExpertPage.EXITS) }
+            if (libraryRail == null) ExpertLibraryRail(state, inspect)
+            else libraryRail { id, folder -> inspect(LibraryObject(id, folder)) }
         }
     }
     Row(
-        modifier.fillMaxSize().background(ExpertColors.background).onPreviewKeyEvent { event ->
+        modifier.fillMaxSize().instrumentDesk().onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown &&
                 event.isCtrlPressed &&
                 event.key == Key.S &&
@@ -142,33 +150,31 @@ fun DesktopExpert(
             }
         },
     ) {
-        if (dockLibrary) library()
+        if (dockLibrary) { library(); app.lernet.desktop.PaneGrip(true, panes) }
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (!dockLibrary) app.lernet.desktop.LibraryPanelKey { libraryOpen = true }
-                Column(Modifier.weight(1f)) { topChrome() }
-                if (!docked) InstrumentIconKey({ inspectorOpen = true }) { Text("ⓘ", Modifier.semantics { contentDescription = "Сведения о сеансе" }) }
-                if (appSettings != null) InstrumentIconKey({ openPage(ExpertPage.APP_SETTINGS) }) { Text("⚙", Modifier.semantics { contentDescription = "Настройки" }) }
-            }
+            androidx.compose.runtime.CompositionLocalProvider(app.lernet.desktop.LocalDesktopHeaderActions provides
+                app.lernet.desktop.DesktopHeaderActions(
+                    library = { if (panes.canDockLibrary) paneSettings.libraryHidden = dockLibrary else libraryOpen = true },
+                    inspector = { if (panes.canDockInspector) paneSettings.inspectorHidden = docked else inspectorOpen = true },
+                    libraryDocked = dockLibrary, inspectorDocked = docked,
+                    settings = if (appSettings == null) null else ({ openPage(ExpertPage.APP_SETTINGS) }),
+                ), content = topChrome)
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val smallHeader = maxWidth < 735.dp
                 Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExpertSectionMenu(page, openPage, configLibrary != null, appSettings != null, smallHeader) {
-                        onIntent(ExpertIntent.OpenNetworkObservation)
-                    }
-                    Spacer(Modifier.weight(1f))
                     if (state.workspaceReady) {
                         val choices = remember(state.templateChoices) { state.templateChoices.map { it.id to it.name } }
                         ExpertTemplatePicker(choices, state.selectedTemplateId, onChange = onTemplateChange, compact = true,
                             enabled = !state.busy && state.phase !in setOf(ExpertPhase.STARTING, ExpertPhase.STOPPING),
                             modifier = Modifier.widthIn(max = if (smallHeader) 130.dp else 165.dp), protectedId = state.appliedTemplateId)
                     }
-                    ExpertWorkspaceMenu(state, onIntent, smallHeader) { confirmation = ExpertIntent.RestoreAppliedToDraft }
+                    Spacer(Modifier.weight(1f))
+                    ExpertWorkspaceMenu(state, onIntent, smallHeader, openPage, configLibrary != null) { confirmation = ExpertIntent.RestoreAppliedToDraft }
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = ExpertColors.border)
-            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = panes.contentPadding, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (page != ExpertPage.ROUTES && state.workspaceReady) {
                     Text(page.title, color = ExpertColors.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -252,13 +258,14 @@ fun DesktopExpert(
             }
             InstrumentTabs(ExpertNavPages, page, { it.title }, openPage)
         }
+        if (docked) app.lernet.desktop.PaneGrip(false, panes)
         app.lernet.desktop.DesktopInspector("Эксперт · " + page.title, listOf(
             InspectorReading("Шаблон", state.templateChoices.firstOrNull { it.id == state.selectedTemplateId }?.name ?: "Не выбран"),
             InspectorReading("Действующая ревизия", state.appliedRevision?.toString() ?: "Применение не подтверждено"),
             InspectorReading("Выходы", state.exits.size.toString())),
-            { onIntent(ExpertIntent.OpenNetworkObservation) }, inspectorOpen, { inspectorOpen = false }, docked)
+            null, inspectorOpen && !panes.canDockInspector, { inspectorOpen = false }, docked, panes.inspector)
     }
-    if (!dockLibrary && libraryOpen) app.lernet.desktop.DesktopSideSheet(true, { libraryOpen = false }, library)
+    if (!panes.canDockLibrary && libraryOpen) app.lernet.desktop.DesktopSideSheet(true, { libraryOpen = false }, panes.library, library)
     }
     }
     when (confirmation) {
@@ -322,39 +329,17 @@ fun DesktopExpert(
 }
 
 @Composable
-private fun ExpertSectionMenu(page: ExpertPage, go: (ExpertPage) -> Unit, library: Boolean, settings: Boolean, compact: Boolean, network: () -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        Row(Modifier.clip(RoundedCornerShape(7.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = true }
-            .semantics { contentDescription = "Разделы Эксперта" }.padding(5.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(28.dp).background(ExpertColors.blue, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                Text("L", color = ExpertColors.background, fontSize = 18.sp, fontWeight = FontWeight.Black)
-            }
-            if (!compact) Text("LerNET", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = ExpertColors.text)
-            Text("Разделы ▾", fontSize = 12.sp, color = ExpertColors.muted)
-        }
-        InstrumentMenu(expanded, { expanded = false }) {
-            val pages = ExpertNavPages + ExpertPage.PROTECTION + listOfNotNull(ExpertPage.LIBRARY.takeIf { library },
-                ExpertPage.APP_SETTINGS.takeIf { settings })
-            pages.forEach { item ->
-                InstrumentMenuItem(text = { Text(item.title) }, trailingIcon = { if (page == item) Text("✓") },
-                    onClick = { expanded = false; go(item) })
-            }
-            androidx.compose.material3.HorizontalDivider()
-            InstrumentMenuItem(text = { Text("Анализ сети") }, onClick = { expanded = false; network() })
-        }
-    }
-}
-
-@Composable
-private fun ExpertWorkspaceMenu(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, compact: Boolean, restoreDraft: () -> Unit) {
+private fun ExpertWorkspaceMenu(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, compact: Boolean, go: (ExpertPage) -> Unit, library: Boolean, restoreDraft: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         InstrumentAuxKey(onClick = { menu = true }) {
-            if (compact) Text("⋯", Modifier.semantics { contentDescription = "Инструменты" }) else Text("Инструменты ▾")
+            if (compact) KeyIcon(KeyGlyph.MoreHorizontal, description = "Инструменты") else Text("Инструменты ▾")
         }
         InstrumentMenu(menu, onDismissRequest = { menu = false }) {
+            InstrumentMenuItem(text = { Text("Защита и DNS") }, onClick = { menu = false; go(ExpertPage.PROTECTION) })
+            if (library) InstrumentMenuItem(text = { Text("Конфиги и папки") }, onClick = { menu = false; go(ExpertPage.LIBRARY) })
+            InstrumentMenuItem(text = { Text("Анализ сети") }, onClick = { menu = false; onIntent(ExpertIntent.OpenNetworkObservation) })
+            androidx.compose.material3.HorizontalDivider()
             if (state.appliedRevision != null && (state.hasDraftChanges || state.hasUnappliedChanges)) {
                 InstrumentMenuItem(
                     text = { Text("Скопировать действующую схему в черновик…") },

@@ -180,6 +180,7 @@
     <string name="rule_block_app">Приложение</string>
     <string name="rule_pick_app">Выбрать установленное приложение</string>
     <string name="rule_search_app">Найти по имени или пакету</string>
+    <string name="rule_apps_unavailable">Android закрыл доступ к списку приложений</string>
     <string name="rule_app_manual_hint">Для приложения вне списка можно ввести имя пакета вручную.</string>
     <string name="rule_add_domain">Добавить домен</string>
     <string name="rule_add_cidr">Добавить сеть</string>
@@ -526,13 +527,13 @@
     <string name="route_windows_only_explanation">Эта ветка зависит от условия Windows-процессов и неактивна на Android вместе с дочерними правилами. Исходные условия и состояние включения сохранены для переноса. Для этого устройства можно создать отдельную ветку с Android-приложениями или изменить условия этой ветки.</string>
     <string name="settings_tls_title">Рукопожатие TLS</string>
     <string name="settings_tls_help">Для сетей, где фильтр режет или теряет первое сообщение защищённого соединения. Действует для узлов VLESS, VMess, Trojan с TLS или Reality. Значения, записанные в самом конфиге, важнее. Вступит в силу при следующем подключении.</string>
-    <string name="settings_tls_fragment">Дробить первое сообщение TLS</string>
+    <string name="settings_tls_fragment">Делить первую запись TLS</string>
     <string name="settings_tls_fragment_help">Разбивает приветствие на несколько частей. Помогает, если соединение рвётся или молчит сразу после начала рукопожатия. Немного замедляет подключение. По умолчанию выключено.</string>
     <string name="settings_reality_key_share">Обмен ключами Reality</string>
-    <string name="settings_key_share_auto">Как в отпечатке</string>
+    <string name="settings_key_share_auto">Как в профиле</string>
     <string name="settings_key_share_hybrid">Гибридный</string>
-    <string name="settings_key_share_classical">Короткий</string>
-    <string name="settings_key_share_help">«Короткий» убирает большой постквантовый ключ из приветствия — оно меньше и реже теряется. Работает только с серверами Xray старше 26.9.8; с новыми серверами связь не установится.</string>
+    <string name="settings_key_share_classical">Классический</string>
+    <string name="settings_key_share_help">По умолчанию набор ключей задаёт выбранный TLS-отпечаток. «Классический» убирает большой постквантовый ключ из приветствия — оно меньше и реже теряется. Работает только с серверами Xray старше 26.9.8; с новыми серверами связь не установится.</string>
     <string name="settings_boot_hint">Если VPN был включён, LerNET подключит его снова. Кнопка «Отключить» отменяет это до следующего подключения.</string>
     <string name="log_warn_help">По умолчанию. Только предупреждения и ошибки: в журнале меньше сведений о том, куда вы подключаетесь.</string>
     <string name="log_info_help">Основные события, предупреждения и ошибки. В журнале больше подробностей о ваших подключениях.</string>

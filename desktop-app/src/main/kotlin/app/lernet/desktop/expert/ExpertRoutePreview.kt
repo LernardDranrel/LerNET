@@ -1,9 +1,12 @@
 package app.lernet.desktop.expert
 
 import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentAction
+import app.lernet.ui.controls.InstrumentActions
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentTabs
+import app.lernet.engine.text.PathCheckWords
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -124,8 +127,8 @@ internal fun ExpertRoutePreview(
             ExpertSelect<String?>("Соединение из истории", listOf(null to app.lernet.engine.text.PathCheckWords.CHOOSE) + state.connections.map {
                 it.id to "${it.application} · ${it.destination} · ${it.protocol}"
             }, history?.id) { id -> state.connections.firstOrNull { it.id == id }?.let(::load) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InstrumentAuxKey(onClick = {
+            InstrumentActions(listOf(
+                InstrumentAction(PathCheckWords.CREATE, {
                     history = null
                     example = PolicySimulationInput()
                     port = ""
@@ -135,14 +138,14 @@ internal fun ExpertRoutePreview(
                     version = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
                     showRecorded = false
                     calculated = false
-                }) { Text(app.lernet.engine.text.PathCheckWords.CREATE) }
-                InstrumentAuxKey(onClick = {
+                }, enabled = true, tag = "simulation_create"),
+                InstrumentAction(if (editorOpen) PathCheckWords.HIDE_EDITOR else PathCheckWords.EDIT, {
                     editable = true; editorOpen = !editorOpen; showRecorded = false
                     version = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
                     calculated = false
-                }, enabled = history != null || editable) { Text(if (editorOpen) app.lernet.engine.text.PathCheckWords.HIDE_EDITOR else app.lernet.engine.text.PathCheckWords.EDIT) }
-                ExpertTag(if (history == null) app.lernet.engine.text.PathCheckWords.TAG_NEW else if (editable) app.lernet.engine.text.PathCheckWords.TAG_MODIFIED else app.lernet.engine.text.PathCheckWords.TAG_HISTORY)
-            }
+                }, enabled = history != null || editable, tag = "simulation_edit"),
+            ))
+            ExpertTag(if (history == null) PathCheckWords.TAG_NEW else if (editable) PathCheckWords.TAG_MODIFIED else PathCheckWords.TAG_HISTORY)
             history?.let { flow ->
                 Text("${flow.application} → ${flow.destination} · ${flow.protocol}", color = ExpertColors.text)
                 Text("Наблюдалось: ${flow.decision}", color = ExpertColors.muted, fontSize = 12.sp)
@@ -156,14 +159,14 @@ internal fun ExpertRoutePreview(
             if (history == null && !editable) Text(
                 if (state.connections.isEmpty()) app.lernet.engine.text.PathCheckWords.HISTORY_FIRST
                 else "Выбери соединение выше. Его исходные данные останутся неизменными.", color = ExpertColors.muted)
-            if (history != null || editable) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InstrumentChoice(version == PreviewVersion.APPLIED || version == PreviewVersion.SAVED, {
-                    version = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
-                    showRecorded = false; calculated = true
-                }, label = { Text(app.lernet.engine.text.PathCheckWords.CURRENT) })
-                if (state.hasDraftChanges) InstrumentChoice(version == PreviewVersion.DRAFT, {
-                    version = PreviewVersion.DRAFT; showRecorded = false; calculated = true
-                }, label = { Text(app.lernet.engine.text.PathCheckWords.WITH_EDITS) })
+            if (history != null || editable) {
+                val current = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
+                val versions = if (state.hasDraftChanges) listOf(current, PreviewVersion.DRAFT) else listOf(current)
+                val selected = if (version == PreviewVersion.APPLIED || version == PreviewVersion.SAVED) current else version
+                InstrumentTabs(versions, selected,
+                    title = { if (it == PreviewVersion.DRAFT) PathCheckWords.DRAFT_KEY else PathCheckWords.CURRENT_KEY },
+                    onSelect = { version = it; showRecorded = false; calculated = true },
+                    reactivateSelected = true)
             }
             if (showRecorded && policy != null && unresolvedRecordedNodes.isNotEmpty()) ExpertMessage("Узлы записанного пути недоступны",
                 "Узлов записи нет в доступной схеме. Подсветка не подтверждена; можно выполнить новый расчёт.", warning = true)

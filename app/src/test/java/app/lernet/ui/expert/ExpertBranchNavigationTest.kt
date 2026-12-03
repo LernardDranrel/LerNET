@@ -10,6 +10,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -98,6 +100,8 @@ class ExpertBranchNavigationTest {
             assertThat(base).isEqualTo(policy)
             changes += next
         }
+        compose.onNodeWithTag("expert-branch-map").assertIsDisplayed()
+        compose.onNodeWithTag("branch-list-open").performClick()
         compose.onNodeWithTag("branch-row:work").assertIsDisplayed().performClick()
         compose.onNodeWithTag("branch-row:access").assertIsDisplayed().performClick()
         compose.onNodeWithTag("branch-row:sso").assertIsDisplayed()
@@ -113,14 +117,16 @@ class ExpertBranchNavigationTest {
         assertThat(leaf.fetchSemanticsNode().boundsInRoot.width).isGreaterThan(small.width)
         compose.onNodeWithTag("branch-map-fit").performClick()
         assertThat(leaf.fetchSemanticsNode().boundsInRoot.width).isWithin(2f).of(small.width)
-        compose.onNodeWithTag("expert-branch-map").performTouchInput {
+        val board = compose.onNodeWithTag("expert-branch-map")
+        val anchor = leaf.fetchSemanticsNode().boundsInRoot.center - board.fetchSemanticsNode().boundsInRoot.topLeft
+        board.performTouchInput {
             val spacing = width * 0.08f
-            down(0, center - Offset(spacing, 0f))
-            down(1, center + Offset(spacing, 0f))
+            down(0, anchor - Offset(spacing, 0f))
+            down(1, anchor + Offset(spacing, 0f))
             for (step in 1..6) {
                 val spread = Offset(spacing * (1f + step * 0.12f), 0f)
-                moveTo(0, center - spread)
-                moveTo(1, center + spread)
+                moveTo(0, anchor - spread)
+                moveTo(1, anchor + spread)
             }
             up(1)
             up(0)
@@ -133,6 +139,16 @@ class ExpertBranchNavigationTest {
             assertThat(intents).isEmpty()
         }
         capture("branch-map")
+        val legend = compose.onNodeWithText("Маршруты", useUnmergedTree = true).fetchSemanticsNode()
+        val printed = mutableListOf<TextLayoutResult>()
+        compose.runOnIdle { legend.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(printed) }
+        val layout = printed.single()
+        assertThat(layout.lineCount).isEqualTo(1)
+        com.google.common.truth.Truth.assertWithMessage(
+            "Маршруты: face %s, text %sx%s, %s", layout.size,
+            layout.multiParagraph.width, layout.multiParagraph.height, layout.layoutInput.style
+        ).that(layout.hasVisualOverflow).isFalse()
+        compose.onNodeWithText("События", useUnmergedTree = true).assertIsDisplayed()
 
         compose.onNodeWithTag("branch-map-edit").assertIsDisplayed().performClick()
         val name = compose.onNodeWithText(compose.activity.getString(R.string.expert_rule_title))
@@ -141,7 +157,7 @@ class ExpertBranchNavigationTest {
         name.performTextReplacement("Вход в портал")
         compose.onNodeWithTag("expert_rule_save_draft").performClick()
         leaf.assertIsDisplayed().assertTextContains("Вход в портал")
-        compose.onNodeWithTag("branch-list-back").performClick()
+        compose.onNodeWithTag("branch-list-open").performClick()
         compose.onNodeWithTag("branch-row:sso").assertIsDisplayed().assertTextContains("Вход в портал")
         compose.runOnIdle {
             val changedTree = changes.single().device

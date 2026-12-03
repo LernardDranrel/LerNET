@@ -4,7 +4,7 @@ package app.lernet.desktop.expert
 
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentChoice
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentKey
 
 import androidx.compose.animation.animateColorAsState
@@ -276,10 +276,7 @@ internal fun ExpertLiveStreams(
         .mapNotNull { freshFlowRate(it, rates[it.id], now) }
     val activeCount = state.connections.count { it.active == true }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        InstrumentField(
-            query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text(app.lernet.engine.text.ExpertWords.ACTIVITY_SEARCH) }
-        )
+        InstrumentSearch(query, { query = it }, app.lernet.engine.text.ExpertWords.ACTIVITY_SEARCH, Modifier.fillMaxWidth())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val words = app.lernet.engine.text.ExpertWords
             listOf("ALL" to words.FILTER_ALL, "ACTIVE" to words.FILTER_ACTIVE, "LONG" to words.FILTER_LONG, "CLOSED" to words.FILTER_CLOSED)

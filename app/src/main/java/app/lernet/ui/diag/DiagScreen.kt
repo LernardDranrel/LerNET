@@ -1,11 +1,14 @@
 package app.lernet.ui.diag
 
+import app.lernet.ui.controls.instrumentDesk
+import app.lernet.ui.components.InstrumentPageBar
+
 import app.lernet.ui.components.InstrumentSheet
 
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCard
 import app.lernet.ui.controls.InstrumentChoice
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentKey
 import app.lernet.ui.controls.InstrumentMenu
@@ -30,8 +33,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,7 +78,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import app.lernet.ui.routes.RouteTone
@@ -116,6 +116,7 @@ fun DiagScreen(
     onBack: () -> Unit,
     events: Flow<DiagEvent>,
     onOpenNetwork: () -> Unit = {},
+    readSessionJournal: suspend () -> List<String> = { emptyList() },
 ) {
     val metrics = rememberCompactMetrics()
     val context = LocalContext.current
@@ -123,22 +124,22 @@ fun DiagScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(JournalFilter.ALL) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    // J4: the bar slides away while the list scrolls and comes back on the way up.
-    val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    var technical by rememberSaveable { mutableStateOf(false) }
+    var refresh by remember { mutableStateOf(0) }
+    androidx.activity.compose.BackHandler(enabled = technical) { technical = false }
     ObserveDiagEvents(events)
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.diag_title)) },
+            InstrumentPageBar(
+                title = { Text(if (technical) JournalWords.TECHNICAL else stringResource(R.string.diag_title)) },
                 navigationIcon = {
-                    InstrumentIconKey(onClick = onBack) {
+                    InstrumentIconKey(onClick = { if (technical) technical = false else onBack() }) {
                         Icon(LerNetSymbols.arrowBack(), contentDescription = stringResource(R.string.back))
                     }
                 },
                 actions = {
-                    InstrumentIconKey(onClick = { onIntent(DiagIntent.SetRecording(!state.recording)) }, Modifier.testTag("journal_live")) {
+                    if (!technical) InstrumentIconKey(onClick = { onIntent(DiagIntent.SetRecording(!state.recording)) }, Modifier.testTag("journal_live")) {
                         Icon(
                             if (state.recording) LerNetSymbols.pause() else LerNetSymbols.record(),
                             contentDescription = stringResource(if (state.recording) R.string.journal_live_pause else R.string.journal_live_resume),
@@ -149,19 +150,28 @@ fun DiagScreen(
                         Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.journal_more))
                     }
                     InstrumentMenu(menu, onDismissRequest = { menu = false }) {
+                        if (technical) {
+                            InstrumentMenuItem(text = { Text("Обновить журнал") }, onClick = { menu = false; refresh++ })
+                        } else {
+                            InstrumentMenuItem(text = { Text(JournalWords.TECHNICAL) }, onClick = { menu = false; technical = true })
+                        }
                         InstrumentMenuItem(text = { Text(stringResource(R.string.journal_copy)) }, onClick = { menu = false; onIntent(DiagIntent.CopyLogs) })
                         InstrumentMenuItem(text = { Text(stringResource(R.string.journal_share)) }, onClick = { menu = false; onIntent(DiagIntent.ShareLogs) })
-                        InstrumentMenuItem(text = { Text(stringResource(R.string.journal_save_record)) }, onClick = { menu = false; onIntent(DiagIntent.ExportRecording) })
+                        if (!technical) InstrumentMenuItem(text = { Text(stringResource(R.string.journal_save_record)) }, onClick = { menu = false; onIntent(DiagIntent.ExportRecording) })
                         HorizontalDivider()
                         InstrumentMenuItem(text = { Text(stringResource(R.string.expert_device_network)) }, onClick = { menu = false; onOpenNetwork() })
                     }
                 },
-                scrollBehavior = scroll,
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background),
+
             )
         },
     ) { padding ->
+        if (technical) {
+            var entries by remember { mutableStateOf<List<String>?>(null) }
+            LaunchedEffect(refresh) { entries = readSessionJournal() }
+            app.lernet.ui.controls.TechnicalJournal(entries.orEmpty(), Modifier.padding(padding).padding(metrics.gutter), loading = entries == null)
+            return@Scaffold
+        }
         val rows = debugSampleRows(state.rows)
         val packages = context.packageManager
         val titles = remember(rows) { HashMap<String, String>() }
@@ -182,11 +192,7 @@ fun DiagScreen(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item {
-                InstrumentField(
-                    query, { query = it }, Modifier.fillMaxWidth().testTag("journal_search"), singleLine = true,
-                    placeholder = { Text(stringResource(R.string.journal_search)) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                )
+                InstrumentSearch(query, { query = it }, stringResource(R.string.journal_search), Modifier.fillMaxWidth().testTag("journal_search"), wellHeight = 46.dp)
             }
             item {
                 // Scrolls sideways on a narrow phone instead of breaking «Без ответа» into letters.

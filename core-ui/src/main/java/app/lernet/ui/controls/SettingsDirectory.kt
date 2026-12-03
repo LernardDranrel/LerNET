@@ -35,13 +35,19 @@ enum class SettingPanel(val screenId: String, val title: String, val description
 
 @Composable
 fun SettingsDirectory(reading: (SettingPanel) -> String, open: (SettingPanel) -> Unit, modifier: Modifier = Modifier) {
-    InstrumentPlate(modifier) {
-        Text("Настройки клиента", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Column {
-            SettingPanel.entries.forEach { panel ->
-                HorizontalDivider(color = LightGuide.outlineMuted)
-                InstrumentJackRow(panel.title, panel.description, reading(panel), { open(panel) },
-                    Modifier.testTag("settings_open_" + panel.screenId))
+    val sections = listOf(
+        "Подключение" to listOf(SettingPanel.RUNTIME, SettingPanel.DEFAULTS, SettingPanel.PROXY, SettingPanel.APPS),
+        "Надёжность" to listOf(SettingPanel.PROTECTION, SettingPanel.RECOVERY, SettingPanel.LOGGING),
+        "Клиент" to listOf(SettingPanel.INTEGRATION, SettingPanel.APPEARANCE, SettingPanel.UPDATES))
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        sections.forEach { (title, items) ->
+            InstrumentPlate {
+                GroupLegend(title)
+                items.forEachIndexed { index, panel ->
+                    if (index>0) HorizontalDivider(color = LightGuide.outlineMuted)
+                    InstrumentJackRow(panel.title, panel.description, reading(panel), { open(panel) },
+                        Modifier.testTag("settings_open_" + panel.screenId))
+                }
             }
         }
     }
@@ -50,10 +56,10 @@ fun SettingsDirectory(reading: (SettingPanel) -> String, open: (SettingPanel) ->
 @Composable
 fun InstrumentJackRow(title: String, hint: String, value: String, onOpen: () -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true) {
-    Row(modifier.fillMaxWidth().heightIn(min = 51.dp).then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onOpen) else Modifier)
-        .padding(horizontal = 4.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(modifier.fillMaxWidth().heightIn(min = 47.dp).then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onOpen) else Modifier)
+        .padding(horizontal = 4.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Canvas(Modifier.size(18.dp)) {
+        Canvas(Modifier.size(14.dp)) {
             drawCircle(Brush.linearGradient(listOf(Color(0xffbebaa3),LightGuide.bevel,LightGuide.well)))
             drawCircle(LightGuide.well, size.width*.35f)
             drawCircle(Color(0xff45564d),size.width*.25f)

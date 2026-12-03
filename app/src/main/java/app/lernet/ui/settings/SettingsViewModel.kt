@@ -116,27 +116,27 @@ class SettingsViewModel @Inject constructor(
                 is SettingsIntent.SetInterfaceScale -> settingsStore.setInterfaceScale(intent.percent)
                 is SettingsIntent.SetReduceMotion -> settingsStore.setReduceMotion(intent.reduced)
                 is SettingsIntent.SetEdgeAlert -> settingsStore.setEdgeAlert(intent.enabled)
-                is SettingsIntent.SetTunMtu -> settingsStore.setEngineDefaults(
-                    current.engineDefaults.copy(tunMtu = intent.value.coerceIn(1280, 9000))
-                )
-                is SettingsIntent.SetXmuxSingleChannel -> settingsStore.setEngineDefaults(
-                    current.engineDefaults.copy(
+                is SettingsIntent.SetTunMtu -> settingsStore.updateEngineDefaults {
+                    it.copy(tunMtu = intent.value.coerceIn(1280, 9000))
+                }
+                is SettingsIntent.SetXmuxSingleChannel -> settingsStore.updateEngineDefaults {
+                    it.copy(
                         xmuxChannels = if (intent.enabled) {
                             app.lernet.engine.compile.XhttpMode.SINGLE_CHANNEL
                         } else {
                             app.lernet.engine.compile.XhttpMode.DEFAULT_CHANNELS
                         },
-                    ),
-                )
+                    )
+                }
                 is SettingsIntent.SetTlsRecordFragment ->
-                    settingsStore.setEngineDefaults(current.engineDefaults.copy(tlsRecordFragment = intent.enabled))
+                    settingsStore.updateEngineDefaults { it.copy(tlsRecordFragment = intent.enabled) }
                 is SettingsIntent.SetRealityKeyShare ->
-                    settingsStore.setEngineDefaults(current.engineDefaults.copy(realityKeyShare = intent.value.storage))
+                    settingsStore.updateEngineDefaults { it.copy(realityKeyShare = intent.value.storage) }
                 is SettingsIntent.SetDefaultDnsPolicy -> settingsStore.setDefaultDnsPolicy(intent.value)
                 is SettingsIntent.SetBypassApps ->
-                    settingsStore.setEngineDefaults(current.engineDefaults.copy(bypassApps = intent.packages.sorted()))
+                    settingsStore.updateEngineDefaults { it.copy(bypassApps = intent.packages.sorted()) }
                 is SettingsIntent.SetDirectDnsServer -> if (EngineDefaults.validIpv4(intent.value)) {
-                    settingsStore.setEngineDefaults(current.engineDefaults.copy(directDnsServer = intent.value))
+                    settingsStore.updateEngineDefaults { it.copy(directDnsServer = intent.value) }
                 }
                 is SettingsIntent.SetProxyCredentials -> {
                     val clear = intent.username.isBlank() && intent.password.isEmpty()

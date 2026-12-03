@@ -18,6 +18,39 @@ internal object VpnRuleLayout {
     private fun fields(raw: String?): Map<String, kotlinx.serialization.json.JsonElement> =
         raw?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }.orEmpty()
 
+    fun extras(state: StoredState, owner: String): Map<String, PolicyCanvasPoint> =
+        fields(raw(state, owner)).filterKeys { it != "node-root" && it != "root" && !it.startsWith("rule:") }
+            .mapNotNull { (key, value) ->
+                val obj = value as? JsonObject ?: return@mapNotNull null
+                val x = (obj["x"] as? JsonPrimitive)?.floatOrNull ?: return@mapNotNull null
+                val y = (obj["y"] as? JsonPrimitive)?.floatOrNull ?: return@mapNotNull null
+                PolicyCanvasPoint(x, y).takeIf { it.isValid() }?.let { key to it }
+            }.toMap()
+
+    fun archive(draft: DesktopController.RuleDraft): Map<String, PolicyCanvasPoint> {
+        val points = draft.layout.mapKeys { (key, _) ->
+            if (key == PolicyCanvasKeys.ROOT) "node-root" else "rule:" + PolicyCanvasKeys.nodeId(key)
+        }
+        val ids = draft.rules.mapTo(mutableSetOf()) { it.id }
+        val extras = draft.extras.filterKeys { !it.startsWith("pin:rule:") || it.removePrefix("pin:rule:") in ids }
+        // Android distinguishes a user's dp positions from old automatic pixel coordinates.
+        return extras + points + points.mapKeys { (key, _) -> "pin:$key" }
+    }
+
+    fun import(draft: DesktopController.RuleDraft, rules: List<StoredRule>, coords: Map<String, PolicyCanvasPoint>): DesktopController.RuleDraft {
+        fun boardKey(key: String) = when {
+            key == "node-root" || key == "root" -> PolicyCanvasKeys.ROOT
+            key.startsWith("rule:") -> PolicyCanvasKeys.node(key.removePrefix("rule:"))
+            else -> null
+        }
+        val extra = coords.filterKeys { boardKey(it) == null }
+        val normal = coords.mapNotNull { (key, point) -> boardKey(key)?.let { it to point } }.toMap()
+        val pins = extra.filterKeys { it.startsWith("pin:") }.mapNotNull { (key, point) ->
+            boardKey(key.removePrefix("pin:"))?.let { it to point }
+        }
+        return draft.copy(rules = rules, layout = normal + pins, extras = extra)
+    }
+
     fun read(state: StoredState, owner: String): Map<String, PolicyCanvasPoint> {
         val fields = fields(raw(state, owner))
         fun point(key: String): PolicyCanvasPoint? {
@@ -35,10 +68,12 @@ internal object VpnRuleLayout {
         }
     }
 
-    fun write(state: StoredState, owner: String, points: Map<String, PolicyCanvasPoint>): StoredState {
+    fun write(state: StoredState, owner: String, points: Map<String, PolicyCanvasPoint>, extras: Map<String, PolicyCanvasPoint>? = null): StoredState {
         val ids = state.rules.filter { it.profileId == owner }.mapTo(mutableSetOf()) { it.id }
         val positions = state.rulePositions.toMutableMap().apply { keys.removeAll(ids) }
-        val layout = fields(raw(state, owner)).filterKeys {
+        val layout = (if (extras == null) fields(raw(state, owner)) else extras.mapValues { (_, point) ->
+            buildJsonObject { put("x", point.x); put("y", point.y) }
+        }).filterKeys {
             it != "root" && it != "node-root" && !it.startsWith("rule:")
         }.toMutableMap()
         points.forEach { (key, point) ->

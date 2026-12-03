@@ -1,5 +1,8 @@
 package app.lernet.desktop.expert
 
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+
 import app.lernet.ui.controls.BranchGlyph
 import app.lernet.ui.controls.chipHousing
 import app.lernet.ui.controls.BranchIcon
@@ -67,6 +70,9 @@ internal class DesktopRuleBranches(tree: PolicyTree) {
 private const val cardWidth = 216f
 private const val cardHeight = 62f
 
+internal data class BoardChannel(val id: String, val name: String, val destination: String,
+    val sources: List<String>, val nextChannel: String? = null)
+
 @Composable
 internal fun RuleBranchMap(
     tree: PolicyTree,
@@ -81,6 +87,8 @@ internal fun RuleBranchMap(
     select: (PolicyNode?) -> Unit,
     fold: (String?) -> Unit,
     move: (String, PolicyCanvasPoint) -> Unit,
+    channels: List<BoardChannel>, selectedChannel: String?, openChannel: (String) -> Unit,
+    highlighted: Set<String>, layoutEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
@@ -91,40 +99,60 @@ internal fun RuleBranchMap(
     val layout = remember(visible) {
         RouteTreeLayout.vertical(visible.map { RouteLayoutNode(it.id, it.parentId) }, 80f, 274f, 0f, 0f)
     }
-    // Stored coordinates also drive Android and the full canvas. Share the displacement from their
-    // automatic layout so folding a branch never rewrites an existing manual arrangement.
+    // Keep saved coordinates relative to the complete tree even when a branch is folded.
     val original = remember(branches) {
         RouteTreeLayout.vertical(branches.ordered.map { RouteLayoutNode(it.id, it.parentId) }, 274f, 146f)
     }
     var dragging by remember(tree.scope, focusId) { mutableStateOf<String?>(null) }
     var revealChild by remember(tree.scope, focusId) { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
-    fun baseline(id: String?) = if (id == null) original.root else original.nodes.getValue(id)
-    fun storedOffset(id: String?): Offset {
-        val key = id?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
-        val base = baseline(id)
+    val channelByKey = channels.associateBy { PolicyCanvasKeys.channel(it.id) }
+    val outletRow = (original.nodes.values.maxOfOrNull { it.y } ?: original.root.y) + 146f
+    val channelBaselines = channels.mapIndexed { i, c -> PolicyCanvasKeys.channel(c.id) to Offset(40f+i*274f, outletRow) }.toMap()
+    fun baseline(key: String): Offset {
+        channelBaselines[key]?.let { return it }
+        val p = if (key == PolicyCanvasKeys.ROOT) original.root else original.nodes.getValue(PolicyCanvasKeys.nodeId(key))
+        return Offset(p.x, p.y)
+    }
+    fun storedOffset(key: String): Offset {
+        val base = baseline(key)
         val old = tree.positions[key]?.takeIf { it.isValid() } ?: return Offset.Zero
         return Offset(old.y - base.y, old.x - base.x)
     }
     val cards = buildMap<String, Rect> {
-        fun card(id: String?, x: Float, y: Float) {
-            val key = id?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
-            val shift = storedOffset(id) + if (key == dragging) dragDelta else Offset.Zero
+        fun card(key: String, x: Float, y: Float) {
+            val shift = storedOffset(key) + if (key == dragging) dragDelta else Offset.Zero
             put(key, Rect(Offset(x, y) + shift, Size(cardWidth, cardHeight)))
         }
-        card(focusId, layout.root.y, layout.root.x)
-        visible.forEach { node -> val p = layout.nodes.getValue(node.id); card(node.id, p.y, p.x) }
+        card(rootKey, layout.root.y, layout.root.x)
+        visible.forEach { node -> val p = layout.nodes.getValue(node.id); card(PolicyCanvasKeys.node(node.id), p.y, p.x) }
+        if (!collapsedOrigin) {
+            val attached = channels.filter { c -> focusId == null || c.sources.any { containsKey(PolicyCanvasKeys.node(it)) } }
+            val byId = channels.associateBy { it.id }
+            val outlets = linkedSetOf<BoardChannel>()
+            for (first in attached) {
+                var c: BoardChannel? = first
+                while (c != null && outlets.add(c)) c = byId[c.nextChannel]
+            }
+            val column = (layout.nodes.values.maxOfOrNull { it.y } ?: layout.root.y) + 274f
+            outlets.forEachIndexed { index, c -> card(PolicyCanvasKeys.channel(c.id), column, index * 80f) }
+        }
     }
-    val edges = remember(visible, rootKey) {
-        visible.mapNotNull { node ->
+    val edges = buildList {
+        addAll(visible.mapNotNull { node ->
             if (node.detached || (node.parentId != null && node.parentId !in branches.byId)) return@mapNotNull null
             val parent = node.parentId?.takeIf { it in branches.byId }?.let(PolicyCanvasKeys::node) ?: rootKey
             parent to PolicyCanvasKeys.node(node.id)
+        })
+        for ((key, c) in channelByKey) {
+            if (key !in cards) continue
+            c.sources.map(PolicyCanvasKeys::node).filter(cards::containsKey).forEach { add(it to key) }
+            c.nextChannel?.let(PolicyCanvasKeys::channel)?.takeIf(cards::containsKey)?.let { add(key to it) }
         }
     }
     val bounds = Rect(cards.values.minOf { it.left }, cards.values.minOf { it.top },
         cards.values.maxOf { it.right }, cards.values.maxOf { it.bottom })
-    val selectedKey = selectedId?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
+    val selectedKey = selectedChannel?.let(PolicyCanvasKeys::channel) ?: selectedId?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
     val trail = remember(branches, selectedId) { branches.path(selectedId).mapTo(mutableSetOf()) { PolicyCanvasKeys.node(it.id) } }
     val overview = RouteMapOverview(cards, edges, rootKey, selectedKey, dragging != null)
     RouteEditorCanvas(
@@ -138,7 +166,7 @@ internal fun RuleBranchMap(
                 val end = transform.project(Offset(child.left, child.center.y), density)
                 val mid = (start.x + end.x) / 2
                 val path = Path().apply { moveTo(start.x, start.y); cubicTo(mid, start.y, mid, end.y, end.x, end.y) }
-                val color = if (to in trail) ExpertColors.blue else Color(0xFF586F86)
+                val color = when { to in channelByKey -> LightGuide.warning; to in trail -> ExpertColors.blue; else -> Color(0xFF586F86) }
                 drawPath(path, color, style = Stroke((if (to in trail) 2.dp else 1.4.dp).toPx()))
                 drawCircle(color, 2.8.dp.toPx(), end)
             }
@@ -149,13 +177,15 @@ internal fun RuleBranchMap(
             val viewport = Rect(upper, Size(maxWidth.value / transform.zoom, maxHeight.value / transform.zoom))
             for ((key, rect) in cards) {
                 if (key != dragging && !rect.overlaps(viewport)) continue
-                val node = if (key == PolicyCanvasKeys.ROOT) null else branches.byId[PolicyCanvasKeys.nodeId(key)]
+                val channel = channelByKey[key]
+                val node = if (channel == null && key != PolicyCanvasKeys.ROOT) branches.byId[PolicyCanvasKeys.nodeId(key)] else null
                 val id = node?.id
                 key(key) {
-                    val kids = branches.children[id].orEmpty()
-                    val title = node?.let(::policyNodeTitle) ?: "Весь трафик"
+                    val kids = if (channel == null) branches.children[id].orEmpty() else emptyList()
+                    val title = channel?.name ?: node?.let(::policyNodeTitle) ?: "Весь трафик"
                     val inactive = node?.let(inactiveReason)
                     val subtitle = when {
+                        channel != null -> channel.destination
                         inactive != null -> inactive
                         node == null -> "Начало схемы"
                         kids.isNotEmpty() -> "Вложенные правила · ${kids.size}"
@@ -164,17 +194,18 @@ internal fun RuleBranchMap(
                     RouteEditorPositioned(rect.topLeft, transform, if (key == dragging) 1f else 0f) {
                         val isOrigin = key == rootKey
                         val open = if (isOrigin) !collapsedOrigin else id in expanded
-                        BranchCard(title, subtitle, kind = BranchGlyph.forNode(node?.target, kids.isNotEmpty()), selected = key == selectedKey, origin = isOrigin, inactive = inactive != null,
-                            select = { select(node) }, fold = if (kids.isEmpty()) null else ({
+                        BranchCard(title, subtitle, kind = if (channel != null) BranchGlyph.CHANNEL else BranchGlyph.forNode(node?.target, kids.isNotEmpty()),
+                            selected = key == selectedKey || id in highlighted, origin = isOrigin, inactive = inactive != null,
+                            select = { if (channel == null) select(node) else openChannel(channel.id) }, fold = if (kids.isEmpty()) null else ({
                                 revealChild = if (open) null else PolicyCanvasKeys.node(kids.first().id)
                                 fold(id)
                             }), open = open,
-                            drag = Modifier.routeEditorDrag(key, transform.zoom,
+                            drag = if (!layoutEnabled) Modifier else Modifier.routeEditorDrag(key, transform.zoom,
                                 onStart = { dragging = key; dragDelta = Offset.Zero },
                                 onDrag = { dragDelta += transform.canvasDelta(it, density) },
                                 onEnd = {
-                                    val shift = storedOffset(id) + dragDelta
-                                    val base = baseline(id)
+                                    val shift = storedOffset(key) + dragDelta
+                                    val base = baseline(key)
                                     val limit = PolicyCanvasPoint.MAX_COORDINATE
                                     move(key, PolicyCanvasPoint((base.x + shift.y).coerceIn(-limit, limit),
                                         (base.y + shift.x).coerceIn(-limit, limit)))
@@ -195,7 +226,7 @@ private fun BranchCard(
     select: () -> Unit, fold: (() -> Unit)?, open: Boolean, drag: Modifier,
 ) {
     val tone = if (inactive) ExpertColors.muted else kind.signal
-    Box(Modifier.size(cardWidth.dp, cardHeight.dp).chipHousing(selected), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.size(cardWidth.dp, cardHeight.dp).chipHousing(selected, kind), contentAlignment = Alignment.CenterStart) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).fillMaxHeight().then(drag).selectable(selected, role = Role.Button, onClick = select)
                 .padding(start = 8.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically,
@@ -211,7 +242,7 @@ private fun BranchCard(
             if (fold != null) Box(Modifier.padding(end = 7.dp).size(26.dp).clip(RoundedCornerShape(5.dp))
                 .background(LightGuide.elevated).clickable(role = Role.Button, onClick = fold)
                 .semantics { contentDescription = (if (open) "Свернуть" else "Раскрыть") + " · " + title },
-                contentAlignment = Alignment.Center) { Text(if (open) "−" else "+", color = ExpertColors.blue, fontSize = 16.sp) }
+                contentAlignment = Alignment.Center) { KeyIcon(if (open) KeyGlyph.Remove else KeyGlyph.Add, tint = ExpertColors.blue) }
         }
     }
 }

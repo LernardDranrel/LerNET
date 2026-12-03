@@ -19,14 +19,14 @@ fun InstrumentDialog(onDismissRequest: () -> Unit, confirmButton: @Composable ()
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.padding(12.dp).widthIn(max = 680.dp), contentAlignment = Alignment.Center) {
             val wide = maxWidth >= 620.dp
-            Column(modifier.widthIn(max = if (wide) 650.dp else 520.dp).fillMaxWidth().heightIn(max = maxHeight)
-                .clip(InstrumentShapes.large).instrumentPlate().padding(if (wide) 19.dp else 13.dp),
+            Column(modifier.widthIn(max = if (wide) 596.dp else 500.dp).fillMaxWidth().heightIn(max = maxHeight)
+                .clip(InstrumentShapes.medium).instrumentPlate(fasteners = true).padding(if (wide) 22.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (title != null) {
                     CompositionLocalProvider(LocalContentColor provides LightGuide.ink) {
                         ProvideTextStyle(MaterialTheme.typography.titleLarge, title)
                     }
-                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(LightGuide.outlineMuted))
+                    PrintedDivider()
                 }
                 if (text != null) Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                     CompositionLocalProvider(LocalContentColor provides LightGuide.ink) {

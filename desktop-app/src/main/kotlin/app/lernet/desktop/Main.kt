@@ -2,9 +2,12 @@
 
 package app.lernet.desktop
 
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+
 import app.lernet.ui.controls.CassetteBench
 import app.lernet.ui.controls.ConnectionConsole
-import app.lernet.ui.controls.DnsIpv4Field
+import app.lernet.ui.controls.CompactLabel
 import app.lernet.ui.controls.FirstProfilePanel
 import app.lernet.ui.controls.FolderConnectionDialog
 import app.lernet.ui.controls.InspectorReading
@@ -23,13 +26,21 @@ import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCard
 import app.lernet.ui.controls.InstrumentCheck
 import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentActions
+import app.lernet.ui.controls.InstrumentAction
+import app.lernet.ui.controls.TechnicalJournal
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentSearch
+import app.lernet.ui.controls.instrumentDesk
 import app.lernet.ui.controls.InstrumentKey
 import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.RouteWorldMap
+import app.lernet.ui.routes.RouteMapHop
 import app.lernet.ui.controls.InstrumentSwitch
+import app.lernet.ui.controls.EngineDefaultsPanel
 
 import app.lernet.engine.policy.TunnelReachability
 import app.lernet.engine.policy.VpnAction
@@ -78,7 +89,14 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.drawWithContent
+import app.lernet.ui.controls.LibraryMediaGlyph
+import app.lernet.ui.controls.LibraryProfileDetails
+import app.lernet.ui.controls.LibraryZone
+import app.lernet.ui.controls.LibraryZoneKind
+import app.lernet.ui.controls.libraryLanding
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -95,9 +113,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -121,6 +137,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
@@ -128,7 +145,6 @@ import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.application
 import app.lernet.engine.RunMode
-import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.compile.OutboundPatch
 import app.lernet.config.model.DnsPolicy
 import app.lernet.desktop.expert.DesktopExpert
@@ -177,10 +193,28 @@ internal val desktopTypography = Typography(
 
 fun main(args: Array<String>) {
     val startupCheck = args.firstOrNull { it.startsWith("--verify-startup=") }?.substringAfter('=')
+    if (startupCheck != null) {
+        desktopApplication(startupCheck, null)
+        return
+    }
     // Started by «Запускать при входе в систему»: open in the tray and bring back a VPN that was left on.
     val autostart = WindowsAutostart.ARGUMENT in args
+    val instance = try {
+        DesktopInstance.open(WindowsWindowActivation.directory(), APP_VERSION, autostart,
+            args.firstOrNull { it.startsWith("--after-process=") }?.substringAfter('=')?.toLongOrNull(),
+            WindowsWindowActivation::allowForeground)
+    } catch (failure: Exception) {
+        System.err.println("LerNET $APP_VERSION: ${failure.message}")
+        if (!autostart) javax.swing.JOptionPane.showMessageDialog(null,
+            "Не удалось открыть окно LerNET $APP_VERSION.\n${failure.localizedMessage}", "LerNET", javax.swing.JOptionPane.ERROR_MESSAGE)
+        return
+    } ?: return
+    instance.use { launchDesktop(it, autostart) }
+}
+
+private fun launchDesktop(instance: DesktopInstance, autostart: Boolean) {
     var startupFallbackMessage: String? = null
-    if (startupCheck == null && System.getProperty("os.name").startsWith("Windows")) {
+    if (System.getProperty("os.name").startsWith("Windows")) {
         val saved = runCatching { DesktopStore().load() }.getOrDefault(StoredState())
         if (autostart && !saved.autostart) return
         // The Expert left on comes back at sign-in and needs the administrator rights of its TUN.
@@ -192,10 +226,11 @@ fun main(args: Array<String>) {
                 (elevation.exceptionOrNull()?.let { app.lernet.engine.text.UserText.of(it, "запрос прав отменён") } ?: "запрос прав отменён")
         }
     }
-    desktopApplication(startupCheck, startupFallbackMessage, autostart)
+    desktopApplication(null, startupFallbackMessage, autostart, instance)
 }
 
-private fun desktopApplication(startupCheck: String?, startupFallbackMessage: String?, autostart: Boolean = false) = application {
+private fun desktopApplication(startupCheck: String?, startupFallbackMessage: String?, autostart: Boolean = false,
+                               instance: DesktopInstance? = null) = application {
     val controller = remember {
         DesktopController().also {
             startupFallbackMessage?.let(it::showMessage)
@@ -236,10 +271,19 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     var visible by remember { mutableStateOf(!autostart) }
     var networkWindowOpen by remember { mutableStateOf(false) }
     val windowState = rememberWindowState(size = DpSize(1180.dp, 760.dp))
+    var windowRequest by remember { mutableIntStateOf(0) }
+    val openMainWindow = {
+        visible = true
+        windowState.isMinimized = false
+        windowRequest++
+        Unit
+    }
+    LaunchedEffect(instance) { instance?.activations?.collect { openMainWindow() } }
     val tunnel by controller.tunnel.state.collectAsState()
     val ui by controller.state.collectAsState()
     val expertUi = expert?.state?.collectAsState()?.value
     val modeStates = rememberSaveableStateHolder()
+    val shelfView = remember { DesktopShelfView() }
     var expertTab by rememberSaveable { mutableStateOf(false) }
     var homeRequest by remember { mutableIntStateOf(0) }
     var expertHomeRequested by remember { mutableStateOf(false) }
@@ -271,9 +315,9 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     Tray(
         icon = icon,
         tooltip = chrome.tooltip,
-        onAction = { visible = true },
+        onAction = openMainWindow,
         menu = {
-            Item("Открыть", onClick = { visible = true })
+            Item("Открыть", onClick = openMainWindow)
             Item(chrome.tooltip, onClick = { quick = false })
             Item(if (expertOwns) "Выходы схемы" else "Сменить конфиг", onClick = { if (expertOwns) showExits() else quick = true })
             Item("Анализ сети", onClick = { networkWindowOpen = true })
@@ -300,6 +344,13 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
         visible = visible,
         onCloseRequest = { visible = false },
     ) {
+        LaunchedEffect(windowRequest) {
+            if (windowRequest > 0) {
+                while (!window.isShowing) delay(16)
+                window.toFront()
+                window.requestFocus()
+            }
+        }
         LaunchedEffect(window) {
             // The AWT peer may not exist on the first composition. Apply the
             // DWM preference after the window becomes visible and through startup.
@@ -333,8 +384,8 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                         },
                         showBrand = true,
                     )
-                    HorizontalDivider(color = desktopColors.outlineVariant)
                     }
+                    CompositionLocalProvider(LocalWorkspacePanes provides remember { WorkspacePaneSettings() }) {
                     Crossfade(expertTab, Modifier.weight(1f).fillMaxWidth(),
                         animationSpec = tween(if (reducedMotion) 0 else 160), label = "workspace") { showExpert ->
                         modeStates.SaveableStateProvider(showExpert) {
@@ -342,6 +393,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                 val splash = rememberDesktopExpertSplash()
                                 Box(Modifier.fillMaxSize()) {
                                 DesktopExpert(expertUi, onTemplateChange = expert::changeTemplate,
+                                    libraryRail = { inspect -> ExpertConfigShelf(controller, shelfView, inspect) },
                                     topChrome = workspaceHeader,
                                     showSidebarBrand = false,
                                     overviewRequested = expertHomeRequested,
@@ -394,7 +446,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                     onRefreshSubscription = { expert.refreshSubscription(it) })
                                 if (splash.visible) DesktopExpertSplash()
                                 }
-                            } else DesktopScreen(controller, homeRequest = homeRequest,
+                            } else DesktopScreen(controller, homeRequest = homeRequest, shelfView = shelfView,
                                 topChrome = workspaceHeader,
                                 reducedMotion = reducedMotion, showSidebarBrand = false,
                                 onOpenNetwork = { networkWindowOpen = true }, onRequestElevation = {
@@ -403,6 +455,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                                     .onFailure { controller.showMessage(app.lernet.engine.text.UserText.of(it, "Не удалось запросить права администратора")) }
                             })
                         }
+                    }
                     }
                 }
                 if (expertStartPending) {
@@ -562,7 +615,9 @@ internal fun connectionCount(n: Int): String {
 
 @Composable
 private fun DesktopNetworkWorkspace(controller: DesktopController, onClose: (() -> Unit)? = null) {
+    val state by controller.state.collectAsState()
     DesktopNetworkWindow(
+        scale = state.saved.interfaceScale, reducedMotion = state.saved.reduceMotion,
         readDiagnosticLog = { controller.tunnel.state.value.logs },
         onClose = onClose,
         // Same route as LerNET's other requests: through VPN when it is on, refused while it recovers.
@@ -595,11 +650,95 @@ internal data class DesktopScreenPreview(
 )
 private data class ExportSelection(val groupId: String?, val suggestedName: String)
 
+
+internal class DesktopShelfView {
+    var search by mutableStateOf("")
+    var collapsed by mutableStateOf(emptySet<String>())
+    var firstIndex = 0
+    var firstOffset = 0
+}
+
+private class DesktopLibraryCommands {
+    private var importOpen by mutableStateOf(false)
+    private var importDraft by mutableStateOf("")
+    private var importGroupId by mutableStateOf<String?>(null)
+    private var newGroupOpen by mutableStateOf(false)
+    private var exportRequest by mutableStateOf<ExportSelection?>(null)
+
+    fun openImport(groupId: String?, raw: String = "") {
+        importGroupId = groupId
+        importDraft = raw
+        importOpen = true
+    }
+
+    fun exportGroup(group: StoredGroup) {
+        exportRequest = ExportSelection(group.id, "LerNET-${group.name.take(30)}.lernet.json")
+    }
+
+    @Composable
+    fun CreateKey(controller: DesktopController) {
+        var createMenu by remember { mutableStateOf(false) }
+        Box {
+            GroupActionButton("Добавить конфиг или папку", onClick = { createMenu = true }) { color ->
+                KeyIcon(KeyGlyph.Add, tint = color)
+            }
+            InstrumentMenu(createMenu, onDismissRequest = { createMenu = false }) {
+                InstrumentMenuItem(text = { Text("Импортировать конфиг") }, onClick = { openImport(null); createMenu = false })
+                InstrumentMenuItem(text = { Text("Импорт архива LerNET") }, onClick = {
+                    createMenu = false
+                    chooseTransferFile(false)?.let(controller::importFrom)
+                })
+                InstrumentMenuItem(text = { Text("Создать папку") }, onClick = { newGroupOpen = true; createMenu = false })
+                InstrumentMenuItem(text = { Text("Экспортировать всё") }, onClick = {
+                    createMenu = false
+                    exportRequest = ExportSelection(null, "LerNET-all.lernet.json")
+                })
+            }
+        }
+    }
+
+    @Composable
+    fun Dialogs(controller: DesktopController, saved: StoredState) {
+        if (importOpen) ImportDialog(
+            groupName = saved.groups.firstOrNull { it.id == importGroupId }?.name,
+            initial = importDraft, onDismiss = { importOpen = false; importDraft = "" },
+        ) { raw, name, mode -> controller.import(raw, importGroupId, name, mode); importOpen = false; importDraft = "" }
+        if (newGroupOpen) NameDialog("Новая папка", "", { newGroupOpen = false }) {
+            controller.addGroup(it); newGroupOpen = false
+        }
+        exportRequest?.let { request ->
+            InstrumentDialog(
+                onDismissRequest = { exportRequest = null },
+                title = { Text("Экспорт настроек") },
+                text = { Text("Архив содержит адреса серверов и ключи доступа к VPN. Сохраняйте и передавайте его только тем, кому доверяете.") },
+                confirmButton = { InstrumentAuxKey(onClick = {
+                    exportRequest = null
+                    chooseTransferFile(true, request.suggestedName)?.let { controller.exportTo(it, request.groupId) }
+                }) { Text("Сохранить архив") } },
+                dismissButton = { InstrumentAuxKey(onClick = { exportRequest = null }) { Text("Отмена") } },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ExpertConfigShelf(controller: DesktopController, shelfView: DesktopShelfView, inspect: (String, Boolean) -> Unit) {
+    val ui by controller.state.collectAsState()
+    val tunnel by controller.tunnel.state.collectAsState()
+    val commands = remember { DesktopLibraryCommands() }
+    ConfigList(ui.saved, tunnel, ui.busy, ui.probes, controller, compact = true, shelfView = shelfView,
+        inspect = inspect, onImport = { commands.openImport(it) }, onExportGroup = commands::exportGroup,
+        onGroupRoutes = { inspect(it, true) }, onProfileRoutes = { inspect(it, false) }, onSelect = { inspect(it, false) }) {
+        commands.CreateKey(controller)
+    }
+    commands.Dialogs(controller, ui.saved)
+}
+
 @Composable
 internal fun DesktopScreen(controller: DesktopController, onRequestElevation: () -> Unit, onOpenNetwork: () -> Unit,
-    preview: DesktopScreenPreview? = null, homeRequest: Int = 0, onHomeShown: (Boolean) -> Unit = {},
+    preview: DesktopScreenPreview? = null, homeRequest: Int = 0, shelfView: DesktopShelfView = remember { DesktopShelfView() }, onHomeShown: (Boolean) -> Unit = {},
     reducedMotion: Boolean = false, showSidebarBrand: Boolean = true,
-    topChrome: @Composable () -> Unit = {}) {
+    topChrome: @Composable () -> Unit = { DesktopModeTabs(false, {}) }) {
     val liveUi by controller.state.collectAsState()
     val liveTunnel by controller.tunnel.state.collectAsState()
     // Screenshot tests show every state without starting a real core; the app itself never passes a preview.
@@ -624,73 +763,50 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     LaunchedEffect(tab, selectedId, preview == null) {
         if (preview == null && tab == Tab.PROFILES && selectedId != null) controller.probe(listOf(selectedId))
     }
-    var importOpen by remember { mutableStateOf(false) }
-    var importDraft by remember { mutableStateOf("") }
-    var importGroupId by remember { mutableStateOf<String?>(null) }
-    var newGroupOpen by remember { mutableStateOf(false) }
-    var createMenu by remember { mutableStateOf(false) }
+    val commands = remember { DesktopLibraryCommands() }
     var routeOwnerId by rememberSaveable { mutableStateOf<String?>(null) }
-    var exportRequest by remember { mutableStateOf<ExportSelection?>(null) }
     var libraryOpen by rememberSaveable { mutableStateOf(false) }
+    var libraryFocusRequest by remember { mutableIntStateOf(0) }
     var inspectorOpen by rememberSaveable { mutableStateOf(false) }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var dockTarget by remember { mutableStateOf(false) }
-    val inspectorHost = remember { DesktopInspectorHost { inspectorOpen = true } }
+    val paneSettings = LocalWorkspacePanes.current ?: remember { WorkspacePaneSettings() }
+    val inspectorHost = remember(paneSettings) { DesktopInspectorHost { paneSettings.inspectorHidden = false; inspectorOpen = true } }
     CompositionLocalProvider(LocalDesktopInspector provides inspectorHost) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    // Windows up to about 1100 px get a narrower config column with one-line rows.
-    val compact = maxWidth < 1100.dp
     val showInspector = ui.saved.profiles.isNotEmpty()
-    val dockInspector = showInspector && maxWidth >= 1120.dp
-    val dockLibrary = maxWidth >= 780.dp
+    val panes = DesktopPaneWidths(maxWidth, paneSettings)
+    val dockInspector = showInspector && panes.dockInspector
+    val dockLibrary = panes.dockLibrary
     val library: @Composable () -> Unit = {
-        DesktopWorkspaceSidebar(onOpenNetwork, width = if (!dockLibrary) 300.dp else if (compact) 216.dp else 252.dp, showBrand = showSidebarBrand) {
-            ConfigList(ui.saved, tunnel, ui.busy, ui.probes, controller, compact = true,
+        DesktopWorkspaceSidebar(width = panes.library, showBrand = showSidebarBrand) {
+            ConfigList(ui.saved, tunnel, ui.busy, ui.probes, controller, compact = true, shelfView = shelfView,
+                focusRequest = libraryFocusRequest,
+                onFolderSelected = { id -> libraryOpen = false; navigate { controller.selectFolder(id); tab = Tab.PROFILES } },
                 onEditor = { profile -> libraryOpen = false; navigate { editorId = profile.id; tab = Tab.PROFILES } },
-                dockBounds = dockBounds, onDockHover = { dockTarget = it },
-                onImport = { groupId -> importGroupId = groupId; importOpen = true },
+                dockBounds = { dockBounds }, onDockHover = { dockTarget = it },
+                onImport = { groupId -> commands.openImport(groupId) },
                 onGroupRoutes = { groupId -> libraryOpen = false; navigate { routeOwnerId = "grp_$groupId"; tab = Tab.ROUTES } },
-                onExportGroup = { group -> exportRequest = ExportSelection(group.id, "LerNET-${group.name.take(30)}.lernet.json") },
+                onExportGroup = commands::exportGroup,
                 onSelect = { id -> libraryOpen = false; navigate { controller.select(id); tab = Tab.PROFILES } },
                 onProfileRoutes = { id -> libraryOpen = false; navigate { routeOwnerId = id; tab = Tab.ROUTES } },
             ) {
-                Box {
-                    GroupActionButton("Добавить конфиг или папку", onClick = { createMenu = true }) { color ->
-                        Text("+", color = color, fontSize = 20.sp, lineHeight = 20.sp)
-                    }
-                    InstrumentMenu(createMenu, onDismissRequest = { createMenu = false }) {
-                        InstrumentMenuItem(text = { Text("Импортировать конфиг") }, onClick = { importGroupId = null; importOpen = true; createMenu = false })
-                        InstrumentMenuItem(text = { Text("Импорт архива LerNET") }, onClick = {
-                            createMenu = false
-                            chooseTransferFile(false)?.let(controller::importFrom)
-                        })
-                        InstrumentMenuItem(text = { Text("Создать папку") }, onClick = { newGroupOpen = true; createMenu = false })
-                        InstrumentMenuItem(text = { Text("Экспортировать всё") }, onClick = {
-                            createMenu = false
-                            exportRequest = ExportSelection(null, "LerNET-all.lernet.json")
-                        })
-                    }
-                }
+                commands.CreateKey(controller)
             }
         }
     }
     Row(Modifier.fillMaxSize().background(background)) {
-        if (dockLibrary) library()
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (!dockLibrary) LibraryPanelKey { libraryOpen = true }
-                Column(Modifier.weight(1f)) { topChrome() }
-                if (showInspector && !dockInspector) InstrumentIconKey({ inspectorOpen = true }) {
-                    Text("ⓘ", Modifier.semantics { contentDescription = "Сведения о сеансе" })
-                }
-                InstrumentIconKey({ navigate { tab = Tab.SETTINGS } }, Modifier.testTag("top_settings")) {
-                    Text("⚙", Modifier.semantics { contentDescription = "Настройки" })
-                }
-            }
+        if (dockLibrary) { library(); PaneGrip(true, panes) }
+        Column(Modifier.weight(1f).fillMaxHeight().instrumentDesk()) {
+            CompositionLocalProvider(LocalDesktopHeaderActions provides DesktopHeaderActions(
+                library = { if (panes.canDockLibrary) paneSettings.libraryHidden = dockLibrary else libraryOpen = true },
+                inspector = if (showInspector) ({ if (panes.canDockInspector) paneSettings.inspectorHidden = dockInspector else inspectorOpen = true }) else null,
+                libraryDocked = dockLibrary, inspectorDocked = dockInspector,
+                settings = { navigate { tab = Tab.SETTINGS } },
+            ), content = topChrome)
             val holding = ui.tried != null && tunnel.status != TunnelStatus.STOPPED
             Box(Modifier.weight(1f).fillMaxWidth()) {
-              Column(Modifier.fillMaxSize().padding(22.dp)) {
-                Spacer(Modifier.height(4.dp))
+              Column(Modifier.fillMaxSize().padding(panes.contentPadding)) {
                 val editing = ui.saved.profiles.firstOrNull { it.id == editorId }
                 if (editing != null) androidx.compose.runtime.key(editing.id) {
                     DesktopProfileEditor(editing, ui.saved, controller, { editorId = null; editorDirty = false },
@@ -699,16 +815,16 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                     Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.vpnStatus(tunnel), ui.probes, ui.tunnelLatencyMs, trace, controller,
                         runningProfileId = if (preview == null) controller.runningProfileId() else preview.runningProfileId,
                         dockTarget = dockTarget, onDockBounds = { dockBounds = it },
+                        onOpenLibrary = { if (panes.canDockLibrary) paneSettings.libraryHidden = false else libraryOpen = true; libraryFocusRequest++ },
                         onFirstImport = { raw ->
-                            importDraft = raw
-                            importGroupId = ui.saved.groups.firstOrNull { it.id == ui.saved.selectedFolderId && it.subscriptionUrl == null }?.id
-                                ?: ui.saved.groups.singleOrNull { it.subscriptionUrl == null }?.id
-                            importOpen = true
+                            val group = ui.saved.groups.firstOrNull { it.id == ui.saved.selectedFolderId && it.subscriptionUrl == null }
+                                ?: ui.saved.groups.singleOrNull { it.subscriptionUrl == null }
+                            commands.openImport(group?.id, raw)
                         },
                         onFirstFolder = { controller.addGroup(it) },
                         onRestore = { chooseTransferFile(false)?.let(controller::importFrom) },
                         detail = homeDetail(ui, tunnel, holding),
-                        onImport = { groupId -> importGroupId = groupId; importOpen = true },
+                        onImport = { groupId -> commands.openImport(groupId) },
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         tried = ui.tried.takeIf { holding }, diagnostics = diagnostics,
                         onOpenRules = { owner -> routeOwnerId = owner; tab = Tab.ROUTES },
@@ -757,12 +873,13 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                     InspectorReading("Источник", it.selectedOutbound?.type?.uppercase() ?: "—"),
                     InspectorReading("Изменения", if (editorDirty) "Черновик" else "Сохранено"))
             }
-            DesktopInspector(if (profile == null) contextTitle else "Свойства профиля", profileReadings ?: details, onOpenNetwork,
-                inspectorOpen, { inspectorOpen = false }, dockInspector,
+            if (dockInspector) PaneGrip(false, panes)
+            DesktopInspector(if (profile == null) contextTitle else "Свойства профиля", profileReadings ?: details, null,
+                inspectorOpen && !panes.canDockInspector, { inspectorOpen = false }, dockInspector, panes.inspector,
                 if (tab == Tab.PROFILES && profile == null) ({ navigate { tab = Tab.DIAGNOSTICS } }) else null)
         }
     }
-    if (!dockLibrary && libraryOpen) DesktopSideSheet(true, { libraryOpen = false }, library)
+    if (!panes.canDockLibrary && libraryOpen) DesktopSideSheet(true, { libraryOpen = false }, panes.library, library)
     }
     }
     leaveEditor?.let { leave ->
@@ -770,25 +887,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
             confirmButton = { InstrumentCommand({ leaveEditor = null; leave() }) { Text("Выйти") } },
             dismissButton = { InstrumentAuxKey({ leaveEditor = null }) { Text("Продолжить правку") } })
     }
-    if (importOpen) ImportDialog(
-        groupName = ui.saved.groups.firstOrNull { it.id == importGroupId }?.name,
-        initial = importDraft, onDismiss = { importOpen = false; importDraft = "" },
-    ) { raw, name, mode -> controller.import(raw, importGroupId, name, mode); importOpen = false; importDraft = "" }
-    if (newGroupOpen) NameDialog("Новая папка", "", { newGroupOpen = false }) {
-        controller.addGroup(it); newGroupOpen = false
-    }
-    exportRequest?.let { request ->
-        InstrumentDialog(
-            onDismissRequest = { exportRequest = null },
-            title = { Text("Экспорт настроек") },
-            text = { Text("Архив содержит адреса серверов и ключи доступа к VPN. Сохраняйте и передавайте его только тем, кому доверяете.") },
-            confirmButton = { InstrumentAuxKey(onClick = {
-                exportRequest = null
-                chooseTransferFile(true, request.suggestedName)?.let { controller.exportTo(it, request.groupId) }
-            }) { Text("Сохранить архив") } },
-            dismissButton = { InstrumentAuxKey(onClick = { exportRequest = null }) { Text("Отмена") } },
-        )
-    }
+    commands.Dialogs(controller, ui.saved)
 }
 
 @Composable
@@ -827,12 +926,14 @@ private fun DesktopNotices(ui: DesktopUiState, tunnel: TunnelSnapshot, holding: 
 internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolean, probes: Map<String, ProbeResult>,
     controller: DesktopController, compact: Boolean = false, onImport: (String?) -> Unit, onGroupRoutes: (String) -> Unit,
     onExportGroup: (StoredGroup) -> Unit, onSelect: (String) -> Unit, onProfileRoutes: (String) -> Unit = {},
-    dockBounds: Rect? = null, onDockHover: (Boolean) -> Unit = {}, onEditor: ((StoredProfile) -> Unit)? = null, addAction: @Composable () -> Unit) {
+    dockBounds: () -> Rect? = { null }, onDockHover: (Boolean) -> Unit = {}, onEditor: ((StoredProfile) -> Unit)? = null,
+    focusRequest: Int = 0, shelfView: DesktopShelfView = remember { DesktopShelfView() },
+    inspect: ((String, Boolean) -> Unit)? = null, onFolderSelected: (String) -> Unit = controller::selectFolder, addAction: @Composable () -> Unit) {
     // Сознательная смена конфига всегда разрешена (решения 23.10 п.1): спрашиваем, не блокируем.
     val selectProfile = confirmedProfileSelection(saved, tunnel, onSelect)
-    val selectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true)
+    val selectFolder = confirmedProfileSelection(saved, tunnel, onFolderSelected, folder = true)
     var settingsGroup by remember { mutableStateOf<String?>(null) }
-    var search by rememberSaveable { mutableStateOf("") }
+    val search = shelfView.search
     val grouped = remember(saved.profiles) { saved.profiles.groupBy { it.groupId } }
     saved.groups.firstOrNull { it.id == settingsGroup }?.let { group ->
         FolderConnectionDialog(group.name, grouped[group.id].orEmpty().map { it.id to it.name },
@@ -846,90 +947,148 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     var deleteGroup by remember { mutableStateOf<StoredGroup?>(null) }
     var groupMenu by remember { mutableStateOf<String?>(null) }
     var moveMenu by remember { mutableStateOf(false) }
-    var expanded by remember(saved.groups) { mutableStateOf(saved.groups.map { it.id }.toSet()) }
+    val expanded = remember(saved.groups, shelfView.collapsed) { saved.groups.map { it.id }.toSet() - shelfView.collapsed }
+    fun openFolder(id: String) { shelfView.collapsed = shelfView.collapsed - id }
+    fun toggleFolder(id: String) {
+        shelfView.collapsed = if (id in expanded) shelfView.collapsed + id else shelfView.collapsed - id
+    }
     val profileBounds = remember { mutableStateMapOf<String, Rect>() }
     val groupBounds = remember { mutableStateMapOf<String, Rect>() }
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
     var listBounds by remember { mutableStateOf<Rect?>(null) }
-    var draggingId by remember { mutableStateOf<String?>(null) }
-    var dragDelta by remember { mutableStateOf(Offset.Zero) }
-    var dragStart by remember { mutableStateOf(Offset.Zero) }
-    var draggingGroupId by remember { mutableStateOf<String?>(null) }
-    var groupDragStart by remember { mutableStateOf(Offset.Zero) }
-    var groupDragDelta by remember { mutableStateOf(Offset.Zero) }
-    val hoverPoint = if (draggingId != null) dragStart + dragDelta else null
-    val hoveredProfile = hoverPoint?.let { point ->
-        profileBounds.entries.firstOrNull { entry ->
-            entry.key != draggingId && entry.value.contains(point) &&
-                !SubscriptionFolders.owned(saved.profiles.firstOrNull { it.id == entry.key }?.subscriptionUrl)
-        }?.key
+    val listState = rememberLazyListState(shelfView.firstIndex, shelfView.firstOffset)
+    LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) -> shelfView.firstIndex = index; shelfView.firstOffset = offset }
     }
-    val hoveredGroup = if (hoveredProfile == null) hoverPoint?.let { point ->
-        groupBounds.entries.firstOrNull { entry ->
-            entry.value.contains(point) &&
-                !SubscriptionFolders.owned(saved.groups.firstOrNull { it.id == entry.key }?.subscriptionUrl)
-        }?.key
-    } else null
-    val hoveredRoot = hoveredProfile == null && hoveredGroup == null && hoverPoint?.let { rootBounds?.contains(it) } == true
-    val groupHoverPoint = if (draggingGroupId != null) groupDragStart + groupDragDelta else null
-    val overDock = (hoverPoint ?: groupHoverPoint)?.let { dockBounds?.contains(it) } == true
+    var grip by remember { mutableStateOf<LibraryGrip?>(null) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var pointer by remember { mutableStateOf(Offset.Zero) }
+    val draggingId = grip?.takeUnless { it.folder }?.id
+    val draggingGroupId = grip?.takeIf { it.folder }?.id
+    val dragDelta = pointer - origin
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    fun windowPoint(local: Offset) = local + (listBounds?.topLeft ?: Offset.Zero)
+    val profilesById = remember(saved.profiles) { saved.profiles.associateBy { it.id } }
+    val groupsById = remember(saved.groups) { saved.groups.associateBy { it.id } }
+    fun landing(point: Offset, id: String): app.lernet.ui.controls.LibraryLanding? {
+        if (listBounds?.contains(point) != true) return null
+        val zones = buildList {
+            for ((key, rect) in profileBounds) {
+                val profile = profilesById[key] ?: continue
+                add(LibraryZone(key, LibraryZoneKind.PROFILE, rect, profile.groupId, key))
+            }
+            for ((key, rect) in groupBounds) add(LibraryZone(key, LibraryZoneKind.FOLDER, rect, groupId = key))
+            rootBounds?.let { add(LibraryZone("root", LibraryZoneKind.UNGROUPED, it)) }
+        }
+        val destination = libraryLanding(point, zones, id) ?: return null
+        if (SubscriptionFolders.owned(profilesById[id]?.subscriptionUrl) ||
+            SubscriptionFolders.owned(groupsById[destination.zone.groupId]?.subscriptionUrl) ||
+            SubscriptionFolders.owned(profilesById[destination.zone.profileId]?.subscriptionUrl)) return null
+        return destination
+    }
+    val target = draggingId?.let { landing(pointer, it) }
+    val hoveredGroup = target?.zone?.takeIf { it.kind == LibraryZoneKind.FOLDER }?.groupId
+    val hoveredRoot = target?.zone?.kind == LibraryZoneKind.UNGROUPED
+    val overDock = grip != null && dockBounds()?.contains(pointer) == true
     LaunchedEffect(overDock) { onDockHover(overDock) }
-    val hoveredGroupOrder = groupHoverPoint?.let { point -> groupBounds.entries.firstOrNull { it.key != draggingGroupId && it.value.contains(point) }?.key }
-    val beginDrag: (String, Offset) -> Unit = { id, windowPoint ->
-        draggingId = id
-        dragStart = windowPoint
-        dragDelta = Offset.Zero
+    fun folderNeighbour(point: Offset, id: String) = groupBounds.entries.firstOrNull {
+        listBounds?.contains(point) == true && it.key != id && it.value.contains(point)
     }
-    val finishDrag: () -> Unit = {
-        val id = draggingId
-        if (id != null) {
-            val point = dragStart + dragDelta
-            val target = profileBounds.entries.firstOrNull { it.key != id && it.value.contains(point) }
-            when {
-                dockBounds?.contains(point) == true -> selectProfile(id)
-                SubscriptionFolders.owned(saved.profiles.firstOrNull { it.id == id }?.subscriptionUrl) -> Unit
-                target != null -> {
-                    val after = point.y > target.value.center.y
-                    controller.dropProfile(id, target.key, null, after)
-                    saved.profiles.firstOrNull { it.id == target.key }?.groupId?.let { expanded = expanded + it }
+    val hoveredGroupOrder = draggingGroupId?.let { folderNeighbour(pointer, it) }
+    val hint = when {
+        overDock -> "В слот VPN"
+        hoveredGroup != null -> "В папку «${groupsById[hoveredGroup]?.name}»"
+        hoveredRoot -> "Без папки"
+        target?.zone?.profileId != null -> {
+            val side = if (target.after) "После" else "Перед"
+            "$side «${profilesById[target.zone.profileId]?.name}»"
+        }
+        hoveredGroupOrder != null -> if (pointer.y > hoveredGroupOrder.value.center.y) "После папки" else "Перед папкой"
+        else -> null
+    }
+    LaunchedEffect(grip) {
+        while (grip != null) {
+            val view = listBounds
+            if (view != null && view.contains(pointer)) {
+                val edge = with(density) { 38.dp.toPx() }
+                val speed = when {
+                    pointer.y < view.top + edge -> -(view.top + edge - pointer.y) / edge
+                    pointer.y > view.bottom - edge -> (pointer.y - view.bottom + edge) / edge
+                    else -> 0f
                 }
-                else -> {
-                    val group = groupBounds.entries.firstOrNull { it.value.contains(point) }?.key
-                    if (group != null) { controller.dropProfile(id, null, group, false); expanded = expanded + group }
-                    else if (rootBounds?.contains(point) == true || listBounds?.contains(point) == true) controller.dropProfile(id, null, null, false)
-                }
+                if (speed != 0f) listState.scrollBy(speed * with(density) { 11.dp.toPx() })
+            }
+            delay(16)
+        }
+    }
+    fun drop(local: Offset) {
+        val source = grip ?: return
+        val point = windowPoint(local)
+        if (dockBounds()?.contains(point) == true) {
+            if (!source.folder) selectProfile(source.id)
+            else if (!grouped[source.id].isNullOrEmpty()) selectFolder(source.id)
+        } else if (source.folder) {
+            folderNeighbour(point, source.id)?.let { controller.reorderGroup(source.id, it.key, point.y > it.value.center.y) }
+        } else {
+            landing(point, source.id)?.let { place ->
+                controller.dropProfile(source.id, place.zone.profileId, place.zone.groupId, place.after)
+                place.zone.groupId?.let { openFolder(it) }
             }
         }
-        draggingId = null
-        dragDelta = Offset.Zero
+        grip = null
     }
-    val finishGroupDrag: () -> Unit = {
-        val source = draggingGroupId
-        val point = groupDragStart + groupDragDelta
-        val target = groupBounds.entries.firstOrNull { it.key != source && it.value.contains(point) }
-        if (source != null && dockBounds?.contains(point) == true) {
-            if (!grouped[source].isNullOrEmpty()) selectFolder(source)
-        } else if (source != null && target != null) controller.reorderGroup(source, target.key, point.y > target.value.center.y)
-        draggingGroupId = null
-        groupDragDelta = Offset.Zero
-    }
-    Column(Modifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(app.lernet.engine.text.ConfigListWords.TITLE + " · " + saved.profiles.size, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+    Column(Modifier.fillMaxSize().onPreviewKeyEvent {
+        if (grip != null && it.type == KeyEventType.KeyDown && it.key == Key.Escape) { grip = null; true } else false
+    }) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 31.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(hint ?: (app.lernet.engine.text.ConfigListWords.TITLE + " · " + saved.profiles.size), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 addAction()
+                if (saved.profiles.isNotEmpty()) {
+                    var commandsOpen by remember { mutableStateOf(false) }
+                    Box {
+                        GroupActionButton("Действия библиотеки", { commandsOpen = true }) { KeyIcon(KeyGlyph.MoreHorizontal, tint = it) }
+                        InstrumentMenu(commandsOpen, { commandsOpen = false }) {
+                            InstrumentMenuItem(text = { Text("Проверить все") }, enabled = probes.values.none { it.checking }, onClick = {
+                                commandsOpen = false
+                                controller.probe(saved.profiles.map { it.id })
+                            })
+                        }
+                    }
+                }
             }
-            if (saved.profiles.isNotEmpty() || saved.groups.isNotEmpty())
-                InstrumentField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Поиск по библиотеке") })
-            if (saved.profiles.isNotEmpty()) InstrumentAuxKey(onClick = { controller.probe(saved.profiles.map { it.id }) }, enabled = probes.values.none { it.checking },
-                contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Проверить все", fontSize = 12.sp) }
+            if (saved.profiles.isNotEmpty() || saved.groups.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                val focus = remember { FocusRequester() }
+                InstrumentSearch(search, { shelfView.search = it }, "Поиск по библиотеке",
+                    Modifier.fillMaxWidth().focusRequester(focus).testTag("library_search"))
+                LaunchedEffect(focusRequest) { if (focusRequest > 0) focus.requestFocus() }
+            }
             val known = saved.profiles.mapNotNull { probes[it.id] }
             if (known.isNotEmpty()) {
                 val done = known.filter { !it.checking }
                 Text(app.lernet.engine.text.ConfigListWords.summary(done.size, saved.profiles.size, done.count { it.latencyMs != null }, known.any { it.checking }),
-                    color = muted, fontSize = 12.sp)
+                    modifier = Modifier.padding(top = 7.dp), color = muted, style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(10.dp))
-            LazyColumn(modifier = Modifier.weight(1f).onGloballyPositioned { listBounds = it.boundsInWindow() }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            HorizontalDivider(color = LightGuide.outlineMuted)
+            Spacer(Modifier.height(6.dp))
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).onGloballyPositioned { listBounds = it.boundsInWindow() }
+                .libraryPointer(sourceAt = { local ->
+                    val point = windowPoint(local)
+                    val profile = profileBounds.entries.firstOrNull { it.value.contains(point) &&
+                        point.x < it.value.right - with(density) { 40.dp.toPx() } }
+                    val group = groupBounds.entries.firstOrNull { it.value.contains(point) &&
+                        point.x < it.value.right - with(density) { 72.dp.toPx() } }
+                    when {
+                        profile != null -> LibraryGrip(profile.key, false)
+                        group != null -> LibraryGrip(group.key, true)
+                        else -> null
+                    }
+                }, begin = { source, local -> origin = windowPoint(local); pointer = origin; grip = source },
+                    move = { pointer = windowPoint(it) }, finish = ::drop, cancel = { grip = null }),
+                verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 saved.groups.forEach { group ->
                     val folderMatches = group.name.contains(search, ignoreCase = true)
                     val visible = grouped[group.id].orEmpty().filter { folderMatches || it.name.contains(search, true) }
@@ -940,15 +1099,8 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                         LibraryRow(
                             modifier = Modifier.fillMaxWidth().testTag("library_folder_" + group.id)
                                 .onGloballyPositioned { groupBounds[group.id] = it.boundsInWindow() }
-                                .wholeCardDrag(group.id,
-                                    onDragStart = { local ->
-                                        draggingGroupId = group.id
-                                        groupDragStart = (groupBounds[group.id]?.topLeft ?: Offset.Zero) + local
-                                        groupDragDelta = Offset.Zero
-                                    },
-                                    onDrag = { groupDragDelta += it },
-                                    onDragEnd = finishGroupDrag, onDragCancel = { draggingGroupId = null; groupDragDelta = Offset.Zero })
-                                .graphicsLayer { translationY = if (draggingGroupId == group.id) groupDragDelta.y else 0f
+                                .insertionEdge(hoveredGroupOrder?.takeIf { it.key == group.id }?.let { pointer.y > it.value.center.y })
+                                .graphicsLayer { translationY = if (draggingGroupId == group.id) dragDelta.y else 0f
                                     shadowElevation = if (draggingGroupId == group.id) 20f else 0f }
                                 .focusRequester(groupFocus).focusable()
                                 .onPreviewKeyEvent { event ->
@@ -956,13 +1108,23 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                         deleteGroup = group; true
                                     } else false
                                 }
-                                .clickable { groupFocus.requestFocus(); expanded = if (group.id in expanded) expanded - group.id else expanded + group.id },
+                                .clickable {
+                                    groupFocus.requestFocus()
+                                    when {
+                                        inspect != null -> inspect(group.id, true)
+                                        !grouped[group.id].isNullOrEmpty() -> selectFolder(group.id)
+                                        group.subscriptionUrl != null -> settingsGroup = group.id
+                                        else -> onImport(group.id)
+                                    }
+                                },
                             selected = saved.selectedFolderId == group.id,
                             lifted = draggingGroupId == group.id,
-                            target = hoveredGroup == group.id || hoveredGroupOrder == group.id,
+                            target = hoveredGroup == group.id,
                         ) {
                             val subscription = SubscriptionFolders.owned(group.subscriptionUrl)
-                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 5.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(start = 1.dp, end = 5.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                app.lernet.ui.controls.FolderDisclosure(group.id in expanded || search.isNotBlank(), { toggleFolder(group.id) },
+                                    "library_expand_" + group.id, enabled = search.isBlank())
                                 if (subscription) SubscriptionGlobe() else FolderGlyph()
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
@@ -978,8 +1140,6 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                                     .padding(horizontal = 4.dp, vertical = 1.dp)
                                                     .semantics { contentDescription = app.lernet.engine.text.ConfigListWords.AUTO_DESCRIPTION })
                                         }
-                                        Spacer(Modifier.width(4.dp))
-                                        FolderChevron(group.id in expanded)
                                     }
                                     Text(configCount(saved.profiles.count { it.groupId == group.id }),
                                         color = muted, fontSize = 12.sp, maxLines = 1)
@@ -999,13 +1159,9 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                 Spacer(Modifier.width(2.dp))
                                 Box {
                                     GroupActionButton("Действия с папкой", onClick = { groupMenu = group.id }) { color ->
-                                        Text("⋮", color = color, fontSize = 18.sp, lineHeight = 18.sp)
+                                        KeyIcon(KeyGlyph.MoreVertical, tint = color)
                                     }
                                     InstrumentMenu(expanded = groupMenu == group.id, onDismissRequest = { groupMenu = null }) {
-                                        InstrumentMenuItem(text = { Text("Выбрать папку для VPN") }, enabled = !grouped[group.id].isNullOrEmpty(),
-                                            onClick = { groupMenu = null; selectFolder(group.id) })
-                                        InstrumentMenuItem(text = { Text("Настройки выхода папки") },
-                                            onClick = { groupMenu = null; settingsGroup = group.id })
                                         if (subscription) {
                                             InstrumentMenuItem(text = { Text("Обновить список") }, onClick = {
                                                 group.subscriptionUrl?.let(controller::refreshSubscription)
@@ -1014,6 +1170,8 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                         } else {
                                             InstrumentMenuItem(text = { Text("Добавить конфиг сюда") }, onClick = { onImport(group.id); groupMenu = null })
                                         }
+                                        InstrumentMenuItem(text = { Text("Настройки выхода папки") },
+                                            onClick = { groupMenu = null; settingsGroup = group.id })
                                         InstrumentMenuItem(text = { Text("Правила папки") }, onClick = { onGroupRoutes(group.id); groupMenu = null })
                                         InstrumentMenuItem(text = { Text("Экспортировать папку") }, onClick = { groupMenu = null; onExportGroup(group) })
                                         InstrumentMenuItem(text = { Text("Переименовать") }, onClick = { renameGroup = group; groupMenu = null })
@@ -1028,39 +1186,35 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                     }
                     items(if (group.id in expanded || search.isNotBlank()) visible else emptyList(), key = { it.id }) { profile ->
                         DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
-                        ProfileRow(profile, profile.id == saved.selectedProfileId, true, probes[profile.id],
+                        ProfileRow(profile, saved.selectedFolderId == null && profile.id == saved.selectedProfileId, true, probes[profile.id],
                             onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
                             onDuplicate = { controller.duplicateProfile(profile.id) }, onRename = { controller.rename(profile.id, it) },
                             groups = saved.groups.filter { !SubscriptionFolders.owned(it.subscriptionUrl) }, onSetGroup = { destination ->
-                                if (controller.setGroup(profile.id, destination) && destination != null) expanded = expanded + destination
+                                if (controller.setGroup(profile.id, destination) && destination != null) openFolder(destination)
                             },
-                            dragging = draggingId == profile.id, dropTarget = hoveredProfile == profile.id, indent = true, dragOffset = dragDelta,
+                            allowMount = inspect == null, dragging = draggingId == profile.id, insertionAfter = target?.takeIf { it.zone.profileId == profile.id }?.after, indent = true, dragOffset = dragDelta,
                             onBounds = { profileBounds[profile.id] = it },
-                            onDragStart = { local -> beginDrag(profile.id, (profileBounds[profile.id]?.topLeft ?: Offset.Zero) + local) },
-                            onDrag = { dragDelta += it }, onDragEnd = finishDrag,
-                            onDragCancel = { draggingId = null; dragDelta = Offset.Zero },
-                            onDelete = { controller.delete(profile.id) }, compact = compact,
+
+                            onDelete = { controller.delete(profile.id) }, compact = compact, assignedCountry = group.connection.countries[profile.id],
                             onEdit = { openEditor(profile) }, onRules = { onGroupRoutes(group.id) }) {
-                            selectProfile(profile.id)
+                            if (inspect != null) inspect(profile.id, false) else selectProfile(profile.id)
                         }
                     }
                 }
                 items(grouped[null].orEmpty().filter { it.name.contains(search, true) }, key = { it.id }) { profile ->
                     DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
-                    ProfileRow(profile, profile.id == saved.selectedProfileId, true, probes[profile.id],
+                    ProfileRow(profile, saved.selectedFolderId == null && profile.id == saved.selectedProfileId, true, probes[profile.id],
                         onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
                         onDuplicate = { controller.duplicateProfile(profile.id) }, onRename = { controller.rename(profile.id, it) },
                         groups = saved.groups.filter { !SubscriptionFolders.owned(it.subscriptionUrl) }, onSetGroup = { destination ->
-                            if (controller.setGroup(profile.id, destination) && destination != null) expanded = expanded + destination
+                            if (controller.setGroup(profile.id, destination) && destination != null) openFolder(destination)
                         },
-                        dragging = draggingId == profile.id, dropTarget = hoveredProfile == profile.id, indent = false, dragOffset = dragDelta,
+                        allowMount = inspect == null, dragging = draggingId == profile.id, insertionAfter = target?.takeIf { it.zone.profileId == profile.id }?.after, indent = false, dragOffset = dragDelta,
                         onBounds = { profileBounds[profile.id] = it },
-                        onDragStart = { local -> beginDrag(profile.id, (profileBounds[profile.id]?.topLeft ?: Offset.Zero) + local) },
-                        onDrag = { dragDelta += it }, onDragEnd = finishDrag,
-                        onDragCancel = { draggingId = null; dragDelta = Offset.Zero },
+
                         onDelete = { controller.delete(profile.id) }, compact = compact,
                         onEdit = { openEditor(profile) }, onRules = { onProfileRoutes(profile.id) }) {
-                        selectProfile(profile.id)
+                        if (inspect != null) inspect(profile.id, false) else selectProfile(profile.id)
                     }
                 }
                 if (draggingId != null) item("drop-root") {
@@ -1081,34 +1235,17 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     }
     deleteGroup?.let { group ->
         val confirm = { controller.deleteGroup(group.id); deleteGroup = null }
-        InstrumentDialog(
-            modifier = Modifier.onPreviewKeyEvent { event ->
+        val subscription = SubscriptionFolders.owned(group.subscriptionUrl)
+        app.lernet.ui.controls.RemoveLibraryItem(if (subscription) "Удалить подписку?" else "Удалить папку?", group.name,
+            if (subscription) "Папка и конфиги из подписки будут удалены. Скопированные себе конфиги останутся."
+            else "Конфиги останутся в общем списке. Правила папки будут удалены.",
+            { deleteGroup = null }, confirm, modifier = Modifier.onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) false else when (event.key) {
                     Key.Enter, Key.NumPadEnter -> { confirm(); true }
                     Key.Escape -> { deleteGroup = null; true }
                     else -> false
                 }
             },
-            onDismissRequest = { deleteGroup = null },
-            title = {
-                val title = if (SubscriptionFolders.owned(group.subscriptionUrl)) {
-                    "Удалить подписку «${group.name}»?"
-                } else {
-                    "Удалить папку «${group.name}»?"
-                }
-                Text(title)
-            },
-            text = {
-                Text(
-                    if (SubscriptionFolders.owned(group.subscriptionUrl)) {
-                        "Папка и конфиги из подписки будут удалены. Скопированные себе конфиги останутся."
-                    } else {
-                        "Конфиги останутся в общем списке. Правила папки будут удалены."
-                    },
-                )
-            },
-            confirmButton = { InstrumentAuxKey(onClick = confirm) { Text("Удалить") } },
-            dismissButton = { InstrumentAuxKey(onClick = { deleteGroup = null }) { Text("Отмена") } },
         )
     }
     editProfile?.let { profile -> DesktopProfileEditor(profile, saved, controller) { editProfile = null } }
@@ -1121,7 +1258,8 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     onOpenRules: (String) -> Unit, onOpenJournal: () -> Unit, detail: String? = null,
     connectionError: ConnectionError? = null, reducedMotion: Boolean = false, runningProfileId: String? = null,
     dockTarget: Boolean = false, onDockBounds: (Rect?) -> Unit = {},
-    onFirstImport: ((String) -> Unit)? = null, onFirstFolder: ((String) -> Unit)? = null, onRestore: (() -> Unit)? = null) {
+    onFirstImport: ((String) -> Unit)? = null, onFirstFolder: ((String) -> Unit)? = null, onRestore: (() -> Unit)? = null,
+    onOpenLibrary: (() -> Unit)? = null) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     if (selected == null) {
         val folder = saved.groups.firstOrNull { it.id == saved.selectedFolderId && it.subscriptionUrl == null }
@@ -1141,6 +1279,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
         selected.selectedOutbound?.let { OutboundPatch.read(it.singBoxJson) }
     }
     val active = vpn.action != VpnAction.CONNECT
+    val stop = app.lernet.ui.controls.confirmedSessionStop(vpn, runningProfileId ?: selected.id, controller::disconnect)
     val holding = tried != null
     val proxyMode = controller.effectiveMode(selected) == RunMode.PROXY
     val group = saved.groups.firstOrNull { it.id == selected.groupId }
@@ -1150,7 +1289,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     // Audit H7: one attention zone, the most important note first and «Ещё N» for the rest.
     val attention = buildList<@Composable () -> Unit> {
         // Same order as the phone: the error card first, then the hold report with its buttons inside.
-        if (failed && !active && !holding) add { HomeFailedCard(connectionError, tunnel.message, saved, selected, controller, onOpenRules) }
+        if (failed && !active && !holding) add { HomeFailedCard(connectionError, tunnel.message, selected, controller, onOpenRules, onOpenLibrary) }
         tried?.let { report -> add { FailoverReportCard(report) { HoldActions(saved, selected, controller) } } }
         if (hasSkippedConditions(saved, selected)) add { HomeSkippedConditions(saved, selected) }
         if (proxyMode) add { HomeNote(HomeWords.PROXY_NOTE) }
@@ -1163,18 +1302,17 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 ?: if (!holding && !failed && vpn.action != VpnAction.WAIT) {
                     if (active) HomeWords.TAP_DISCONNECT else HomeWords.TAP_CONNECT
                 } else null
-            ConnectionConsole(statusTitle, hint, statusTone, power = {
-                ConnectionPower(vpn, statusTitle, reducedMotion) {
+            ConnectionConsole(statusTitle, hint, statusTone, power = { diameter ->
+                ConnectionPower(vpn, statusTitle, reducedMotion, diameter) {
                     when (vpn.action) {
                         VpnAction.CONNECT -> controller.connect()
-                        VpnAction.DISCONNECT -> controller.disconnect()
+                        VpnAction.DISCONNECT -> stop()
                         VpnAction.WAIT -> Unit
                     }
                 }
             }, source = {
-                HomeProfileLine(saved, selected, group, proxyMode, confirmedProfileSelection(saved, tunnel, controller::select),
+                HomeProfileLine(saved, selected, group, proxyMode, onOpenLibrary,
                     dockTarget = dockTarget, onDockBounds = onDockBounds,
-                    onSelectFolder = confirmedProfileSelection(saved, tunnel, controller::selectFolder, folder = true),
                     latencyMs = probes[selected.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs,
                     activeExit = runningProfileId?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
                     verified = vpn == VpnStatus.ONLINE && runningProfileId == selected.id, reducedMotion = reducedMotion,
@@ -1204,9 +1342,8 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
 
 @Composable
 private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: StoredGroup?, proxyMode: Boolean,
-    onSelect: (String) -> Unit, onSelectFolder: (String) -> Unit, latencyMs: Long?, activeExit: String?, verified: Boolean,
+    onOpenLibrary: (() -> Unit)?, latencyMs: Long?, activeExit: String?, verified: Boolean,
     reducedMotion: Boolean, dockTarget: Boolean, onDockBounds: (Rect?) -> Unit, onRules: () -> Unit) {
-    var change by remember { mutableStateOf(false) }
     val directory = group?.takeIf { it.id == saved.selectedFolderId }
     DisposableEffect(Unit) { onDispose { onDockBounds(null) } }
     Box {
@@ -1216,13 +1353,12 @@ private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: 
                 ?: HomeWords.profileSubtitle(group?.name, group?.autoSwap == true, proxyMode),
             modifier = Modifier.onGloballyPositioned { onDockBounds(it.boundsInWindow()) }, dropTarget = dockTarget,
             changeLabel = HomeWords.CHANGE, rulesLabel = HomeWords.RULES,
-            onChoose = if (saved.profiles.size > 1 || group != null) ({ change = true }) else null,
+            onChoose = onOpenLibrary,
             onRules = onRules,
             sourceId = directory?.let { "folder/${it.id}" } ?: "profile/${selected.id}", folder = directory != null,
+            assignedCountry = group?.connection?.countries?.get(selected.id), outboundJson = selected.selectedOutbound?.singBoxJson,
             activeExit = activeExit, latencyMs = latencyMs, verified = verified, reducedMotion = reducedMotion,
         )
-        ConfigChoiceMenu(change, saved, exclude = selected.id.takeIf { directory == null }, onDismiss = { change = false },
-            onFolder = onSelectFolder, onPick = onSelect)
     }
 }
 
@@ -1237,7 +1373,9 @@ internal fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapsho
             text = {
                 val current = saved.groups.firstOrNull { it.id == saved.selectedFolderId }?.name
                     ?: saved.profiles.firstOrNull { it.id == saved.selectedProfileId }?.name
-                app.lernet.ui.controls.SourceChange(current, name)
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    app.lernet.ui.controls.SourceChange(current, name)
+                }
             },
             confirmButton = {
                 app.lernet.ui.controls.SpringCommand("Отмена", "Сменить", true, { pendingSwitchId = null }) {
@@ -1255,36 +1393,15 @@ internal fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapsho
     }
 }
 
-/** Groups the alternative profiles by folder. */
-@Composable
-private fun ConfigChoiceMenu(open: Boolean, saved: StoredState, exclude: String?, onDismiss: () -> Unit,
-    onFolder: ((String) -> Unit)? = null, onPick: (String) -> Unit) {
-    InstrumentMenu(open, onDismissRequest = onDismiss) {
-        if (onFolder != null) saved.groups.filter { group -> group.id != saved.selectedFolderId && saved.profiles.any { it.groupId == group.id } }
-            .forEach { group -> InstrumentMenuItem(text = { Text(group.name) }, leadingIcon = { FolderGlyph() },
-                onClick = { onDismiss(); onFolder(group.id) }) }
-        val folders = saved.groups.map { g -> g.name to saved.profiles.filter { it.groupId == g.id && it.id != exclude } } +
-            listOf("без папки" to saved.profiles.filter { p -> p.id != exclude && saved.groups.none { it.id == p.groupId } })
-        folders.filter { it.second.isNotEmpty() }.forEach { (folder, profiles) ->
-            Text(folder, color = muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-            profiles.forEach { profile ->
-                InstrumentMenuItem(text = { Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    onClick = { onDismiss(); onPick(profile.id) })
-            }
-        }
-    }
-}
-
 /** The phone's error card: what failed, «Подробнее» with the technical line, «Повторить», «Другой конфиг», the journal. */
 @Composable
-private fun HomeFailedCard(error: ConnectionError?, technical: String, saved: StoredState, selected: StoredProfile,
-    controller: DesktopController, onOpenRules: (String) -> Unit) {
+private fun HomeFailedCard(error: ConnectionError?, technical: String, selected: StoredProfile,
+    controller: DesktopController, onOpenRules: (String) -> Unit, onOpenLibrary: (() -> Unit)?) {
     // As on the phone the card names what failed; «Не удалось подключиться» is already the headline above it.
     val title = (error?.message ?: technical.takeIf { it.isNotBlank() && it !in plainStates })
         ?.let { app.lernet.engine.text.UserText.clean(it, it) }?.takeIf { it.isNotBlank() } ?: HomeWords.FAILED
     val detail = technical.takeIf { it.isNotBlank() && it != title && it !in plainStates }
     var expanded by remember { mutableStateOf(false) }
-    var other by remember { mutableStateOf(false) }
     val onCard = ButtonDefaults.textButtonColors(contentColor = desktopColors.onErrorContainer)
     Surface(color = desktopColors.errorContainer, contentColor = desktopColors.onErrorContainer, shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().testTag("connection_error_card")) {
@@ -1302,12 +1419,7 @@ private fun HomeFailedCard(error: ConnectionError?, technical: String, saved: St
                     colors = ButtonDefaults.buttonColors(containerColor = desktopColors.error, contentColor = desktopColors.onError)) {
                     Text(HomeWords.RETRY)
                 }
-                Box(Modifier.weight(1f)) {
-                    InstrumentKey(onClick = { other = true }, modifier = Modifier.fillMaxWidth()) { Text(HomeWords.OTHER_CONFIG) }
-                    ConfigChoiceMenu(other, saved, exclude = selected.id, onDismiss = { other = false }) {
-                        controller.dismissConnectionError(); controller.select(it)
-                    }
-                }
+                if (onOpenLibrary != null) InstrumentKey(onClick = onOpenLibrary, modifier = Modifier.weight(1f)) { Text(HomeWords.OTHER_CONFIG) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 error?.routeOwnerId?.let { owner -> InstrumentAuxKey(colors = onCard, onClick = { controller.dismissConnectionError(); onOpenRules(owner) }) { Text("Открыть правила") } }
@@ -1342,17 +1454,9 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
     val checking = probe?.checking == true
     // The same rows, words and rules as the phone's LinkCard (shared HomeWords); no tooltip with protocol names.
     Panel(Modifier.fillMaxWidth().testTag("home_link_card"), compact = true) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(HomeWords.LINK_TITLE, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            LightGuideKey(
-                if (checking) HomeWords.CHECKING_BUTTON else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL,
-                { controller.probe(listOf(selected.id)) }, Modifier.testTag("home_link_check"), enabled = !checking,
-            )
-            InstrumentAuxKey(
-                onClick = { fullConfirm = true }, enabled = !checking && !running,
-                modifier = Modifier.testTag("home_link_check_full"),
-            ) { Text(app.lernet.engine.policy.LinkCheck.FULL_LABEL) }
-        }
+        app.lernet.ui.controls.LinkCheckHeader(HomeWords.LINK_TITLE,
+            if (checking) HomeWords.CHECKING_BUTTON else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL,
+            !checking, !checking && !running, { controller.probe(listOf(selected.id)) }, { fullConfirm = true })
         if (fullConfirm) {
             InstrumentDialog(
                 onDismissRequest = { fullConfirm = false },
@@ -1409,17 +1513,13 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
             onDismissRequest = { pathOpen = false },
             title = { Text("Путь до сервера") },
             text = {
-                var detailsRequest by remember { mutableIntStateOf(0) }
                 Column(Modifier.widthIn(min = 520.dp, max = 720.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HopJourney(
                         trace = if (trace.target.equals(endpoint?.server, ignoreCase = true)) trace else TraceSnapshot(),
                         server = endpoint?.server.orEmpty(),
-                        runningTunnel = tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RUNNING, TunnelStatus.RECONNECTING),
                         onTrace = controller::traceSelected,
-                        onDetails = { detailsRequest++ },
                     )
-                    if (detailsRequest > 0) TraceView(trace, detailsRequest, onRefresh = controller::traceSelected)
                 }
             },
             confirmButton = { InstrumentAuxKey(onClick = { pathOpen = false }) { Text("Закрыть") } },
@@ -1560,34 +1660,13 @@ private fun HomeSkippedConditions(saved: StoredState, selected: StoredProfile) {
 @Composable
 private fun SegmentedChoice(choices: List<Pair<String, String>>, selected: String, enabled: Boolean = true,
     onSelect: (String) -> Unit) {
-    Surface(color = LightGuide.well, shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, desktopColors.outlineVariant)) {
-        Row(Modifier.fillMaxWidth().padding(4.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            choices.forEach { (value, label) ->
-                val isSelected = value == selected
-                val fill by animateColorAsState(if (isSelected) desktopColors.primaryContainer else Color.Transparent,
-                    animationSpec = tween(180), label = "selection-fill")
-                val interactions = remember { MutableInteractionSource() }
-                Surface(color = fill, shape = RoundedCornerShape(9.dp), modifier = Modifier.weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .selectable(isSelected, enabled = enabled, role = Role.RadioButton,
-                        interactionSource = interactions, indication = null, onClick = { onSelect(value) })) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        Box(Modifier.size(7.dp).background(if (isSelected) blue else desktopColors.outline, CircleShape))
-                        Spacer(Modifier.width(8.dp))
-                        Text(label, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) desktopColors.onPrimaryContainer else muted,
-                            maxLines = 2, lineHeight = 16.sp)
-                    }
-                }
-            }
-        }
-    }
+    val keys = choices.map { it.first }
+    if (selected in keys) InstrumentTabs(keys, selected, { id -> choices.first { it.first == id }.second },
+        onSelect, enabled = { enabled }, minKeyHeight = 42.dp)
 }
 
 @Composable
-private fun ConnectionPower(vpn: VpnStatus, title: String, reducedMotion: Boolean, onClick: () -> Unit) {
+private fun ConnectionPower(vpn: VpnStatus, title: String, reducedMotion: Boolean, diameter: Dp, onClick: () -> Unit) {
     ConnectionPowerButton(
         action = when (vpn.action) {
             VpnAction.DISCONNECT -> "Отключить VPN"
@@ -1599,51 +1678,24 @@ private fun ConnectionPower(vpn: VpnStatus, title: String, reducedMotion: Boolea
         lit = vpn != VpnStatus.OFF,
         pending = vpn.isAwaitingResult,
         enabled = vpn.action != VpnAction.WAIT,
-        diameter = 148.dp,
+        diameter = diameter,
         reducedMotion = reducedMotion,
         onClick = onClick,
     )
 }
 
-@Composable
-private fun Modifier.wholeCardDrag(key: String, onDragStart: (Offset) -> Unit, onDrag: (Offset) -> Unit,
-    onDragEnd: () -> Unit, onDragCancel: () -> Unit): Modifier {
-    val start by rememberUpdatedState(onDragStart)
-    val drag by rememberUpdatedState(onDrag)
-    val end by rememberUpdatedState(onDragEnd)
-    val cancel by rememberUpdatedState(onDragCancel)
-    return pointerInput(key) {
-        detectDragGestures(onDragStart = { start(it) }, onDragEnd = { end() }, onDragCancel = { cancel() }) { change, amount ->
-            change.consume()
-            drag(amount)
-        }
-    }
+private fun Modifier.insertionEdge(after: Boolean?): Modifier = if (after == null) this else drawWithContent {
+    drawContent()
+    val y = if (after) size.height - 2.dp.toPx() else 2.dp.toPx()
+    drawLine(LightGuide.accent, Offset(3.dp.toPx(), y), Offset(size.width - 3.dp.toPx(), y), 2.dp.toPx())
+    drawCircle(LightGuide.accent, 3.dp.toPx(), Offset(4.dp.toPx(), y))
 }
 
 @Composable
 private fun GroupActionButton(label: String, onClick: () -> Unit,
     icon: @Composable (Color) -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val fill by animateColorAsState(
-        when {
-            pressed -> blue.copy(alpha = .18f)
-            hovered -> blue.copy(alpha = .11f)
-            else -> Color.Transparent
-        },
-        label = "folder-action-fill",
-    )
-    // Audit A3: every small icon action names itself on hover.
     TooltipArea(tooltip = { HoverHint(label) }) {
-    Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(fill)
-        .hoverable(interaction)
-        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-        .semantics {
-            contentDescription = label
-        }, contentAlignment = Alignment.Center) {
-        icon(if (hovered) blue else muted)
-    }
+        InstrumentIconKey(onClick, Modifier.size(31.dp).semantics { contentDescription = label }) { icon(LightGuide.ink) }
     }
 }
 
@@ -1688,52 +1740,38 @@ internal fun FolderChevron(expanded: Boolean) {
 }
 
 @Composable
-internal fun FolderGlyph() {
-    Canvas(Modifier.size(24.dp)) {
-        drawRoundRect(blue, topLeft = Offset(size.width * .08f, size.height * .32f),
-            size = androidx.compose.ui.geometry.Size(size.width * .84f, size.height * .58f),
-            cornerRadius = CornerRadius(3.dp.toPx()))
-        drawRoundRect(blue, topLeft = Offset(size.width * .08f, size.height * .18f),
-            size = androidx.compose.ui.geometry.Size(size.width * .39f, size.height * .3f),
-            cornerRadius = CornerRadius(2.dp.toPx()))
-    }
-}
+internal fun FolderGlyph() = LibraryMediaGlyph(folder = true)
 
 @Composable
-internal fun ProfileGlyph() {
-    Canvas(Modifier.size(21.dp)) {
-        drawRoundRect(blue, topLeft = Offset(size.width * .12f, size.height * .1f),
-            size = androidx.compose.ui.geometry.Size(size.width * .76f, size.height * .62f),
-            cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(1.7.dp.toPx()))
-        drawLine(blue, Offset(size.width * .5f, size.height * .72f), Offset(size.width * .5f, size.height * .88f), 1.5.dp.toPx())
-    }
-}
+internal fun ProfileGlyph() = LibraryMediaGlyph(folder = false)
 
 @Composable
 private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boolean, probe: ProbeResult?, onProbe: () -> Unit,
     onMove: (Int) -> Unit, onDuplicate: () -> Unit, onRename: (String) -> Unit, groups: List<StoredGroup>, onSetGroup: (String?) -> Unit,
-    dragging: Boolean, dropTarget: Boolean, indent: Boolean, dragOffset: Offset,
-    onBounds: (Rect) -> Unit, onDragStart: (Offset) -> Unit, onDrag: (Offset) -> Unit, onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit,
-    onDelete: () -> Unit, compact: Boolean = false, onEdit: () -> Unit = {}, onRules: () -> Unit = {}, onClick: () -> Unit) {
+    allowMount: Boolean, dragging: Boolean, insertionAfter: Boolean?, indent: Boolean, dragOffset: Offset,
+    onBounds: (Rect) -> Unit,
+    onDelete: () -> Unit, compact: Boolean = false, assignedCountry: String? = null, onEdit: () -> Unit = {}, onRules: () -> Unit = {}, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var folderMenu by remember { mutableStateOf(false) }
+    var pendingDelete by remember(profile.id) { mutableStateOf(false) }
+    if (pendingDelete) app.lernet.ui.controls.RemoveLibraryItem("Удалить конфиг?", profile.name,
+        "Конфиг будет удалён из библиотеки.", { pendingDelete = false }, { pendingDelete = false; onDelete() })
     val focus = remember { FocusRequester() }
     val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
-    val rowModifier = Modifier.fillMaxWidth().padding(start = if (indent) 24.dp else 0.dp).testTag("library_profile_" + profile.id)
+    val rowModifier = Modifier.fillMaxWidth().padding(start = if (indent) 44.dp else 0.dp).testTag("library_profile_" + profile.id)
         .onGloballyPositioned { onBounds(it.boundsInWindow()) }
     LibraryRow(
-        modifier = rowModifier.wholeCardDrag(profile.id, onDragStart, onDrag, onDragEnd, onDragCancel)
+        modifier = rowModifier.insertionEdge(insertionAfter)
             .graphicsLayer { translationY = if (dragging) dragOffset.y else 0f; shadowElevation = if (dragging) 20f else 0f }
-            .clip(RoundedCornerShape(13.dp)).focusRequester(focus).focusable()
+            .focusRequester(focus).focusable()
             .onPreviewKeyEvent { event ->
                 if (owned) return@onPreviewKeyEvent false
                 if (event.type == KeyEventType.KeyDown && event.key in setOf(Key.Delete, Key.Backspace)) {
-                    onDelete(); true
+                    pendingDelete = true; true
                 } else false
             }
             .clickable(enabled = enabled && !dragging) { focus.requestFocus(); onClick() },
-        selected = selected, lifted = dragging, target = dropTarget,
+        selected = selected, lifted = dragging,
     ) {
         Column(Modifier.padding(start = 12.dp, end = 8.dp, top = if (compact) 6.dp else 10.dp, bottom = if (compact) 6.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1743,28 +1781,30 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                 Column(Modifier.weight(1f)) {
                     Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                    if (compact) {
+                    LibraryProfileDetails(profile.name, assignedCountry, profile.selectedOutbound?.singBoxJson) {
+                        if (!compact) return@LibraryProfileDetails
                         // One short line under the name, word for word as the phone's drawer (shared ConfigCheckWords).
-                        if (probe == null) Text(profile.selectedOutbound?.type?.uppercase().orEmpty(), fontSize = 11.sp,
-                            color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (probe == null) profile.selectedOutbound?.type?.takeIf { it.isNotBlank() }?.let {
+                            Text(it.uppercase(), style = MaterialTheme.typography.labelSmall,
+                                color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         configCheckLine(probe)?.let { line ->
-                            Text(
-                                line.text,
+                            CompactLabel(
+                                line.text, line.compactText,
                                 color = when (line.tone) {
                                     app.lernet.engine.text.ConfigCheckWords.Tone.OK -> green
                                     app.lernet.engine.text.ConfigCheckWords.Tone.BAD -> desktopColors.error
                                     app.lernet.engine.text.ConfigCheckWords.Tone.NEUTRAL -> muted
                                 },
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.bodySmall,
                                 maxLines = if (probe?.budgetWaitMs != null) 2 else 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
                 Box {
-                    InstrumentAuxKey(onClick = { menu = true }, modifier = Modifier.size(32.dp).testTag("library_manage_" + profile.id).semantics { contentDescription = "Действия с конфигом " + profile.name }, contentPadding = PaddingValues(0.dp)) {
-                        Text("⋮", fontSize = 19.sp)
+                    InstrumentIconKey(onClick = { menu = true }, modifier = Modifier.size(32.dp).testTag("library_manage_" + profile.id).semantics { contentDescription = "Действия с конфигом " + profile.name }) {
+                        KeyIcon(KeyGlyph.MoreVertical)
                     }
                     if (menu) CassetteBench(profile.name, profile.selectedOutbound?.type?.uppercase() ?: "Конфиг",
                         groups.firstOrNull { it.id == profile.groupId }?.name ?: if (owned) "Подписка" else "Без папки",
@@ -1774,16 +1814,15 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                         rules = if (owned) null else ({ menu = false; onRules() }),
                         rename = onRename.takeUnless { owned },
                         move = if (owned) null else ({ menu = false; folderMenu = true }),
-                        remove = if (owned) null else ({ menu = false; onDelete() }),
-                        select = { menu = false; onClick() },
+                        remove = if (owned) null else ({ menu = false; pendingDelete = true }),
+                        select = if (allowMount) ({ menu = false; onClick() }) else null,
                         earlier = if (owned) null else ({ menu = false; onMove(-1) }),
                         later = if (owned) null else ({ menu = false; onMove(1) }))
-                    InstrumentMenu(folderMenu, onDismissRequest = { folderMenu = false }) {
-                        InstrumentMenuItem(text = { Text("Без папки") }, onClick = { onSetGroup(null); folderMenu = false })
-                        groups.forEach { group ->
-                            InstrumentMenuItem(text = { Text(group.name) }, onClick = { onSetGroup(group.id); folderMenu = false })
-                        }
-                    }
+                    if (folderMenu) app.lernet.ui.controls.MoveProfileDialog(profile.name, profile.groupId,
+                        groups.map { it.id to it.name }, { folderMenu = false }, { destination ->
+                            folderMenu = false
+                            onSetGroup(destination)
+                        })
                 }
             }
             if (!compact) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1886,26 +1925,35 @@ internal fun Diagnostics(
     }
     // Pack content under the nav buttons: fill the page, list takes the rest (no fillMaxSize gap at the top).
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // 320 dp broke «Технический журнал» onto two lines inside its segment.
-            Box(Modifier.width(400.dp)) {
-                SegmentedChoice(listOf("requests" to "Запросы", "log" to "Технический журнал"), display) { display = it }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val modes: @Composable () -> Unit = {
+                SegmentedChoice(listOf("requests" to "Запросы", "log" to JournalWords.TECHNICAL), display) { display = it }
             }
-            Spacer(Modifier.weight(1f))
-            if (display == "log") {
-                // Secrets (keys, passwords, links) are removed from the journal before it is written.
-                InstrumentAuxKey(onClick = {
+            val actions = listOf(
+                InstrumentAction("Скопировать журнал", {
                     java.awt.Toolkit.getDefaultToolkit().systemClipboard
                         .setContents(java.awt.datatransfer.StringSelection(controller.journalForClipboard()), null)
                     controller.showMessage("Последние строки журнала скопированы")
-                }) { Text("Скопировать журнал") }
-                InstrumentAuxKey(onClick = {
+                }, true, "technical_copy"),
+                InstrumentAction("Сохранить журнал", {
                     val dialog = FileDialog(null as Frame?, "Сохранить журнал", FileDialog.SAVE)
                     dialog.file = "LerNET-журнал-" + java.time.LocalDate.now() + ".txt"
                     dialog.isVisible = true
                     dialog.file?.let { controller.saveJournal(Path.of(dialog.directory, it)) }
                     dialog.dispose()
-                }) { Text("Сохранить журнал") }
+                }, true, "technical_save"),
+            )
+            if (display == "log" && maxWidth >= 740.dp * scale) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) { modes() }
+                    Box(Modifier.width(340.dp * scale)) { InstrumentActions(actions) }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.widthIn(max = 400.dp * scale).fillMaxWidth()) { modes() }
+                    if (display == "log") InstrumentActions(actions)
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -1913,21 +1961,16 @@ internal fun Diagnostics(
             Text(diagnostics.error, color = desktopColors.error, fontSize = 12.sp)
         }
         if (display == "log") {
-            InstrumentCard(Modifier.weight(1f).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = panel)) {
-                SelectionContainer {
-                    LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        items(tunnel.logs.reversed()) { line -> Text(line, color = muted, fontSize = 12.sp) }
-                    }
-                }
-            }
+            TechnicalJournal(tunnel.logs, Modifier.weight(1f))
             return@Column
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InstrumentField(query, { query = it }, singleLine = true, placeholder = { Text(JournalWords.SEARCH) },
-                modifier = Modifier.width(300.dp).testTag("journal_search"))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            InstrumentSearch(query, { query = it }, JournalWords.SEARCH, Modifier.fillMaxWidth().testTag("journal_search"))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             JournalKind.entries.forEach { option ->
                 InstrumentChoice(kind == option, onClick = { kind = option }, label = { Text(option.label) },
                     modifier = Modifier.testTag("journal_filter_${option.name.lowercase()}"))
+            }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -2024,16 +2067,13 @@ private fun JournalDetail(label: String, value: String) {
 }
 
 @Composable
-private fun HopJourney(trace: TraceSnapshot, server: String, runningTunnel: Boolean, onTrace: () -> Unit, onDetails: () -> Unit) {
-    val scroll = rememberScrollState()
-    LaunchedEffect(trace.hops.size, trace.running) {
-        if (trace.running) { delay(100); scroll.animateScrollTo(scroll.maxValue) }
-    }
+internal fun HopJourney(trace: TraceSnapshot, server: String, onTrace: () -> Unit) {
+    var expanded by rememberSaveable(server) { mutableStateOf(false) }
     val reached = trace.message.startsWith("Маршрут до сервера найден") || trace.hops.any { it.ip == server }
     Panel(modifier = Modifier.animateContentSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Путь до сервера", fontWeight = FontWeight.SemiBold)
+                Text("Сервер назначения", fontWeight = FontWeight.SemiBold)
                 Text(server.ifBlank { "Адрес появится после выбора конфига" }, color = muted, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -2041,47 +2081,7 @@ private fun HopJourney(trace: TraceSnapshot, server: String, runningTunnel: Bool
                 Text(if (trace.running) "Проверяем…" else "Проверить путь")
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val requiredWidth = 144.dp + (trace.hops.size * 68).dp + ((trace.hops.size + 1) * 28).dp
-            val routeWidth = maxOf(maxWidth, requiredWidth)
-            val overflow = requiredWidth > maxWidth
-            Column {
-                Row(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
-                    Row(Modifier.width(routeWidth).padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
-                        JourneyEndpoint("Устройство", false, blue)
-                        JourneyConnector(Modifier.weight(1f), blue)
-                        trace.hops.forEach { hop ->
-                            key(hop.number) {
-                                Column(Modifier.width(68.dp).height(86.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    Surface(color = if (hop.ip == null) Color(0xFF1C2533) else Color(0xFF20334B),
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, if (hop.ip == null) desktopColors.outlineVariant else Color(0xFF324B68)),
-                                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onDetails)) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                            if (hop.country != null) {
-                                                CountryFlagIcon(hop.country)
-                                                Text(hop.country.uppercase(), color = desktopColors.onSurface, fontSize = 12.sp, lineHeight = 16.sp)
-                                            } else Text(if (hop.ip == null) "···" else "${hop.number}",
-                                                color = if (hop.ip == null) muted else blue, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                                        }
-                                    }
-                                    Text("${hop.number} · ${hop.rttMs?.let { "$it мс" } ?: "—"}", color = muted,
-                                        fontSize = 12.sp, maxLines = 1)
-                                }
-                                JourneyConnector(Modifier.weight(1f), if (hop.ip == null) desktopColors.outline else blue)
-                            }
-                        }
-                        JourneyEndpoint("Сервер", true, if (reached || runningTunnel) green else blue)
-                    }
-                }
-                if (overflow) {
-                    HorizontalScrollbar(adapter = rememberScrollbarAdapter(scroll), modifier = Modifier.fillMaxWidth().height(7.dp))
-                    Spacer(Modifier.height(7.dp))
-                    Text("${trace.hops.size} узлов · прокрутите маршрут по горизонтали", color = muted, fontSize = 12.sp)
-                }
-            }
-        }
+        TraceMap(trace)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (trace.running) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp)
             else Box(Modifier.size(6.dp).background(if (reached) green else desktopColors.outline, CircleShape))
@@ -2090,88 +2090,40 @@ private fun HopJourney(trace: TraceSnapshot, server: String, runningTunnel: Bool
         }
         if (trace.hops.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("···  Узел не отвечает на трассировку", color = muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                InstrumentAuxKey(onClick = onDetails) { Text("Все узлы  ↗") }
+                Spacer(Modifier.weight(1f))
+                InstrumentAuxKey(onClick = { expanded = !expanded }, modifier = Modifier.testTag("trace_details")) {
+                    Text(if (expanded) "Свернуть узлы" else "Все узлы")
+                }
             }
+            if (expanded) TraceDetails(trace.hops)
         }
     }
 }
 
 @Composable
-private fun JourneyEndpoint(label: String, server: Boolean, tone: Color) {
-    Column(Modifier.width(72.dp).height(86.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Surface(color = tone.copy(alpha = .13f), shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, tone.copy(alpha = .20f))) {
-            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-                if (server) Text("VPN", color = tone, fontSize = 13.sp, fontWeight = FontWeight.Bold) else ProfileGlyph()
-            }
-        }
-        Text(label, color = muted, fontSize = 12.sp)
-    }
+private fun TraceMap(trace: TraceSnapshot) {
+    val stops = remember(trace.hops) { trace.hops.map { RouteMapHop(it.number, it.ip, it.country, it.rttMs) } }
+    androidx.compose.runtime.key(trace.target) { RouteWorldMap(stops) }
 }
 
 @Composable
-private fun JourneyConnector(modifier: Modifier, tone: Color) {
-    Canvas(modifier.height(52.dp)) {
-        val y = size.height / 2f
-        val inset = 3.dp.toPx()
-        drawLine(tone.copy(alpha = .42f), Offset(inset, y), Offset(size.width - inset, y), 1.dp.toPx())
-        drawLine(tone.copy(alpha = .65f), Offset(size.width - inset - 4.dp.toPx(), y - 3.dp.toPx()),
-            Offset(size.width - inset, y), 1.3.dp.toPx())
-        drawLine(tone.copy(alpha = .65f), Offset(size.width - inset - 4.dp.toPx(), y + 3.dp.toPx()),
-            Offset(size.width - inset, y), 1.3.dp.toPx())
-    }
-}
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TraceView(trace: TraceSnapshot, detailsRequest: Int, onRefresh: () -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(detailsRequest) { if (detailsRequest > 0) expanded = true }
-    InstrumentCard(colors = CardDefaults.cardColors(containerColor = panel)) {
-        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Путь до сервера", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                if (trace.running) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                InstrumentAuxKey(onClick = onRefresh) { Text("Проверить путь") }
-                InstrumentAuxKey(onClick = { expanded = !expanded }, enabled = trace.hops.isNotEmpty()) { Text(if (expanded) "Свернуть" else "Подробности") }
-            }
-            Text(trace.message.ifBlank { "Путь проверяется только по кнопке «Проверить путь»: проверка идёт мимо VPN. Подключаться для этого не нужно." }, color = muted, fontSize = 12.sp)
-            if (trace.hops.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Компьютер", color = desktopColors.onSurface, fontSize = 12.sp)
-                    trace.hops.forEach { hop ->
-                        Text("→", color = muted, fontSize = 12.sp)
-                        Surface(color = if (hop.ip == null) Color(0xFF343845) else Color(0xFF264059), shape = androidx.compose.foundation.shape.RoundedCornerShape(7.dp)) {
-                            Row(Modifier.padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (hop.country != null) CountryFlagIcon(hop.country)
-                                Text(if (hop.ip == null) "*" else hop.country?.uppercase() ?: "?", color = desktopColors.onSurface, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-                if (expanded) {
-                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        trace.hops.forEach { hop ->
-                            val facts = listOfNotNull(
-                                hop.ip,
-                                hop.ptr?.takeIf { it != hop.ip },
-                                hop.country?.uppercase(),
-                                hop.asn?.let { "AS$it" },
-                                hop.holder,
-                                hop.registeredTo?.takeIf { it != hop.holder },
-                                hop.prefix,
-                                hop.rttMs?.let { "$it мс" },
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                hop.country?.let { CountryFlagIcon(it) }
-                                Text("${hop.number}. " + facts.joinToString(" · ").ifBlank { "Нет ответа на ICMP" },
-                                    color = if (hop.ip == null) muted else desktopColors.onSurface, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
+private fun TraceDetails(hops: List<TraceHop>) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        hops.forEach { hop ->
+            val facts = listOfNotNull(
+                hop.ip,
+                hop.ptr?.takeIf { it != hop.ip },
+                hop.country?.uppercase(),
+                hop.asn?.let { "AS$it" },
+                hop.holder,
+                hop.registeredTo?.takeIf { it != hop.holder },
+                hop.prefix,
+                hop.rttMs?.let { "$it мс" },
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                hop.country?.let { CountryFlagIcon(it) }
+                Text("${hop.number}. " + facts.joinToString(" · ").ifBlank { "Нет ответа на ICMP" },
+                    color = if (hop.ip == null) muted else desktopColors.onSurface, fontSize = 12.sp)
             }
         }
     }
@@ -2247,22 +2199,10 @@ internal fun Settings(saved: StoredState, controller: DesktopController, onReque
             SecurityToggle(SecurityTexts.STRICT_ROUTE, SecurityTexts.STRICT_ROUTE_HINT, saved.strictRoute, controller::setStrictRoute)
             Text(SecurityTexts.APPLIES_ON_RECONNECT, color = muted, fontSize = 12.sp)
                 }
-                SettingPanel.DEFAULTS -> {
-                    Panel {
-            Text(SettingsWords.DNS, fontWeight = FontWeight.SemiBold)
-            SegmentedChoice(listOf("TUNNEL" to SettingsWords.DNS_TUNNEL_SHORT, "UNDERLAY" to SettingsWords.DNS_DIRECT_SHORT,
-                "PROFILE" to SettingsWords.DNS_PROFILE_SHORT).map { (key, word) -> key to word.replaceFirstChar(Char::uppercaseChar) },
-                saved.defaultDnsPolicy) {
-                controller.setDefaultDnsPolicy(DnsPolicy.valueOf(it))
-            }
-            Text(when (saved.defaultDnsPolicy) {
-                "PROFILE" -> SettingsWords.DNS_PROFILE
-                "UNDERLAY" -> SettingsWords.DNS_DIRECT
-                else -> SettingsWords.DNS_TUNNEL
-            } + ". " + SettingsWords.DNS_DEFAULT_HELP, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
-                    }
-                    EngineSettingsPage(current, saved, controller)
-                }
+                SettingPanel.DEFAULTS -> EngineDefaultsPanel(saved.engineDefaults(), DnsPolicy.fromStorage(saved.defaultDnsPolicy),
+                    onDnsPolicy = controller::setDefaultDnsPolicy, onDnsServer = controller::setDirectDnsServer, onMtu = controller::setTunMtu,
+                    onSingleChannel = controller::setXmuxSingleChannel, onFragmentTls = controller::setTlsRecordFragment,
+                    onKeyShare = controller::setRealityKeyShare)
                 SettingPanel.RECOVERY -> {
                     EngineSettingsPage(current, saved, controller)
                     if (onOpenNetwork != null) Panel { SettingsLink(SettingsWords.NETWORK, "", tag = "settings_network", onClick = onOpenNetwork) }
@@ -2369,7 +2309,7 @@ private fun ProgramsThroughVpn(saved: StoredState, controller: DesktopController
         Text(SettingsWords.APPS_HELP, color = muted, fontSize = 13.sp, lineHeight = 19.sp)
         if (changed) Text(SettingsWords.APPS_RECONNECT, color = desktopColors.tertiary, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            InstrumentField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text(SettingsWords.APPS_SEARCH) })
+            InstrumentSearch(query, { query = it }, SettingsWords.APPS_SEARCH, Modifier.weight(1f))
             InstrumentField(added, { added = it.take(120) }, Modifier.weight(1f), singleLine = true,
                 placeholder = { Text("Файл приложения, например game.exe") })
             InstrumentKey(onClick = { set(bypass + added.trim()); added = "" }, enabled = added.trim().isNotEmpty()) { Text("Пустить мимо VPN") }
@@ -2397,57 +2337,13 @@ private fun ProgramsThroughVpn(saved: StoredState, controller: DesktopController
 /** «Для опытных»: the phone's page with the same cards in the same order; «Адрес проверки» is Windows' own, last. */
 @Composable
 private fun EngineSettingsPage(page: SettingPanel, saved: StoredState, controller: DesktopController) {
-    var mtu by remember(saved.tunMtu) { mutableStateOf(saved.tunMtu.toString()) }
-    var directDns by remember(saved.directDnsServer) { mutableStateOf(saved.directDnsServer) }
     var healthUrl by remember(saved.healthUrl) { mutableStateOf(saved.healthUrl) }
     var journalMb by remember(saved.journalMaxMb) { mutableStateOf(saved.journalMaxMb.toString()) }
     var confirmJournal by remember { mutableStateOf<Int?>(null) }
-    val mtuValid = mtu.toIntOrNull()?.let { it in 1280..9000 } == true
-    val dnsValid = EngineDefaults.validIpv4(directDns.trim())
     val healthValid = healthUrl.trim().startsWith("https://") && healthUrl.trim().length > 8
     val journalValid = journalMb.toIntOrNull()?.let { it in 1..500 } == true
-    AutoApply(mtu, mtuValid, mtu != saved.tunMtu.toString()) { controller.setDefaults(mtu.toInt(), saved.directDnsServer, saved.logLevel) }
-    AutoApply(directDns, dnsValid, directDns.trim() != saved.directDnsServer) { controller.setDefaults(saved.tunMtu, directDns.trim(), saved.logLevel) }
     AutoApply(healthUrl, healthValid, healthUrl.trim() != saved.healthUrl) { controller.setHealthUrl(healthUrl) }
     Column(Modifier.fillMaxWidth().testTag("settings_experts"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (page == SettingPanel.DEFAULTS) {
-        Text(SettingsWords.EXPERTS_SCOPE + " " + SettingsWords.AUTO_APPLY, color = muted, fontSize = 12.sp)
-        Panel {
-            SettingHeading("", SettingsWords.DNS_SECTION, SettingsWords.DNS_EXPLAINED)
-            DnsIpv4Field(directDns, { directDns = it }, true)
-            Text(SettingsWords.DIRECT_DNS_HELP, color = muted, fontSize = 12.sp)
-            Text(SettingsWords.DNS_MULTIPLE_HELP, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-        Panel {
-            SettingHeading("", SettingsWords.XHTTP_TITLE, SettingsWords.XHTTP_EXPLAINED)
-            SettingsSwitch(SettingsWords.XHTTP_SINGLE, "",
-                saved.xmuxChannels == app.lernet.engine.compile.XhttpMode.SINGLE_CHANNEL, controller::setXmuxSingleChannel)
-            Text(SettingsWords.XHTTP_TUNING, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
-            Text(SettingsWords.XHTTP_DEFAULT_HELP, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-        Panel {
-            SettingHeading("", SettingsWords.MTU_TITLE, SettingsWords.MTU_HELP)
-            InstrumentField(mtu, { mtu = it.filter(Char::isDigit).take(4) }, modifier = Modifier.width(260.dp),
-                label = { Text(SettingsWords.MTU) }, suffix = { Text(SettingsWords.BYTES) },
-                isError = mtu.isNotEmpty() && !mtuValid, singleLine = true,
-                supportingText = { Text(SettingsWords.MTU_RANGE) })
-            Text(SettingsWords.MTU_TUNING, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-        Panel {
-            SettingHeading("", SettingsWords.TLS_TITLE, SettingsWords.TLS_HELP)
-            SettingsSwitch(SettingsWords.TLS_FRAGMENT, "", saved.tlsRecordFragment) {
-                controller.setTlsHandshake(it, app.lernet.engine.compile.RealityKeyShare.fromStorage(saved.realityKeyShare))
-            }
-            Text(SettingsWords.TLS_FRAGMENT_HELP, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
-            Text(SettingsWords.KEY_SHARE, fontWeight = FontWeight.SemiBold)
-            SegmentedChoice(listOf("" to SettingsWords.KEY_SHARE_AUTO, "hybrid" to SettingsWords.KEY_SHARE_HYBRID,
-                "classical" to SettingsWords.KEY_SHARE_CLASSICAL),
-                app.lernet.engine.compile.RealityKeyShare.fromStorage(saved.realityKeyShare).storage) {
-                controller.setTlsHandshake(saved.tlsRecordFragment, app.lernet.engine.compile.RealityKeyShare.fromStorage(it))
-            }
-            Text(SettingsWords.KEY_SHARE_HELP, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-        }
         if (page == SettingPanel.LOGGING) Panel {
             SettingHeading("", SettingsWords.JOURNAL, SettingsWords.JOURNAL_HELP)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2462,7 +2358,7 @@ private fun EngineSettingsPage(page: SettingPanel, saved: StoredState, controlle
             // Same three levels and words as on Android (audit-fixes); «Предупреждения» by default on both.
             SegmentedChoice(listOf("warn" to SettingsWords.LOG_WARN, "info" to SettingsWords.LOG_INFO, "debug" to SettingsWords.LOG_DEBUG),
                 saved.logLevel) {
-                controller.setDefaults(saved.tunMtu, saved.directDnsServer, it)
+                controller.setLogLevel(it)
             }
             Text(if (saved.logLevel == "error") "Сейчас записываются только ошибки (настройка из прошлой версии). Выберите уровень, чтобы сменить."
                 else SettingsWords.logHelp(saved.logLevel), color = muted, fontSize = 12.sp)

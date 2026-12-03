@@ -893,10 +893,15 @@ class DesktopController(
 
     fun dropProfile(profileId: String, targetProfileId: String?, targetGroupId: String?, afterTarget: Boolean) = change { saved ->
         val source = saved.profiles.firstOrNull { it.id == profileId } ?: return@change saved
-        if (SubscriptionFolders.owned(source.subscriptionUrl)) return@change saved
-        val target = saved.profiles.firstOrNull { it.id == targetProfileId && it.id != profileId }
+        if (SubscriptionFolders.owned(source.subscriptionUrl) ||
+            SubscriptionFolders.owned(saved.groups.firstOrNull { it.id == source.groupId }?.subscriptionUrl)) return@change saved
+        val target = targetProfileId?.let { id ->
+            saved.profiles.firstOrNull { it.id == id && it.id != profileId && !SubscriptionFolders.owned(it.subscriptionUrl) }
+                ?: return@change saved
+        }
         if (target == null && targetGroupId != null && saved.groups.none { it.id == targetGroupId }) return@change saved
-        val groupId = target?.groupId ?: targetGroupId
+        if (target != null && targetGroupId != null && target.groupId != targetGroupId) return@change saved
+        val groupId = if (target != null) target.groupId else targetGroupId
         if (SubscriptionFolders.owned(saved.groups.firstOrNull { it.id == groupId }?.subscriptionUrl)) return@change saved
         val reordered = saved.profiles.filterNot { it.id == profileId }.toMutableList()
         val targetIndex = if (target != null) {
@@ -1048,16 +1053,16 @@ class DesktopController(
         }
     }
     fun setDefaultDnsPolicy(policy: DnsPolicy) = change { it.copy(defaultDnsPolicy = policy.name) }
-    fun setTlsHandshake(recordFragment: Boolean, keyShare: app.lernet.engine.compile.RealityKeyShare) =
-        change { it.copy(tlsRecordFragment = recordFragment, realityKeyShare = keyShare.storage) }
+    fun setTlsRecordFragment(enabled: Boolean) = change { it.copy(tlsRecordFragment = enabled) }
+    fun setRealityKeyShare(value: app.lernet.engine.compile.RealityKeyShare) = change { it.copy(realityKeyShare = value.storage) }
     /** Audit R3: names are kept as typed (Windows compares program names without case), sorted, no repeats. */
     fun setBypassApps(names: Collection<String>) = change { state ->
         state.copy(bypassApps = names.map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase).sortedBy(String::lowercase))
     }
     fun setJournalMaxMb(value: Int) = change { it.copy(journalMaxMb = value.coerceIn(1, 500)) }
-    fun setDefaults(mtu: Int, dnsServer: String, logLevel: String) = change {
-        it.copy(tunMtu = mtu.coerceIn(1280, 9000), directDnsServer = dnsServer.trim(), logLevel = logLevel)
-    }
+    fun setTunMtu(value: Int) = change { it.copy(tunMtu = value.coerceIn(1280, 9000)) }
+    fun setDirectDnsServer(value: String) = change { it.copy(directDnsServer = value.trim()) }
+    fun setLogLevel(level: String) = change { it.copy(logLevel = level) }
 
     /** «Один канал»: XHTTP carries everything over one connection instead of two. */
     fun setXmuxSingleChannel(enabled: Boolean) = change {
@@ -1154,8 +1159,9 @@ class DesktopController(
     data class RuleDraft(
         val baseline: List<StoredRule>, val rules: List<StoredRule>,
         val baselineLayout: Map<String, PolicyCanvasPoint>, val layout: Map<String, PolicyCanvasPoint>,
+        val baselineExtras: Map<String, PolicyCanvasPoint> = emptyMap(), val extras: Map<String, PolicyCanvasPoint> = baselineExtras,
     ) {
-        val dirty get() = rules != baseline || layout != baselineLayout
+        val dirty get() = rules != baseline || layout != baselineLayout || extras != baselineExtras
     }
     private val routeDrafts = mutableMapOf<String, RuleDraft>()
     fun routeDraft(ownerId: String): RuleDraft = synchronized(routeDrafts) {
@@ -1163,7 +1169,7 @@ class DesktopController(
             val saved = state.value.saved
             val rules = saved.rules.filter { it.profileId == ownerId }
             val layout = VpnRuleLayout.read(saved, ownerId)
-            RuleDraft(rules, rules, layout, layout)
+            RuleDraft(rules, rules, layout, layout, VpnRuleLayout.extras(saved, ownerId))
         }
     }
     fun keepRuleDraft(ownerId: String, draft: RuleDraft) {
@@ -1181,7 +1187,9 @@ class DesktopController(
             }
             val current = saved.rules.filter { it.profileId == ownerId }
             val layoutChanged = edit.layout != edit.baselineLayout
-            if (current != edit.baseline || (layoutChanged && VpnRuleLayout.read(saved, ownerId) != edit.baselineLayout)) {
+            val extrasChanged = edit.extras != edit.baselineExtras
+            if (current != edit.baseline || (layoutChanged && VpnRuleLayout.read(saved, ownerId) != edit.baselineLayout) ||
+                (extrasChanged && VpnRuleLayout.extras(saved, ownerId) != edit.baselineExtras)) {
                 mutable.update { it.copy(message = "Маршруты изменились в другом окне. Черновик не сохранён.") }
                 return false
             }
@@ -1193,7 +1201,7 @@ class DesktopController(
             return change { saved ->
                 val all = saved.rules.filterNot { it.profileId == ownerId } + draft
                 val result = saved.copy(rules = all, rulePositions = saved.rulePositions.filterKeys { id -> all.any { it.id == id } })
-                if (layoutChanged) VpnRuleLayout.write(result, ownerId, edit.layout) else result
+                if (layoutChanged || extrasChanged) VpnRuleLayout.write(result, ownerId, edit.layout, edit.extras.takeIf { extrasChanged }) else result
             }
         }
     }

@@ -60,6 +60,8 @@ internal fun ProfileLine(
     activeExit: String? = null,
     latencyMs: Long? = null,
     verified: Boolean = false,
+    assignedCountry: String? = null,
+    outboundJson: String? = null,
 ) {
     val subtitle = when {
         folderSource && group != null -> app.lernet.ui.controls.orderLabel(group.connection.order)
@@ -79,6 +81,7 @@ internal fun ProfileLine(
         onChoose = onChange,
         onRules = onRules,
         sourceId = sourceId, folder = folderSource, activeExit = activeExit,
+        assignedCountry = assignedCountry, outboundJson = outboundJson,
         latencyMs = latencyMs, verified = verified, reducedMotion = app.lernet.ui.motion.rememberReduceMotion(),
     )
 }
@@ -105,20 +108,10 @@ internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSna
         color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 1.dp,
     ) { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         var fullConfirm by rememberSaveable { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.home_link_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            LightGuideKey(
-                label = if (running) stringResource(R.string.home_latency_checking) else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL,
-                onClick = { profileId?.let { onIntent(HomeIntent.ProbeProfiles(listOf(it))) } },
-                enabled = profileId != null && !running,
-                modifier = Modifier.testTag("home_link_check"),
-            )
-            InstrumentAuxKey(
-                onClick = { fullConfirm = true },
-                enabled = profileId != null && !running && !connected,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("home_link_check_full"),
-            ) { Text(app.lernet.engine.policy.LinkCheck.FULL_LABEL) }
-        }
+        app.lernet.ui.controls.LinkCheckHeader(stringResource(R.string.home_link_title),
+            if (running) stringResource(R.string.home_latency_checking) else app.lernet.engine.policy.LinkCheck.GENTLE_LABEL,
+            profileId != null && !running, profileId != null && !running && !connected,
+            { profileId?.let { onIntent(HomeIntent.ProbeProfiles(listOf(it))) } }, { fullConfirm = true })
         if (fullConfirm) {
             InstrumentDialog(
                 onDismissRequest = { fullConfirm = false },

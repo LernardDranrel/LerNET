@@ -1,6 +1,7 @@
 package app.lernet.ui.controls
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -8,45 +9,62 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+private val switchTravelEasing = CubicBezierEasing(.21f, .76f, .26f, 1f)
 
 @Composable
 fun InstrumentSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier,
     enabled: Boolean = true) {
     val source = remember { MutableInteractionSource() }
-    val focus by source.collectIsFocusedAsState()
-    val position by animateFloatAsState(if (checked) 1f else 0f, tween(if (LocalInstrumentMotionReduced.current) 0 else 145), label = "rocker")
-    val touch = if (onCheckedChange == null) Modifier else Modifier.defaultMinSize(minHeight = 44.dp)
+    val touch = if (onCheckedChange == null) Modifier else Modifier.sizeIn(minHeight = 44.dp)
         .toggleable(checked, source, null, enabled, Role.Switch, onCheckedChange)
     Box(modifier.then(touch), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(46.dp, 25.dp)) {
-            val w = size.width
-            val h = size.height
-            val r = CornerRadius(4.dp.toPx())
-            drawRoundRect(Brush.verticalGradient(listOf(Color(0xff081013), Color(0xff425153))), cornerRadius = r)
-            drawRoundRect(if (focus) LightGuide.accent else LightGuide.bevel, cornerRadius = r, style = Stroke(1.dp.toPx()))
-            val thumb = Size(w * .47f, h * .74f)
-            val corner = Offset(w * .065f + position * w * .40f, h * .12f)
-            val led = if (checked && enabled) LightGuide.success else Color(0xff596963)
-            drawLine(led, Offset(w*.17f, h*.39f), Offset(w*.17f, h*.61f), 1.6.dp.toPx(), StrokeCap.Round)
-            drawCircle(Color(0xff7c8b86), h*.12f, Offset(w*.83f,h*.5f), style=Stroke(1.dp.toPx()))
-            drawRoundRect(Brush.verticalGradient(listOf(Color(0xffc7ccc0),Color(0xff87988c),Color(0xff57675f))),
-                corner, thumb, CornerRadius(3.dp.toPx()))
-            drawRoundRect(Color(0xffcbd3c7),corner,thumb,CornerRadius(3.dp.toPx()),style=Stroke(.7.dp.toPx()))
-            for (i in 1..3) {
-                val x = corner.x + thumb.width*(.30f+i*.095f)
-                drawLine(Color(0xff48594f),Offset(x,h*.32f),Offset(x,h*.66f),1.dp.toPx())
-            }
-        }
+        SwitchPlate(checked, enabled, source)
+    }
+}
+
+@Composable
+internal fun SettingsSwitchRow(label: String, checked: Boolean, change: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
+    Row(modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(checked, source, null, true, Role.Switch, change),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        SwitchPlate(checked, true, source)
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun SwitchPlate(checked: Boolean, enabled: Boolean, source: MutableInteractionSource) {
+    val hasFocus by source.collectIsFocusedAsState()
+    val focused = hasFocus && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard
+    val position by animateFloatAsState(if (checked) 1f else 0f,
+        tween(if (LocalInstrumentMotionReduced.current) 0 else 185, easing = switchTravelEasing), label = "switch travel")
+    val skin = instrumentPlate("setting-switch")
+    Canvas(Modifier.size(62.dp, 29.dp)) {
+        // The socket and both cap finishes are registered to the left stop in switch-skin.cjs.
+        val layer = IntSize(skin.width, skin.height / 3)
+        val dest = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val finish = if (checked && enabled) 2 else 1
+        val travel = (size.width * (26f / 62f) * position).roundToInt()
+        drawImage(skin, IntOffset.Zero, layer, IntOffset.Zero, dest, filterQuality = FilterQuality.Medium)
+        drawImage(skin, IntOffset(0, layer.height * finish), layer, IntOffset(travel, 0), dest, filterQuality = FilterQuality.Medium)
+        if (focused) drawRoundRect(LightGuide.accent, cornerRadius = CornerRadius(5.dp.toPx()), style = Stroke(1.5.dp.toPx()))
     }
 }
 

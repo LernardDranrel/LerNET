@@ -33,6 +33,9 @@ class QuickPanelRenderTest {
         val targets = buttons.map { org.robolectric.Shadows.shadowOf(it).savedIntent }
         assertEquals(3, targets.take(3).map { it.action }.toSet().size)
         assertEquals(app.lernet.MainActivity.OPEN_EXPERT_EXITS, targets.last().action)
+        val main = context.packageManager.getActivityInfo(requireNotNull(targets.last().component), 0)
+        assertEquals(android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK, main.launchMode)
+        assertNotEquals(main.taskAffinity, context.packageManager.getActivityInfo(requireNotNull(targets.first().component), 0).taskAffinity)
     }
 
     @Test fun panelShowsTheLiveStateAndSelectsAnExitFromHundreds() {

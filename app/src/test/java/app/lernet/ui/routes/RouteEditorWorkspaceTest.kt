@@ -32,6 +32,24 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class, qualifiers = "w360dp-h800dp-xhdpi")
 class RouteEditorWorkspaceTest {
+    @Test fun installedAppSearchKeepsTheSameViewportWhenNothingMatches() {
+        rule.setContent {
+            var selected by remember { mutableStateOf(emptyList<String>()) }
+            LerNetTheme { AppSelectionField(selected) { selected = it } }
+        }
+        rule.onNodeWithText(rule.activity.getString(R.string.rule_pick_app)).performClick()
+        val id = rule.activity.packageName
+        rule.waitUntil(6000) { rule.onAllNodesWithText(id).fetchSemanticsNodes().isNotEmpty() }
+        val done = rule.onNodeWithText(rule.activity.getString(R.string.done))
+        val original = done.fetchSemanticsNode().boundsInWindow
+        rule.onNode(hasSetTextAction()).performTextReplacement("no.such.package.fixture")
+        rule.onNodeWithText(rule.activity.getString(R.string.search_profiles_empty)).assertIsDisplayed()
+        assertThat(done.fetchSemanticsNode().boundsInWindow).isEqualTo(original)
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        rule.onNodeWithText(id).assertIsDisplayed()
+        assertThat(done.fetchSemanticsNode().boundsInWindow).isEqualTo(original)
+    }
+
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -65,9 +83,13 @@ class RouteEditorWorkspaceTest {
             var vm by mutableStateOf(load())
             rule.setContent {
                 val state by vm.state.collectAsState()
-                LerNetTheme { RouteEditorScreen(state, vm::onIntent, {}) }
+                LerNetTheme { RouteEditorScreen(state, vm::onIntent, {},
+                    owners = listOf(RouteOwnerChoice(owner, "Работа", true), RouteOwnerChoice(home.id, "Дом")),
+                    readScheme = vm::readScheme, importScheme = vm::importScheme) }
             }
             awaitDatabase { !vm.state.value.loading }
+            rule.onNodeWithTag("expert-branch-map").assertIsDisplayed()
+            rule.onNodeWithTag("branch-list-open").performClick()
             rule.onNodeWithTag("branch-row:work").assertIsDisplayed()
             capture("vpn-branch-list", R.string.back)
             rule.onNodeWithTag("branch-row:work").performClick()
@@ -80,7 +102,7 @@ class RouteEditorWorkspaceTest {
             rule.onNodeWithTag("branch-map-edit").performClick()
             rule.onNode(hasText("Единый вход") and hasSetTextAction()).performTextReplacement("Вход в портал")
             rule.onNodeWithText(rule.activity.getString(R.string.done)).performClick()
-            rule.onNodeWithTag("branch-list-back").performClick()
+            rule.onNodeWithTag("branch-list-open").performClick()
             rule.onNodeWithTag("branch-row:sso").assertTextContains("Вход в портал")
             assertThat(runBlocking { repository.listRuleNodes(owner) }).isEqualTo(before)
             // A failed layout write must roll back the preceding replacement of the rules.
@@ -97,6 +119,14 @@ class RouteEditorWorkspaceTest {
             val saved = runBlocking { repository.listRuleNodes(owner) }
             assertThat(saved).containsExactlyElementsIn(before.map { if (it.id == "sso") it.copy(title = "Вход в портал") else it })
             assertThat(runBlocking { repository.listRuleNodes(home.id) }).isEqualTo(untouched)
+            rule.onNodeWithContentDescription("Перенос схемы").performClick()
+            rule.onNodeWithTag("scheme-copy").performClick()
+            rule.onNodeWithText("Конфиг · Дом").performClick()
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("В черновик").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("В черновик").performClick()
+            awaitDatabase { !vm.state.value.saved }
+            assertThat(vm.state.value.nodes.none { it.id in untouched.map { it.id } }).isTrue()
+            assertThat(runBlocking { repository.listRuleNodes(owner) }).isEqualTo(saved)
             rule.runOnIdle { vm = load() }
             awaitDatabase { !vm.state.value.loading }
             rule.onNodeWithTag("branch-search").performClick()

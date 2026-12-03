@@ -93,6 +93,9 @@ interface GroupMemberDao {
     @Query("SELECT * FROM group_members WHERE groupId = :groupId ORDER BY sortIndex ASC")
     suspend fun listForGroup(groupId: String): List<GroupMemberEntity>
 
+    @Query("SELECT * FROM group_members WHERE profileId = :profileId")
+    suspend fun listForProfile(profileId: String): List<GroupMemberEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<GroupMemberEntity>)
 

@@ -7,6 +7,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,7 +81,7 @@ internal fun DesktopBranchList(
             other.id != source.id && !other.otherwise && bounds[other.id]?.contains(pointer) == true
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
         item(key = PolicyCanvasKeys.ROOT) {
             Text(
                 "Весь трафик", Modifier.fillMaxWidth().selectable(selectedId == null, role = Role.Button) { select(null) }.padding(8.dp),
@@ -118,13 +121,21 @@ internal fun DesktopBranchList(
             }
             DisposableEffect(branches, node.id) { onDispose { bounds.remove(node.id) } }
             val active = node.id == selectedId || node == drop
-            Surface(
-                Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(6) * 16).dp),
-                color = if (active) ExpertColors.blue.copy(alpha = .13f) else ExpertColors.panel,
-                shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, if (active) ExpertColors.blue else ExpertColors.border)
-            ) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(6) * 18).dp).drawBehind {
+                if (active) drawRect(ExpertColors.blue.copy(alpha = .09f))
+                val rim = 1.dp.toPx()
+                drawLine(ExpertColors.border, Offset(0f, size.height - rim / 2), Offset(size.width, size.height - rim / 2), rim)
+                if (depth > 0 || active) drawLine(if (active) ExpertColors.blue else ExpertColors.border,
+                    Offset(rim, 0f), Offset(rim, size.height), rim * 2)
+            }) {
+                val twoColumns = maxWidth >= 500.dp
+                val destination: @Composable (Modifier) -> Unit = { width ->
+                    Text(reason ?: if (count > 0) "Вложенные правила · " + count else target(node), width,
+                        color = if (reason == null) ExpertColors.blue else ExpertColors.muted, fontSize = 13.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 Row(
-                    Modifier.fillMaxWidth().onGloballyPositioned { bounds[node.id] = it.routeEditorBounds() }
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp).onGloballyPositioned { bounds[node.id] = it.routeEditorBounds() }
                         .then(drag).selectable(node.id == selectedId, role = Role.Button) { select(node) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -144,11 +155,9 @@ internal fun DesktopBranchList(
                             ExpertPolicyEditing.conditionSummary(node), color = ExpertColors.muted, fontSize = 13.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            reason ?: if (count > 0) "Вложенные правила · " + count else target(node),
-                            color = if (reason == null) ExpertColors.blue else ExpertColors.muted, fontSize = 13.sp
-                        )
+                        if (!twoColumns) destination(Modifier)
                     }
+                    if (twoColumns) destination(Modifier.weight(.55f))
                     badges(node)
                     if (reorder != null && !node.otherwise) {
                         val siblings = branches.children[node.parentId].orEmpty()

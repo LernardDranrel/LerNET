@@ -1,5 +1,8 @@
 package app.lernet.ui.status
 
+import app.lernet.ui.controls.RouteWorldMap
+import app.lernet.ui.routes.RouteMapHop
+
 import app.lernet.ui.components.InstrumentSheet
 
 import app.lernet.ui.controls.InstrumentAuxKey
@@ -10,24 +13,15 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,8 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lernet.R
@@ -50,7 +42,6 @@ import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.live.ChannelWatch
 import app.lernet.engine.net.HopCard
-import app.lernet.engine.net.HopChip
 import app.lernet.engine.net.HopPath
 import app.lernet.engine.net.HopSilence
 import app.lernet.ui.motion.rememberReduceMotion
@@ -69,13 +60,11 @@ fun HopPathLine(
     var sheetOpen by remember { mutableStateOf(false) }
     val channelUp = snapshot.state == ConnectionState.CONNECTED && !ChannelWatch.isHonestlyUnhealthy(snapshot.channel)
     val probing = snapshot.hopRunning
-    val chips = HopPath.chips(snapshot.hops, awaiting = probing)
     val note = if (!probing && snapshot.hops.isNotEmpty()) {
         HopPath.silence(snapshot.hops, channelUp)
     } else {
         null
     }
-    val stripCd = stringResource(R.string.hop_strip_cd)
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -93,16 +82,12 @@ fun HopPathLine(
                     Text(stringResource(if (probing) R.string.home_hop_checking else R.string.home_hop_check))
                 }
             }
-            HopStrip(
-                chips = chips,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = stripCd }
-                    .clickable(enabled = enabled && !probing) {
-                        if (snapshot.hops.isNotEmpty()) sheetOpen = true else onRefresh()
-                    },
-            )
+            if (snapshot.hops.isNotEmpty()) {
+                val mapped = remember(snapshot.hops) { snapshot.hops.mapIndexed { i, hop ->
+                    RouteMapHop(i + 1, hop.address.takeUnless { hop.timedOut }, hop.country, hop.rttMs, hop.synthetic)
+                } }
+                androidx.compose.runtime.key(snapshot.hopHost) { RouteWorldMap(mapped) }
+            } else if (probing) AwaitingPulse()
             if (snapshot.hops.isEmpty() && !probing) {
                 Text(
                     stringResource(R.string.home_hop_start_hint),
@@ -122,13 +107,6 @@ fun HopPathLine(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 null -> Unit
-            }
-            if (chips.any { it == HopChip.Opaque || it == HopChip.Timeout }) {
-                Text(
-                    stringResource(R.string.hop_geo_unknown_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             if (snapshot.hops.any { it.synthetic && !it.timedOut }) {
                 Text(
@@ -150,115 +128,6 @@ fun HopPathLine(
             target = snapshot.hopHost,
             onDismiss = { sheetOpen = false },
         )
-    }
-}
-
-@Composable
-private fun HopStrip(chips: List<HopChip>, modifier: Modifier = Modifier) {
-    val scroll = rememberScrollState()
-    val steps = chips.filterNot { it == HopChip.Phone || it == HopChip.TcpDestination }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(scroll),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
-                Icon(
-                    Icons.Outlined.Smartphone,
-                    contentDescription = stringResource(R.string.hop_phone_chip),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(14.dp).size(24.dp),
-                )
-            }
-            HopConnector()
-            if (steps.isEmpty()) {
-                Text(
-                    stringResource(R.string.hop_awaiting_chip),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            steps.forEachIndexed { index, chip ->
-                if (index > 0) HopConnector()
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Column(
-                        Modifier.widthIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        HopChipMark(chip)
-                        Text(
-                            if (chip is HopChip.Country) chip.code else (index + 1).toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            HopConnector()
-            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
-                Text(
-                    stringResource(R.string.home_hop_server),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 17.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-        }
-        if (scroll.maxValue > 0) {
-            Text(
-                stringResource(R.string.home_hop_scroll_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HopConnector() {
-    Icon(
-        Icons.AutoMirrored.Outlined.ArrowForward,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.outline,
-        modifier = Modifier.size(12.dp),
-    )
-}
-
-@Composable
-private fun HopChipMark(chip: HopChip) {
-    when (chip) {
-        HopChip.Phone -> Icon(
-            imageVector = Icons.Outlined.Smartphone,
-            contentDescription = stringResource(R.string.hop_phone_chip),
-            modifier = Modifier.size(22.dp),
-            tint = MaterialTheme.colorScheme.primary,
-        )
-        is HopChip.Country -> Text(
-            HopPath.flagEmoji(chip.code) ?: chip.code,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        HopChip.Timeout -> Text(
-            stringResource(R.string.hop_timeout_chip),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        HopChip.Opaque -> Text(
-            stringResource(R.string.hop_opaque_chip),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        HopChip.TcpDestination -> Text(
-            stringResource(R.string.hop_tcp_chip),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        HopChip.Awaiting -> AwaitingPulse()
     }
 }
 

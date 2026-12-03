@@ -1,20 +1,16 @@
 package app.lernet.ui.settings
 
-import app.lernet.ui.controls.DnsIpv4Field
 import app.lernet.ui.controls.InstrumentNumberField
 import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentChoice
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentKey
-import app.lernet.ui.controls.InstrumentSwitch
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,74 +21,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.config.net.LocalProxyAccess
-import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.log.JournalCeiling
 import app.lernet.ui.components.PanelCard
-
-@Composable
-internal fun DnsDefaultsCard(state: SettingsUiState, onIntent: (SettingsIntent) -> Unit) {
-    val saved = state.settings.engineDefaults.directDnsServer
-    var draft by remember(saved) { mutableStateOf(saved) }
-    PanelCard {
-        Text(stringResource(R.string.settings_dns_section), style = MaterialTheme.typography.titleMedium)
-        SettingHelp(stringResource(R.string.settings_dns_explained))
-        DnsIpv4Field(draft, { draft = it }, true)
-        SettingHelp(stringResource(R.string.settings_direct_dns_help))
-        SettingHelp(stringResource(R.string.settings_dns_multiple_help))
-    }
-    // Audit S5: applied by itself once the address is valid.
-    LaunchedEffect(draft) {
-        kotlinx.coroutines.delay(700)
-        if (draft != saved && EngineDefaults.validIpv4(draft)) onIntent(SettingsIntent.SetDirectDnsServer(draft))
-    }
-}
-
-@Composable
-internal fun XmuxDefaultsCard(state: SettingsUiState, onIntent: (SettingsIntent) -> Unit) {
-    val single = state.settings.engineDefaults.xmuxChannels == app.lernet.engine.compile.XhttpMode.SINGLE_CHANNEL
-    PanelCard {
-        Text(stringResource(R.string.settings_xmux_default), style = MaterialTheme.typography.titleMedium)
-        SettingHelp(stringResource(R.string.settings_xmux_explained))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.settings_xmux_single), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            InstrumentSwitch(
-                checked = single,
-                onCheckedChange = { onIntent(SettingsIntent.SetXmuxSingleChannel(it)) },
-                modifier = Modifier.testTag("settings_xmux_single"),
-            )
-        }
-        SettingHelp(stringResource(R.string.settings_xmux_tuning))
-        SettingHelp(stringResource(R.string.settings_xmux_default_help))
-    }
-}
-
-@Composable
-internal fun MtuDefaultsCard(state: SettingsUiState, onIntent: (SettingsIntent) -> Unit) {
-    val saved = state.settings.engineDefaults.tunMtu
-    var draft by remember(saved) { mutableStateOf(saved.toString()) }
-    val valid = draft.toIntOrNull()?.let { it in 1280..9000 } == true
-    PanelCard {
-        Text(stringResource(R.string.settings_mtu_title), style = MaterialTheme.typography.titleMedium)
-        SettingHelp(stringResource(R.string.settings_mtu_help))
-        InstrumentNumberField(stringResource(R.string.cfg_tun_mtu), draft, { draft = it },
-            1280..9000, unit = stringResource(R.string.settings_bytes), hint = stringResource(R.string.settings_mtu_range),
-            error = if (draft.isNotEmpty() && !valid) stringResource(R.string.settings_mtu_range) else null)
-        SettingHelp(stringResource(R.string.settings_mtu_tuning))
-    }
-    LaunchedEffect(draft) {
-        kotlinx.coroutines.delay(700)
-        if (valid && draft.toIntOrNull() != saved) draft.toIntOrNull()?.let { onIntent(SettingsIntent.SetTunMtu(it)) }
-    }
-}
 
 /** Audit S2: login and password of the local proxy live in the «Режим» row and only when «Прокси» is chosen. */
 @Composable
@@ -166,41 +102,4 @@ internal fun JournalDefaultsCard(state: SettingsUiState, onIntent: (SettingsInte
 @Composable
 private fun SettingHelp(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-/** Opt-in handshake tweaks for networks that drop or filter the first TLS message. */
-@Composable
-internal fun TlsHandshakeCard(state: SettingsUiState, onIntent: (SettingsIntent) -> Unit) {
-    val defaults = state.settings.engineDefaults
-    val keyShare = app.lernet.engine.compile.RealityKeyShare.fromStorage(defaults.realityKeyShare)
-    PanelCard {
-        Text(stringResource(R.string.settings_tls_title), style = MaterialTheme.typography.titleMedium)
-        SettingHelp(stringResource(R.string.settings_tls_help))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.settings_tls_fragment), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            InstrumentSwitch(
-                checked = defaults.tlsRecordFragment,
-                onCheckedChange = { onIntent(SettingsIntent.SetTlsRecordFragment(it)) },
-                modifier = Modifier.testTag("settings_tls_fragment"),
-            )
-        }
-        SettingHelp(stringResource(R.string.settings_tls_fragment_help))
-        Text(stringResource(R.string.settings_reality_key_share), style = MaterialTheme.typography.labelLarge)
-        // Three chips do not fit a 390 dp phone in one row: «Короткий» broke into «Коро/ткий». They wrap instead.
-        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                app.lernet.engine.compile.RealityKeyShare.AUTO to R.string.settings_key_share_auto,
-                app.lernet.engine.compile.RealityKeyShare.HYBRID to R.string.settings_key_share_hybrid,
-                app.lernet.engine.compile.RealityKeyShare.CLASSICAL to R.string.settings_key_share_classical,
-            ).forEach { (value, label) ->
-                InstrumentChoice(
-                    selected = keyShare == value,
-                    onClick = { onIntent(SettingsIntent.SetRealityKeyShare(value)) },
-                    label = { Text(stringResource(label)) },
-                )
-            }
-        }
-        SettingHelp(stringResource(R.string.settings_key_share_help))
-    }
 }

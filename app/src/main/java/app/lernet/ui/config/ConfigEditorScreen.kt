@@ -1,5 +1,6 @@
 package app.lernet.ui.config
 
+import app.lernet.ui.controls.instrumentDesk
 import app.lernet.ui.controls.InstrumentHeading
 import app.lernet.ui.controls.InstrumentNumberField
 import app.lernet.ui.controls.NetworkHostField
@@ -134,7 +135,7 @@ fun ConfigEditorScreen(
     }
     val metrics = rememberCompactMetrics()
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Row(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 6.dp),

@@ -15,6 +15,8 @@ object PathCheckWords {
     const val RECORDED = "Как прошло тогда"
     const val CURRENT = "Как пройдёт по текущей схеме"
     const val WITH_EDITS = "С учётом несохранённых правок"
+    const val CURRENT_KEY = "Текущая схема"
+    const val DRAFT_KEY = "С правками"
     const val RUN = "Разобрать путь"
     const val DOMAIN = "Домен, например example.com"
     const val PROCESS = "Процесс Windows, если известен"

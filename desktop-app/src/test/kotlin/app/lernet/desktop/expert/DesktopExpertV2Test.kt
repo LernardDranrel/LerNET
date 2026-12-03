@@ -28,7 +28,7 @@ class DesktopExpertV2Test {
     @Test
     fun `the bottom bar lists the five expert sections`() {
         // UI v3 (mockup 3): the sections use the bottom navigation; the simulator is «Проверка пути» (N7).
-        assertThat(ExpertNavPages.map { it.title }).containsExactly("Пульт", "Схема", "Выходы", "Проверка пути", "События").inOrder()
+        assertThat(ExpertNavPages.map { it.title }).containsExactly("Пульт", "Маршруты", "Выходы", "Проверка пути", "События").inOrder()
         assertThat(ExpertNavPages).doesNotContain(ExpertPage.PROTECTION)
     }
 
@@ -81,10 +81,10 @@ class DesktopExpertV2Test {
             val vpnTab = nodes(scene).first { "VPN" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
             assertThat(vpnTab.boundsInRoot.left).isAtLeast(196f)
             // N1: the bottom navigation leaves the library at the left.
-            listOf("Схема" to "schema", "Выходы" to "configs", "Проверка пути" to "rules", "События" to "events").forEach { (title, file) ->
-                val inMenu = openExpertNavigation(scene)
+            listOf("Маршруты" to "schema", "Выходы" to "configs", "Проверка пути" to "rules", "События" to "events").forEach { (title, file) ->
                 val tab = nodes(scene).first { title in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
-                assertThat(tab.boundsInRoot.right).isAtMost(if (inMenu) 1440f else 196f)
+                assertThat(tab.boundsInRoot.left).isAtLeast(196f)
+                assertThat(tab.boundsInRoot.bottom).isAtLeast(840f)
                 tab.config[SemanticsActions.OnClick].action!!.invoke()
                 screenshot(scene, "windows-expert-v2-$file")
             }

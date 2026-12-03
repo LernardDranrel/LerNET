@@ -23,5 +23,4 @@ object NetworkWords {
     const val CHANGES_HELP = "Сравнение двух последних снимков."
     const val ALL = "Все источники"
     const val ALL_HELP = "Данные системы с указанием источника."
-    const val LESS_MOTION = "Меньше движения"
 }

@@ -2,6 +2,7 @@ package app.lernet.engine.text
 
 /** «Журнал запросов» on both platforms: filters, rows, badges and the details (see [HomeWords]). */
 object JournalWords {
+    const val TECHNICAL = "Технический журнал"
     const val TITLE = "Журнал запросов"
     const val ALL = "Все"
     const val VPN = "Через VPN"

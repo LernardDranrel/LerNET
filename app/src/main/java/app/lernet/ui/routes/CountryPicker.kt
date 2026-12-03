@@ -1,7 +1,8 @@
 package app.lernet.ui.routes
 
 import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentSearch
+import androidx.compose.ui.unit.dp
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,13 +68,7 @@ internal fun CountryPicker(values: List<String>, onChange: (List<String>) -> Uni
             Text(stringResource(if (catalogOpen) R.string.field_geo_hide_catalog else R.string.rule_add_country))
         }
         if (catalogOpen) {
-            InstrumentField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text(stringResource(R.string.field_geo_search)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            InstrumentSearch(query, { query = it }, stringResource(R.string.field_geo_search), Modifier.fillMaxWidth(), wellHeight = 46.dp)
             CountryCatalogList(groups, query, values, include)
         }
     }

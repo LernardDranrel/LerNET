@@ -43,6 +43,10 @@ import app.lernet.ui.routes.rememberSchemaCanvasState
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.CanvasNodeState
 import io.github.xingray.compose.infinitecanvas.CanvasMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import app.lernet.ui.routes.frameBranch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -87,9 +91,10 @@ internal fun ExpertGraph(
     onAlign: () -> Unit,
     modifier: Modifier = Modifier.height(460.dp),
     selectedKey: String? = null,
+    focusBranch: String? = null,
+    frameEditingBranch: Boolean = false,
     onSelect: ((String) -> Unit)? = null,
     onAdd: ((PolicyNode?) -> Unit)? = null,
-    nodeActions: (@Composable (PolicyNode?) -> Unit)? = null,
     highlightedNodes: Set<String> = emptySet(),
     highlightedChannels: Set<String> = emptySet(),
     highlightRoot: Boolean = false,
@@ -101,7 +106,7 @@ internal fun ExpertGraph(
     } else {
         highlightedNodes
     }
-    val nodeHeight = (NODE_HEIGHT + if (readOnly) 0f else 64f) * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val nodeHeight = (if (frameEditingBranch) 110f else NODE_HEIGHT + if (readOnly) 0f else 64f) * LocalDensity.current.fontScale.coerceAtLeast(1f)
     val density = LocalDensity.current.density
     val canvasState = rememberSchemaCanvasState(tree.scope)
     // Policy selection and branches belong to the model, not the library's transient connection tool.
@@ -120,7 +125,7 @@ internal fun ExpertGraph(
     val dragged = remember(tree.scope) { mutableStateMapOf<String, Offset>() }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var centerAfterAlign by remember(tree.scope) { mutableStateOf(false) }
-    var centered by rememberSaveable(tree.scope) { mutableStateOf(false) }
+    var centered by rememberSaveable(tree.scope, focusBranch) { mutableStateOf(false) }
     val automatic = remember(tree.nodes, nodeHeight) { graphPositions(tree, nodeHeight) }
     val channelNodes = policy.channels.filter { it.owner == tree.scope }
     val maxDepth = ExpertEdits.ordered(tree).maxOfOrNull { it.second } ?: 0
@@ -148,7 +153,7 @@ internal fun ExpertGraph(
         }
     }
     fun draggable(key: String): Modifier = Modifier.pointerInput(key, density, readOnly, canvasState.canvasMode) {
-        if (!readOnly && canvasState.canvasMode != CanvasMode.Pan) detectDragGesturesAfterLongPress(
+        if (!readOnly) detectDragGesturesAfterLongPress(
             onDragEnd = { dragged[key]?.let { latestCommit(key, PolicyCanvasPoint(it.x, it.y)) } },
             onDragCancel = { dragged.remove(key) },
         ) { change, delta ->
@@ -168,7 +173,7 @@ internal fun ExpertGraph(
         add(canvasNode(PolicyCanvasKeys.ROOT) {
             InstrumentCard(
                 onClick = { onSelect?.invoke(PolicyCanvasKeys.ROOT) ?: onRoot() },
-                modifier = cardModifier(),
+                modifier = cardModifier().testTag("branch-map-root"),
                 border = if (selectedKey == PolicyCanvasKeys.ROOT || highlightRoot) BorderStroke(2.dp, pathColor) else null,
             ) {
                 SchemaNodeSurface(Modifier.fillMaxWidth().weight(1f)) {
@@ -178,7 +183,7 @@ internal fun ExpertGraph(
                     Text(app.lernet.engine.text.SchemaWords.ROOT_SUBTITLE, style = MaterialTheme.typography.bodySmall)
                     Text(stringResource(R.string.expert_branching_root), style = MaterialTheme.typography.bodySmall)
                 }
-                if (!readOnly) nodeActions?.invoke(null)
+
             }
         })
         tree.nodes.forEach { node ->
@@ -194,7 +199,7 @@ internal fun ExpertGraph(
                 InstrumentCard(
                     onClick = { onSelect?.invoke(PolicyCanvasKeys.node(node.id)) ?: onEdit(node) },
                     colors = CardDefaults.cardColors(containerColor = fill),
-                    modifier = cardModifier(),
+                    modifier = cardModifier().testTag("branch-map-node:" + node.id),
                     border = if (selectedKey == PolicyCanvasKeys.node(node.id) || node.id in shownHighlights) {
                         BorderStroke(2.dp, pathColor)
                     } else {
@@ -236,7 +241,7 @@ internal fun ExpertGraph(
                             )
                         }
                     }
-                    if (!readOnly) nodeActions?.invoke(node)
+
                 }
             })
         }
@@ -279,30 +284,40 @@ internal fun ExpertGraph(
         }
     }
     fun centerRoot() {
-        if (viewportSize.width > 0) {
+        if (!frameEditingBranch) {
+            if (viewportSize.width == 0) return
             val root = world(PolicyCanvasKeys.ROOT) * density
-            canvasState.viewport.offset = Offset(
-                viewportSize.width / 2f - (root.x + NODE_WIDTH * density / 2f) * canvasState.viewport.scale,
-                16f * density - root.y * canvasState.viewport.scale,
-            )
+            val scale = canvasState.viewport.scale
+            canvasState.viewport.offset = Offset(viewportSize.width/2f - (root.x + NODE_WIDTH*density/2f)*scale,
+                16f*density - root.y*scale)
             centered = true
+            return
         }
+        val scopeKey = focusBranch?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
+        val keys = listOf(scopeKey) + tree.nodes.filter { it.parentId == focusBranch && !it.detached }.map { PolicyCanvasKeys.node(it.id) }
+        centered = frameBranch(canvasState, viewportSize, keys.map { key ->
+            Rect(world(key)*density, Size(NODE_WIDTH*density, nodeHeight*density))
+        }, 12f*density)
     }
-    LaunchedEffect(tree.scope, viewportSize) { if (!centered) centerRoot() }
+    LaunchedEffect(tree.scope, focusBranch, viewportSize) { if (!centered) centerRoot() }
     LaunchedEffect(tree.positions) {
         if (centerAfterAlign && tree.positions.isEmpty()) { centerRoot(); centerAfterAlign = false }
     }
     Column(modifier.padding(horizontal = LerNetDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        SchemaCanvasControls(canvasState, onCenter = ::centerRoot,
+        SchemaCanvasControls(canvasState, onCenter = ::centerRoot, frameLabel = stringResource(
+            if (frameEditingBranch) R.string.branch_map_fit else R.string.expert_graph_root),
+            overview = { if (frameEditingBranch) app.lernet.ui.routes.BoardOverview(canvasState, base.keys.map { key ->
+                Rect(world(key)*density,Size(NODE_WIDTH*density,nodeHeight*density))
+            },viewportSize) },
             zoomAnchor = Offset(viewportSize.width / 2f, viewportSize.height / 2f),
-            onAlign = if (readOnly) null else ({
+            onAlign = if (readOnly || tree.positions.isEmpty()) null else ({
                 dragged.clear()
                 centerAfterAlign = tree.positions.isNotEmpty()
                 onAlign()
                 if (!centerAfterAlign) centerRoot()
             }))
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { viewportSize = it }) {
-            SchemaCanvas(canvasState, nodes, Modifier.fillMaxSize())
+            SchemaCanvas(canvasState, nodes, Modifier.fillMaxSize().testTag("expert-branch-map"))
             Canvas(Modifier.fillMaxSize()) {
                 val renderDensity = density * canvasState.viewport.scale
                 val nodeExtent = tree.nodes.maxOfOrNull { world(PolicyCanvasKeys.node(it.id)).x + NODE_WIDTH } ?: NODE_WIDTH

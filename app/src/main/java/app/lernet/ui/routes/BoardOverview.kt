@@ -1,0 +1,55 @@
+package app.lernet.ui.routes
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import app.lernet.R
+import app.lernet.ui.controls.LightGuide
+import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
+
+/** The miniature and the main camera read the same bounds, including manually moved blocks. */
+@Composable
+internal fun BoardOverview(state: InfiniteCanvasState, cards: List<Rect>, viewport: IntSize) {
+    if (cards.isEmpty()) return
+    val bounds = remember(cards) { Rect(cards.minOf { it.left },cards.minOf { it.top },cards.maxOf { it.right },cards.maxOf { it.bottom }) }
+    val camera = state.viewport
+    val label = stringResource(R.string.branch_map_overview)
+    val fit = stringResource(R.string.branch_map_fit)
+    val shape = RoundedCornerShape(4.dp)
+    fun projection(size: Size) = BranchMapCamera(minOf(size.width/bounds.width.coerceAtLeast(1f),
+        size.height/bounds.height.coerceAtLeast(1f))*.87f,bounds.center)
+    Canvas(Modifier.size(51.dp,38.dp).clip(shape).background(LightGuide.well).border(1.dp,LightGuide.rim,shape)
+        .semantics { contentDescription = label; onClick(fit) { frameBranch(state,viewport,cards,8f) } }
+        .pointerInput(bounds, viewport) {
+            detectTapGestures { point ->
+                val screen = Size(size.width.toFloat(),size.height.toFloat())
+                val target = projection(screen).world(point,screen)
+                camera.offset = Offset(viewport.width/2f, viewport.height/2f)-target*camera.scale
+            }
+        }) {
+        val mini = projection(size)
+        for (card in cards) drawRect(LightGuide.muted,mini.screen(card.topLeft,size),
+            Size(maxOf(1f,card.width*mini.scale),maxOf(1f,card.height*mini.scale)))
+        val top = mini.screen(-camera.offset/camera.scale,size)
+        drawRect(LightGuide.accent,top,Size(viewport.width*mini.scale/camera.scale,viewport.height*mini.scale/camera.scale),
+            style = Stroke(1.dp.toPx()))
+    }
+}

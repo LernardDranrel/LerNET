@@ -7,18 +7,18 @@ import org.junit.Test
 
 class NetworkLeverTravelTest {
     @Test fun `upward movement closes and downward movement opens the switch`() {
-        assertEquals(1f, NetworkLeverTravel.move(0f, -44f, 44f), 0f)
-        assertEquals(0f, NetworkLeverTravel.move(1f, 44f, 44f), 0f)
+        assertEquals(1f, NetworkLeverTravel.move(0f, 44f, 44f), 0f)
+        assertEquals(0f, NetworkLeverTravel.move(1f, -44f, 44f), 0f)
     }
 
     @Test fun `handle follows intermediate movement without snapping`() {
-        assertEquals(.25f, NetworkLeverTravel.move(0f, -11f, 44f), 0f)
-        assertEquals(.75f, NetworkLeverTravel.move(1f, 11f, 44f), 0f)
+        assertEquals(.25f, NetworkLeverTravel.move(0f, 11f, 44f), 0f)
+        assertEquals(.75f, NetworkLeverTravel.move(1f, -11f, 44f), 0f)
     }
 
     @Test fun `overdrag cannot pass either physical stop`() {
-        assertEquals(1f, NetworkLeverTravel.move(.5f, -1000f, 44f), 0f)
-        assertEquals(0f, NetworkLeverTravel.move(.5f, 1000f, 44f), 0f)
+        assertEquals(1f, NetworkLeverTravel.move(.5f, 1000f, 44f), 0f)
+        assertEquals(0f, NetworkLeverTravel.move(.5f, -1000f, 44f), 0f)
     }
 
     @Test fun `near centre release preserves acknowledged state`() {

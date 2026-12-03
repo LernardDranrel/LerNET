@@ -1,19 +1,12 @@
 package app.lernet.ui.home
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import app.lernet.ui.controls.libraryLanding
 import app.lernet.config.model.Group
 import app.lernet.config.subscription.SubscriptionFolders
 
-internal enum class DrawerZoneKind { FOLDER, MEMBER, UNGROUPED, PROFILE }
-
-internal data class DrawerDropZone(
-    val key: String,
-    val kind: DrawerZoneKind,
-    val bounds: Rect,
-    val groupId: String? = null,
-    val profileId: String? = null,
-)
+internal typealias DrawerZoneKind = app.lernet.ui.controls.LibraryZoneKind
+internal typealias DrawerDropZone = app.lernet.ui.controls.LibraryZone
 
 internal data class DrawerDrop(
     val targetKey: String,
@@ -30,7 +23,7 @@ internal data class ProfileDrag(
     val folder: Boolean = false,
 )
 
-/** Finds the nearest visible row and converts its upper/lower half to a stable insertion index. */
+/** Converts the indicated shelf landing to an index after removing the source. */
 internal fun resolveDrawerDrop(
     pointer: Offset,
     zones: Collection<DrawerDropZone>,
@@ -38,23 +31,10 @@ internal fun resolveDrawerDrop(
     groups: List<Group>,
     orderedProfileIds: List<String>,
     draggedId: String,
-    snapDistancePx: Float,
 ): DrawerDrop? {
     if (groups.any { SubscriptionFolders.owned(it.subscriptionUrl) && draggedId in it.profileIds }) return null
-    val zone = zones.asSequence()
-        .filter { it.key in visibleKeys && pointer.x in it.bounds.left..it.bounds.right }
-        .map { candidate ->
-            val distance = when {
-                pointer.y < candidate.bounds.top -> candidate.bounds.top - pointer.y
-                pointer.y > candidate.bounds.bottom -> pointer.y - candidate.bounds.bottom
-                else -> 0f
-            }
-            candidate to distance
-        }
-        .filter { it.second <= snapDistancePx }
-        .minByOrNull { it.second }
-        ?.first ?: return null
-
+    val landing = libraryLanding(pointer, zones.filter { it.key in visibleKeys }, draggedId) ?: return null
+    val zone = landing.zone
     val sourceGroup = groups.firstOrNull { draggedId in it.profileIds }
     return when (zone.kind) {
         DrawerZoneKind.FOLDER -> {
@@ -67,7 +47,7 @@ internal fun resolveDrawerDrop(
             if (SubscriptionFolders.owned(group.subscriptionUrl)) return null
             val rowIndex = group.profileIds.indexOf(zone.profileId)
             if (rowIndex < 0) return null
-            val after = pointer.y >= zone.bounds.center.y
+            val after = landing.after
             val rawIndex = rowIndex + if (after) 1 else 0
             val sourceIndex = if (sourceGroup?.id == group.id) group.profileIds.indexOf(draggedId) else -1
             val index = rawIndex - if (sourceIndex >= 0 && sourceIndex < rawIndex) 1 else 0
@@ -79,7 +59,7 @@ internal fun resolveDrawerDrop(
             val ungrouped = orderedProfileIds.filterNot { it in grouped }
             val rowIndex = ungrouped.indexOf(zone.profileId)
             if (rowIndex < 0) return null
-            val after = pointer.y >= zone.bounds.center.y
+            val after = landing.after
             val rawIndex = rowIndex + if (after) 1 else 0
             val sourceIndex = ungrouped.indexOf(draggedId)
             val index = rawIndex - if (sourceIndex >= 0 && sourceIndex < rawIndex) 1 else 0

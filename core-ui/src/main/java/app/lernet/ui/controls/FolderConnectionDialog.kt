@@ -51,7 +51,7 @@ fun FolderConnectionDialog(
     }
     ExpertFormDialog(onDismissRequest = close, title = { Text(name) }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("При выборе выхода", style = MaterialTheme.typography.labelLarge)
+            GroupLegend("При выборе выхода")
             InstrumentTabs(MemberOrder.entries, draft.order, ::orderLabel, { draft = draft.copy(order = it) })
             Text(when (draft.order) {
                 MemberOrder.IN_ORDER -> "Сначала проверяется первый доступный конфиг в порядке папки."
@@ -64,7 +64,7 @@ fun FolderConnectionDialog(
                 InstrumentSwitch(swap, onCheckedChange = null)
             }
             if (swap) {
-                Text("Страна после сбоя", style = MaterialTheme.typography.labelLarge)
+                GroupLegend("Страна после сбоя")
                 InstrumentTabs(CountryFallback.entries, draft.country, { when (it) {
                     CountryFallback.ANY -> "Любая"
                     CountryFallback.PREFER_PREVIOUS -> "Приоритет"
@@ -93,7 +93,7 @@ private fun ChoiceSheet(title: String, choices: List<Pair<String, String>>, clos
     var search by remember(title) { mutableStateOf("") }
     ExpertFormDialog(onDismissRequest = close, title = { Text(title) }, text = {
         Column(Modifier.fillMaxWidth()) {
-            InstrumentField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Поиск") }, singleLine = true)
+            InstrumentSearch(search, { search = it }, "Поиск", Modifier.fillMaxWidth())
             val visible = choices.filter { it.first.contains(search, true) || it.second.contains(search, true) }
             LazyColumn(Modifier.fillMaxWidth().height((choices.size.coerceIn(1, 6) * 46).dp)) {
                 items(visible, key = { it.first }) { (id, label) ->

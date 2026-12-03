@@ -227,7 +227,7 @@ class ConnectionHeroTest {
         rule.onNodeWithText("Конфиг из другой папки").assertExists()
         rule.onNodeWithText("Выключить VPN").assertExists()
         // H7: one hint at a time in the attention zone; the skipped-conditions card folds behind «Ещё 1».
-        rule.onNodeWithText("Ещё 1").assertExists().performClick()
+        rule.onNodeWithText("Ещё 1").performScrollTo().assertIsDisplayed().performClick()
         rule.onNodeWithText("Пропущенные условия").assertExists()
         rule.onNodeWithText("Все конфиги папки «Европа» недоступны").assertExists()
         rule.onNodeWithText("Helsinki").assertExists()

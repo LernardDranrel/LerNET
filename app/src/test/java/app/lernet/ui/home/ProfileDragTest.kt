@@ -14,7 +14,7 @@ class ProfileDragTest {
         val zone = DrawerDropZone("member:c", DrawerZoneKind.MEMBER, Rect(0f, 100f, 300f, 160f), "folder", "c")
         val result = resolveDrawerDrop(
             Offset(100f, 150f), listOf(zone), setOf(zone.key), listOf(group), group.profileIds,
-            draggedId = "a", snapDistancePx = 20f,
+            draggedId = "a",
         )
         assertEquals(DrawerDrop("member:c", "folder", 2, after = true), result)
     }
@@ -24,7 +24,7 @@ class ProfileDragTest {
         val zone = DrawerDropZone("group:folder", DrawerZoneKind.FOLDER, Rect(0f, 0f, 300f, 70f), "folder")
         val result = resolveDrawerDrop(
             Offset(100f, 30f), listOf(zone), setOf(zone.key), listOf(group), listOf("outside") + group.profileIds,
-            draggedId = "outside", snapDistancePx = 20f,
+            draggedId = "outside",
         )
         assertEquals(DrawerDrop("group:folder", "folder", 3), result)
     }
@@ -37,15 +37,15 @@ class ProfileDragTest {
         val ungrouped = DrawerDropZone("ungrouped", DrawerZoneKind.UNGROUPED, Rect(0f, 200f, 300f, 240f))
         assertEquals(
             null,
-            resolveDrawerDrop(Offset(40f, 20f), listOf(folder), setOf(folder.key), listOf(owned), listOf("outside"), "outside", 20f),
+            resolveDrawerDrop(Offset(40f, 35f), listOf(folder), setOf(folder.key), listOf(owned), listOf("outside"), "outside"),
         )
         assertEquals(
             null,
-            resolveDrawerDrop(Offset(40f, 100f), listOf(member), setOf(member.key), listOf(owned), owned.profileIds, "a", 20f),
+            resolveDrawerDrop(Offset(40f, 100f), listOf(member), setOf(member.key), listOf(owned), owned.profileIds, "a"),
         )
         assertEquals(
             null,
-            resolveDrawerDrop(Offset(40f, 210f), listOf(ungrouped), setOf(ungrouped.key), listOf(owned), owned.profileIds, "a", 20f),
+            resolveDrawerDrop(Offset(40f, 210f), listOf(ungrouped), setOf(ungrouped.key), listOf(owned), owned.profileIds, "a"),
         )
     }
 
@@ -54,9 +54,25 @@ class ProfileDragTest {
         val zone = DrawerDropZone("group:folder", DrawerZoneKind.FOLDER, Rect(0f, 0f, 300f, 70f), "folder")
         val result = resolveDrawerDrop(
             Offset(100f, 30f), listOf(zone), emptySet(), listOf(group), group.profileIds,
-            draggedId = "a", snapDistancePx = 20f,
+            draggedId = "a",
         )
         assertEquals(null, result)
+    }
+
+    @Test
+    fun rowEdgesSelfAndGapsHaveDistinctDestinations() {
+        val own = DrawerDropZone("a", DrawerZoneKind.MEMBER, Rect(30f, 60f, 300f, 109f), "folder", "a")
+        val next = DrawerDropZone("b", DrawerZoneKind.MEMBER, Rect(30f, 119f, 300f, 169f), "folder", "b")
+        val header = DrawerDropZone("folder", DrawerZoneKind.FOLDER, Rect(0f, 0f, 300f, 50f), "folder")
+        val root = DrawerDropZone("root", DrawerZoneKind.UNGROUPED, Rect(0f, 175f, 300f, 219f))
+        val zones = listOf(own, next, header, root)
+        fun at(y: Int) = resolveDrawerDrop(Offset(120f, y.toFloat()), zones, zones.map { it.key }.toSet(),
+            listOf(group), group.profileIds, "a")
+        for (y in listOf(3, 48, 55, 81, 110, 115, 170, 230)) assertEquals("height $y", null, at(y))
+        assertEquals(DrawerDrop("b", "folder", 0), at(121))
+        assertEquals(DrawerDrop("b", "folder", 1, after = true), at(167))
+        assertEquals("folder", at(25)?.groupId)
+        assertEquals("root", at(195)?.targetKey)
     }
 
     @Test

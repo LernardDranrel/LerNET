@@ -1,5 +1,9 @@
 package app.lernet.ui.expert
 
+import app.lernet.config.transfer.RouteScheme
+import app.lernet.ui.controls.RouteSchemeDialog
+import app.lernet.ui.routes.rememberSchemeFiles
+import app.lernet.config.policy.PolicyMigration
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
@@ -103,6 +107,17 @@ internal fun ExpertSchema(
         }
     }
     val tree = remember(policy, scope) { PolicyBranchEditing.displayTree(ExpertEdits.tree(policy, scope)) }
+    var transferOpen by rememberSaveable(scope) { mutableStateOf(false) }
+    if (transferOpen) {
+        val choices = scopes.map { it to scopeTitle(it, bundle) }
+        RouteSchemeDialog(scope, scopeTitle(scope, bundle), choices, true, read = { id ->
+            RouteScheme.expert(choices.first { it.first == id }.second, ExpertEdits.tree(policy, id), policy)
+        }, apply = { document ->
+            val next = document.forExpertScope(policy, scope, PolicyMigration.inventory(bundle))
+            if (onSaveDraft != null) onSaveDraft(policy, next)?.let { error(it) }
+            else onIntent(ExpertIntent.EditChecked(policy, next))
+        }, close = { transferOpen = false }) { rememberSchemeFiles(it) }
+    }
     val index = remember(tree.nodes) { RuleBranchIndex(tree.nodes) }
     val rootOtherwise = tree.nodes.first { it.parentId == null && !it.detached && PolicyOtherwise.isOtherwise(it) }
     fun add(parent: PolicyNode?) {
@@ -152,26 +167,23 @@ internal fun ExpertSchema(
                         Text(scopeTitle(scope, bundle), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
                         Icon(LerNetSymbols.expandMore(), null, Modifier.size(18.dp))
                     }
+                    InstrumentIconKey({ transferOpen = true }) { Icon(LerNetSymbols.download(), "Перенос схемы") }
                     InstrumentIconKey(showSearch, Modifier.testTag("branch-search")) {
                         Icon(Icons.Outlined.Search, stringResource(R.string.expert_branch_search))
                     }
                     InstrumentIconKey({ help = true }) { Icon(LerNetSymbols.help(), stringResource(R.string.expert_schema_help)) }
                 }
             },
-            fullMap = {
+            board = {
                 ExpertGraph(
                     tree, bundle, policy, runtime.inactiveNodeIds,
                     onEdit = { editing = it }, onChannel = { channelDetail = it }, onRoot = { editing = rootOtherwise },
                     onPosition = { canvasKey, point -> onIntent(ExpertIntent.UpdateLayout(tree.scope, mapOf(canvasKey to point))) },
                     onAlign = { onIntent(ExpertIntent.UpdateLayout(tree.scope, clear = true)) },
                     modifier = Modifier.fillMaxSize(),
+                    focusBranch = navigation.parentId, frameEditingBranch = true,
                     selectedKey = navigation.selectedId?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT,
                     onSelect = { canvasKey -> navigation.selectedId = index.byId.values.firstOrNull { PolicyCanvasKeys.node(it.id) == canvasKey }?.id },
-                    onAdd = ::add, nodeActions = { node ->
-                        ExpertNodeActions(node, tree, onEdit = { editing = node ?: rootOtherwise }, onAdd = { add(node) },
-                            onOtherwise = { node?.let(::addOtherwise) }, onMove = { direction -> node?.let { move(it, direction) } },
-                            onDelete = { deleting = node?.id })
-                    },
                 )
             },
         )
@@ -189,10 +201,7 @@ internal fun ExpertSchema(
             confirmButton = { InstrumentAuxKey({ changes = false }) { Text(stringResource(R.string.expert_node_accept)) } })
     }
     LaunchedEffect(showDraftActions) { if (!showDraftActions) changes = false }
-    if (help) RuleBranchHelp(navigation.view, { help = false }) {
-        help = false
-        navigation.view = BranchView.CANVAS
-    }
+    if (help) RuleBranchHelp(navigation.view) { help = false }
 
     if (chooseScope) {
         InstrumentDialog(

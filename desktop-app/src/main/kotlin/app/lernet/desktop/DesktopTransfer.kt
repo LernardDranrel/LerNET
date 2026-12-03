@@ -33,13 +33,7 @@ object DesktopTransfer {
                 )
             },
             rules = bundle.rules.map { rule ->
-                StoredRule(
-                    id = rule.id, profileId = rule.ownerId, parentId = rule.parentId, enabled = rule.enabled,
-                    sortIndex = rule.sortIndex, action = rule.action.uppercase(), pipeName = rule.pipeName,
-                    title = rule.title, join = rule.join, apps = rule.apps, processes = rule.processes,
-                    domains = rule.domains, domainSuffixes = rule.domainSuffixes, cidrs = rule.ipCidrs,
-                    countries = rule.geoip, blocksJson = rule.blocksJson,
-                )
+                rule.toStoredRule()
             },
             rulePositions = bundle.rules.mapNotNull { rule ->
                 (rule.position ?: TransferCodec.pointInLayout(layouts[rule.ownerId], rule.id))
@@ -74,13 +68,7 @@ object DesktopTransfer {
                 dnsPolicy = profile.dnsPolicy, modeOverride = profile.modeOverride,
                 subscriptionUrl = profile.subscriptionUrl, canvasLayout = profile.canvasLayout,
             ) },
-            rules = rules.map { rule -> TransferRule(
-                id = rule.id, ownerId = rule.profileId, parentId = rule.parentId,
-                enabled = rule.enabled, sortIndex = rule.sortIndex, action = rule.action,
-                pipeName = rule.pipeName, title = rule.title, join = rule.join,
-                apps = rule.apps, processes = rule.processes, domains = rule.domains,
-                domainSuffixes = rule.domainSuffixes, ipCidrs = rule.cidrs, geoip = rule.countries,
-                blocksJson = rule.blocksJson,
+            rules = rules.map { rule -> rule.toTransferRule(
                 position = saved.rulePositions[rule.id]?.let { TransferPoint(it.x, it.y) }
                     ?: TransferCodec.pointInLayout(layouts[rule.profileId], rule.id),
             ) },
@@ -145,3 +133,21 @@ object DesktopTransfer {
         ).let(DesktopSubscriptions::adoptAll)
     }
 }
+
+internal fun StoredRule.toTransferRule(position: TransferPoint? = null) = TransferRule(
+    id = this.id, ownerId = this.profileId, parentId = this.parentId,
+    enabled = this.enabled, sortIndex = this.sortIndex, action = this.action,
+    pipeName = this.pipeName, title = this.title, join = this.join,
+    apps = this.apps, processes = this.processes, domains = this.domains,
+    domainSuffixes = this.domainSuffixes, ipCidrs = this.cidrs, geoip = this.countries,
+    blocksJson = this.blocksJson,
+    position = position,
+)
+
+internal fun TransferRule.toStoredRule() = StoredRule(
+    id = this.id, profileId = this.ownerId, parentId = this.parentId, enabled = this.enabled,
+    sortIndex = this.sortIndex, action = this.action.uppercase(), pipeName = this.pipeName,
+    title = this.title, join = this.join, apps = this.apps, processes = this.processes,
+    domains = this.domains, domainSuffixes = this.domainSuffixes, cidrs = this.ipCidrs,
+    countries = this.geoip, blocksJson = this.blocksJson,
+)

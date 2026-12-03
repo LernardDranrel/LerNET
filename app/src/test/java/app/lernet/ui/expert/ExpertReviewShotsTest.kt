@@ -239,7 +239,6 @@ class ExpertReviewShotsTest {
                                     "fi" to ProfileProbe(tcpMs = null, reachable = false),
                                 ),
                                 actions = actions,
-                                onNetworkAnalysis = {},
                             )
                         }
                     }
@@ -247,7 +246,8 @@ class ExpertReviewShotsTest {
             }
         }
         rule.mainClock.advanceTimeBy(2_000)
-        rule.onNodeWithTag("drawer_network_analysis").assertIsDisplayed()
+        rule.onNodeWithTag("drawer_network_analysis").assertDoesNotExist()
+        rule.onNodeWithTag("library_folder_work").assertIsDisplayed()
         capture("03-drawer.png")
     }
 

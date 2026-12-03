@@ -31,6 +31,7 @@ kotlin {
 
 sourceSets.main {
     resources.srcDir("../core-engine/src/main/assets")
+    resources.srcDir("../core-ui/src/main/assets")
 }
 
 tasks.withType<Test>().configureEach {

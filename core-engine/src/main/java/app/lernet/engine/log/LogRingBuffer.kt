@@ -27,6 +27,8 @@ class LogRingBuffer(
 
     fun lineCount(): Int = synchronized(lock) { lines.size }
 
+    fun snapshotLines(): List<String> = synchronized(lock) { lines.toList() }
+
     private fun evictLocked() {
         while (lines.isNotEmpty() && (lines.size > maxLines || bytes > maxBytes)) {
             val removed = lines.removeFirst()

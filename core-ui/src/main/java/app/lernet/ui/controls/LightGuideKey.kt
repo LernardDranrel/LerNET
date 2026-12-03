@@ -60,7 +60,7 @@ fun LightGuideKey(
         else -> listOf(LightGuide.panel, LightGuide.surface)
     }
     val ink = when {
-        !enabled -> LightGuide.muted.copy(alpha = .46f)
+        !enabled -> LightGuide.muted
         primary -> LightGuide.paperInk
         else -> LightGuide.ink
     }

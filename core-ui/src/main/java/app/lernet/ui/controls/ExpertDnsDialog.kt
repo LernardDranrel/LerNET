@@ -107,12 +107,12 @@ fun ExpertDnsDialog(
                 val typeScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
                 Box(Modifier.fillMaxWidth().heightIn(min = 100.dp + 90.dp * typeScale)) {
                     if (draft.mode == PolicyDnsMode.CUSTOM) {
-                        DnsIpv4Field(candidate.server, { onChange(draft.copy(server = it)) }, enabled)
+                        DnsIpv4Field(candidate.server, { onChange(draft.copy(server = it)) }, enabled, unicastOnly = true)
                     } else {
                         SystemDnsSource()
                     }
                 }
-                DnsDisclosure(details, onToggle = { details = !details })
+                InstrumentDisclosure(details, "Какие запросы изменятся") { details = !details }
                 if (details) {
                     DnsDetail(if (draft.mode == PolicyDnsMode.SYSTEM) networkNote
                         else "Если выбранный сервер недоступен, LerNET покажет ошибку. Резервный сервер для этого режима не задан.")
@@ -284,7 +284,7 @@ private fun SystemDnsSource() {
 }
 
 @Composable
-private fun DnsDisclosure(open: Boolean, onToggle: () -> Unit) {
+internal fun InstrumentDisclosure(open: Boolean, label: String, onToggle: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onToggle).padding(horizontal = 4.dp),
@@ -298,7 +298,7 @@ private fun DnsDisclosure(open: Boolean, onToggle: () -> Unit) {
             drawLine(LightGuide.accent, lines[0], lines[1], 1.5.dp.toPx(), StrokeCap.Round)
             drawLine(LightGuide.accent, lines[1], lines[2], 1.5.dp.toPx(), StrokeCap.Round)
         }
-        Text(if (open) "Свернуть подробности" else "Какие запросы изменятся", color = LightGuide.accent, style = MaterialTheme.typography.labelLarge)
+        Text(if (open) "Свернуть подробности" else label, color = LightGuide.accent, style = MaterialTheme.typography.labelLarge)
     }
 }
 

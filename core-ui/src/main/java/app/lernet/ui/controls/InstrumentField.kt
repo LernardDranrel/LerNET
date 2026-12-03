@@ -2,6 +2,8 @@ package app.lernet.ui.controls
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -12,12 +14,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Printed field legend, recessed entry well and an independent space for validation details. */
@@ -28,12 +38,14 @@ fun InstrumentField(value: String, onValueChange: (String) -> Unit, modifier: Mo
     suffix: (@Composable () -> Unit)? = null, supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false, visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions.Default,
-    singleLine: Boolean = false, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE, minLines: Int = 1) {
+    singleLine: Boolean = false, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE, minLines: Int = 1,
+    leadingIcon: (@Composable () -> Unit)? = null, wellHeight: Dp = 40.dp,
+    wellPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp)) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val rim = when { isError -> LightGuide.problem; focused -> LightGuide.accent; else -> LightGuide.rim }
     val ink = if (enabled) LightGuide.ink else LightGuide.muted
-    val shape = InstrumentShapes.extraSmall
+    val shape = InstrumentShapes.small
     BasicTextField(value, onValueChange, modifier.then(if (isError) Modifier.semantics { error("Проверьте значение") } else Modifier),
         enabled = enabled, readOnly = readOnly, singleLine = singleLine, minLines = minLines, maxLines = maxLines,
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = ink), visualTransformation = visualTransformation,
@@ -43,11 +55,12 @@ fun InstrumentField(value: String, onValueChange: (String) -> Unit, modifier: Mo
                 label?.let { CompositionLocalProvider(LocalContentColor provides LightGuide.muted) {
                     ProvideTextStyle(MaterialTheme.typography.labelMedium, it)
                 } }
-                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp)
-                    .background(Brush.verticalGradient(listOf(Color(0xff0f191c), Color(0xff172226))), shape)
-                    .border(if (focused || isError) 1.5.dp else 1.dp, rim, shape)
-                    .padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = wellHeight)
+                    .border(if (focused || isError) 2.dp else 1.dp, rim, shape).clip(shape)
+                    .background(Brush.verticalGradient(listOf(Color(0xff0a161c),Color(0xff0d2028),Color(0xff10252c))))
+                    .padding(wellPadding), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    leadingIcon?.invoke()
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (value.isEmpty() && placeholder != null) CompositionLocalProvider(LocalContentColor provides LightGuide.muted) {
                             ProvideTextStyle(MaterialTheme.typography.bodyMedium, placeholder)
@@ -60,6 +73,35 @@ fun InstrumentField(value: String, onValueChange: (String) -> Unit, modifier: Mo
                 supportingText?.let { CompositionLocalProvider(LocalContentColor provides if (isError) LightGuide.problem else LightGuide.muted) {
                     ProvideTextStyle(MaterialTheme.typography.bodySmall, it)
                 } }
+            }
+        })
+}
+
+/** Search has one engraved lens and keeps its clear key's space while the query changes. */
+@Composable
+fun InstrumentSearch(value: String, onValueChange: (String) -> Unit, hint: String,
+    modifier: Modifier = Modifier, wellHeight: Dp = 38.dp) {
+    InstrumentField(value, onValueChange, modifier.semantics { contentDescription = hint }, singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), wellHeight = wellHeight,
+        wellPadding = PaddingValues(start = 11.dp, end = 5.dp, top = 2.dp, bottom = 2.dp),
+        placeholder = { CompactLabel(hint, "Поиск", style = MaterialTheme.typography.bodySmall) },
+        leadingIcon = {
+            Canvas(Modifier.size(15.dp)) {
+                val stroke = 1.5.dp.toPx()
+                drawCircle(LightGuide.muted, size.width * .28f, Offset(size.width * .40f, size.height * .40f), style = Stroke(stroke))
+                drawLine(LightGuide.muted, Offset(size.width * .60f, size.height * .60f),
+                    Offset(size.width * .89f, size.height * .89f), stroke, cap = StrokeCap.Round)
+            }
+        }, trailingIcon = {
+            val clear = Modifier.size(30.dp)
+            if (value.isEmpty()) Spacer(clear) else Box(clear.clip(InstrumentShapes.small)
+                .clickable(role = Role.Button, onClickLabel = "Очистить поиск") { onValueChange("") }
+                .semantics { contentDescription = "Очистить поиск" }, contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(11.dp)) {
+                    val pad = 1.5.dp.toPx()
+                    drawLine(LightGuide.ink, Offset(pad, pad), Offset(size.width - pad, size.height - pad), pad, cap = StrokeCap.Round)
+                    drawLine(LightGuide.ink, Offset(pad, size.height - pad), Offset(size.width - pad, pad), pad, cap = StrokeCap.Round)
+                }
             }
         })
 }

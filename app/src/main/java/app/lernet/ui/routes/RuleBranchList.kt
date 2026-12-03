@@ -3,7 +3,7 @@ package app.lernet.ui.routes
 import app.lernet.ui.components.InstrumentSheet
 
 import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentIconKey
 
 import androidx.compose.foundation.clickable
@@ -227,10 +227,7 @@ internal fun RuleBranchSearch(index: RuleBranchIndex, rootTitle: String, onOpen:
         onDismissRequest = onDismiss, title = { Text(stringResource(R.string.expert_branch_search)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                InstrumentField(
-                    query, { query = it }, Modifier.fillMaxWidth().focusRequester(focus).testTag("branch-search-field"),
-                    label = { Text(stringResource(R.string.expert_branch_search_query)) }, singleLine = true
-                )
+                InstrumentSearch(query, { query = it }, stringResource(R.string.expert_branch_search_query), Modifier.fillMaxWidth().focusRequester(focus).testTag("branch-search-field"), wellHeight = 46.dp)
                 LaunchedEffect(Unit) {
                     withFrameNanos { }
                     focus.requestFocus()

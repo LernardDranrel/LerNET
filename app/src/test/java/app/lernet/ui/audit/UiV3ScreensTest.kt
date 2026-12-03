@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import app.lernet.config.model.Group
@@ -117,7 +118,7 @@ class UiV3ScreensTest {
     @Test fun settingsAdvanced() {
         show(app.lernet.ui.nav.Dest.Settings) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
         rule.onNodeWithTag("settings_open_defaults").performScrollTo().performClick()
-        rule.onNodeWithTag("dns_ipv4_hint").assertExistsCompat()
+        for (octet in 0..3) rule.onNodeWithTag("dns_ipv4_$octet").assertExistsCompat()
         shot("android-settings-advanced")
     }
 
@@ -143,6 +144,25 @@ class UiV3ScreensTest {
         conn("3", "ru.sberbankmobile", "online.sberbank.ru", LiveVia.DIRECT, "Банки напрямую", LiveConnStatus.OPEN),
         conn("4", "com.android.chrome", "ya.ru", LiveVia.DIRECT, "Страна: RU", LiveConnStatus.UNFINISHED),
     )
+
+    @Test fun technicalJournalReadsOnDemandAndRetainsSearchAcrossRefresh() {
+        var reads = 0
+        show(app.lernet.ui.nav.Dest.Diag) {
+            DiagScreen(DiagUiState(), {}, { error("Back must first return to requests") }, emptyFlow(),
+                readSessionJournal = { listOf("Открыт сеанс", "DNS · замер ${++reads}") })
+        }
+        rule.runOnIdle { check(reads == 0) }
+        rule.onNodeWithTag("journal_more").performClick()
+        rule.onNodeWithText("Технический журнал").performClick()
+        rule.onNodeWithTag("technical_search").performTextInput("dns")
+        rule.onNodeWithText("DNS · замер 1").assertExists()
+        rule.onNodeWithText("Открыт сеанс").assertDoesNotExist()
+        rule.onNodeWithTag("journal_more").performClick()
+        rule.onNodeWithText("Обновить журнал").performClick()
+        rule.onNodeWithText("DNS · замер 2").assertExists()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onNodeWithTag("journal_search").assertExists()
+    }
 
     @Test fun diagWithRows() {
         show(app.lernet.ui.nav.Dest.Diag) { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) }

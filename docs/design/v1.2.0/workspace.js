@@ -65,7 +65,7 @@
   const activeRule = id => branch(id)?.rule;
   const activeDns = id => state.drafts.dns.find(r => r.id === id);
   const currentPlatform = () => {
-    const forced = new URLSearchParams(location.search).get("platform");
+    const forced = window.lerWorkbench?.platform || new URLSearchParams(location.search).get("platform");
     return ["windows","android"].includes(forced) ? forced : (matchMedia("(max-width:760px)").matches ? "android" : "windows");
   };
   const lifecycleViews = ["disconnected","empty","starting","checking","timeout","offline","stopping","stopFailed","folderBlocked"];
@@ -189,13 +189,19 @@
     rememberView();state.contextConfig=null;state.extraRow=row;state.detail=true;arrangePaneForScreen();syncAddress(true);render();inspector.focus({preventScroll:true});
   }
   function syncAddress(push=false) {
+    if(window.lerWorkbench){
+      if(push)historyIndex++;
+      window.parent.postMessage({kind:"lernet-design",screen:state.screenId,variant:state.variant},"*");
+      return;
+    }
     const hash=locationFor(state.screenId,state.variant);
     if(push)history.pushState({key:historyKey,index:++historyIndex},"",hash);
     else history.replaceState({key:historyKey,index:historyIndex},"",hash);
     if(window.parent!==window) window.parent.postMessage({kind:"lernet-design",screen:state.screenId,variant:state.variant},"*");
   }
   function readAddress() {
-    const [id,query] = location.hash.slice(1).split("?");
+    const [hashId,query] = (window.lerWorkbench?.route || location.hash).slice(1).split("?");
+    const id = ({"graph-layout":"graph","expert-schema":"routes"})[hashId] || hashId;
     const variant = new URLSearchParams(query||"").get("state")||"ready";
     state.mode=designMap.path(id).some(screen=>screen.id==="expert" || screen.id==="routes")?"expert":"vpn";
     if(variant==="libraryScale"||variant==="targetScale")library.populate();
@@ -287,7 +293,10 @@
     (state.detail ? inspector : selected || section).focus({ preventScroll: true });
   }
   function goBack() {
-    if(historyIndex>0 && historyViews.has(historyIndex-1)){history.back();return;}
+    if(historyIndex>0 && historyViews.has(historyIndex-1)){
+      if(window.lerWorkbench)restoreHistory(historyIndex-1);else history.back();
+      return;
+    }
     const owner=designMap.byId[state.screenId]?.parent;
     if(state.detail && state.extra) state.detail=false;
     else if(owner) openScreen(owner);
@@ -434,6 +443,12 @@
     const control=primary.querySelector("[data-mechanism]");
     if(!control)return;
     const phase=otherOwner()?"disconnected":sessionPhase(), tone=control.dataset.tone;
+    if(window.lerWorkbench){
+      const lever=leverPreview??leverPosition();
+      control.dataset.detent=String(Math.round(lever*3));
+      control.dataset.pressed=String(Boolean(hardwareDepth));
+      return;
+    }
     const color={good:"#87ddbd",failed:"#ffaba6",pending:"#f5c67b",off:"#a0adc0"}[tone];
     paintHardware(control.firstChild,hardwareTheme,{kind:control.dataset.mechanism,phase,color,
       lit:tone!=="off",focus:control.matches(":focus-visible"),depth:hardwareDepth,position:leverPreview??leverPosition(),
@@ -491,12 +506,12 @@
     $("#expert-dns-target").textContent=custom?(invalid?"Проверь адрес":dnsDraft().address):"DNS сети";
     if($("#expert-ipv4-error")){
       $("#expert").setAttribute("aria-invalid",String(invalid));
-      $("#expert-ipv4-error").textContent=expertDnsIssue()||"Поверните кольцо, нажмите на цифру для ввода или вставьте адрес целиком.";
+      $("#expert-ipv4-error").textContent=expertDnsIssue()||"Потяните барабан вверх или вниз. Нажмите на число для ввода или вставьте адрес целиком.";
     }
   }
   function renderPrimary() {
     const meta=designMap.byId[state.screenId];
-    $("#page-title").textContent = state.extra || ["graph","graph-layout"].includes(state.screenId) ? meta.title : titles[state.page];
+    $("#page-title").textContent = state.extra || state.screenId==="graph" ? meta.title : titles[state.page];
     $("#page-description").textContent = state.extra || state.screenId==="graph" ? meta.purpose : descriptions[state.page];
     if(state.screenId==="expert"){
       $("#page-title").textContent="Пульт";
@@ -508,7 +523,7 @@
       primary.innerHTML=connection.firstRun();return;
     }
     if(state.screenId==="switch-profile"){primary.innerHTML=connection.switchPreview();return;}
-    if(state.screenId==="graph-layout"){primary.innerHTML=layoutView();return;}
+    if(state.screenId==="graph"){primary.innerHTML=layoutView();return;}
     if(library.screens.has(state.screenId)){primary.innerHTML=library.view(state.screenId);return;}
     if(state.screenId==="system-control"){
       const windows=currentPlatform()==="windows";
@@ -580,7 +595,7 @@
     if (!state.editor) {
       const current = branch(rule.id,state.active).rule;
       panel += block("Действует в сеансе · ревизия " + state.activeRev, details([["Условие", ruleDescription(current)], current.children?["При совпадении","Проверить дочерние ветви"]:["Выход", targets[current.target]], ["Правило", current.enabled ? "Включено" : "Выключено"]]));
-      return panel + panelCommand("edit-rule","Изменить правило") + views.links(rule.children?["conditions","graph-layout"]:rule.kind==="default"?["targets","redirect"]:["conditions","targets","redirect"]);
+      return panel + panelCommand("edit-rule","Изменить правило") + views.links(rule.children?["conditions","graph"]:rule.kind==="default"?["targets","redirect"]:["conditions","targets","redirect"]);
     }
     if (rule.kind !== "default") {
       if(!rule.conditions)panel += pick("rule-kind", "Условие домена", { exact: "Точный домен", suffix: "Домен и поддомены" }, rule.kind) +
@@ -592,7 +607,7 @@
       '<p id="field-error" class="error-text" aria-live="polite"></p>' +
       pick("example-flow", "Рассчитать на примере", Object.fromEntries(flows.map(f => [f.id, f.host || f.ip])), reference.id) +
       '<div class="result" id="prediction" aria-live="polite"></div>';
-    return panel + views.links(rule.children?["conditions","graph-layout","simulate"]:rule.kind==="default"?["targets","redirect","simulate"]:["conditions","targets","redirect","simulate"]);
+    return panel + views.links(rule.children?["conditions","graph","simulate"]:rule.kind==="default"?["targets","redirect","simulate"]:["conditions","targets","redirect","simulate"]);
   }
   function renderDns(dns) {
     let panel = inspectorHeading(dns.name, "Рабочий профиль · DNS");
@@ -718,18 +733,21 @@
   }
   function renderTabs(parts){
     const expert=state.mode==="expert";
-    const tabs=expert?[["expert","Пульт"],["graph","Схема"],["exits","Выходы"],["simulate","Симуляция"],["events","События"]]:
+    const tabs=expert?[["expert","Пульт"],["routes","Маршруты"],["exits","Выходы"],["simulate","Проверка"],["events","События"]]:
       [["profile","Подключение"],["routes","Правила"],["traffic","Журнал"],["network","Сеть"]];
     const all=new Set(parts.map(screen=>screen.id));
     const direct=tabs.find(([id])=>id===state.screenId);
     const branch=tabs.slice().reverse().find(([id])=>all.has(id));
-    const active=(direct||branch)?.[0]||(state.page==="routes"&&expert?"graph":"");
+    const active=(direct||branch)?.[0]||(state.page==="routes"&&expert?"routes":"");
     const row=$("#work-tabs");
-    const signature=state.mode+"|"+active;
-    if(row.dataset.state===signature)return;
-    row.dataset.state=signature;
-    row.innerHTML=tabs.map(([id,label])=>'<button type="button" data-nav="'+id+
-      '"'+(id===active?' aria-current="page"':'')+'>'+label+'</button>').join("");
+    if(row.dataset.modeKeys!==state.mode){
+      row.dataset.modeKeys=state.mode;
+      row.innerHTML=tabs.map(([id,label])=>'<button type="button" data-nav="'+id+'">'+label+'</button>').join("");
+    }
+    for(const button of row.children){
+      if(button.dataset.nav===active)button.setAttribute("aria-current","page");
+      else button.removeAttribute("aria-current");
+    }
   }
   function refreshedEditor(id,position) {
     renderPrimary(); renderInspector(); renderChanges();
@@ -774,6 +792,8 @@
   document.addEventListener("click", event => {
     const button = event.target.closest("button"); if (!button || button.disabled) return;
     if(suppressSwipeClick || event.detail>0 && event.pointerId===draggedPointer)return;
+    if(button.dataset.mode===state.mode || button.matches('.route-views [aria-pressed=true]') ||
+        button.matches('#work-tabs [aria-current="page"]'))return;
     if (button.dataset.nav) {
       rememberView();
       state.scroll[state.page] = section.scrollTop;
@@ -929,8 +949,8 @@
     return '<span class="chip-silk" data-role="'+role+'"><i aria-hidden="true">'+sign+'</i>'+label+'</span>';
   }
   function viewKeys(active){
-    return '<div class="seg route-views">'+[["routes","Список"],["graph","Схема"],["graph-layout","Расположение"]].map(([id,title])=>
-      btn("screen",title,active===id?"minor marked":"minor",id)).join("")+'</div>';
+    return '<div class="seg route-views" role="group" aria-label="Представление маршрутов">'+[["routes","Список"],["graph","Схема"]].map(([id,title])=>
+      '<button type="button" class="minor" aria-pressed="'+(active===id)+'" data-op="screen" data-id="'+id+'">'+title+'</button>').join("")+'</div>';
   }
   function arrows(rule,siblings){
     if(rule.kind==="default")return "";
@@ -942,21 +962,17 @@
     }).join("")+'</span>';
   }
   function renderRouteWorkspace() {
-    const graph=state.screenId==="graph";
     function lines(siblings,depth=0){return siblings.map(r=>{
-      const role=r.kind==="default"?"tail":"gate";
       const label=r.children?"К дочерним ветвям":r.enabled?targets[r.target]:"Выключено";
-      const outlet=graph&&!r.children?'<button class="node-target module-port" data-op="patch-rule" data-id="'+r.id+'" data-role="'+(r.target==="block"?"block":"output")+
-        '" aria-label="Выход правила '+html(r.name)+' · '+html(label)+'"><i aria-hidden="true"></i>'+html(label)+'</button>':'<span class="node-target">'+html(label)+'</span>';
+      const outlet='<span class="node-target">'+html(label)+'</span>';
       const grip=r.kind==="default"||siblings.length===1?'<span class="grip fixed" aria-hidden="true"></span>':
         '<button class="grip" data-grip="'+r.id+'" aria-label="Перенести '+html(r.name)+'" title="Перетащите правило. Alt + стрелка меняет приоритет">⠿</button>';
       return '<div class="rule-line" data-depth="'+depth+'" data-rule="'+r.id+'">'+grip+
-        '<button class="node" data-op="select" data-id="'+r.id+'">'+(graph?silk(role):'')+'<b>'+html(r.name)+'</b><small>'+html(ruleDescription(r))+
+        '<button class="node" data-op="select" data-id="'+r.id+'">'+'<b>'+html(r.name)+'</b><small>'+html(ruleDescription(r))+
         '</small></button>'+outlet+(siblings.length>1?arrows(r,siblings):"")+'</div>'+
         (r.children?'<div class="rule-children">'+lines(r.children,depth+1)+'</div>':"");
     }).join("");}
-    return viewKeys(graph?"graph":"routes")+'<div class="route-tree '+(graph?"as-graph":"")+'">'+
-      (graph?'<div class="tree-root">'+silk("input")+'Трафик устройства</div>':'')+lines(state.drafts.rules)+'</div>'+
+    return viewKeys("routes")+'<div class="route-tree">'+lines(state.drafts.rules)+'</div>'+
       '<p class="meta sub">Приоритет сверху вниз. В сеансе действует ревизия '+state.activeRev+'.</p>';
   }
   function moveRule(id,delta){
@@ -971,24 +987,31 @@
   function layoutView(){
     const branches=ruleConditions.branches(state.drafts.rules);
     const cards=[];
-    function chip(id,parent,name,role,x,y){
+    function chip(id,parent,name,role,x,y,action,rule){
       layoutPoints[id]=manualPositions.get(id)||[x,y];
-      cards.push('<button class="canvas-node" data-canvas-node="'+id+'" data-parent="'+(parent||"")+'" data-role="'+role+'" aria-label="'+
+      const command=action?' data-op="'+action+'" data-id="'+html(rule)+'"':'';
+      const current=rule&&state.selected.routes===rule&&action==="select"?' aria-pressed="true"':'';
+      cards.push('<button type="button" class="canvas-node"'+command+current+' data-canvas-node="'+id+'" data-parent="'+(parent||"")+'" data-role="'+role+'" aria-label="'+
         html(chipRoles[role][1]+" · "+name)+'">'+silk(role)+'<b>'+html(name)+'</b></button>');
     }
-    chip("root",null,"Трафик устройства","input",.27,.09);
+    chip("root",null,"Трафик устройства","input",.27,.5/(branches.length+1));
     branches.forEach(({rule:r,depth,parent},i)=>{
       const y=(i+1.5)/(branches.length+1), x=.27+depth*.10;
-      chip(r.id,parent?.id||"root",r.name,r.kind==="default"?"tail":"gate",x,y);
-      if(!r.children)chip("out-"+r.id,r.id,targets[r.target],r.target==="block"?"block":"output",.78,y);
+      chip(r.id,parent?.id||"root",r.name,r.kind==="default"?"tail":"gate",x,y,"select",r.id);
+      if(!r.children)chip("out-"+r.id,r.id,targets[r.target],r.target==="block"?"block":"output",.78,y,"patch-rule",r.id);
     });
-    return viewKeys("graph-layout")+'<div class="board-viewport" tabindex="0" aria-label="Монтажная плата"><div class="layout-plane" data-rows="'+branches.length+'"><canvas aria-hidden="true"></canvas>'+
-      cards.join("")+'</div></div><div class="layout-actions">'+btn("layout-reset","Сбросить позиции")+'</div>';
+    const reset='<button type="button" class="minor board-reset" data-op="layout-reset" aria-label="Сбросить позиции" title="Сбросить позиции"'+
+      (manualPositions.size?'':' hidden')+'><span aria-hidden="true">↶</span></button>';
+    return '<div class="board-tools">'+viewKeys("graph")+reset+'</div>'+
+      '<div class="board-viewport" tabindex="0" aria-label="Монтажная плата"><div class="layout-plane" data-rows="'+branches.length+'"><canvas aria-hidden="true"></canvas>'+
+      cards.join("")+'</div></div>';
   }
   function paintLayout(){
     const plane=primary.querySelector(".layout-plane");
     if(!plane)return;
-    plane.style.setProperty("--board-rows",plane.dataset.rows);
+    const nodesOnBoard=[...plane.querySelectorAll("[data-canvas-node]")];
+    const rowHeight=Math.max(68,...nodesOnBoard.map(n=>n.offsetHeight+16));
+    plane.style.height=(rowHeight*(Number(plane.dataset.rows)+1))+"px";
     const canvas=plane.firstChild, width=plane.clientWidth,height=plane.clientHeight,scale=Math.min(devicePixelRatio||1,2);
     if(!width||!height)return;
     canvas.width=width*scale;canvas.height=height*scale;
@@ -1014,9 +1037,11 @@
   function moveCanvasNode(node,x,y){
     const frame=node.parentElement.getBoundingClientRect(),width=node.offsetWidth/frame.width;
     const half=width/2+.02;
-    const point=[Math.max(half,Math.min(1-half,x)),Math.max(.09,Math.min(.91,y))];
+    const edge=(node.offsetHeight/2+6)/frame.height;
+    const point=[Math.max(half,Math.min(1-half,x)),Math.max(edge,Math.min(1-edge,y))];
     layoutPoints[node.dataset.canvasNode]=point;
     manualPositions.set(node.dataset.canvasNode,point);
+    primary.querySelector(".board-reset").hidden=false;
     paintLayout();
   }
   window.addEventListener("resize",paintLayout);
@@ -1024,6 +1049,12 @@
   document.addEventListener("pointerdown",()=>{draggedPointer=null;},true);
   const dropRow=(e,drag)=>{
     const row=document.elementFromPoint(e.clientX,e.clientY)?.closest(drag.inLibrary?"[data-library-drop]":"[data-rule]");
+    if(drag.inLibrary && row){
+      const target=row.dataset.libraryDrop, bounds=row.getBoundingClientRect();
+      const height=(e.clientY-bounds.top)/bounds.height;
+      drag.after=height>=.5;
+      if(drag.id.startsWith("profile/") && target?.startsWith("folder/") && target!=="folder/root" && (height<.17 || height>.83))return null;
+    }
     return row && (drag.surface.contains(row) || drag.inLibrary&&row.dataset.libraryDrop==="vpn-source")?row:null;
   };
   function targetKey(row,drag){return drag.inLibrary?row?.dataset.libraryDrop:row?.dataset.rule;}
@@ -1036,12 +1067,13 @@
     dragging?.source.classList.remove("drag-source");
     dragging?.label.remove();
     dragging?.target?.classList.remove("drop-target");
+    if(dragging?.target)delete dragging.target.dataset.insertion;
     dragging=null;
   }
   for(const surface of [primary,rail]){
   surface.addEventListener("pointerdown",e=>{
     const node=e.target.closest("[data-canvas-node]");
-    if(node){nodeDrag={node,offsetX:e.clientX-node.getBoundingClientRect().left-node.offsetWidth/2,
+    if(node && e.button===0){nodeDrag={node,pointer:e.pointerId,x:e.clientX,y:e.clientY,moved:false,original:manualPositions.get(node.dataset.canvasNode),offsetX:e.clientX-node.getBoundingClientRect().left-node.offsetWidth/2,
       offsetY:e.clientY-node.getBoundingClientRect().top-node.offsetHeight/2};node.setPointerCapture(e.pointerId);return;}
     const mech=e.target.closest("[data-mechanism]");
     if(mech && !mech.disabled){
@@ -1051,44 +1083,58 @@
       }
       return;
     }
-    const grip=e.target.closest("[data-grip],[data-library-grip]");
+    const grip=e.target.closest("[data-grip],[data-library-grip]") ||
+      (e.pointerType==="mouse" && e.target.closest("button.name")?.querySelector("[data-library-grip]"));
     if(!grip || dragging || e.button!==0)return;
     const inLibrary=grip.hasAttribute("data-library-grip"), id=inLibrary?grip.dataset.libraryGrip:grip.dataset.grip;
     const source=grip.closest(inLibrary?"[data-library-drop]":"[data-rule]");
     const label=document.createElement("div");
     label.className="drag-label";label.textContent=source.dataset.label||source.querySelector(".node b").textContent;
-    dragging={id,source,label,inLibrary,surface,pointer:e.pointerId,x:e.clientX,y:e.clientY,moved:false};grip.setPointerCapture(e.pointerId);
+    dragging={id,source,label,inLibrary,surface,pointer:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,moved:false};
+    (e.target.closest("button")||grip).setPointerCapture(e.pointerId);
   });
   surface.addEventListener("pointermove",e=>{
     if(nodeDrag){
+      if(e.pointerId!==nodeDrag.pointer)return;
+      nodeDrag.moved ||= Math.hypot(e.clientX-nodeDrag.x,e.clientY-nodeDrag.y)>=7;
+      if(!nodeDrag.moved)return;
       const {node,offsetX,offsetY}=nodeDrag,frame=node.parentElement.getBoundingClientRect();
       node.classList.add("moving");
       moveCanvasNode(node,(e.clientX-frame.left-offsetX)/frame.width,(e.clientY-frame.top-offsetY)/frame.height);return;
     }
     if(leverDrag){
-      const dy=leverDrag.y-e.clientY;
+      const dy=e.clientY-leverDrag.y;
       leverDrag.moved||=Math.abs(dy)>4;
       leverPreview=Math.max(0,Math.min(1,leverDrag.position+dy/60));paintMechanism();
     }
     const drag=dragging;
     if(!drag || drag.pointer!==e.pointerId)return;
-    if(!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
+    if(!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<(drag.inLibrary?8:5))return;
+    if(!drag.moved && drag.inLibrary && e.pointerType==="touch" && e.timeStamp-drag.time<450){endDrag();return;}
     if(!drag.moved){drag.moved=true;drag.source.classList.add("drag-source");document.body.append(drag.label);}
     drag.target?.classList.remove("drop-target");
+    if(drag.target)delete drag.target.dataset.insertion;
     const target=dropRow(e,drag);
     drag.target=canUse(targetKey(target,drag),drag)?target:null;
     drag.target?.classList.add("drop-target");
+    if(drag.inLibrary && drag.target && (drag.target.dataset.libraryDrop.startsWith("profile/") || drag.id.startsWith("folder/") && drag.target.dataset.libraryDrop.startsWith("folder/")))
+      drag.target.dataset.insertion=drag.after?"after":"before";
     const cartridge=drag.target?.dataset.libraryDrop==="vpn-source";
     if(cartridge!==drag.label.classList.contains("cassette-preview")){
       drag.label.classList.toggle("cassette-preview",cartridge);
       if(cartridge)drag.label.innerHTML=connection.dragFace(drag.id.split("/")[0],drag.source.dataset.label);
       else drag.label.textContent=drag.source.dataset.label||drag.source.querySelector(".node b").textContent;
     }
+    if(drag.inLibrary && !cartridge){
+      const name=drag.target?.dataset.label;
+      drag.label.textContent=!drag.target?"Отпустите для отмены":drag.target.dataset.insertion
+        ?(drag.after?"После «":"Перед «")+name+"»":name?"В папку «"+name+"»":"Без папки";
+    }
     drag.label.style.left=Math.max(6,Math.min(e.clientX+10,innerWidth-drag.label.offsetWidth-7))+"px";
     drag.label.style.top=Math.max(6,Math.min(e.clientY+12,innerHeight-drag.label.offsetHeight-7))+"px";
   });
   surface.addEventListener("pointerup",e=>{
-    if(nodeDrag){nodeDrag.node.classList.remove("moving");nodeDrag=null;return;}
+    if(nodeDrag){if(e.pointerId!==nodeDrag.pointer)return;if(nodeDrag.moved)draggedPointer=e.pointerId;nodeDrag.node.classList.remove("moving");nodeDrag=null;return;}
     hardwareDepth=0;
     if(leverDrag?.moved){
       const requested=leverPreview>.60?1:leverPreview<.40?0:leverDrag.position;
@@ -1111,13 +1157,16 @@
     if(!drag.moved || !canUse(key,drag))return;
     if(key==="vpn-source"){
       const [kind,id]=drag.id.split("/");chooseConfig(id,kind);
-    }else if(drag.inLibrary)library.move(drag.id,key);
+    }else if(drag.inLibrary)library.move(drag.id,key,false,drag.after);
     else {
       const index=id=>branch(id).siblings.indexOf(activeRule(id));
       moveRule(drag.id,index(key)-index(drag.id));
     }
   });
-  surface.addEventListener("pointercancel",()=>{nodeDrag?.node.classList.remove("moving");nodeDrag=null;hardwareDepth=0;leverDrag=null;leverPreview=null;paintMechanism();endDrag();});
+  surface.addEventListener("pointercancel",()=>{if(nodeDrag?.moved){const id=nodeDrag.node.dataset.canvasNode;
+      if(nodeDrag.original)manualPositions.set(id,nodeDrag.original);else manualPositions.delete(id);
+      render();
+    }nodeDrag?.node.classList.remove("moving");nodeDrag=null;hardwareDepth=0;leverDrag=null;leverPreview=null;paintMechanism();endDrag();});
   }
   primary.addEventListener("pointerleave",()=>{if(!leverDrag && hardwareDepth){hardwareDepth=0;paintMechanism();}});
   primary.addEventListener("keydown",e=>{
@@ -1133,16 +1182,25 @@
     const direction={ArrowUp:[0,-.045],ArrowDown:[0,.045],ArrowLeft:[-.045,0],ArrowRight:[.045,0]}[e.key];
     if(node && direction){e.preventDefault();const p=layoutPoints[node.dataset.canvasNode];moveCanvasNode(node,p[0]+direction[0],p[1]+direction[1]);}
   });
-  window.addEventListener("popstate",e=>{
-    if(e.state?.key!==historyKey || !historyViews.has(e.state.index))return;
+  function restoreHistory(index){
     historyViews.set(historyIndex,{view:snapshot(),back:state.back.slice()});
-    historyIndex=e.state.index;
+    historyIndex=index;
     const {view,back}=historyViews.get(historyIndex), {top,inspectorTop,focusLocator,...fields}=view;
     Object.assign(state,fields,{selected:{...fields.selected},back:back.slice()});
     if(state.screenId==="profile")state.variant=lifecycleViews.includes(state.phase)?state.phase:"ready";
     arrangePaneForScreen();syncAddress();render();section.scrollTop=top;inspector.scrollTop=inspectorTop;focusSelection(focusLocator);
+  }
+  window.addEventListener("popstate",e=>{
+    if(e.state?.key===historyKey && historyViews.has(e.state.index))restoreHistory(e.state.index);
   });
   // An externally selected atlas example gets a fresh in-memory session.
   window.addEventListener("hashchange",()=>{if(history.state?.key!==historyKey)location.reload();});
+  if(window.lerWorkbench){
+    const stage=document.querySelector("#primary-content");
+    const watcher=new MutationObserver(()=>workbenchExtensions.fill());
+    watcher.observe(stage,{childList:true});
+    window.addEventListener("resize",()=>workbenchExtensions.fill());
+  }
   readAddress();render();syncAddress();
+  if(window.lerWorkbench)workbenchExtensions.fill();
 })();

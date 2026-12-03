@@ -67,6 +67,13 @@ class ObservationGuideTest {
         assertThat(ObservationGuide.source("routes", "Android").limits).contains("не раскрывает")
         assertThat(ObservationGuide.source("routes", "Android").inspect).doesNotContain("Windows")
         assertThat(ObservationGuide.source("adapters", "Android").limits).contains("другой сети")
+        val source = ObservationSource("routes", "Маршруты", "", SourceState.UNSUPPORTED)
+        val android = snapshot(emptyList()).copy(platform = "Android", sources = listOf(source))
+        val partial = NetworkFinding("partial-snapshot", "Часть данных недоступна", "", FindingKind.INSUFFICIENT_DATA, listOf(source.id))
+        val detail = ObservationFindingGuide.explain(android, partial)
+        assertThat(detail.impact).contains("Android")
+        assertThat(detail.relatedItems.single().fields["Что это ограничивает"]).isEqualTo(ObservationGuide.source("routes", "Android").limits)
+        assertThat(detail.relatedItems.single().fields.values.joinToString()).doesNotContain("Hyper-V")
         val row = EvidenceRow("r", "10.0.0.0/8", mapOf("Действие" to "Продолжить поиск в другой таблице"))
         assertThat(ObservationGuide.row("routes", row, snapshot(emptyList()).copy(platform = "Android")).interpretation).contains("другой таблице")
     }
