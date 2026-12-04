@@ -1,0 +1,163 @@
+name: Release LerNET 1.2.3
+on:
+  push:
+    branches: [codex/publish-1.2.3]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin the verified build and the release tag
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source=$(jq -er .source release-1.2.3/release.json)
+          run=$(jq -er .run_id release-1.2.3/release.json)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg source "$source" '.head_sha==$source and .conclusion=="success" and .path==".github/workflows/test-packages.yml"' >/dev/null
+          tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/v1.2.2" --jq .sha)
+          test "$tag_commit" = "1918130880624a1b9d2e48706f15120989401449"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: packages
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-unsigned
+          path: unsigned
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+      - name: Verify and assemble three release packages
+        run: |
+          set -euo pipefail
+          spec="$PWD/release-1.2.3/release.json"
+          delta="$PWD/release-1.2.3/android-signature.patch"
+          dest="$PWD/packages"
+          work=$(mktemp -d)
+          cp unsigned/app-release-unsigned.apk "$work/release.apk"
+          cd "$work"
+          echo "$(jq -r .unsigned_sha "$spec")  release.apk" | sha256sum --strict --check -
+          git init --quiet
+          git apply --binary -p2 "$delta"
+          echo "$(jq -r .signed_sha "$spec")  release.apk" | sha256sum --strict --check -
+          cp release.apk "$dest/LerNET-1.2.3-android.apk"
+          cd "$dest"
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs LerNET-1.2.3-android.apk | tee "$work/phone-cert"
+          cert=$(sed -nE 's/^.*certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p' "$work/phone-cert" | sort -u)
+          test "$cert" = "$(jq -r .certificate "$spec")"
+          "$bt/aapt" dump badging LerNET-1.2.3-android.apk > "$work/android-package"
+          sed -n '1p;/native-code:/p' "$work/android-package"
+          grep -Eq "^package: name='app.lernet' versionCode='136' versionName='1.2.3'" "$work/android-package"
+          grep -Eq "^native-code: 'arm64-v8a'[[:space:]]*$" "$work/android-package"
+          unzip -tq LerNET-1.2.3-windows-portable.zip
+          python3 "$GITHUB_WORKSPACE/release-1.2.3/compare-r2.py" check LerNET-1.2.3-windows-portable.zip "$GITHUB_WORKSPACE/release-1.2.3/accepted-r2.json"
+          test -s LerNET-1.2.3-install.exe
+          sha256sum LerNET-1.2.3-android.apk LerNET-1.2.3-install.exe LerNET-1.2.3-windows-portable.zip > SHA256SUMS-1.2.3.txt
+          cat SHA256SUMS-1.2.3.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-and-verified-1.2.3
+          path: packages/
+          compression-level: 0
+          if-no-files-found: error
+  windows-upgrade:
+    needs: packages
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-and-verified-1.2.3
+          path: packages
+      - name: Upgrade the previous Windows installation with a selected profile and folder
+        shell: pwsh
+        run: ./release-1.2.3/windows-upgrade.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installed-windows-screens
+          path: ${{ runner.temp }}/installed-windows/
+          if-no-files-found: warn
+  android-upgrade:
+    needs: [packages, android-arm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.android-arm.outputs.passed != 'true' }}
+        with:
+          name: native-x86-ui-fixtures
+          run-id: 46452532949
+          github-token: ${{ github.token }}
+          path: native-qa
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-and-verified-1.2.3
+          path: packages
+      - name: Upgrade the public 1.2.2 in place to Android build 136
+        env:
+          SIGNED_ARM_UI_VERIFIED: ${{ needs.android-arm.outputs.passed }}
+        run: bash release-1.2.3/android-upgrade.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-android-screens
+          path: ${{ runner.temp }}/installed-screens/
+          if-no-files-found: warn
+  android-arm:
+    needs: packages
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    outputs:
+      ready: ${{ steps.device.outputs.ready }}
+      passed: ${{ steps.device.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-and-verified-1.2.3
+          path: packages
+      - name: Verify the release APK and retained profile on native ARM64 Android
+        id: device
+        run: bash release-1.2.3/arm-upgrade.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-arm64-screens
+          path: ${{ runner.temp }}/installed-screens/
+          if-no-files-found: ignore
+  publish:
+    needs: [packages, windows-upgrade, android-upgrade, android-arm]
+    if: ${{ always() && needs.packages.result == 'success' && needs.windows-upgrade.result == 'success' && needs.android-upgrade.result == 'success' && needs.android-arm.result == 'success' && (needs.android-arm.outputs.ready == 'false' || needs.android-arm.outputs.passed == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency: lernet-stable-publisher
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-and-verified-1.2.3
+          path: packages
+      - name: Publish the tested packages and read them back from the public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARM_TEST_RESULT: ${{ needs.android-arm.outputs.passed }}
+        run: bash release-1.2.3/publish.sh
