@@ -7,7 +7,57 @@ permissions:
   contents: read
   actions: read
 jobs:
+  accepted-windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6e4bda5062f5b27dce78a24fef268a6067775033
+          path: product
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: original
+          github-token: ${{ github.token }}
+          run-id: 47359160118
+      - name: Package the exact accepted Windows image with the public version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $image = Join-Path $env:RUNNER_TEMP 'accepted/LerNET'
+          $dest = Join-Path $PWD 'packages'
+          $zip = Join-Path $dest 'LerNET-1.2.3-windows-portable.zip'
+          python release-1.2.3/accepted-windows.py original/LerNET-1.2.3-windows-portable.zip $image $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $setup = Join-Path $env:RUNNER_TEMP 'inno-installer.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732') { throw 'Unexpected installer compiler' }
+          $compiler = Join-Path $env:RUNNER_TEMP 'inno'
+          $p = Start-Process $setup -ArgumentList '/PORTABLE=1','/CURRENTUSER','/VERYSILENT','/NORESTART',("/DIR=`"$compiler`"") -WindowStyle Hidden -PassThru -Wait
+          if ($p.ExitCode) { throw 'Inno compiler setup failed' }
+          & (Join-Path $compiler 'ISCC.exe') '/DAppVersion=1.2.3' "/DImageDir=$image" "/DOutputDir=$dest" product/packaging/windows/LerNET.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./product/smoke-test-windows.ps1 -Archive $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python product/packaging/windows/qa/verify-release-tun.py $image $env:JAVA_HOME_21_X64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: accepted-windows-1.2.3
+          path: packages/
+          compression-level: 0
+          if-no-files-found: error
   packages:
+    needs: accepted-windows
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,10 +76,8 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          name: windows-release
+          name: accepted-windows-1.2.3
           path: packages
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.build.outputs.run }}
       - uses: actions/download-artifact@v4
         with:
           name: android-unsigned
@@ -66,6 +114,11 @@ jobs:
           cat SHA256SUMS-1.2.3.txt
       - uses: actions/upload-artifact@v4
         with:
+          name: candidate-checksums-1.2.3
+          path: packages/SHA256SUMS-1.2.3.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: signed-and-verified-1.2.3
           path: packages/
           compression-level: 0
@@ -78,6 +131,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           name: signed-and-verified-1.2.3

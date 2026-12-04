@@ -1,22 +1,18 @@
 {
   "desktop-app": {
     "entries": 1555,
-    "sha256": "98ee078f333cf55cf048a18862a32d4370d34ded424751e57d243b87f8343444",
-    "raw": "d256123cb9c25642c4a2ed6ea25e772f0aa0de8bb445cdee356f575b3be3b3d6"
+    "sha256": "d256123cb9c25642c4a2ed6ea25e772f0aa0de8bb445cdee356f575b3be3b3d6"
   },
   "core-engine-shared": {
     "entries": 365,
-    "sha256": "a61af20ad6a117415d7fe8f4dfc8b2fac8aefb1f6d3757036328facc80e52bac",
-    "raw": "b7e129eaf1b9b44001e16e8e9393de6109decb1c002fc88cc4505e5eb9f502b1"
+    "sha256": "b7e129eaf1b9b44001e16e8e9393de6109decb1c002fc88cc4505e5eb9f502b1"
   },
   "core-config-shared": {
     "entries": 154,
-    "sha256": "e2e349c1ab63610eafb22b8d4013b430084fde2b64890a4e427d3f7f8c76ab2e",
-    "raw": "be744e277c995c350bc889acc0c0716ae08c113440333d7970dd5bd7082887d4"
+    "sha256": "be744e277c995c350bc889acc0c0716ae08c113440333d7970dd5bd7082887d4"
   },
   "core-routing": {
     "entries": 167,
-    "sha256": "9a443ce66ca014708a4ec2e82beba4acbfb543f5997f8286ded9a603e27abd1b",
-    "raw": "4ea5ab2bc5dcbd9fdf63b08acd79fe844a7c299b302509c440fcb881beab2aa4"
+    "sha256": "4ea5ab2bc5dcbd9fdf63b08acd79fe844a7c299b302509c440fcb881beab2aa4"
   }
 }

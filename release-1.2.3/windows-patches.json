@@ -1,0 +1,44 @@
+[
+  {
+    "original": "app/core-config-shared-7d2f4c4e5597f0a3445772ce5d61f847.jar",
+    "original_sha": "a47266b122422d4cf99f9518b41548e24d6c77c003cc8a7c803aebec5d2fc5b1",
+    "target": "app/core-config-shared-9bde2e6fcbb01248c46b30fb62dd2235.jar",
+    "target_sha": "c04e1f04519134c19cd131cf1367b0ce455cd7b90d94e3380b38f9fdfae79f57",
+    "patch": "windows-payload-1.patch"
+  },
+  {
+    "original": "app/core-routing-5dc5a4914b1a7f1be424bac43669b76.jar",
+    "original_sha": "d76d4907372b41b6c142a83e8414d0d0e55d5e178aef5aca288489360381f4c2",
+    "target": "app/core-routing-ee31b6ebb7b266488d3884adaac92.jar",
+    "target_sha": "735dca794cf0de9faa0185b48579e873e97650cf729a19564493c9ef9138fe0d",
+    "patch": "windows-payload-2.patch"
+  },
+  {
+    "original": "app/LerNET.cfg",
+    "original_sha": "27372958098c4937fa1b87eae553b77fc65bdff5479481301963ef815a3cb9cd",
+    "target": "app/LerNET.cfg",
+    "target_sha": "ab83f5c3563c12d8249b0d6738760c1255a3d86a1b67f32096d3e3c3aae1d9ba",
+    "patch": "windows-payload-3.patch"
+  },
+  {
+    "original": "app/skiko-awt-runtime-windows-x64-0.9.37.4-cc9cb87c15b688657f421a0ad4e5f71.jar",
+    "original_sha": "80098d1653f3aa0aac1cac51b5b1c4f4c2da7dfa04ed485edb698e7f60dab4e0",
+    "target": "app/skiko-awt-runtime-windows-x64-0.9.37.4-ab542f9b788e14b4193a94e8bb54e52.jar",
+    "target_sha": "0571df53c8821a4b327bba6b708c26ca68fc6de403d2f27f32629ec88eec4419",
+    "patch": "windows-payload-4.patch"
+  },
+  {
+    "original": "runtime/lib/modules",
+    "original_sha": "45e3c3e3f293d604001b5ee282250ce94d8a1244568c7db740f4076aa2969801",
+    "target": "runtime/lib/modules",
+    "target_sha": "e4c7e396663e72c8c8e25f88fe9307b7ce9562bb8a99cf1a487ea3b989b48f7b",
+    "patch": "windows-payload-5.patch"
+  },
+  {
+    "original": "app/desktop-app-5b120e02c3fe78d9f21775e9b9a11e.jar",
+    "original_sha": "57a4588c6beaf8cd02eb1917655dd50b1d2505315cefec25219b60a401640cac",
+    "target": "app/desktop-app-a49bfd7dd4a7763a543f33584ea2c090.jar",
+    "target_sha": "b5e6666cf5df6e79fffff5c9a168e9bdf20d1b394debbd6e80b370b1ca00873b",
+    "patch": "windows-payload-6.patch"
+  }
+]

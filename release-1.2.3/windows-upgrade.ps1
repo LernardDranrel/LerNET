@@ -25,6 +25,10 @@ $current = (Resolve-Path 'packages/LerNET-1.2.3-install.exe').Path
 foreach ($build in @($previous,$current)) {
     $p = Start-Process $build -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$install`"" -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "Installer failed with $($p.ExitCode)" }
+    if ($build -eq $current) {
+        python (Join-Path $PSScriptRoot 'accepted-windows.py') installed $install
+        if ($LASTEXITCODE) { throw 'Installed payload differs from the accepted r2 release' }
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $install 'LerNET.exe'))) { throw 'Installed executable missing' }
     $startupMarker = Join-Path $env:RUNNER_TEMP ("lernet-started-" + [guid]::NewGuid().ToString('N'))
     $client = Start-Process -FilePath (Join-Path $install 'LerNET.exe') -ArgumentList "--verify-startup=`"$startupMarker`"" -PassThru -WindowStyle Hidden
