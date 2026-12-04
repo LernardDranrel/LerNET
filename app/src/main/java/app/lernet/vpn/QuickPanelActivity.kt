@@ -16,9 +16,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lernet.MainActivity
 import app.lernet.ui.controls.QuickConnectionPanel
 import app.lernet.ui.controls.QuickSource
-import app.lernet.ui.home.HomeIntent
+import app.lernet.ui.controls.InstrumentAppearance
+import app.lernet.ui.motion.systemMotionReduced
+import app.lernet.engine.policy.edgeLink
 import app.lernet.ui.home.HomeViewModel
-import app.lernet.ui.home.SwitchConfirmSheet
 import app.lernet.ui.nav.ObserveVpnPermission
 import app.lernet.ui.theme.LerNetTheme
 import app.lernet.vpn.expert.*
@@ -26,38 +27,45 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class QuickPanelActivity : ComponentActivity() {
-    private var choose by mutableStateOf(false)
     private var expertRequested by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        choose = intent.action == PICK
         expertRequested = intent.action == EXPERT_STATUS
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.setLayout((resources.displayMetrics.widthPixels * .91f).toInt()
             .coerceAtMost((440 * resources.displayMetrics.density).toInt()), WindowManager.LayoutParams.WRAP_CONTENT)
         setFinishOnTouchOutside(true)
-        setContent {
-            LerNetTheme {
-                val home: HomeViewModel = hiltViewModel()
-                val state by home.state.collectAsStateWithLifecycle()
-                val expertSignal by ExpertNotificationFeed.status.collectAsStateWithLifecycle()
-                val expert = expertRequested || (ExpertVpnSession.isOwned && expertSignal != ExpertNotificationStatus.STOPPED)
-                val status = state.snapshot.vpnStatus
-                val sources = remember(state.groups, state.profiles) {
-                    val groups = state.groups.flatMap { group -> group.profileIds.map { it to group.name } }.toMap()
-                    state.groups.filter { it.profileIds.isNotEmpty() }.map { QuickSource(it.id, it.name, folder = true) } +
-                        state.profiles.map { QuickSource(it.id, it.name, group = groups[it.id].orEmpty()) }
-                }
-                ObserveVpnPermission(home)
+        setContent { Panel() }
+    }
+
+    @Composable
+    internal fun Panel(home: HomeViewModel = hiltViewModel()) {
+        LerNetTheme {
+            val state by home.state.collectAsStateWithLifecycle()
+            val expertSignal by ExpertNotificationFeed.status.collectAsStateWithLifecycle()
+            val expertLink by ExpertNotificationFeed.link.collectAsStateWithLifecycle()
+            val expert = expertRequested || (ExpertVpnSession.isOwned && expertSignal != ExpertNotificationStatus.STOPPED)
+            val status = state.snapshot.vpnStatus
+            val member = state.snapshot.activeProfileId ?: state.activeProfile?.id
+            val folder = state.settings.selectedFolderId
+            val sources = remember(state.groups, state.profiles, member, folder) {
+                val groups = state.groups.flatMap { group -> group.profileIds.map { it to group.name } }.toMap()
+                state.groups.filter { it.profileIds.isNotEmpty() }.map { QuickSource(it.id, it.name, folder = true, selected = it.id == folder) } +
+                    state.profiles.map { QuickSource(it.id, it.name, group = groups[it.id].orEmpty(), selected = folder == null && it.id == member) }
+            }
+            ObserveVpnPermission(home)
+            val feedback by home.quickSwitch.feedback.collectAsStateWithLifecycle()
+            val systemReduced by remember { systemMotionReduced(this@QuickPanelActivity) }.collectAsStateWithLifecycle(false)
+            InstrumentAppearance(state.settings.interfaceScale, state.settings.reduceMotion || systemReduced) {
                 QuickConnectionPanel(if (expert) stringResource(ExpertVpnNotification.label(expertSignal)) else status.text,
-                    if (expert) null else state.snapshot.cause?.takeIf { status.needsAttention }?.titleRu()
-                        ?: state.snapshot.serverTcpMs?.let { "До сервера · $it мс" },
-                    if (expert) null else state.profiles.firstOrNull { it.id == state.snapshot.activeProfileId }?.name ?: state.activeProfile?.name,
-                    sources, if (expert) expertNeedsAttention(expertSignal) else status.needsAttention, choose,
-                    pick = { home.onIntent(if (it.folder) HomeIntent.SelectFolder(it.id) else HomeIntent.SelectProfile(it.id)) },
-                    close = ::finish, expertExits = if (expert) ({ startActivity(exitsIntent(this)); finish() }) else null)
-                state.nextSourceName?.let { SwitchConfirmSheet(it, home::onIntent, state.currentSourceName) }
+                if (expert) null else state.snapshot.cause?.takeIf { status.needsAttention }?.titleRu()
+                    ?: state.snapshot.serverTcpMs?.let { "До сервера · $it мс" },
+                if (expert) null else state.profiles.firstOrNull { it.id == state.snapshot.activeProfileId }?.name ?: state.activeProfile?.name,
+                sources, if (expert) expertLink else status.edgeLink,
+                pick = { home.quickSelect(it.id, it.folder, it.name) }, close = ::finish,
+                expertExits = if (expert) ({ startActivity(exitsIntent(this)); finish() }) else null, feedback = feedback)
             }
         }
     }
@@ -65,7 +73,6 @@ class QuickPanelActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        choose = intent.action == PICK
         expertRequested = intent.action == EXPERT_STATUS
     }
 

@@ -8,6 +8,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import app.lernet.ui.controls.*
+import app.lernet.engine.policy.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.*
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
@@ -39,15 +43,17 @@ class QuickPanelRenderTest {
     }
 
     @Test fun panelShowsTheLiveStateAndSelectsAnExitFromHundreds() {
-        val sources = (1..300).map { QuickSource("profile-$it", "Дежурный резерв · регион $it", group = "Производственная сеть") }
+        val sources = listOf(QuickSource("office", "Работа", folder = true)) + (1..300).map {
+            QuickSource("profile-$it", if (it == 1) "Основной" else "Дежурный резерв · регион $it", group = "Работа", selected = it == 1) }
         var selected: QuickSource? = null
         rule.setContent {
             MaterialTheme(colorScheme = LightGuide.scheme) {
-                QuickConnectionPanel("Нет ответа через VPN", "До сервера · 24 мс", sources.first().name,
-                    sources, true, true, { selected = it }, {})
+                QuickConnectionPanel("Нет ответа через VPN", "До сервера · 24 мс", "Основной",
+                    sources, EdgeLink.LOST, { selected = it }, {})
             }
         }
         rule.onNodeWithText("Нет ответа через VPN").assertIsDisplayed()
+        rule.onNode(isSelected().and(hasClickAction())).assertIsNotEnabled()
         val panel = rule.onNodeWithTag("quick_panel").fetchSemanticsNode().boundsInWindow
         rule.runOnIdle {
             val view = rule.activity.window.decorView
@@ -61,6 +67,67 @@ class QuickPanelRenderTest {
         rule.onNodeWithText("Конфиг или папка").performTextInput("300")
         rule.onNodeWithText(sources.last().name).performClick()
         rule.runOnIdle { assertEquals(sources.last(), selected) }
+        rule.onNodeWithText(sources.last().name).assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun androidSystemMotionSettingKeepsTheSignalSteadyForTheWholeRecoveryWindow() = runTest {
+        val context = rule.activity
+        val resolver = context.contentResolver
+        val key = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+        val previous = android.provider.Settings.Global.getFloat(resolver, key, 1f)
+        try {
+            android.provider.Settings.Global.putFloat(resolver, key, 0f)
+            val link = MutableStateFlow(EdgeLink.LOST)
+            val lights = mutableListOf<EdgeLight>()
+            edgeLights(link, app.lernet.ui.motion.systemMotionReduced(context)) { testScheduler.currentTime }
+                .onEach(lights::add).launchIn(backgroundScope)
+            advanceTimeBy(12_000); runCurrent()
+            assertEquals(EdgeLight.Alert, lights.last())
+            link.value = EdgeLink.HEALTHY; runCurrent()
+            val count = lights.size
+            assertTrue(lights.last().visible && lights.last().recovering)
+            advanceTimeBy(3_999); runCurrent()
+            assertEquals(count, lights.size)
+            advanceTimeBy(1); runCurrent()
+            assertEquals(EdgeLight.Hidden, lights.last())
+        } finally { android.provider.Settings.Global.putFloat(resolver, key, previous) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun nativeOverlayFadesInPlaceAndOpensThePickerDuringRecovery() = runTest {
+        val context = rule.activity
+        val links = MutableStateFlow(EdgeLink.LOST)
+        var light = EdgeLight.Hidden
+        edgeLights(links, flowOf(false)) { testScheduler.currentTime }.onEach { light = it }.launchIn(backgroundScope)
+        var launched: android.content.Intent? = null
+        val view = EdgeMarkerSurface(context) { launched = QuickPanelActivity.intent(context, true) }
+        val w = (48 * context.resources.displayMetrics.density).toInt()
+        val h = (58 * context.resources.displayMetrics.density).toInt()
+        rule.runOnIdle { (context.findViewById<android.view.ViewGroup>(android.R.id.content))
+            .addView(view, android.view.ViewGroup.LayoutParams(w, h)) }
+        view.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, w, h)
+        for (ms in listOf(11_999L, 12_000L, 14_000L, 15_000L, 16_000L, 17_000L, 17_999L, 18_000L)) {
+            advanceTimeBy(ms - testScheduler.currentTime); runCurrent()
+            if (ms == 14_000L) { links.value = EdgeLink.HEALTHY; runCurrent() }
+            assertEquals(ms in 12_000L until 18_000L, light.visible)
+            view.show(light, "Нет ответа")
+            val image = Bitmap.createBitmap(w * 2, h + 40, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(image); canvas.drawColor(0xff192427.toInt()); canvas.translate(0f,20f)
+            if (light.visible) view.draw(canvas)
+            dir.resolve("android-edge-$ms.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
+            if (ms == 16_000L) {
+                val down = android.view.MotionEvent.obtain(ms, ms, android.view.MotionEvent.ACTION_DOWN, w/2f, h/2f, 0)
+                val up = android.view.MotionEvent.obtain(ms, ms+80, android.view.MotionEvent.ACTION_UP, w/2f, h/2f, 0)
+                assertTrue(view.dispatchTouchEvent(down)); assertTrue(view.dispatchTouchEvent(up))
+                down.recycle(); up.recycle()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals(QuickPanelActivity.intent(context, true).action, launched?.action)
+            }
+        }
     }
 
     @Test fun realEdgeMarkerIsBoundedAndReadableOnBothBackgrounds() {

@@ -10,12 +10,144 @@ import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionCodec
 import app.lernet.routing.ConditionKind
 import app.lernet.routing.RuleConditions
+import app.lernet.engine.policy.QuickResult
+import app.lernet.engine.policy.QuickSwitch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 
 /** These tests reject the config before launching any executable or touching the device network. */
 class DesktopConnectionTest {
+    @Test fun quickSelectionUsesThePersistedFolderPolicyAndRejectsRemovedSources() = kotlinx.coroutines.runBlocking {
+        val store = DesktopStore(Files.createTempDirectory("lernet-quick-sources"))
+        val imported = DesktopTransfer.merge(StoredState(), androidArchive())
+        val member = imported.profiles.single()
+        val folder = imported.groups.single()
+        store.save(imported.copy(selectedProfileId = member.id, selectedFolderId = null, mode = "PROXY"))
+        DesktopController(store).use { controller ->
+            assertEquals(app.lernet.engine.policy.QuickResult.Current, controller.quickSelect(member.id, false))
+            assertEquals(app.lernet.engine.policy.QuickResult.Selected, controller.quickSelect(folder.id, true))
+            assertEquals(folder.id, store.load().selectedFolderId)
+            assertEquals(app.lernet.engine.policy.QuickResult.Current, controller.quickSelect(folder.id, true))
+            assertTrue(controller.quickSelect("removed", false) is app.lernet.engine.policy.QuickResult.Refused)
+            assertEquals(folder.id, store.load().selectedFolderId)
+            assertEquals(TunnelStatus.STOPPED, controller.tunnel.state.value.status)
+        }
+    }
+
+    @Test fun pickerAwaitsItsOwnHealthAndIgnoresACompletedProbeFromTheFormerProcess() = runBlocking {
+        val dir = Files.createTempDirectory("lernet-quick-health")
+        val store = DesktopStore(dir)
+        val state = DesktopTransfer.merge(StoredState(), androidArchive())
+        val primary = state.profiles.single()
+        val reserve = primary.copy(id = "reserve", name = "Резерв")
+        store.save(state.copy(profiles = listOf(primary, reserve), rules = emptyList(),
+            selectedProfileId = primary.id, mode = "PROXY", crashGuard = false))
+        val oldCheck = CountDownLatch(1)
+        val returnOld = CountDownLatch(1)
+        val targetCheck = CountDownLatch(1)
+        val returnTarget = CountDownLatch(1)
+        val checked = AtomicInteger()
+        val launches = AtomicInteger()
+        val process = WindowsBoxProcess(dir, { _, _ ->
+            launches.incrementAndGet()
+            WindowsSimpleRestorationTest.FakeProcess()
+        }, { _, args -> if (args.first() == "version") WindowsBoxProcess.PINNED_CORE_VERSION else "" }, 0)
+        DesktopController(store, process = process, readDiagnostics = { CoreDiagnostics() },
+            coreExecutable = { it.resolve("controlled.exe") }, measureTunnel = { _, _, _ ->
+                if (checked.incrementAndGet() == 1) {
+                    oldCheck.countDown()
+                    check(returnOld.await(25, TimeUnit.SECONDS))
+                    TunnelHealthResult(error = "obsolete route", routeConflict = true)
+                } else {
+                    targetCheck.countDown()
+                    check(returnTarget.await(25, TimeUnit.SECONDS))
+                    TunnelHealthResult(latencyMs = 21)
+                }
+            }).use { controller ->
+            val picker = QuickSwitch(this)
+            val outcomes = mutableListOf<QuickResult>()
+            val observer = picker.feedback.mapNotNull { it?.result }.onEach(outcomes::add).launchIn(this)
+            try {
+                controller.connect()
+                check(oldCheck.await(20, TimeUnit.SECONDS))
+                picker.pick("Резерв") { controller.quickSelect(reserve.id, false) }
+                picker.pick("Резерв") { error("duplicate command") }
+                withTimeout(12_000) { while (controller.runningProfileId() != reserve.id) delay(15) }
+                returnOld.countDown()
+                check(withContext(Dispatchers.IO) { targetCheck.await(20, TimeUnit.SECONDS) })
+                assertTrue(picker.feedback.value!!.pending)
+                returnTarget.countDown()
+                withTimeout(8_000) { picker.feedback.first { it?.result == QuickResult.Connected } }
+                yield()
+                assertEquals(listOf(QuickResult.Connected), outcomes)
+                assertEquals(2, launches.get())
+                assertEquals(reserve.id, controller.runningProfileId())
+                assertEquals(QuickResult.Current, controller.quickSelect(reserve.id, false))
+            } finally {
+                returnOld.countDown(); returnTarget.countDown()
+                controller.disconnect()
+                observer.cancel()
+            }
+        }
+        Unit
+    }
+
+    @Test fun stopDuringPreparationAndRefusalFromSelectedProcessReachThePicker() = runBlocking {
+        val dir = Files.createTempDirectory("lernet-quick-stop")
+        val store = DesktopStore(dir)
+        val saved = DesktopTransfer.merge(StoredState(), androidArchive())
+        val main = saved.profiles.single()
+        val target = main.copy(id = "reserve")
+        val vpn = main.copy(id = "admin", modeOverride = "FULL_VPN")
+        store.save(saved.copy(profiles = listOf(main, target, vpn), selectedProfileId = main.id, rules = emptyList(),
+            mode = "PROXY", crashGuard = false))
+        val atPreparation = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val count = AtomicInteger()
+        val starts = AtomicInteger()
+        val process = WindowsBoxProcess(dir, { _, _ ->
+            val n = starts.incrementAndGet()
+            WindowsSimpleRestorationTest.FakeProcess().also { if (n == 3) it.exit() }
+        }, { _, args -> if (args.first() == "version") WindowsBoxProcess.PINNED_CORE_VERSION else "" }, 0)
+        DesktopController(store, process = process, coreExecutable = {
+            if (count.incrementAndGet() == 2) { atPreparation.countDown(); check(resume.await(15, TimeUnit.SECONDS)) }
+            it.resolve("controlled.exe")
+        }, readDiagnostics = { CoreDiagnostics() }, measureTunnel = { _, _, _ -> TunnelHealthResult(latencyMs = 10) }).use { controller ->
+            suspend fun launched() = withTimeout(8_000) {
+                while (controller.runningProfileId() == null || controller.state.value.busy) delay(15)
+            }
+            try {
+                controller.connect(); launched()
+                val elevation = WindowsElevation.overrideForTests
+                try {
+                    WindowsElevation.overrideForTests = false
+                    val refused = controller.quickSelect(vpn.id, false) as QuickResult.Refused
+                    assertTrue(refused.reason.contains("права администратора"))
+                    assertEquals(main.id, controller.runningProfileId())
+                    assertEquals(main.id, store.load().selectedProfileId)
+                    assertEquals(1, count.get())
+                } finally { WindowsElevation.overrideForTests = elevation }
+                val choice = async(Dispatchers.Default) { controller.quickSelect(target.id, false) }
+                check(atPreparation.await(8, TimeUnit.SECONDS))
+                controller.disconnect()
+                assertEquals(QuickResult.Refused("Сеанс остановлен."), withTimeout(2_000) { choice.await() })
+                resume.countDown()
+                withTimeout(8_000) { while (controller.state.value.busy) delay(15) }
+                assertEquals(1, starts.get())
+                controller.connect(); launched()
+                val result = withTimeout(8_000) { controller.quickSelect(main.id, false) }
+                assertTrue(result.toString(), (result as QuickResult.Refused).reason.contains("Ядро завершило работу"))
+                assertEquals(3, starts.get())
+            } finally { resume.countDown(); controller.disconnect() }
+        }
+    }
+
     @Test fun copyingProfileNeverPromotesDisconnectedRulesToRoot() {
         val store = DesktopStore(Files.createTempDirectory("lernet-copy-orphans"))
         val imported = DesktopTransfer.merge(StoredState(), androidArchive())
@@ -73,6 +205,13 @@ class DesktopConnectionTest {
             assertTrue(Files.readString(directory.resolve("session.log")).contains(failure.message))
             assertFalse(Files.exists(directory.resolve("active.json")))
             assertEquals(saved.rules, store.load().rules)
+            controller.duplicateProfile(saved.profiles.single().id)
+            val backup = store.load().profiles.single { it.id != saved.profiles.single().id }
+            val refused = kotlinx.coroutines.runBlocking { controller.quickSelect(backup.id, false) }
+            assertTrue(refused is app.lernet.engine.policy.QuickResult.Refused)
+            assertEquals(backup.id, store.load().selectedProfileId)
+            assertNull(controller.runningProfileId())
+            assertFalse(Files.exists(directory.resolve("active.json")))
             controller.dismissConnectionError()
             assertNull(controller.state.value.connectionError)
         } finally {

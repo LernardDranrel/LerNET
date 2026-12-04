@@ -6,11 +6,12 @@ plugins {
 }
 
 val lernetVersion = providers.gradleProperty("lernetVersion").get()
+val buildLabel = providers.gradleProperty("lernetBuildLabel").getOrElse(lernetVersion)
 
 tasks.processResources {
-    inputs.property("lernetVersion", lernetVersion)
+    inputs.property("lernetVersion", buildLabel)
     filesMatching("lernet-version.txt") {
-        expand("lernetVersion" to lernetVersion)
+        expand("lernetVersion" to buildLabel)
     }
 }
 
@@ -51,6 +52,7 @@ dependencies {
     implementation("net.java.dev.jna:jna-platform:5.6.0")
     implementation(libs.zxing.core)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.truth)
 }
 

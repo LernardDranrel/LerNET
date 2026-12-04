@@ -331,6 +331,9 @@ internal fun ObserveVpnPermission(homeViewModel: HomeViewModel) {
     ) { result ->
         homeViewModel.onVpnPermissionResult(result.resultCode == Activity.RESULT_OK)
     }
+    val quickVpnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        homeViewModel.onQuickVpnPermissionResult(it.resultCode == Activity.RESULT_OK)
+    }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> homeViewModel.onNotificationPermissionResult(granted) }
@@ -345,6 +348,13 @@ internal fun ObserveVpnPermission(homeViewModel: HomeViewModel) {
                         homeViewModel.onVpnPermissionResult(true)
                     } else {
                         vpnLauncher.launch(prepare)
+                    }
+                }
+                HomeEvent.RequestQuickVpnPermission -> {
+                    val prepare = VpnService.prepare(context)
+                    if (prepare == null) homeViewModel.onQuickVpnPermissionResult(true)
+                    else try { quickVpnLauncher.launch(prepare) } catch (_: android.content.ActivityNotFoundException) {
+                        homeViewModel.onQuickVpnPermissionResult(false)
                     }
                 }
                 HomeEvent.RequestNotificationPermission -> {
@@ -382,7 +392,7 @@ private fun ObserveDeleteUndo(homeViewModel: HomeViewModel, snackbar: SnackbarHo
                         homeViewModel.onIntent(HomeIntent.UndoDelete)
                     }
                 }
-                HomeEvent.RequestVpnPermission, HomeEvent.RequestNotificationPermission -> Unit
+                HomeEvent.RequestVpnPermission, HomeEvent.RequestQuickVpnPermission, HomeEvent.RequestNotificationPermission -> Unit
             }
         }
     }

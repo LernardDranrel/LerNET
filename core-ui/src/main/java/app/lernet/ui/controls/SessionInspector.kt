@@ -48,9 +48,14 @@ fun pathReadings(noNetwork: Boolean, serverMs: Long?, reachability: TunnelReacha
 
 @Composable
 fun InstrumentLamp(tone: Color, modifier: Modifier = Modifier) {
+    val light by androidx.compose.animation.animateColorAsState(tone,
+        androidx.compose.animation.core.tween(if (LocalInstrumentMotionReduced.current) 0 else 180), label = "indicator filament")
     Canvas(modifier.size(9.dp)) {
         drawCircle(LightGuide.well)
-        drawCircle(Brush.radialGradient(listOf(tone, tone.copy(alpha = .45f))), size.minDimension * .34f)
+        val r = size.minDimension * .34f
+        drawCircle(Brush.radialGradient(listOf(light, light.copy(alpha = .44f)), center, r), r)
+        drawCircle(androidx.compose.ui.graphics.Color.White.copy(alpha = .38f), r * .19f,
+            center - androidx.compose.ui.geometry.Offset(r * .27f, r * .32f))
     }
 }
 

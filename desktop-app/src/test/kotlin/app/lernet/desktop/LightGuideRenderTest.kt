@@ -50,6 +50,11 @@ import app.lernet.engine.compile.XhttpMode
 import app.lernet.engine.policy.ExpertTunnelHealth
 import app.lernet.engine.policy.VpnAction
 import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.EdgeLink
+import app.lernet.engine.policy.EdgeLight
+import app.lernet.engine.policy.edgeLights
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.*
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyDnsMode
 import app.lernet.routing.policy.PolicyDnsSettings
@@ -470,9 +475,11 @@ class LightGuideRenderTest {
 
     @Test fun quickPanelAndEdgeRenderAtTheirActualWindowSizes() {
         val dir = java.io.File("build/reports/ui/quick").apply { mkdirs() }
-        val sources = (1..300).map { app.lernet.ui.controls.QuickSource("p$it", "Дежурный резерв · регион $it", group = "Производственная сеть") }
+        val sources = listOf(app.lernet.ui.controls.QuickSource("office", "Работа", folder = true)) +
+            (1..300).map { app.lernet.ui.controls.QuickSource("p$it", if (it == 1) "Основной" else "Дежурный резерв · регион $it",
+                group = "Работа", selected = it == 1) }
         val panel = scene(370, 500) { app.lernet.ui.controls.QuickConnectionPanel("Нет ответа через VPN",
-            "До сервера · 24 мс", sources.first().name, sources, true, true, {}, {}) }
+            "До сервера · 24 мс", "Основной", sources, EdgeLink.LOST, {}, {}) }
         try { dir.resolve("windows-quick-library.png").writeBytes(capture(panel, 0)) } finally { panel.close() }
         for ((name, background) in listOf("light" to Color(0xFFF1EFEA), "dark" to LightGuide.background)) {
             val marker = scene(96, 116) {
@@ -480,6 +487,34 @@ class LightGuideRenderTest {
             }
             try { dir.resolve("windows-edge-$name.png").writeBytes(capture(marker, 0)) } finally { marker.close() }
         }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun floatingMarkerReceivesPointerInputDuringItsFourSecondFade() = runTest {
+        val dir = File("build/reports/ui/quick").apply { mkdirs() }
+        val links = MutableStateFlow(EdgeLink.LOST)
+        val light = mutableStateOf(EdgeLight.Hidden)
+        edgeLights(links, flowOf(false)) { testScheduler.currentTime }.onEach { light.value = it }.launchIn(backgroundScope)
+        var opens = 0
+        val overlay = scene(96, 116) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                if (light.value.visible) EdgeMarker("Нет ответа", light.value) { opens++ }
+            }
+        }
+        try {
+            for (ms in listOf(11_999L, 12_000L, 14_000L, 15_000L, 16_000L, 17_000L, 17_999L, 18_000L)) {
+                advanceTimeBy(ms - testScheduler.currentTime); runCurrent()
+                if (ms == 14_000L) { links.value = EdgeLink.HEALTHY; runCurrent() }
+                dir.resolve("windows-edge-$ms.png").writeBytes(capture(overlay, ms))
+                if (ms == 16_000L) {
+                    val point = Offset(24f, 58f)
+                    overlay.sendPointerEvent(PointerEventType.Press, point, timeMillis = ms + 480, buttons = PointerButtons(isPrimaryPressed = true))
+                    overlay.sendPointerEvent(PointerEventType.Release, point, timeMillis = ms + 510, buttons = PointerButtons())
+                    capture(overlay, ms + 550)
+                    assertThat(opens).isEqualTo(1)
+                }
+            }
+        } finally { overlay.close() }
     }
 
     @Test fun rapidCassetteChangesKeepTelemetryWithTheSeatedProfile() {

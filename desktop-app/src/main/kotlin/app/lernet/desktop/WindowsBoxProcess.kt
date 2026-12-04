@@ -37,7 +37,9 @@ interface TunnelLifecycle {
 }
 
 /** Exact launch inputs stay in memory; default identity-based toString never exposes the configuration. */
-internal class WindowsLaunchSnapshot(val executable: Path, val config: String)
+internal class WindowsLaunchSnapshot(
+    val executable: Path, val config: String, val quick: app.lernet.engine.policy.QuickAttempt? = null,
+)
 
 /** The Windows executable owns TUN, routes and DNS; the desktop UI never handles packets. */
 class WindowsBoxProcess internal constructor(
@@ -159,7 +161,7 @@ class WindowsBoxProcess internal constructor(
                             )
                         }
                         desired = false
-                        lifecycle?.let { listener -> runCatching { listener.tunnelFailed() } }
+                        reportLaunchFailure(launch)
                         return@thread
                     }
                     val runId = runCatching {
@@ -178,7 +180,7 @@ class WindowsBoxProcess internal constructor(
                     mutable.update {
                         it.copy(status = TunnelStatus.FAILED, message = "Ядро завершило работу$reason")
                     }
-                    lifecycle?.let { listener -> runCatching { listener.tunnelFailed() } }
+                    reportLaunchFailure(launch)
                 }
             } catch (error: Exception) {
                 synchronized(processLock) {
@@ -193,14 +195,19 @@ class WindowsBoxProcess internal constructor(
                                 message = app.lernet.engine.text.UserText.of(error, "VPN не запустился. Подробности — в журнале.")
                             )
                         }
-                        lifecycle?.let { listener -> runCatching { listener.tunnelFailed() } }
+                        reportLaunchFailure(launch)
                     }
                 }
             } finally {
                 if (lastProcess?.isAlive != true) configFile?.let(Files::deleteIfExists)
             }
         }
-        Unit
+        ticket
+    }
+
+    private fun reportLaunchFailure(launch: WindowsLaunchSnapshot) {
+        launch.quick?.refuse(mutable.value.message)
+        lifecycle?.let { listener -> runCatching { listener.tunnelFailed() } }
     }
 
     /** UI switch, before the process is destroyed. Close and failures do not use this. */

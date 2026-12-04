@@ -45,6 +45,10 @@ import app.lernet.engine.policy.RestartLog
 import app.lernet.engine.policy.SilentNetworkBackoff
 import app.lernet.engine.policy.TunnelProbeSchedule
 import app.lernet.engine.policy.TunnelReachability
+import app.lernet.engine.policy.QuickReading
+import app.lernet.engine.policy.QuickResult
+import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.QuickAttempt
 import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionCodec
 import app.lernet.routing.ConditionKind
@@ -80,6 +84,7 @@ internal class WindowsSimpleConnection(
     val mode: RunMode,
     val desiredSnapshot: StoredState,
     val intentGeneration: Long,
+    val nativeAttempt: Long,
 )
 
 internal class WindowsSimpleRestoreLease private constructor(
@@ -126,9 +131,15 @@ data class DesktopUiState(
 typealias FailoverAttempt = app.lernet.engine.policy.FailoverAttempt
 typealias FailoverReport = app.lernet.engine.policy.FailoverReport
 
-class DesktopController(
+class DesktopController internal constructor(
     private val store: DesktopStore = DesktopStore(),
     private val simpleGuard: SimpleTunnelGuard = SimpleTunnelGuard(),
+    process: WindowsBoxProcess = WindowsBoxProcess(store.workDirectory()),
+    private val coreApi: LocalCoreApi = LocalCoreApi(),
+    private val readDiagnostics: () -> CoreDiagnostics = coreApi::poll,
+    private val measureTunnel: (String, RunMode, LocalProxyAccess?) -> TunnelHealthResult =
+        { url, mode, proxy -> WindowsTunnelHealth.check(url, mode, proxyAccess = proxy) },
+    private val coreExecutable: (Path) -> Path = BundledCore::install,
 ) : AutoCloseable {
     @Volatile internal var simpleModeRestriction: (() -> String?)? = null
 
@@ -163,7 +174,7 @@ class DesktopController(
     private val blockingDetector = BlockingDetector()
     private val pendingBlockingSign = java.util.concurrent.atomic.AtomicReference<BlockingSign?>(null)
 
-    val tunnel = WindowsBoxProcess(store.workDirectory()).also { process ->
+    val tunnel = process.also { process ->
         process.lineListener = { line ->
             synchronized(blockingDetector) { blockingDetector.onLogLine(System.currentTimeMillis(), line) }
                 ?.let { pendingBlockingSign.set(it) }
@@ -185,7 +196,6 @@ class DesktopController(
         desktopDiagnostic = { line -> runCatching { tunnel.logDiagnostic(line) } }
     }
     val tracer = WindowsTracer()
-    private val coreApi = LocalCoreApi()
     private val mutableDiagnostics = MutableStateFlow(CoreDiagnostics())
     val diagnostics: StateFlow<CoreDiagnostics> = mutableDiagnostics
     private val observedConnections = LinkedHashMap<String, LiveConnection>()
@@ -221,6 +231,9 @@ class DesktopController(
     private val failoverRunner = FailoverRunner()
     @Volatile private var desiredConnection = false
     private val expertReserved = AtomicBoolean(false)
+    private val connectLock = Any()
+    private val connectGeneration = AtomicLong()
+    private var pendingQuick: QuickAttempt? = null
     private var activeSimpleConnection: WindowsSimpleConnection? = null
     private var simpleRestoreLease: WindowsSimpleRestoreLease? = null
     @Volatile private var monitorOpen = true
@@ -234,6 +247,7 @@ class DesktopController(
     private val backupChecking = AtomicBoolean(false)
     private val monitorThread = thread(name = "lernet-windows-diagnostics", isDaemon = true) {
         var lastStatus = TunnelStatus.STOPPED
+        var lastNativeAttempt = -1L
         var handledFailureAttempt = -1L
         // Checks only with a reason (start, network change, unanswered traffic); no fixed beat.
         var schedule = TunnelProbeSchedule()
@@ -245,6 +259,11 @@ class DesktopController(
         while (monitorOpen) {
             val observedTunnel = tunnel.state.value
             val status = observedTunnel.status
+            val sample = synchronized(connectLock) {
+                activeSimpleConnection?.takeIf {
+                    it.nativeAttempt == observedTunnel.attemptId && it.intentGeneration == connectGeneration.get()
+                }
+            }
             // Also while a wanted connection is down and waits for its retry: a new network cuts that pause.
             var networkMoved = false
             val scanAt = System.currentTimeMillis()
@@ -258,22 +277,23 @@ class DesktopController(
                     }
                 }
             }
-            if (status == TunnelStatus.RUNNING) {
-                mutableDiagnostics.value = runCatching { coreApi.poll() }
+            if (status == TunnelStatus.RUNNING && sample != null) {
+                mutableDiagnostics.value = runCatching { readDiagnostics() }
                     .getOrElse { previous -> CoreDiagnostics(error = previous.message ?: "Нет данных от ядра") }
                 recordConnections(mutableDiagnostics.value.connections)
-                val activeTag = state.value.saved.let { saved ->
-                    saved.profiles.firstOrNull { it.id == saved.selectedProfileId }?.selectedOutbound?.tag
-                }
+                val saved = sample.desiredSnapshot
+                val profile = saved.profiles.firstOrNull { it.id == sample.profileId }
+                val activeTag = profile?.selectedOutbound?.tag
                 val flows = mutableDiagnostics.value.connections.map { row ->
                     FlowSample(row.id, activeTag != null && activeTag in row.chains, row.upload, row.download, row.active)
                 }
-                if (lastStatus != TunnelStatus.RUNNING) {
+                if (lastStatus != TunnelStatus.RUNNING || lastNativeAttempt != sample.nativeAttempt) {
                     // A started core is no proof the config works: failures reset only on a verified reply.
                     schedule = TunnelProbeSchedule().also { it.onStart(System.currentTimeMillis()) }
                     traffic.clear()
                     lastReplies = traffic.replies
                     synchronized(blockingDetector) { blockingDetector.reset() }
+                    pendingBlockingSign.set(null)
                     failedChecks = 0
                     mutable.update { it.copy(message = "", healthMessage = "Проверяем соединение", reachability = TunnelReachability.UNCHECKED, tunnelLatencyMs = null) }
                 }
@@ -295,8 +315,7 @@ class DesktopController(
                 if (traffic.replies > lastReplies) {
                     lastReplies = traffic.replies
                     if (state.value.reachability != TunnelReachability.VERIFIED || silentRounds.get() > 0 || state.value.hold != null) {
-                        state.value.saved.selectedProfileId?.let(::onConfigWorks)
-                        mutable.update { it.copy(healthMessage = "Получен ответ через VPN", reachability = TunnelReachability.VERIFIED, tried = null) }
+                        recordHealth(sample, TunnelReachability.VERIFIED, "Получен ответ через VPN")
                     }
                 }
                 if (nextBackupAt == 0L) nextBackupAt = now + BackupRotation.nextDelayMs()
@@ -311,25 +330,21 @@ class DesktopController(
                     // A check is one more connection through the active server: it must fit the budget.
                     schedule.defer(dueReason, now + activeBudgetWait().coerceAtLeast(1_200L))
                 } else if (dueReason != null) {
-                    val saved = state.value.saved
-                    val profile = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
-                    val tag = profile?.selectedOutbound?.tag
+                    val tag = activeTag
                     if (tag != null) {
-                        val ticket = connectGeneration.get()
-                        val health = WindowsTunnelHealth.check(saved.healthUrl, effectiveMode(profile), proxyAccess = state.value.localProxy)
+                        val ticket = sample.intentGeneration
+                        val health = measureTunnel(saved.healthUrl, sample.mode, state.value.localProxy)
                         if (ticket == connectGeneration.get() && tunnel.state.value.status == TunnelStatus.RUNNING) {
                             val verdict = health.updateSchedule(schedule, System.currentTimeMillis())
                             if (health.routeConflict) {
                                 failedChecks = 0
-                                recordHealth(TunnelReachability.NO_REPLY, health.error)
+                                recordHealth(sample, TunnelReachability.NO_REPLY, health.error)
                             } else if (health.latencyMs != null) {
                                 failedChecks = 0
-                                onConfigWorks(profile.id)
-                                recordHealth(TunnelReachability.VERIFIED, "VPN отвечает · ${health.latencyMs} мс", health.latencyMs)
-                                mutable.update { it.copy(tried = null) }
+                                recordHealth(sample, TunnelReachability.VERIFIED, "VPN отвечает · ${health.latencyMs} мс", health.latencyMs)
                             } else {
                                 val evidence = if (verdict == TunnelProbeSchedule.Verdict.FAILED) TunnelReachability.NO_REPLY else TunnelReachability.RETRYING
-                                recordHealth(evidence, health.error)
+                                recordHealth(sample, evidence, health.error)
                                 // One more request through the node: it opens a connection, so it is budgeted too.
                                 val nodeAlive = if (takeActiveBudget()) {
                                     runCatching {
@@ -365,31 +380,43 @@ class DesktopController(
                         schedule.onResult(System.currentTimeMillis(), ok = true)
                     }
                 }
+                sample.launch.quick?.takeIf { it.result.isActive }?.let { quick ->
+                    synchronized(connectLock) {
+                        if (wantsSession(sample.intentGeneration) && tunnel.captureRunningLaunch() === sample.launch) {
+                            val ui = state.value
+                            val held = ui.vpnStatus(tunnel.state.value)
+                            if (held in setOf(VpnStatus.WAITING_NETWORK, VpnStatus.NO_CONFIG, VpnStatus.ALL_SILENT, VpnStatus.JAMMED))
+                                quick.observe(QuickReading(sample.profileId, held))
+                        }
+                    }
+                }
             } else if (mutableDiagnostics.value != CoreDiagnostics()) {
                 mutableDiagnostics.value = CoreDiagnostics()
                 recordConnections(emptyList())
             }
-            if (status == TunnelStatus.FAILED && observedTunnel.attemptId != handledFailureAttempt) {
+            if (status == TunnelStatus.FAILED && sample != null && observedTunnel.attemptId != handledFailureAttempt) {
                 handledFailureAttempt = observedTunnel.attemptId
                 val permissionFailure = observedTunnel.failure == TunnelFailure.TUN_PERMISSION
-                if (permissionFailure) desiredConnection = false
+                if (permissionFailure) synchronized(connectLock) {
+                    if (sample.intentGeneration == connectGeneration.get()) desiredConnection = false
+                }
                 val failure = observedTunnel.failure
                 val failMessage = observedTunnel.message
-                val failedId = state.value.saved.selectedProfileId
-                val ticket = connectGeneration.get()
+                val failedId = sample.profileId
+                val ticket = sample.intentGeneration
                 val search = search@ {
                     if (!wantsSession(ticket) || SimpleRecovery.isTerminal(failure)) return@search
                     // Same rule as Android: the core is started again after a pause; the second failure in a
                     // row (or the end of the quick tries) looks for a checked replacement in the folder.
                     val attempt = recoveryAttempt.get() + 1
-                    val switch = failedId != null && coreFailureSwitches(failedId, attempt)
+                    val switch = coreFailureSwitches(failedId, attempt)
                     if (switch) {
-                        penalties.fail(failedId!!, System.currentTimeMillis())
-                    } else if (failedId != null && attempt > SimpleRecovery.QUICK_ATTEMPTS) {
+                        penalties.fail(failedId, System.currentTimeMillis())
+                    } else if (attempt > SimpleRecovery.QUICK_ATTEMPTS) {
                         penalties.fail(failedId, System.currentTimeMillis())
                         silentRounds.incrementAndGet()
                     }
-                    val swapped = switch && tryFailover(failedId!!, ticket)
+                    val swapped = switch && tryFailover(failedId, ticket)
                     if (!wantsSession(ticket)) return@search
                     if (switch && !swapped) silentRounds.incrementAndGet()
                     // The old code waited for a "попытки исчерпаны" message nobody produced: a failed tunnel stayed off.
@@ -405,6 +432,7 @@ class DesktopController(
             if (status == TunnelStatus.STOPPED && lastStatus != TunnelStatus.STOPPED) {
                 mutable.update { it.copy(healthMessage = "", reachability = TunnelReachability.UNCHECKED, tunnelLatencyMs = null, tried = null) }
             }
+            lastNativeAttempt = observedTunnel.attemptId
             lastStatus = status
             updateAppTraffic()
             try { Thread.sleep(1_200) } catch (_: InterruptedException) { break }
@@ -417,14 +445,21 @@ class DesktopController(
      * LerNET's own requests: through the running connection, refused while it is wanted but not
      * running (starting, recovering, waiting for a retry), direct only when it is off.
      */
-    private fun recordHealth(evidence: TunnelReachability, detail: String, latency: Long? = null) {
+    private fun recordHealth(connection: WindowsSimpleConnection, evidence: TunnelReachability, detail: String,
+                             latency: Long? = null) = synchronized(connectLock) {
+        if (!wantsSession(connection.intentGeneration) || tunnel.captureRunningLaunch() !== connection.launch)
+            return@synchronized
         if (evidence == TunnelReachability.VERIFIED || evidence == TunnelReachability.NO_REPLY)
-            activeSimpleConnection?.profileId?.let { recordMember(it, latency) }
+            recordMember(connection.profileId, latency)
         if (state.value.reachability != evidence) {
             tunnel.logDiagnostic(DiagnosticJournal.wire(DiagEvent.PROBE_RESULT, DiagKind.EDGE,
-                "stage" to "tunnel", "outcome" to evidence.name.lowercase(), "session" to connectGeneration.get().toString()))
+                "stage" to "tunnel", "outcome" to evidence.name.lowercase(), "session" to connection.intentGeneration.toString()))
         }
-        mutable.update { it.copy(reachability = evidence, healthMessage = detail, tunnelLatencyMs = latency) }
+        if (evidence == TunnelReachability.VERIFIED) onConfigWorks(connection.profileId)
+        mutable.update { it.copy(reachability = evidence, healthMessage = detail, tunnelLatencyMs = latency,
+            tried = it.tried.takeUnless { evidence == TunnelReachability.VERIFIED }) }
+        connection.launch.quick?.observe(QuickReading(connection.profileId, VpnStatus.running(evidence), detail))
+        Unit
     }
 
     private fun updateAppTraffic() {
@@ -450,10 +485,8 @@ class DesktopController(
     @Volatile private var subscriptionSchedule: Thread? = null
     private val connectBusy = AtomicBoolean(false)
     private val switchBusy = AtomicBoolean(false)
-    private val connectGeneration = AtomicLong()
     private val probeSequence = AtomicLong()
     private val probeTickets = ConcurrentHashMap<String, Long>()
-    private val connectLock = Any()
     private val coreInstallLock = Any()
     private val probePool = Executors.newFixedThreadPool(3) { task ->
         Thread(task, "lernet-windows-probe").apply { isDaemon = true }
@@ -796,13 +829,46 @@ class DesktopController(
 
     fun selectFolder(id: String) {
         val saved = state.value.saved
-        val folder = saved.groups.firstOrNull { it.id == id } ?: return
-        val members = saved.profiles.filter { it.groupId == id }.map { it.id }
-        val current = saved.selectedProfileId?.takeIf { it in members && desiredConnection }
-        val next = current ?: folder.connection.ranked(members, samples = memberHealth, nowMs = System.currentTimeMillis()).firstOrNull()
-            ?: return
+        val next = folderMember(saved, id) ?: return
         if (saved.selectedProfileId == next) change { it.copy(selectedFolderId = id) }
         else reconfigureConnection { it.copy(selectedProfileId = next, selectedFolderId = id) }
+    }
+
+    private fun folderMember(saved: StoredState, id: String): String? {
+        val folder = saved.groups.firstOrNull { it.id == id } ?: return null
+        val members = saved.profiles.filter { it.groupId == id }.map { it.id }
+        val current = saved.selectedProfileId?.takeIf { it in members && desiredConnection }
+        return current ?: folder.connection.ranked(members, samples = memberHealth, nowMs = System.currentTimeMillis()).firstOrNull()
+    }
+
+    internal suspend fun quickSelect(id: String, folder: Boolean): QuickResult {
+        val expected = connectGeneration.get()
+        val ui = state.value
+        val saved = ui.saved
+        val member = if (folder) folderMember(saved, id) else saved.profiles.firstOrNull { it.id == id }?.id
+        if (member == null) return QuickResult.Refused("Источник больше не доступен.")
+        if (expertReserved.get()) return QuickResult.Refused("Выходами управляет Эксперт.")
+        val initial = tunnel.state.value
+        val status = ui.vpnStatus(initial)
+        if (status == VpnStatus.STOPPING || status == VpnStatus.STOP_FAILED) return QuickResult.Refused(status.text)
+        if (switchBusy.get() || connectBusy.get()) return QuickResult.Refused("Уже выполняется переключение.")
+        val folderId = id.takeIf { folder }
+        val same = if (status == VpnStatus.OFF) saved.selectedProfileId == member else runningProfileId() == member
+        if (same && saved.selectedFolderId == folderId) return QuickResult.Current
+        val updated: (StoredState) -> StoredState = { it.copy(selectedProfileId = member, selectedFolderId = folderId) }
+        if (same || status == VpnStatus.OFF) {
+            return if (change(updated)) QuickResult.Selected else QuickResult.Refused(state.value.message)
+        }
+        simpleRestriction()?.let { return QuickResult.Refused(it) }
+        val target = saved.profiles.first { it.id == member }
+        if (DesktopStartup.needsElevation(updated(saved), WindowsElevation.isElevated) &&
+            (target.modeOverride == RunMode.FULL_VPN.name || !DesktopStartup.needsElevation(saved, elevated = false))) {
+            return QuickResult.Refused("Для VPN этого конфига нужны права администратора. Откройте настройки подключения LerNET и выберите режим VPN.")
+        }
+        val attempt = QuickAttempt(member)
+        if (!reconfigureConnection(attempt, expected, updated))
+            attempt.refuse("Не удалось начать переключение.")
+        return attempt.await()
     }
 
     private fun recordMember(id: String, latencyMs: Long?) {
@@ -821,7 +887,7 @@ class DesktopController(
 
     /** Persist the requested VPN mode before UAC starts a second process. */
     fun prepareVpnElevation(profile: StoredProfile?): Boolean = synchronized(connectLock) {
-        connectGeneration.incrementAndGet()
+        advanceIntent()
         change { it.withMode(profile, RunMode.FULL_VPN) }
     }
 
@@ -838,36 +904,62 @@ class DesktopController(
         }) }
     }
 
-    private fun reconfigureConnection(update: (StoredState) -> StoredState) {
-        if (!switchBusy.compareAndSet(false, true)) return
-        val restart = synchronized(connectLock) {
-            connectGeneration.incrementAndGet()
-            !expertReserved.get() && tunnel.state.value.status in
+    private fun reconfigureConnection(
+        quick: QuickAttempt? = null, expected: Long? = null, update: (StoredState) -> StoredState,
+    ): Boolean {
+        if (!switchBusy.compareAndSet(false, true)) return false
+        val ticket: Long
+        val restart: Boolean
+        synchronized(connectLock) {
+            if (expected != null && connectGeneration.get() != expected) {
+                switchBusy.set(false)
+                quick?.refuse("Состояние сеанса изменилось.")
+                return false
+            }
+            ticket = advanceIntent(quick)
+            restart = !expertReserved.get() && tunnel.state.value.status in
                 setOf(TunnelStatus.STARTING, TunnelStatus.RUNNING, TunnelStatus.RECONNECTING)
         }
-        if (!restart) {
-            try { synchronized(connectLock) { change(update) } } finally { switchBusy.set(false) }
-            return
+
+        fun applySelection() = synchronized(connectLock) {
+            if (connectGeneration.get() != ticket) return@synchronized false
+            if (restart) {
+                desiredConnection = false
+                check(tunnel.stop(waitForExit = true)) { "Не удалось остановить предыдущее подключение" }
+            }
+            if (!change(update)) {
+                val reason = state.value.message.ifBlank { "Не удалось сохранить выбранный источник" }
+                if (restart) error(reason)
+                quick?.refuse(reason)
+                return@synchronized false
+            }
+            if (restart || quick != null) connectInternal(resetFailover = true, quick = quick)
+            true
         }
-        mutable.update { it.copy(busy = true, changingConnection = true, message = "Переключаем подключение") }
+
+        if (!restart) {
+            try { return applySelection() } finally { switchBusy.set(false) }
+        }
+        mutable.update { it.copy(busy = true, changingConnection = true, connectionError = null, message = "Переключаем подключение") }
         thread(name = "lernet-windows-switch", isDaemon = true) {
             try {
-                synchronized(connectLock) {
-                    desiredConnection = false
-                    connectGeneration.incrementAndGet()
-                    check(tunnel.stop(waitForExit = true)) { "Не удалось остановить предыдущее подключение" }
-                }
-                check(change(update)) { state.value.message.ifBlank { "Не удалось сохранить выбранный источник" } }
-                connectInternal(resetFailover = true)
+                applySelection()
             } catch (error: Exception) {
-                desiredConnection = false
-                releaseGuard()
-                reportConnectionError(app.lernet.engine.text.UserText.of(error, "Не удалось переключить подключение"))
+                val reason = app.lernet.engine.text.UserText.of(error, "Не удалось переключить подключение")
+                quick?.refuse(reason)
+                synchronized(connectLock) {
+                    if (ticket == connectGeneration.get()) {
+                        desiredConnection = false
+                        releaseGuard()
+                        reportConnectionError(reason)
+                    }
+                }
             } finally {
                 switchBusy.set(false)
                 if (!connectBusy.get()) mutable.update { it.copy(busy = false, changingConnection = false) }
             }
         }
+        return true
     }
 
     fun rename(profileId: String, name: String) = change { saved ->
@@ -1295,26 +1387,42 @@ class DesktopController(
         }
         sessionMarks.vpnWanted()
         synchronized(connectLock) {
-            if (expertReserved.get()) connectGeneration.incrementAndGet()
+            if (expertReserved.get()) advanceIntent()
         }
         connectInternal(resetFailover = true)
     }
 
+    /** All intent changes share connectLock with stop, launch admission, and the health acknowledgement. */
+    private fun advanceIntent(quick: QuickAttempt? = null, reason: String = "Состояние сеанса изменилось."): Long {
+        if (pendingQuick !== quick) pendingQuick?.refuse(reason)
+        pendingQuick = quick
+        return connectGeneration.incrementAndGet()
+    }
+
     private fun wantsSession(ticket: Long) = desiredConnection && !expertReserved.get() && connectGeneration.get() == ticket
 
-    private fun connectInternal(resetFailover: Boolean, holdOnError: Boolean = false, expectedGeneration: Long? = null) {
-        simpleRestriction()?.let { reportConnectionError(it); return }
+    private fun connectInternal(resetFailover: Boolean, holdOnError: Boolean = false, expectedGeneration: Long? = null,
+                                quick: QuickAttempt? = null) {
+        fun reject(reason: String) {
+            quick?.refuse(reason)
+            reportConnectionError(reason)
+        }
+        simpleRestriction()?.let { reject(it); return }
         if (expertReserved.get()) {
-            reportConnectionError("Устройством управляет Эксперт. Остановите его перед включением обычного VPN.")
+            reject("Устройством управляет Эксперт. Остановите его перед включением обычного VPN.")
             return
         }
         if (loaded.isFailure) {
-            reportConnectionError("Файл конфигов повреждён. Сохранение отключено до восстановления данных.")
+            reject("Файл конфигов повреждён. Сохранение отключено до восстановления данных.")
             return
         }
-        if (!connectBusy.compareAndSet(false, true)) return
+        if (!connectBusy.compareAndSet(false, true)) {
+            quick?.refuse("Уже выполняется подключение.")
+            return
+        }
         if (tunnel.state.value.status in setOf(TunnelStatus.STARTING, TunnelStatus.RUNNING, TunnelStatus.RECONNECTING, TunnelStatus.STOPPING) ||
             tunnel.state.value.failure == TunnelFailure.STOP_UNCONFIRMED) {
+            quick?.refuse("Предыдущее подключение ещё не остановлено.")
             connectBusy.set(false)
             return
         }
@@ -1330,17 +1438,18 @@ class DesktopController(
             }
             if (expertReserved.get()) {
                 connectBusy.set(false)
-                reportConnectionError("Устройством управляет Эксперт. Остановите его перед включением обычного VPN.")
+                reject("Устройством управляет Эксперт. Остановите его перед включением обычного VPN.")
                 return
             }
             desiredConnection = true
-            connectGeneration.incrementAndGet()
+            advanceIntent(quick)
         }
         updateAppTraffic()
         val savedAtStart = state.value.saved
         val profileAtStart = savedAtStart.profiles.firstOrNull { it.id == savedAtStart.selectedProfileId }
         mutable.update { it.copy(busy = true, changingConnection = true, recoveryPending = false, waitingForNetwork = false, message = "Готовим подключение",
-            reachability = TunnelReachability.UNCHECKED, healthMessage = "", tunnelLatencyMs = null, connectionError = null) }
+            reachability = TunnelReachability.UNCHECKED, healthMessage = "", tunnelLatencyMs = null, connectionError = null,
+            tried = it.tried.takeUnless { resetFailover }, hold = it.hold.takeUnless { resetFailover }) }
         thread(name = "lernet-windows-connect", isDaemon = true) {
             var routeErrorOwner: String? = null
             try {
@@ -1357,17 +1466,16 @@ class DesktopController(
                 // The path check sends packets past the VPN: only the «Проверить путь» button starts it.
                 prepareRuleSets()
                 tunnel.journalMaxMb = savedAtStart.journalMaxMb
-                val path = synchronized(coreInstallLock) { BundledCore.install(store.workDirectory()) }
+                val path = synchronized(coreInstallLock) { coreExecutable(store.workDirectory()) }
                 synchronized(connectLock) {
                     synchronized(this) {
                         if (connectGeneration.get() != ticket || expertReserved.get()) return@thread
                         simpleRestriction()?.let { error(it) }
                         check(state.value.saved == savedAtStart) { "Настройки изменились во время подготовки. Повторите подключение." }
                         check(tunnel.stop(waitForExit = true)) { "Не удалось остановить предыдущее подключение" }
-                        val launch = WindowsLaunchSnapshot(path, assembled.json)
+                        val launch = WindowsLaunchSnapshot(path, assembled.json, quick)
                         val profile = checkNotNull(profileAtStart)
                         val runMode = DesktopRunMode.effective(profile.modeOverride ?: savedAtStart.mode, WindowsElevation.isElevated)
-                        activeSimpleConnection = WindowsSimpleConnection(launch, profile.id, runMode, savedAtStart, ticket)
                         // Close Windows outside LerNET before the core exists, and keep it closed across restarts.
                         if (runMode == RunMode.FULL_VPN && savedAtStart.crashGuard) {
                             showGuard(simpleGuard.engage(path.toAbsolutePath().toString()))
@@ -1379,13 +1487,15 @@ class DesktopController(
                         updateAppTraffic()
                         keyOf(profile)?.let { handshakeBudget.record(it, System.currentTimeMillis()) }
                         lastRestartAt = System.currentTimeMillis()
-                        tunnel.start(launch)
+                        val nativeAttempt = tunnel.start(launch)
+                        activeSimpleConnection = WindowsSimpleConnection(launch, profile.id, runMode, savedAtStart, ticket, nativeAttempt)
                     }
                 }
                 mutable.update { it.copy(message = "Запускаем VPN") }
             } catch (error: Exception) {
                 if (connectGeneration.get() == ticket) {
                     val reason = app.lernet.engine.text.UserText.of(error, "Не удалось запустить VPN")
+                    quick?.refuse(reason)
                     if (holdOnError && desiredConnection && !expertReserved.get()) {
                         // A recovery/failover start failed while the VPN is wanted: keep Windows closed and retry.
                         tunnel.logDiagnostic("Повторный запуск не удался: $reason")
@@ -1591,7 +1701,7 @@ class DesktopController(
             val next = synchronized(connectLock) {
                 if (!wantsSession(ticket)) return
                 if (!tunnel.stop(waitForExit = true)) return
-                connectGeneration.incrementAndGet()
+                advanceIntent()
             }
             connectInternal(resetFailover = false, holdOnError = true, expectedGeneration = next)
             return
@@ -1711,7 +1821,7 @@ class DesktopController(
                         scheduleRecovery("Не удалось сохранить выбранный запасной конфиг", ticket)
                         return false
                     }
-                    connectGeneration.incrementAndGet()
+                    advanceIntent()
                 }
                 tunnel.logDiagnostic(RestartLog.line("switch", 0, 0L, "from=${failed.id} to=${candidate.id}"))
                 silentRounds.set(0)
@@ -1781,7 +1891,7 @@ class DesktopController(
         tunnel.noteUserStop()
         synchronized(connectLock) {
             desiredConnection = false
-            connectGeneration.incrementAndGet()
+            advanceIntent(reason = "Сеанс остановлен.")
             recoveryTimer.cancel()
             tunnel.stop()
             // Stop means normal connectivity right away, with nothing left blocked.
@@ -1793,9 +1903,12 @@ class DesktopController(
             changingConnection = false, reachability = TunnelReachability.UNCHECKED, healthMessage = "", tunnelLatencyMs = null) }
     }
 
-    internal fun runningProfileId(): String? = synchronized(connectLock) {
-        val connection = activeSimpleConnection ?: return@synchronized null
-        connection.profileId.takeIf { desiredConnection && tunnel.captureRunningLaunch() === connection.launch }
+    internal fun runningProfileId(): String? {
+        if (state.value.changingConnection || tunnel.state.value.status != TunnelStatus.RUNNING) return null
+        return synchronized(connectLock) {
+            val connection = activeSimpleConnection ?: return@synchronized null
+            connection.profileId.takeIf { desiredConnection && tunnel.captureRunningLaunch() === connection.launch }
+        }
     }
 
     /** Report only a running VPN whose profile/settings still match the applied launch. */
@@ -1813,7 +1926,7 @@ class DesktopController(
         synchronized(connectLock) {
             check(expertReserved.compareAndSet(false, true)) { "Эксперт уже запускается" }
             val oldGeneration = connectGeneration.get()
-            val nextGeneration = connectGeneration.incrementAndGet()
+            val nextGeneration = advanceIntent()
             simpleRestoreLease = WindowsSimpleRestoreLease.capture(activeSimpleConnection, tunnel.captureRunningLaunch(),
                 desiredConnection, oldGeneration, nextGeneration, state.value.saved)
             desiredConnection = false
@@ -1847,13 +1960,13 @@ class DesktopController(
                         return@restore
                     }
                     val previous = lease.connection
-                    val ticket = connectGeneration.incrementAndGet()
+                    val ticket = advanceIntent()
                     desiredConnection = true
                     sessionMarks.vpnWanted()
-                    activeSimpleConnection = WindowsSimpleConnection(previous.launch, previous.profileId, previous.mode,
-                        previous.desiredSnapshot, ticket)
                     try {
-                        tunnel.start(previous.launch)
+                        val nativeAttempt = tunnel.start(previous.launch)
+                        activeSimpleConnection = WindowsSimpleConnection(previous.launch, previous.profileId, previous.mode,
+                            previous.desiredSnapshot, ticket, nativeAttempt)
                         mutable.update { it.copy(message = "Эксперт не запущен · восстанавливаем предыдущее подключение") }
                     } catch (error: Exception) {
                         desiredConnection = false
@@ -1897,7 +2010,7 @@ class DesktopController(
     override fun close() {
         val stopped = synchronized(connectLock) {
             desiredConnection = false
-            connectGeneration.incrementAndGet()
+            advanceIntent()
             val confirmed = tunnel.stop(waitForExit = true)
             releaseGuard()
             confirmed

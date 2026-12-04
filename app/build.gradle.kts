@@ -12,6 +12,7 @@ plugins {
 val packEmuAbis =
     providers.gradleProperty("emuAbis").orElse("false").get().toBoolean()
 val lernetVersion = providers.gradleProperty("lernetVersion").get()
+val buildLabel = providers.gradleProperty("lernetBuildLabel").getOrElse(lernetVersion)
 
 val signingStore = providers.gradleProperty("lernetSigningStore").orNull?.let(rootProject::file)
 val signingPropertiesFile = signingStore?.resolveSibling("signing.properties") ?: rootProject.file(".release/signing.properties")
@@ -32,8 +33,8 @@ android {
         applicationId = "app.lernet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 135
-        versionName = lernetVersion
+        versionCode = 136
+        versionName = buildLabel
         buildConfigField("String", "GIT_SHA", "\"${gitHeadSha()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -154,6 +155,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.truth)
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.androidx.compose.bom))

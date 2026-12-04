@@ -9,11 +9,17 @@ import android.content.*
 import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.*
 import android.widget.TextView
+import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import app.lernet.engine.ConnectionController
+import app.lernet.engine.policy.EdgeLight
+import app.lernet.engine.policy.edgeLights
+import app.lernet.engine.policy.edgeLink
+import app.lernet.ui.motion.systemMotionReduced
 import app.lernet.engine.redact.LerNetLog
 import app.lernet.settings.SettingsStore
 import app.lernet.vpn.expert.*
@@ -28,8 +34,9 @@ import kotlinx.coroutines.flow.*
 class EdgeAlert @Inject constructor(@ApplicationContext private val context: Context,
     private val settings: SettingsStore, private val controller: ConnectionController) {
     private val manager = context.getSystemService(WindowManager::class.java)
-    private var marker: TextView? = null
-    private var current: String? = null
+    private var marker: EdgeMarkerSurface? = null
+    private var current = ""
+    private var light = EdgeLight.Hidden
     private var session: Job? = null
     private var foreground = 0
 
@@ -66,13 +73,19 @@ class EdgeAlert @Inject constructor(@ApplicationContext private val context: Con
                     false
                 }
                 try {
-                    combine(controller.snapshot, ExpertNotificationFeed.status) { simple, expert ->
+                    val links = combine(controller.snapshot, ExpertNotificationFeed.status, ExpertNotificationFeed.link) { simple, expert, link ->
                         if (ExpertVpnSession.isOwned) {
-                            if (expertNeedsAttention(expert)) context.getString(ExpertVpnNotification.label(expert)) else null
-                        } else simple.vpnStatus.takeIf { it.needsAttention }?.text
-                    }.distinctUntilChanged().collect { current = it; refresh() }
+                            context.getString(ExpertVpnNotification.label(expert)) to link
+                        } else simple.vpnStatus.text to simple.vpnStatus.edgeLink
+                    }.distinctUntilChanged().onEach { (text, _) -> current = text; refresh() }.map { it.second }
+                    val reduced = combine(settings.settings.map { it.reduceMotion }, systemMotionReduced(context)) { app, system -> app || system }
+                    edgeLights(links, reduced, SystemClock::elapsedRealtime).collect { frame ->
+                        val visibilityChanged = light.visible != frame.visible
+                        light = frame
+                        if (visibilityChanged) refresh() else marker?.show(light, current)
+                    }
                 } finally {
-                    current = null
+                    light = EdgeLight.Hidden
                     remove()
                     if (watchingPermission) runCatching { ops.stopWatchingMode(permission) }
                         .onFailure { LerNetLog.w("LerNet.Edge", "overlay permission observer cleanup", it) }
@@ -88,16 +101,15 @@ class EdgeAlert @Inject constructor(@ApplicationContext private val context: Con
     }
 
     private fun refresh() {
-        val status = current
-        if (status == null || foreground > 0 || !Settings.canDrawOverlays(context) ||
+        if (!light.visible || foreground > 0 || !Settings.canDrawOverlays(context) ||
             context.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
             !context.getSystemService(PowerManager::class.java).isInteractive) { remove(); return }
-        marker?.let { it.contentDescription = "LerNET · $status"; return }
+        marker?.let { it.show(light, current); return }
         val dp = context.resources.displayMetrics.density
-        val view = edgeMarker(context, status) {
-            runCatching { context.startActivity(QuickPanelActivity.intent(context, false)) }
+        val view = EdgeMarkerSurface(context) {
+            runCatching { context.startActivity(QuickPanelActivity.intent(context, true)) }
                 .onFailure { LerNetLog.w("LerNet.Edge", "quick panel unavailable", it) }
-        }
+        }.apply { show(light, current) }
         val params = WindowManager.LayoutParams((48*dp).toInt(), (58*dp).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply {
@@ -105,6 +117,22 @@ class EdgeAlert @Inject constructor(@ApplicationContext private val context: Con
         }
         runCatching { manager.addView(view, params); marker = view }
             .onFailure { LerNetLog.w("LerNet.Edge", "overlay unavailable", it) }
+    }
+}
+
+internal class EdgeMarkerSurface(context: Context, onOpen: () -> Unit) : FrameLayout(context) {
+    private val lens = edgeMarker(context, "", onOpen)
+    init { addView(lens, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+
+    fun show(light: EdgeLight, status: String) = with(lens) {
+        alpha = light.brightness
+        val label = if (light.recovering) "Связь восстановлена" else status
+        val glyph = if (light.recovering) "✓" else "!"
+        if (contentDescription != "LerNET · $label") contentDescription = "LerNET · $label"
+        if (text.toString() != glyph) {
+            text = glyph
+            setTextColor(if (light.recovering) Color.rgb(166, 230, 202) else Color.rgb(255, 215, 164))
+        }
     }
 }
 

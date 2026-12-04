@@ -46,6 +46,8 @@ import app.lernet.engine.policy.TunnelReachability
 import app.lernet.engine.policy.VpnAction
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.VpnTone
+import app.lernet.engine.policy.EdgeLink
+import app.lernet.engine.policy.edgeLink
 import app.lernet.engine.policy.PultStatus
 
 import app.lernet.ui.controls.ConnectionPowerButton
@@ -288,7 +290,7 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     var homeRequest by remember { mutableIntStateOf(0) }
     var expertHomeRequested by remember { mutableStateOf(false) }
     var expertExitsRequested by remember { mutableStateOf(false) }
-    var quick by remember { mutableStateOf<Boolean?>(null) }
+    var quick by remember { mutableStateOf(false) }
     // G1 as on the phone: the strip is for the other pages; the basic home says the state under its button.
     var expertConfirm by remember { mutableStateOf<ExpertIntent?>(null) }
     var expertImport by remember { mutableStateOf<ExpertArchivePreview?>(null) }
@@ -307,19 +309,24 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
     )
     val icon = painterResource(chrome.icon)
     val expertOwns = expertUi?.phase?.let { it != ExpertPhase.STOPPED } == true
-    val showExits = { quick = null; visible = true; expertTab = true; expertExitsRequested = true }
-    val linkTrouble = if (expertOwns) expertUi?.phase == ExpertPhase.FAILED ||
-        expertUi?.tunnelHealth == app.lernet.engine.policy.ExpertTunnelHealth.ERROR else ui.vpnStatus(tunnel).needsAttention
-    DesktopQuickAccess(ui, tunnel, controller, chrome.tooltip, expertOwns, linkTrouble, quick,
-        { quick = false }, { quick = null }, showExits)
+    val showExits = { quick = false; openMainWindow(); expertTab = true; expertExitsRequested = true }
+    val link = when (expertUi?.phase) {
+        null, ExpertPhase.STOPPED -> ui.vpnStatus(tunnel).edgeLink
+        ExpertPhase.STOPPING -> EdgeLink.INACTIVE
+        ExpertPhase.STARTING -> EdgeLink.CHECKING
+        ExpertPhase.FAILED -> EdgeLink.LOST
+        else -> expertUi.tunnelHealth.edgeLink(expertUi.networkReason != null)
+    }
+    DesktopQuickAccess(ui, controller, chrome.tooltip, expertOwns, link, quick,
+        { quick = true }, { quick = false }, showExits)
     Tray(
         icon = icon,
         tooltip = chrome.tooltip,
         onAction = openMainWindow,
         menu = {
             Item("Открыть", onClick = openMainWindow)
-            Item(chrome.tooltip, onClick = { quick = false })
-            Item(if (expertOwns) "Выходы схемы" else "Сменить конфиг", onClick = { if (expertOwns) showExits() else quick = true })
+            Item(if (expertOwns) chrome.tooltip else "Статус и конфиги", onClick = { quick = true })
+            if (expertOwns) Item("Выходы схемы", onClick = showExits)
             Item("Анализ сети", onClick = { networkWindowOpen = true })
             // Audit G7: «Подключить» or «Отключить» by the state, like the phone's notification.
             val expertOn = expertUi?.phase in setOf(ExpertPhase.RUNNING, ExpertPhase.STARTING, ExpertPhase.APPLYING, ExpertPhase.FAILED)

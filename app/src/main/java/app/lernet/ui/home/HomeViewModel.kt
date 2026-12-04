@@ -25,6 +25,12 @@ import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.RunMode
 import app.lernet.engine.policy.VpnAction
+import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.QuickAttempt
+import app.lernet.engine.policy.QuickResult
+import app.lernet.engine.policy.QuickSwitch
+import kotlinx.coroutines.selects.select
+import app.lernet.vpn.expert.ExpertVpnSession
 import app.lernet.engine.log.CrashTrail
 import app.lernet.engine.log.JournalCeiling
 import app.lernet.engine.net.OutboundEndpoint
@@ -41,6 +47,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
@@ -163,6 +170,7 @@ sealed class HomeIntent {
 
 sealed class HomeEvent {
     data object RequestVpnPermission : HomeEvent()
+    data object RequestQuickVpnPermission : HomeEvent()
 
     /** Android 13+: offer the notification permission once, before the first connection. */
     data object RequestNotificationPermission : HomeEvent()
@@ -685,6 +693,67 @@ class HomeViewModel @Inject constructor(
         settingsStore.setActiveProfile(id, folderId)
     }
 
+    val quickSwitch = QuickSwitch(viewModelScope)
+    private var quickPermission: CompletableDeferred<Boolean>? = null
+
+    fun onQuickVpnPermissionResult(granted: Boolean) {
+        val pending = quickPermission ?: return
+        quickPermission = null
+        pending.complete(granted)
+    }
+
+    private suspend fun awaitQuickPermission(attempt: QuickAttempt) {
+        if (quickPermission != null) {
+            attempt.refuse("Дождитесь ответа на открытый запрос Android.")
+            return
+        }
+        val answer = CompletableDeferred<Boolean>()
+        quickPermission = answer
+        events.emit(HomeEvent.RequestQuickVpnPermission)
+        select<Unit> {
+            attempt.result.onAwait { }
+            answer.onAwait { granted -> if (!granted) attempt.refuse("Android не разрешил запуск VPN.") }
+        }
+        // A stopped attempt leaves the launcher occupied until Android returns its own result.
+    }
+
+    fun quickSelect(id: String, folder: Boolean, name: String) = quickSwitch.pick(name) {
+        val epoch = controller.intentEpoch
+        if (ExpertVpnSession.isOwned) return@pick QuickResult.Refused("Выходами управляет Эксперт.")
+        val profiles = repository.profiles.first()
+        val folderId = id.takeIf { folder }
+        val member = if (folder) repository.groups.first().firstOrNull { it.id == id }?.let { folderMember(it, profiles) }
+            else profiles.firstOrNull { it.id == id }?.id
+        if (member == null) return@pick QuickResult.Refused("Источник больше не доступен.")
+        val before = controller.snapshot.value
+        val status = before.vpnStatus
+        if (status == VpnStatus.STOPPING || status == VpnStatus.STOP_FAILED) return@pick QuickResult.Refused(status.text)
+        val saved = settingsStore.settings.first()
+        val same = if (status == VpnStatus.OFF) saved.activeProfileId == member
+            else before.activeProfileId == member && isSessionActive(before.state)
+        if (same && saved.selectedFolderId == folderId) return@pick QuickResult.Current
+        if (epoch != controller.intentEpoch) return@pick QuickResult.Refused("Состояние сеанса изменилось.")
+        if (same || status == VpnStatus.OFF) {
+            expertCoordinator.noteSimpleModeIntent()
+            settingsStore.setActiveProfile(member, folderId)
+            return@pick QuickResult.Selected
+        }
+        val attempt = controller.reserveQuick(member, epoch)
+        try {
+            val mode = RunMode.resolve(profiles.first { it.id == member }.modeOverride, saved.mode)
+            if (attempt.result.isActive && mode == RunMode.FULL_VPN && android.net.VpnService.prepare(appContext) != null)
+                awaitQuickPermission(attempt)
+            if (ExpertVpnSession.isOwned) attempt.refuse("Выходами управляет Эксперт.")
+            if (attempt.result.isActive) {
+                settingsStore.setActiveProfile(member, folderId)
+                startEngine(member, attempt)
+            }
+            attempt.await()
+        } finally {
+            attempt.refuse("Выбор конфига завершён.")
+        }
+    }
+
     private suspend fun requestMode(mode: RunMode) {
         val current = state.value
         if (current.effectiveMode == mode) return
@@ -803,10 +872,15 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private suspend fun startEngine(profileId: String? = null) {
+    private suspend fun startEngine(profileId: String? = null, quick: QuickAttempt? = null) {
+        if (quick?.result?.isCompleted == true) return
         expertCoordinator.noteSimpleModeIntent()
         AlwaysOnOffer.cancel(appContext)
-        val request = readConnectionRequest(profileId) ?: return
+        val request = readConnectionRequest(profileId)
+        if (request == null || quick != null && request.profile.id != quick.member) {
+            quick?.refuse("Выбранный конфиг больше не доступен.")
+            return
+        }
         val profile = request.profile
         val settings = request.settings
         (appContext as LerNetApp).logStore.armCrashWatch()
@@ -819,7 +893,8 @@ class HomeViewModel @Inject constructor(
         LerNetLog.i(TAG, "ui startEngine profile=${profile.id} mode=${request.mode} routes=$ownerId")
         controller.connect(
             profile, nodes, request.mode, settings.logLevel,
-            settings.engineDefaults,
+            quick = quick,
+            defaults = settings.engineDefaults,
             // A fresh random pair for every connection unless the user saved their own.
             userProxy = LocalProxyAccess.forUserProxy(settings.proxyUsername, settings.proxyPassword),
         )

@@ -135,7 +135,7 @@ fun DesktopExpert(
         }
     }
     Row(
-        modifier.fillMaxSize().instrumentDesk().onPreviewKeyEvent { event ->
+        modifier.fillMaxSize().onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown &&
                 event.isCtrlPressed &&
                 event.key == Key.S &&
@@ -151,7 +151,7 @@ fun DesktopExpert(
         },
     ) {
         if (dockLibrary) { library(); app.lernet.desktop.PaneGrip(true, panes) }
-        Column(Modifier.weight(1f).fillMaxHeight()) {
+        Column(Modifier.weight(1f).fillMaxHeight().instrumentDesk()) {
             androidx.compose.runtime.CompositionLocalProvider(app.lernet.desktop.LocalDesktopHeaderActions provides
                 app.lernet.desktop.DesktopHeaderActions(
                     library = { if (panes.canDockLibrary) paneSettings.libraryHidden = dockLibrary else libraryOpen = true },
@@ -167,7 +167,7 @@ fun DesktopExpert(
                         val choices = remember(state.templateChoices) { state.templateChoices.map { it.id to it.name } }
                         ExpertTemplatePicker(choices, state.selectedTemplateId, onChange = onTemplateChange, compact = true,
                             enabled = !state.busy && state.phase !in setOf(ExpertPhase.STARTING, ExpertPhase.STOPPING),
-                            modifier = Modifier.widthIn(max = if (smallHeader) 130.dp else 165.dp), protectedId = state.appliedTemplateId)
+                            modifier = Modifier.widthIn(max = if (smallHeader) 194.dp else 236.dp), protectedId = state.appliedTemplateId)
                     }
                     Spacer(Modifier.weight(1f))
                     ExpertWorkspaceMenu(state, onIntent, smallHeader, openPage, configLibrary != null) { confirmation = ExpertIntent.RestoreAppliedToDraft }

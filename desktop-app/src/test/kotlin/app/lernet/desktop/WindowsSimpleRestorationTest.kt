@@ -24,7 +24,7 @@ class WindowsSimpleRestorationTest {
         mode = RunMode.FULL_VPN.name,
     )
     private val launch = WindowsLaunchSnapshot(Path.of("exact-old-core.exe"), "exact old private configuration")
-    private val connection = WindowsSimpleConnection(launch, "original", RunMode.FULL_VPN, saved, 12)
+    private val connection = WindowsSimpleConnection(launch, "original", RunMode.FULL_VPN, saved, 12, 1)
 
     @Test
     fun failedExpertStartCanRestoreOnlyTheExactRunningSimpleLaunch() {
@@ -244,7 +244,7 @@ class WindowsSimpleRestorationTest {
         { _, _ -> fake }, { _, args -> if (args.first() == "version") WindowsBoxProcess.PINNED_CORE_VERSION else "" }, 0
     )
 
-    private class FakeProcess(private val terminateOnDestroy: Boolean = true, private val logInput: String = "") : Process() {
+    internal class FakeProcess(private val terminateOnDestroy: Boolean = true, private val logInput: String = "") : Process() {
         private val closed = CountDownLatch(1)
         val logReadCompleted = CountDownLatch(1)
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()

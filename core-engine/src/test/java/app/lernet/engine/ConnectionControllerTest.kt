@@ -17,6 +17,8 @@ import app.lernet.engine.net.OutboundEndpoint
 import app.lernet.engine.net.VpnGuard
 import app.lernet.engine.policy.TunnelProbeSchedule
 import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.policy.QuickResult
+import kotlinx.coroutines.flow.map
 import app.lernet.engine.policy.ManualFailoverGroup
 import app.lernet.engine.policy.ReconnectSettings
 import com.google.common.truth.Truth.assertThat
@@ -41,6 +43,79 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConnectionControllerTest {
     private val dispatcher = StandardTestDispatcher()
+
+    @Test fun changingAWorkingSessionAcknowledgesTheRequestedProfileAndReportsEngineRefusal() = runTest(dispatcher) {
+        val engine = RecordingBoxEngine()
+        val controller = controller(this, engine, 2_500)
+        reachConnected(this, controller, engine)
+        val backup = sampleProfile().copy(id = "backup", name = "Резерв")
+        val oldEpoch = engine.lastIntent
+        val attempt = controller.reserveQuick(backup.id, controller.intentEpoch)
+        controller.connect(backup, catchAllNodes(), RunMode.FULL_VPN, quick = attempt)
+        runCurrent()
+        engine.emit(EngineEvent.Failed(ConnectionCause.TlsFailure("obsolete")), oldEpoch)
+        engine.emit(EngineEvent.Connections(true, listOf(proxyRow("stale", 500))), oldEpoch)
+        engine.emit(EngineEvent.Status(100, 500, 100, 500, 1), oldEpoch)
+        runCurrent()
+        assertThat(attempt.result.isActive).isTrue()
+        engine.emit(EngineEvent.Connections(reset = true, rows = listOf(proxyRow("target", 90))))
+        runCurrent()
+        engine.emit(EngineEvent.Status(64, 128, 64, 128, 1))
+        advanceTimeBy(TunnelProbeSchedule.SILENCE_MS + 1_000); runCurrent()
+        assertThat(attempt.await()).isEqualTo(QuickResult.Connected)
+        assertThat(controller.snapshot.value.activeProfileId).isEqualTo(backup.id)
+
+        val invalid = sampleProfile().copy(id = "invalid", outbounds = emptyList())
+        val rejected = controller.reserveQuick(invalid.id, controller.intentEpoch)
+        val starts = engine.startCount
+        controller.connect(invalid, catchAllNodes(), RunMode.FULL_VPN, quick = rejected)
+        assertThat((rejected.await() as QuickResult.Refused).reason).contains("outbound")
+        assertThat(engine.startCount).isEqualTo(starts)
+        assertThat(attempt.await()).isEqualTo(QuickResult.Connected)
+        controller.disconnect()
+    }
+
+    @Test fun sameMemberOldRunAndLateEventsCannotCompleteANewReceipt() = runTest(dispatcher) {
+        val engine = RecordingBoxEngine()
+        val controller = controller(this, engine, 2_500)
+        reachConnected(this, controller, engine)
+        val old = engine.lastIntent
+        val member = sampleProfile()
+        val attempt = controller.reserveQuick(member.id, old)
+        controller.connect(member, catchAllNodes(), RunMode.FULL_VPN, quick = attempt)
+        runCurrent()
+        engine.emit(EngineEvent.Failed(ConnectionCause.ServiceRevoked), old)
+        engine.emit(EngineEvent.Status(900, 900, 900, 900, 3), old)
+        runCurrent()
+        assertThat(attempt.result.isActive).isTrue()
+        engine.emit(EngineEvent.Failed(ConnectionCause.VpnPermissionDenied))
+        runCurrent()
+        assertThat(attempt.await()).isEqualTo(QuickResult.Refused(ConnectionCause.VpnPermissionDenied.titleRu()))
+        controller.disconnect()
+        assertThat(attempt.await()).isEqualTo(QuickResult.Refused(ConnectionCause.VpnPermissionDenied.titleRu()))
+    }
+
+    @Test fun stopRevokesAnUnstartedChoiceAndAnAlreadyLaunchedChoice() = runTest(dispatcher) {
+        val engine = RecordingBoxEngine()
+        val controller = controller(this, engine, 2_500)
+        reachConnected(this, controller, engine)
+        val target = sampleProfile().copy(id = "reserve")
+        val waiting = controller.reserveQuick(target.id, controller.intentEpoch)
+        controller.disconnect(); runCurrent()
+        controller.connect(target, catchAllNodes(), RunMode.FULL_VPN, quick = waiting)
+        runCurrent()
+        assertThat(waiting.await()).isEqualTo(QuickResult.Refused("Сеанс остановлен."))
+        assertThat(engine.startCount).isEqualTo(1)
+        reachConnected(this, controller, engine)
+        val active = controller.reserveQuick(target.id, controller.intentEpoch)
+        controller.connect(target, catchAllNodes(), RunMode.FULL_VPN, quick = active); runCurrent()
+        val retired = engine.lastIntent
+        controller.disconnect()
+        engine.emit(EngineEvent.Failed(ConnectionCause.TlsFailure("late")), retired)
+        runCurrent()
+        assertThat(active.await()).isEqualTo(QuickResult.Refused("Сеанс остановлен."))
+        assertThat(controller.snapshot.value.state).isEqualTo(ConnectionState.DISCONNECTED)
+    }
 
     @Test
     fun persistentSystemRestoreUsesExactCompiledSessionAndRespectsIntentGate() = runTest(dispatcher) {
@@ -1546,7 +1621,7 @@ private class RecordingBoxEngine(
     /** Result of a check through a folder backup carried in the running core; null = [probeResult]. */
     private val standbyProbe: (String) -> Result<Int>? = { null },
 ) : BoxEngine {
-    private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 16)
+    private val _events = MutableSharedFlow<EngineSignal>(extraBufferCapacity = 16)
     var startCount: Int = 0
     var stopCount: Int = 0
     var abortCount: Int = 0
@@ -1557,9 +1632,13 @@ private class RecordingBoxEngine(
 
     override val isNativeAvailable: Boolean = true
     override val engineVersion: String = "fake"
-    override val events: Flow<EngineEvent> = _events.asSharedFlow()
+    override val events: Flow<EngineSignal> = _events.asSharedFlow()
 
-    override suspend fun start(compiledJson: String, mode: RunMode) {
+    var lastIntent = 0L
+        private set
+
+    override suspend fun start(compiledJson: String, mode: RunMode, intent: Long) {
+        lastIntent = intent
         startCount += 1
         startedConfigs += compiledJson
         val shouldFail = when (failOnStartNumber) {
@@ -1573,7 +1652,7 @@ private class RecordingBoxEngine(
             delay(60_000)
             return
         }
-        _events.emit(EngineEvent.Started)
+        _events.emit(EngineSignal(intent, EngineEvent.Started))
     }
 
     override suspend fun stop() {
@@ -1596,7 +1675,7 @@ private class RecordingBoxEngine(
         return probeResult
     }
 
-    suspend fun emit(event: EngineEvent) {
-        _events.emit(event)
+    suspend fun emit(event: EngineEvent, intent: Long = lastIntent) {
+        _events.emit(EngineSignal(intent, event))
     }
 }

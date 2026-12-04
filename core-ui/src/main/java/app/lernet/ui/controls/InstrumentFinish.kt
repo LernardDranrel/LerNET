@@ -63,6 +63,18 @@ fun Modifier.instrumentDesk(): Modifier = drawWithCache {
     bank(false, size.height * .18f, 3)
     bank(true, size.height * .48f, 3)
     bank(false, size.height * .82f, 2)
+    // A small surface-mount package terminates the lower bus. Keep the centre clear for type.
+    val chipWidth = minOf(extent * .4f, 38f * unit)
+    val chipHeight = chipWidth * .6f
+    val chip = Offset(extent * .69f, size.height * .82f + extent * .27f + 3.5f * unit - chipHeight / 2)
+    val hasChip = chipWidth >= 17f * unit && size.height >= 185f * unit
+    if (hasChip) {
+        repeat(5) { pin ->
+            val x = chip.x + chipWidth * (pin + 1) / 6f
+            trace.moveTo(x, chip.y - 3f * unit); trace.lineTo(x, chip.y)
+            trace.moveTo(x, chip.y + chipHeight); trace.lineTo(x, chip.y + chipHeight + 3f * unit)
+        }
+    }
     val copper = Color(0x267d9d89)
     val via = Color(0x458ba698)
     val pen = Stroke(unit)
@@ -70,6 +82,11 @@ fun Modifier.instrumentDesk(): Modifier = drawWithCache {
         drawRect(base)
         drawPath(trace, copper, style = pen)
         vias.forEach { drawCircle(via, 2.3f * unit, it, style = pen) }
+        if (hasChip) {
+            drawRoundRect(Color(0xff1a2928), chip, Size(chipWidth, chipHeight), CornerRadius(2f * unit))
+            drawRoundRect(copper, chip, Size(chipWidth, chipHeight), CornerRadius(2f * unit), style = pen)
+            drawCircle(via, 1.25f * unit, chip + Offset(4f * unit, 4f * unit))
+        }
     }
 }
 

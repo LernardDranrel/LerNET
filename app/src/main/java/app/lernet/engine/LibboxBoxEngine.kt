@@ -45,7 +45,7 @@ class LibboxBoxEngine @Inject constructor(
 ) : BoxEngine {
     private val mutex = Mutex()
     private val generation = AtomicInteger(0)
-    private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 64)
+    private val _events = MutableSharedFlow<EngineSignal>(extraBufferCapacity = 64)
 
     @Volatile
     private var server: CommandServer? = null
@@ -57,32 +57,32 @@ class LibboxBoxEngine @Inject constructor(
     override val engineVersion: String
         get() = LibboxNative.loadedVersion ?: LibboxNative.PINNED_VERSION
 
-    override val events: Flow<EngineEvent> = _events.asSharedFlow()
+    override val events: Flow<EngineSignal> = _events.asSharedFlow()
 
-    override suspend fun start(compiledJson: String, mode: RunMode) {
-        runCatching { startGuarded(compiledJson, mode) }
+    override suspend fun start(compiledJson: String, mode: RunMode, intent: Long) {
+        runCatching { startGuarded(compiledJson, mode, intent) }
             .onFailure { error ->
                 val message = error.message ?: error.toString()
                 LerNetLog.e(TAG, "start escaped: $message", error)
                 CrashTrail.recordFailure("engine.start", error)
                 runCatching { releaseOrHold(mode, stopRequested = false) }
-                emitFailed(EngineErrorMapper.map(message))
+                emitFailed(intent, EngineErrorMapper.map(message))
             }
     }
 
-    private suspend fun startGuarded(compiledJson: String, mode: RunMode) {
+    private suspend fun startGuarded(compiledJson: String, mode: RunMode, intent: Long) {
         if (ExpertVpnSession.isOwned) {
-            emitFailed(ConnectionCause.InvalidConfig(listOf(context.getString(R.string.expert_platform_simple_conflict))))
+            emitFailed(intent, ConnectionCause.InvalidConfig(listOf(context.getString(R.string.expert_platform_simple_conflict))))
             return
         }
         if (compiledJson.isBlank()) {
-            emitFailed(ConnectionCause.InvalidConfig(listOf("пустой compiled JSON")))
+            emitFailed(intent, ConnectionCause.InvalidConfig(listOf("пустой compiled JSON")))
             return
         }
         val gen = generation.get()
         mutex.withLock {
             if (ExpertVpnSession.isOwned) {
-                emitFailed(ConnectionCause.InvalidConfig(listOf(context.getString(R.string.expert_platform_simple_conflict))))
+                emitFailed(intent, ConnectionCause.InvalidConfig(listOf(context.getString(R.string.expert_platform_simple_conflict))))
                 return
             }
             if (generation.get() != gen) {
@@ -98,16 +98,16 @@ class LibboxBoxEngine @Inject constructor(
                 val message = error.message ?: error.toString()
                 LerNetLog.e(TAG, "libbox start failed: $message", error)
                 CrashTrail.recordFailure("engine.startLocked", error)
-                emitFailed(EngineErrorMapper.map(message))
+                emitFailed(intent, EngineErrorMapper.map(message))
                 return
             }
-        }
-        if (generation.get() == gen) {
-            emitStarted()
-            attachStatusClient()
-        } else {
-            LerNetLog.w(TAG, "start finished after stop; not claiming ready")
-            abort()
+            if (generation.get() == gen) {
+                emitStarted(intent)
+                attachStatusClient(intent)
+            } else {
+                LerNetLog.w(TAG, "start finished after stop; not claiming ready")
+                abort()
+            }
         }
     }
 
@@ -190,7 +190,7 @@ class LibboxBoxEngine @Inject constructor(
         }
 
     fun notifyRevoked() {
-        emitFailed(ConnectionCause.ServiceRevoked)
+        emitFailed(null, ConnectionCause.ServiceRevoked)
         abort()
     }
 
@@ -240,10 +240,10 @@ class LibboxBoxEngine @Inject constructor(
         throw error
     }
 
-    private fun attachStatusClient() {
+    private fun attachStatusClient(intent: Long) {
         runCatching {
             val client = LibboxStatusClient { event ->
-                val emitted = _events.tryEmit(event)
+                val emitted = _events.tryEmit(EngineSignal(intent, event))
                 if (!emitted) {
                     LerNetLog.w(TAG, "status event dropped")
                 }
@@ -315,8 +315,8 @@ class LibboxBoxEngine @Inject constructor(
             .onFailure { LerNetLog.w(TAG, "command server close: ${it.message}", it) }
     }
 
-    private fun emitStarted() {
-        val emitted = _events.tryEmit(EngineEvent.Started)
+    private fun emitStarted(intent: Long) {
+        val emitted = _events.tryEmit(EngineSignal(intent, EngineEvent.Started))
         if (!emitted) {
             LerNetLog.w(TAG, "Started event dropped")
         }
@@ -371,8 +371,8 @@ class LibboxBoxEngine @Inject constructor(
         return fetched.elapsedMs()
     }
 
-    private fun emitFailed(cause: ConnectionCause) {
-        val emitted = _events.tryEmit(EngineEvent.Failed(cause))
+    private fun emitFailed(intent: Long?, cause: ConnectionCause) {
+        val emitted = _events.tryEmit(EngineSignal(intent, EngineEvent.Failed(cause)))
         if (!emitted) {
             LerNetLog.w(TAG, "Failed event dropped: ${cause.labelRu()}")
         }

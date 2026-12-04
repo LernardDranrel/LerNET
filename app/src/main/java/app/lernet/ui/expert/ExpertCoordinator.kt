@@ -122,8 +122,7 @@ class ExpertCoordinator @Inject constructor(
         scope.launch {
             DefaultNetworkMonitor.changes.drop(1).collect {
                 runtime?.state?.value?.let { snapshot ->
-                    app.lernet.vpn.expert.ExpertNotificationFeed.status.value =
-                        app.lernet.vpn.expert.expertNotificationStatus(snapshot, DefaultNetworkMonitor.underlyingNetwork() != null)
+                    app.lernet.vpn.expert.ExpertNotificationFeed.update(snapshot, DefaultNetworkMonitor.underlyingNetwork() != null)
                 }
                 runtime?.handle(ExpertIntent.NetworkChanged)
             }
@@ -184,8 +183,7 @@ class ExpertCoordinator @Inject constructor(
                             val ui = if (durable != null) it.withTemplates(durable, snapshot) else it
                             ui.copy(runtime = snapshot, environment = inspected)
                         }
-                        app.lernet.vpn.expert.ExpertNotificationFeed.status.value =
-                            app.lernet.vpn.expert.expertNotificationStatus(snapshot, DefaultNetworkMonitor.underlyingNetwork() != null)
+                        app.lernet.vpn.expert.ExpertNotificationFeed.update(snapshot, DefaultNetworkMonitor.underlyingNetwork() != null)
                         if (snapshot.phase == ExpertSessionPhase.RUNNING && before.runtime?.phase != ExpertSessionPhase.RUNNING) {
                             // Commit handover only after ACK; a failed Expert start can still restore Simple.
                             withContext(Dispatchers.IO) {

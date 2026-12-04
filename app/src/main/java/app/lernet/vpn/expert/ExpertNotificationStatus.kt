@@ -4,6 +4,8 @@ import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.engine.policy.ExpertSessionPhase
 import app.lernet.engine.policy.ExpertTunnelHealth
 import app.lernet.engine.policy.tunnelHealth
+import app.lernet.engine.policy.EdgeLink
+import app.lernet.engine.policy.edgeLink
 import kotlinx.coroutines.flow.MutableStateFlow
 
 internal enum class ExpertNotificationStatus { STARTING, ACTIVE, OFFLINE, RECOVERING, STOPPING, FAILED, STOPPED }
@@ -34,4 +36,15 @@ internal fun expertNotificationStatus(state: ExpertRuntimeState, underlay: Boole
 /** Service observes this process-lifetime projection, without depending on Compose or ViewModels. */
 internal object ExpertNotificationFeed {
     val status = MutableStateFlow(ExpertNotificationStatus.STARTING)
+    val link = MutableStateFlow(EdgeLink.INACTIVE)
+
+    fun update(state: ExpertRuntimeState, underlay: Boolean) {
+        val next = expertNotificationStatus(state, underlay)
+        link.value = when (next) {
+            ExpertNotificationStatus.STOPPED, ExpertNotificationStatus.STOPPING -> EdgeLink.INACTIVE
+            ExpertNotificationStatus.STARTING -> EdgeLink.CHECKING
+            else -> state.tunnelHealth.edgeLink(!underlay || state.networkReason != null)
+        }
+        status.value = next
+    }
 }

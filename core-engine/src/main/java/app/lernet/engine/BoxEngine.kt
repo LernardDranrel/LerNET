@@ -30,6 +30,9 @@ sealed class EngineEvent {
     ) : EngineEvent()
 }
 
+/** Start acknowledgements and metric callbacks retain the intent that registered the native listener. */
+data class EngineSignal(val intent: Long?, val event: EngineEvent)
+
 interface BoxEngine {
     val policyControlCapabilities: PolicyControlCapabilities
         get() = PolicyControlCapabilities.RESTART_ONLY
@@ -38,9 +41,9 @@ interface BoxEngine {
 
     val engineVersion: String
 
-    val events: Flow<EngineEvent>
+    val events: Flow<EngineSignal>
 
-    suspend fun start(compiledJson: String, mode: RunMode)
+    suspend fun start(compiledJson: String, mode: RunMode, intent: Long)
 
     suspend fun probeOutbound(tag: String, url: String, timeoutMs: Int): Result<Int> =
         Result.success(0)
@@ -51,20 +54,20 @@ interface BoxEngine {
 }
 
 class UnavailableBoxEngine : BoxEngine {
-    private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 16)
+    private val _events = MutableSharedFlow<EngineSignal>(extraBufferCapacity = 16)
 
     override val isNativeAvailable: Boolean = false
 
     override val engineVersion: String = "unavailable"
 
-    override val events: Flow<EngineEvent> = _events.asSharedFlow()
+    override val events: Flow<EngineSignal> = _events.asSharedFlow()
 
-    override suspend fun start(compiledJson: String, mode: RunMode) {
+    override suspend fun start(compiledJson: String, mode: RunMode, intent: Long) {
         if (compiledJson.isBlank()) {
-            _events.emit(EngineEvent.Failed(ConnectionCause.InvalidConfig(listOf("пустой compiled JSON"))))
+            _events.emit(EngineSignal(intent, EngineEvent.Failed(ConnectionCause.InvalidConfig(listOf("пустой compiled JSON")))))
             return
         }
-        _events.emit(EngineEvent.Failed(ConnectionCause.EngineUnavailable))
+        _events.emit(EngineSignal(intent, EngineEvent.Failed(ConnectionCause.EngineUnavailable)))
     }
 
     override suspend fun probeOutbound(tag: String, url: String, timeoutMs: Int): Result<Int> =
