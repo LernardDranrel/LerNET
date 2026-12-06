@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.StrokeCap
@@ -76,8 +77,8 @@ fun ConnectionPowerButton(
         sweep.snapTo(-127f)
         if (pending && !reducedMotion) sweep.animateTo(201f, tween(700, easing = FastOutSlowInEasing))
     }
-    val resting = instrumentPlate("power-neutral")
-    val depressed = instrumentPlate("power-neutral-8")
+    val ring = instrumentPlate("switch-ring")
+    val cap = instrumentPlate("switch-cap")
     val focusColor = MaterialTheme.colorScheme.primary
     Canvas(
         modifier.size(diameter).clip(CircleShape)
@@ -95,11 +96,12 @@ fun ConnectionPowerButton(
             },
     ) {
         val pixels = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        drawImage(resting, dstSize = pixels)
-        if (depth > 0f) drawImage(depressed, dstSize = pixels, alpha = depth)
-        // The socket has a fixed light guide. Its colour belongs to the acknowledged session state.
-        val radius = size.minDimension * (1.125f / 3.38f)
-        val line = size.minDimension * .020f
+        drawImage(ring, dstSize = pixels)
+        val inset = (size.minDimension * .016f * depth).roundToInt()
+        val capSize = IntSize((pixels.width - 2 * inset).coerceAtLeast(1), (pixels.height - 2 * inset).coerceAtLeast(1))
+        drawImage(cap, dstOffset = IntOffset(inset, inset + depth.roundToInt()), dstSize = capSize)
+        val radius = size.minDimension * .357f
+        val line = size.minDimension * .016f
         drawCircle(color.copy(alpha = .14f * illumination), radius = radius, style = Stroke(line * 2.6f))
         drawCircle(color, radius = radius, style = Stroke(line * (.48f + .52f * illumination)))
         if (pending) {

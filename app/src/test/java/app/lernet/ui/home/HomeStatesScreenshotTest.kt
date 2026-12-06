@@ -17,6 +17,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onRoot
 import app.lernet.config.model.Group
 import app.lernet.config.model.Profile
@@ -25,7 +29,6 @@ import app.lernet.engine.ConnectionCause
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.policy.TunnelReachability
-import app.lernet.ui.controls.pathReadings
 import app.lernet.ui.nav.LocalWorkspaceStatus
 import app.lernet.ui.nav.SessionInspectorDrawer
 import app.lernet.ui.nav.stripStatus
@@ -73,13 +76,13 @@ class HomeStatesScreenshotTest {
         rule.setContent {
             LerNetTheme {
                 val snapshot = state.snapshot
-                val readings = pathReadings(snapshot.waitingForNetwork, snapshot.serverTcpMs, snapshot.reachability)
+                val readings = state.selectedPathEvidence().readings(snapshot.waitingForNetwork)
                 SessionInspectorDrawer("Проверка пути", readings, onReport = null, onJournal = {}) {
                     CompositionLocalProvider(LocalWorkspaceStatus provides stripStatus(snapshot, state.activeProfile?.name, null)) {
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
                                 HomeScreen(state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                                    onOpenRoutes = {}, onRefreshHop = {}, onOpenExpert = {})
+                                    onRefreshHop = {}, onOpenExpert = {}, onOpenRoutes = {}, onOpenNetwork = {})
                             }
                             if (state.profiles.isNotEmpty()) app.lernet.ui.nav.VpnSectionBar(app.lernet.ui.nav.Dest.Home,
                                 canOpenRules = homeRouteOwnerId(state) != null) {}
@@ -123,6 +126,15 @@ class HomeStatesScreenshotTest {
 
     @Test
     fun off() = render("phone-off", base(ConnectionSnapshot.idle()))
+
+    @Test fun inspectorShowsACompletedDirectFailureOnTheMountedCassette() {
+        render("phone-off-tested", base(ConnectionSnapshot.idle(), mapOf("nl" to ProfileProbe(reachable = false))))
+        rule.onNode(hasTestTag("session_inspector") and hasClickAction()).performTouchInput { click(center) }
+        rule.onNodeWithText("Сервер не отвечает").assertIsDisplayed()
+        rule.onNodeWithTag("evidence_Сервер VPN").performTouchInput { click(center) }
+        rule.onNodeWithText("При последней прямой проверке выбранного конфига ответ не получен.").assertIsDisplayed()
+        save("phone-inspector-tested-failure")
+    }
 
     @Test
     fun connecting() = render("phone-connecting",

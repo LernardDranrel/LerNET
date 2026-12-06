@@ -56,9 +56,14 @@ object WindowsAutostart {
     fun sync(enabled: Boolean, elevated: Boolean = WindowsElevation.isElevated): Outcome {
         if (!System.getProperty("os.name").startsWith("Windows")) return Outcome.NotInstalled
         val executable = packagedExecutable() ?: return Outcome.NotInstalled
-        val exists = schtasks("/Query", "/TN", TASK_NAME) == 0
+        val taskName = when {
+            DesktopStore.cassettePreview -> "LerNET\\CassettePreview-Autostart"
+            java.lang.Boolean.getBoolean("lernet.preview") -> "LerNET\\Preview-Autostart"
+            else -> TASK_NAME
+        }
+        val exists = schtasks("/Query", "/TN", taskName) == 0
         if (!enabled) {
-            if (!exists || schtasks("/Delete", "/TN", TASK_NAME, "/F") == 0) return Outcome.Done
+            if (!exists || schtasks("/Delete", "/TN", taskName, "/F") == 0) return Outcome.Done
             return Outcome.Failed("Не удалось выключить запуск при входе в систему. Запустите LerNET от имени администратора и повторите.")
         }
         // A standard LerNET cannot replace a task an elevated LerNET made; it only adds a missing one.
@@ -67,7 +72,7 @@ object WindowsAutostart {
         val file = Files.createTempFile("lernet-autostart", ".xml")
         return try {
             Files.write(file, byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + taskXml(executable, user, elevated).toByteArray(StandardCharsets.UTF_16LE))
-            if (schtasks("/Create", "/TN", TASK_NAME, "/XML", file.toString(), "/F") == 0) Outcome.Done
+            if (schtasks("/Create", "/TN", taskName, "/XML", file.toString(), "/F") == 0) Outcome.Done
             else Outcome.Failed("Не удалось включить запуск при входе в систему: Windows отказал в создании задачи.")
         } finally {
             runCatching { Files.deleteIfExists(file) }

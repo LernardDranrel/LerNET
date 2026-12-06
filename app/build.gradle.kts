@@ -31,9 +31,10 @@ android {
 
     defaultConfig {
         applicationId = "app.lernet"
+        manifestPlaceholders["lernetAppLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 136
+        versionCode = 137
         versionName = buildLabel
         buildConfigField("String", "GIT_SHA", "\"${gitHeadSha()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -63,7 +64,17 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".debug"
+            val isolatedPreview = providers.gradleProperty("lernetIsolatedPreview").orNull == "true"
+            val cassettePreview = isolatedPreview && providers.gradleProperty("lernetPreviewChannel").orNull == "cassette"
+            if (cassettePreview && providers.gradleProperty("lernetUniversalPreview").orNull == "true") {
+                ndk.abiFilters += listOf("arm64-v8a", "x86_64")
+            }
+            applicationIdSuffix = when {
+                cassettePreview -> ".preview.cassette"
+                isolatedPreview -> ".preview.network"
+                else -> ".debug"
+            }
+            if (isolatedPreview) manifestPlaceholders["lernetAppLabel"] = if (cassettePreview) "LerNET Кассеты" else "LerNET Preview"
         }
         release {
             isMinifyEnabled = false

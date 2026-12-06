@@ -10,6 +10,7 @@ import app.lernet.ui.controls.KeyIcon
 import app.lernet.ui.controls.InspectorReading
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentTabs
+import androidx.compose.ui.platform.testTag
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentKey
@@ -66,17 +67,16 @@ import androidx.compose.ui.draw.clip
 
 internal enum class ExpertPage(val title: String) {
     OVERVIEW("Пульт"),
-    ROUTES("Маршруты"),
+    ROUTES("Схема"),
     EXITS("Выходы"),
     PREVIEW("Проверка пути"),
-    EVENTS("События"),
+    EVENTS("Диагностика"),
     PROTECTION("Защита и DNS"),
-    LIBRARY("Конфиги и папки"),
     APP_SETTINGS("Настройки приложения"),
 }
 
-/** The five Expert sections, the same set and order as the phone's bottom menu (m3, m4). */
-internal val ExpertNavPages = listOf(ExpertPage.OVERVIEW, ExpertPage.ROUTES, ExpertPage.EXITS, ExpertPage.PREVIEW, ExpertPage.EVENTS)
+/** Supplementary workspaces open from the panel they belong to. */
+internal val ExpertNavPages = listOf(ExpertPage.OVERVIEW, ExpertPage.ROUTES, ExpertPage.EVENTS)
 
 /** The controller alone starts networking and acknowledges applied revisions. */
 @Composable
@@ -84,7 +84,6 @@ fun DesktopExpert(
     state: ExpertUiState,
     onIntent: (ExpertIntent) -> Unit,
     modifier: Modifier = Modifier,
-    configLibrary: (@Composable (Modifier) -> Unit)? = null,
     libraryRail: (@Composable ((String, Boolean) -> Unit) -> Unit)? = null,
     appSettings: (@Composable (Modifier) -> Unit)? = null,
     /** Global mode switch and tunnel status provided by the desktop window. */
@@ -170,20 +169,17 @@ fun DesktopExpert(
                             modifier = Modifier.widthIn(max = if (smallHeader) 194.dp else 236.dp), protectedId = state.appliedTemplateId)
                     }
                     Spacer(Modifier.weight(1f))
-                    ExpertWorkspaceMenu(state, onIntent, smallHeader, openPage, configLibrary != null) { confirmation = ExpertIntent.RestoreAppliedToDraft }
+                    ExpertWorkspaceMenu(state, onIntent, smallHeader, openPage) { confirmation = it }
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = ExpertColors.border)
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = panes.contentPadding, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (page != ExpertPage.ROUTES && state.workspaceReady) {
+                if (page != ExpertPage.ROUTES && page != ExpertPage.APP_SETTINGS && state.workspaceReady) {
                     Text(page.title, color = ExpertColors.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (state.workspaceReady && (state.hasDraftChanges ||
                         (state.phase == ExpertPhase.RUNNING && state.appliedRevision != null && state.hasUnappliedChanges))) {
                     DraftActions(state, validation, onIntent) { confirmation = it }
-                }
-                if (page == ExpertPage.APP_SETTINGS) {
-                    Text("Общие настройки VPN и Эксперта", color = ExpertColors.muted)
                 }
                 // One banner only: while the workspace gate is up, workspaceError owns the message
                 // (bbda1d1 wrote the same failure into both error and workspaceError → dual banners + empty gap).
@@ -220,8 +216,14 @@ fun DesktopExpert(
                             state, onIntent, Modifier.weight(1f), { confirmation = it }, openPage = openPage,
                             editRule = { id -> requestedDeviceRule = id; openPage(ExpertPage.ROUTES) },
                         )
-                        ExpertPage.ROUTES -> ExpertRoutes(state, onIntent, Modifier.weight(1f),
-                            requestedDeviceRule = requestedDeviceRule, onRuleOpened = { requestedDeviceRule = null })
+                        ExpertPage.ROUTES -> Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                app.lernet.ui.controls.InstrumentAuxKey({ openPage(ExpertPage.PREVIEW) },
+                                    Modifier.testTag("expert_route_preview")) { Text("Проверка пути") }
+                            }
+                            ExpertRoutes(state, onIntent, Modifier.weight(1f),
+                                requestedDeviceRule = requestedDeviceRule, onRuleOpened = { requestedDeviceRule = null })
+                        }
                         ExpertPage.PREVIEW -> ExpertRoutePreview(
                             state, Modifier.weight(1f), onIntent, { openPage(ExpertPage.ROUTES) }, recordedFlow = recordedFlow,
                             showRecordedPath = recordedPathOnly, requestToken = previewRequest,
@@ -251,12 +253,16 @@ fun DesktopExpert(
                             },
                         )
                         ExpertPage.PROTECTION -> ExpertProtectionPage(state, onIntent, Modifier.weight(1f)) { confirmation = it }
-                        ExpertPage.LIBRARY -> configLibrary?.invoke(Modifier.weight(1f).fillMaxWidth())
                         ExpertPage.APP_SETTINGS -> appSettings?.invoke(Modifier.weight(1f).fillMaxWidth())
                     }
                 }
             }
-            InstrumentTabs(ExpertNavPages, page, { it.title }, openPage)
+            val selected = when (page) {
+                ExpertPage.EXITS, ExpertPage.PROTECTION -> ExpertPage.OVERVIEW
+                ExpertPage.PREVIEW -> ExpertPage.ROUTES
+                else -> page
+            }
+            InstrumentTabs(ExpertNavPages, selected, { it.title }, openPage, reactivateSelected = selected != page)
         }
         if (docked) app.lernet.desktop.PaneGrip(false, panes)
         app.lernet.desktop.DesktopInspector("Эксперт · " + page.title, listOf(
@@ -265,7 +271,7 @@ fun DesktopExpert(
             InspectorReading("Выходы", state.exits.size.toString())),
             null, inspectorOpen && !panes.canDockInspector, { inspectorOpen = false }, docked, panes.inspector)
     }
-    if (!panes.canDockLibrary && libraryOpen) app.lernet.desktop.DesktopSideSheet(true, { libraryOpen = false }, panes.library, library)
+    if (!panes.canDockLibrary && libraryOpen) app.lernet.desktop.DesktopSideSheet(true, { libraryOpen = false }, panes.library, content = library)
     }
     }
     when (confirmation) {
@@ -317,10 +323,14 @@ fun DesktopExpert(
                 onIntent(ExpertIntent.DisableSystemGuard)
             }, { confirmation = null },
         )
+        ExpertIntent.ClearConnectionHistory -> ExpertConfirm(
+            "Очистить завершённую историю?", "Записи о завершённых соединениях будут удалены. Активные соединения останутся в журнале.",
+            "Очистить", { confirmation = null; onIntent(ExpertIntent.ClearConnectionHistory) }, { confirmation = null },
+        )
         null -> Unit
         is ExpertIntent.EditPolicy, is ExpertIntent.UpdateLayout, is ExpertIntent.SelectScope,
         ExpertIntent.SaveDraft, ExpertIntent.Start,
-        ExpertIntent.Refresh, ExpertIntent.ClearConnectionHistory, ExpertIntent.OpenNetworkObservation,
+        ExpertIntent.Refresh, ExpertIntent.OpenNetworkObservation,
         ExpertIntent.Import, ExpertIntent.Export,
         ExpertIntent.ChooseExecutable, ExpertIntent.EnableSystemGuard, ExpertIntent.RecoverSystemGuard,
         ExpertIntent.RefreshInterfaces, is ExpertIntent.SaveExternalExit,
@@ -329,7 +339,7 @@ fun DesktopExpert(
 }
 
 @Composable
-private fun ExpertWorkspaceMenu(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, compact: Boolean, go: (ExpertPage) -> Unit, library: Boolean, restoreDraft: () -> Unit) {
+private fun ExpertWorkspaceMenu(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, compact: Boolean, go: (ExpertPage) -> Unit, confirm: (ExpertIntent) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         InstrumentAuxKey(onClick = { menu = true }) {
@@ -337,21 +347,20 @@ private fun ExpertWorkspaceMenu(state: ExpertUiState, onIntent: (ExpertIntent) -
         }
         InstrumentMenu(menu, onDismissRequest = { menu = false }) {
             InstrumentMenuItem(text = { Text("Защита и DNS") }, onClick = { menu = false; go(ExpertPage.PROTECTION) })
-            if (library) InstrumentMenuItem(text = { Text("Конфиги и папки") }, onClick = { menu = false; go(ExpertPage.LIBRARY) })
             InstrumentMenuItem(text = { Text("Анализ сети") }, onClick = { menu = false; onIntent(ExpertIntent.OpenNetworkObservation) })
             androidx.compose.material3.HorizontalDivider()
             if (state.appliedRevision != null && (state.hasDraftChanges || state.hasUnappliedChanges)) {
                 InstrumentMenuItem(
                     text = { Text("Скопировать действующую схему в черновик…") },
-                    onClick = { menu = false; restoreDraft() }, enabled = !state.busy,
+                    onClick = { menu = false; confirm(ExpertIntent.RestoreAppliedToDraft) }, enabled = !state.busy,
                 )
             }
             InstrumentMenuItem(
                 text = { Text("Очистить завершённую историю") },
                 onClick = {
                     menu = false
-                    onIntent(ExpertIntent.ClearConnectionHistory)
-                }, enabled = !state.busy
+                    confirm(ExpertIntent.ClearConnectionHistory)
+                }, enabled = !state.busy && state.connections.any { it.active == false }
             )
             InstrumentMenuItem(
                 text = { Text("Импортировать рабочую схему") },

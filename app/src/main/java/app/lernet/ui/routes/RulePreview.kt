@@ -29,7 +29,7 @@ internal object RulePreview {
         val order = mutableListOf<ConditionKind>()
         val values = linkedMapOf<ConditionKind, MutableList<String>>()
         for (block in conditions.blocks) {
-            val present = block.values.filter { PatternSign.body(it).isNotEmpty() }
+            val present = block.displayValues().filter { PatternSign.body(it).isNotEmpty() }
             if (present.isEmpty()) continue
             if (block.kind !in values) order += block.kind
             values.getOrPut(block.kind) { mutableListOf() }.addAll(present)
@@ -39,7 +39,7 @@ internal object RulePreview {
 
     fun firstToken(conditions: RuleConditions): Pair<ConditionKind, String>? {
         for (block in conditions.blocks) {
-            val raw = block.values.firstOrNull { PatternSign.body(it).isNotEmpty() } ?: continue
+            val raw = block.displayValues().firstOrNull { PatternSign.body(it).isNotEmpty() } ?: continue
             return block.kind to raw
         }
         return null
@@ -56,6 +56,7 @@ internal object RulePreview {
             ConditionKind.CIDR -> body
             ConditionKind.APP -> body
             ConditionKind.PROCESS -> body
+            ConditionKind.CONNECTION_NETWORK -> body
         }
     }
 

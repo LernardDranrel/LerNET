@@ -1,10 +1,10 @@
 package app.lernet.ui.controls
 
-/** Position is zero at the upper OFF stop and one at the lower ON stop. */
+/** Position is zero at the OFF stop and one at the ON stop. */
 internal object NetworkLeverTravel {
-    fun move(position: Float, deltaY: Float, travelPx: Float): Float {
-        if (!deltaY.isFinite() || !travelPx.isFinite() || travelPx <= 0f) return position
-        return (position + deltaY / travelPx).coerceIn(0f, 1f)
+    fun move(position: Float, towardOn: Float, travelPx: Float): Float {
+        if (!towardOn.isFinite() || !travelPx.isFinite() || travelPx <= 0f) return position
+        return (position + towardOn / travelPx).coerceIn(0f, 1f)
     }
 
     /** A small dead band prevents accidental changes when releasing near the centre. */

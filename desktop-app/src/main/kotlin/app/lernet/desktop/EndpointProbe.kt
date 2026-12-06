@@ -27,6 +27,8 @@ data class ProbeResult(
     /** The check waits for the handshake budget; shown as BudgetNotice instead of a silent «Проверяем…». */
     val budgetWaitMs: Long? = null,
     val latencyIsEndToEnd: Boolean = false,
+    /** A transport such as WireGuard can't be preflighted with a direct TCP handshake. */
+    val directCheckUnavailable: Boolean = false,
 ) {
     /** The path through the VPN was measured and failed — not «waiting» and not «checked on switching» (LinkCheck). */
     val tunnelFailed: Boolean

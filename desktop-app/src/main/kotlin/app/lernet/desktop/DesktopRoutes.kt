@@ -316,11 +316,11 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
             },
             selectedChannel = selectedChannel,
             openChannel = { selectedId = null; selectedChannel = it },
-            inspector = { panel, close, focus, go ->
+            inspector = { panel, dismissal, focus, go ->
                 val channel = selectedChannel
                 val node = branches.byId[selectedId]
                 if (channel != null) {
-                    RuleInspector(channel, "Выбранный канал", panel, close) {
+                    RuleInspector(channel, "Выбранный канал", panel, dismissal.selection) {
                         val sources = namedChannelSources(rules, activeOwner)[channel].orEmpty()
                         InspectorValue("Источников", sources.size.toString())
                         sources.forEach { source ->
@@ -334,7 +334,7 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
                         selected.id in inactive -> DesktopRouteTree.platformNote(selected, rules)
                         else -> node?.let(::inactiveReason)
                     }
-                    BranchRuleInspector(node, branches, panel, close, focus, go, status,
+                    BranchRuleInspector(node, branches, panel, dismissal, focus, go, status,
                         destination = selected?.let(::actionLabelDesktop) ?: otherwise?.let(::actionLabelDesktop) ?: actionLabelDesktop("PROXY"),
                         onEdit = { creatingOtherwise = false; if (selected == null) editRoot() else editing = selected },
                         onAdd = { add(selected?.id) },
@@ -353,7 +353,7 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
                                             more = false; applyEdit(DesktopRouteTree.save(rules, selected.copy(enabled = !selected.enabled)))
                                         })
                                     InstrumentMenuItem(text = { Text("Удалить", color = routeRed) },
-                                        onClick = { more = false; deleting = selected; close?.invoke() })
+                                        onClick = { more = false; deleting = selected; dismissal.drawer?.invoke() })
                                 }
                             }
                         }
@@ -473,7 +473,7 @@ private fun RouteRuleEditor(draft: StoredRule, rules: List<StoredRule>, newOther
     val hasChildren = rules.any { it.parentId == draft.id }
     val maxPriority = rules.count { it.profileId == draft.profileId && it.parentId == parentId && it.id != draft.id && !DesktopRouteTree.isElse(it) }
     val conditionErrors = if (wasElse) emptyList() else RouteCompiler.validateConditions(draft.id, conditions).map { it.message }
-    val valid = conditionErrors.isEmpty() && (wasElse || (conditions.blocks.isNotEmpty() && conditions.blocks.all { block -> block.values.any(String::isNotBlank) })) &&
+    val valid = conditionErrors.isEmpty() && (wasElse || (conditions.blocks.isNotEmpty() && conditions.blocks.all { it.filled() })) &&
         (hasChildren || action != "PROXY" || !namedPipe || pipeName.trim().isNotBlank())
     fun save() {
         val next = draft.copy(title = title.trim(), parentId = parentId, sortIndex = priority.coerceIn(0, maxPriority),
@@ -569,6 +569,7 @@ private fun conditionKindTitle(kind: ConditionKind): String = when (kind) {
     ConditionKind.CIDR -> "IP / CIDR"
     ConditionKind.PROCESS -> "Windows-процессы"
     ConditionKind.APP -> "Android-приложения"
+    ConditionKind.CONNECTION_NETWORK -> "Сеть подключения"
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -610,6 +611,9 @@ internal fun RouteConditionBlockEditor(
                 Text("Нажмите значение, чтобы переключить его на отрицательное условие. × удаляет значение.", color = routeMuted, fontSize = 12.sp)
             }
             when (block.kind) {
+                ConditionKind.CONNECTION_NETWORK -> app.lernet.ui.controls.ConnectionNetworkEditor(block.connection) {
+                    onChange(block.copy(connection = it))
+                }
                 ConditionKind.PRIVATE -> if (block.values.isEmpty()) InstrumentAuxKey(onClick = { onChange(block.copy(values = listOf("private"))) }) { Text("Добавить частные сети") }
                 ConditionKind.GEOIP -> InstrumentKey(onClick = { countryPicker = true }) { Text("Выбрать страны ▾") }
                 ConditionKind.APP -> Text("Условие для Android. В Windows эта ветка и её дочерние правила неактивны, но сохраняются для экспорта. Можно создать отдельную ветку с Windows-процессами.", color = routeMuted, fontSize = 12.sp)

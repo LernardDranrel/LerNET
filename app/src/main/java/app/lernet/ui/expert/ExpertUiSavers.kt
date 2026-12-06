@@ -48,6 +48,7 @@ internal val ExpertObservationSaver = mapSaver<ExpertConnectionObservation?>(
                 put("download", item.downloadedBytes)
                 put("nodes", ArrayList(item.nodeIds))
                 put("packages", ArrayList(item.packageNames))
+                item.physicalNetwork?.let { put("physicalNetwork", Json.encodeToString(it)) }
                 put("channels", ArrayList(item.exit?.channelPath.orEmpty()))
                 listOf(
                     "application" to item.application, "active" to item.active, "started" to item.startedAtMs,
@@ -81,6 +82,7 @@ internal val ExpertObservationSaver = mapSaver<ExpertConnectionObservation?>(
                 errorReason = saved["error"] as? String, errorStage = saved["errorStage"] as? String,
                 closeReason = saved["closeReason"] as? String,
                 packageNames = (saved["packages"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                physicalNetwork = (saved["physicalNetwork"] as? String)?.let { Json.decodeFromString<app.lernet.routing.ConnectionNetworkFacts>(it) },
                 identity = (saved["instance"] as? String)?.let { TunIdentity(it, saved["interface"] as? String) },
                 exit = (saved["exitProfile"] as? String)?.let {
                     ExpertExitKey(

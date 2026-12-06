@@ -30,9 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -47,6 +45,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 
 enum class NetworkLeverLamp { OFF, PENDING, HEALTHY, ERROR }
 
@@ -76,7 +77,7 @@ fun NetworkLever(
         label = "network-lever-position",
     )
     val currentPosition by rememberUpdatedState(position)
-    val travelPx = with(LocalDensity.current) { 44.dp.toPx() }
+    val travelPx = with(LocalDensity.current) { 68.dp.toPx() }
     val lampColor by animateColorAsState(
         when (lamp) {
             NetworkLeverLamp.OFF -> LightGuide.bevel
@@ -96,9 +97,9 @@ fun NetworkLever(
         },
         tween(if (reducedMotion) 0 else 100), label = "network-lever-grip",
     )
-    val phases = listOf(instrumentPlate("lever"), instrumentPlate("lever-6"),
-        instrumentPlate("lever-12"), instrumentPlate("lever-18"))
-    val shape = RoundedCornerShape(18.dp)
+    val bed = instrumentPlate("breaker-well")
+    val handle = instrumentPlate("breaker-handle")
+    val shape = RoundedCornerShape(10.dp)
     Column(
         modifier.width(120.dp).clip(shape)
             .background(Brush.verticalGradient(listOf(LightGuide.elevated, LightGuide.background)))
@@ -116,8 +117,8 @@ fun NetworkLever(
             .hoverable(interaction, enabled)
             .onPreviewKeyEvent { key ->
                 val target = when (key.key) {
-                    Key.DirectionUp -> false
-                    Key.DirectionDown -> true
+                    Key.DirectionUp -> true
+                    Key.DirectionDown -> false
                     else -> return@onPreviewKeyEvent false
                 }
                 if (!enabled) return@onPreviewKeyEvent false
@@ -136,7 +137,7 @@ fun NetworkLever(
                         },
                         onVerticalDrag = { change, delta ->
                             change.consume()
-                            preview = NetworkLeverTravel.move(preview ?: currentPosition, delta, travelPx)
+                            preview = NetworkLeverTravel.move(preview ?: currentPosition, -delta, travelPx)
                         },
                     )
                 }
@@ -152,25 +153,22 @@ fun NetworkLever(
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Canvas(Modifier.size(116.dp, 122.dp)) {
-            val travel = position.coerceIn(0f, 1f) * phases.lastIndex
-            val lower = travel.toInt()
-            val height = (size.height * .93f).toInt()
-            val width = height * phases.first().width / phases.first().height
-            val dest = androidx.compose.ui.unit.IntSize(width, height)
-            val origin = androidx.compose.ui.unit.IntOffset((size.width.toInt() - width) / 2,
-                (size.height * .06f + depth * size.height * .006f).toInt())
-            drawImage(phases[lower], dstOffset = origin, dstSize = dest)
-            if (lower < phases.lastIndex && travel > lower) {
-                drawImage(phases[lower + 1], dstOffset = origin, dstSize = dest, alpha = travel - lower)
+        Canvas(Modifier.size(103.dp, 140.dp)) {
+            drawImage(bed, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+            val handleWidth = size.width * (.54f - .013f * depth)
+            val handleHeight = size.height * .24f
+            val top = size.height * (.68f - .53f * position.coerceIn(0f, 1f))
+            drawImage(handle, dstOffset = IntOffset((center.x - handleWidth / 2f).roundToInt(), top.roundToInt()),
+                dstSize = IntSize(handleWidth.roundToInt(), handleHeight.roundToInt()))
+            val lampX = size.width * .8115f
+            for ((on, y) in listOf(true to .236f, false to .578f)) {
+                val point = Offset(lampX, size.height * y)
+                val radius = size.width * .020f
+                val lit = on == checked && lamp != NetworkLeverLamp.OFF
+                drawCircle(LightGuide.well, radius * 1.50f, point)
+                drawCircle(if (lit) lampColor.copy(alpha = .31f) else LightGuide.outlineMuted, radius * 1.27f, point)
+                drawCircle(if (lit) lampColor else LightGuide.bevel, radius * .75f, point)
             }
-            val lit = lamp != NetworkLeverLamp.OFF
-            val x = center.x
-            val y = size.height * (18.5f / 122f)
-            drawRoundRect(LightGuide.well, Offset(x - size.width * .105f, y - size.height * .025f),
-                Size(size.width * .21f, size.height * .05f), CornerRadius(size.height * .022f))
-            drawRoundRect(if (lit) lampColor else LightGuide.bevel, Offset(x - size.width * .077f, y - size.height * .012f),
-                Size(size.width * .154f, size.height * .024f), CornerRadius(size.height * .012f))
         }
         Text(
             stateLabel,

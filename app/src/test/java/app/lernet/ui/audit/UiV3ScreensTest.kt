@@ -14,9 +14,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import app.lernet.config.model.Group
 import app.lernet.config.model.Profile
 import app.lernet.config.model.ProfileSource
@@ -63,27 +66,32 @@ class UiV3ScreensTest {
     private val profiles = listOf(profile("nl", "Нидерланды"), profile("de", "Германия"), profile("fi", "Финляндия"), profile("us", "США"))
     private val groups = listOf(Group("work", "Работа", listOf("nl", "de")))
 
-    private fun show(dest: app.lernet.ui.nav.Dest, content: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun show(dest: app.lernet.ui.nav.Dest, scale: Int = 100, content: @androidx.compose.runtime.Composable () -> Unit) {
         rule.setContent {
             LerNetTheme {
+                app.lernet.ui.controls.InstrumentAppearance(scale, false) {
                 app.lernet.ui.nav.SessionInspectorDrawer("Проверка пути", emptyList(), {}) {
                 androidx.compose.runtime.CompositionLocalProvider(app.lernet.ui.nav.LocalWorkspaceStatus provides
                     app.lernet.ui.nav.StripStatus("Отключено", app.lernet.ui.nav.StripTone.OFF)) {
                 app.lernet.ui.nav.WorkspaceFrame(true, true, header = {
-                    app.lernet.ui.nav.WorkspaceToolbar(false, {}, {}, {}, {}, {})
+                    app.lernet.ui.nav.WorkspaceToolbar(false, {}, null, {}, {}, {})
                 }, footer = { app.lernet.ui.nav.VpnSectionBar(dest, true) {} }) { content() }
+                }
                 }
                 }
             }
         }
     }
 
-    private fun shot(name: String) {
+    private fun shot(name: String, dialog: Boolean = false) {
         val file = File("build/reports/ui/audit/$name.png")
         file.parentFile?.mkdirs()
         rule.waitForIdle()
         rule.runOnIdle {
-            val view = rule.activity.window.decorView
+            val activity = rule.activity.window.decorView
+            val view = if (dialog) android.view.inspector.WindowInspector.getGlobalWindowViews().last {
+                it !== activity && it.isShown && it.width > 0 && it.height > 0
+            } else activity
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -95,6 +103,25 @@ class UiV3ScreensTest {
         show(app.lernet.ui.nav.Dest.Settings) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
         rule.onNodeWithTag("settings_open_vpn-apps").assertExistsCompat()
         shot("android-settings-basic")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h700dp-mdpi")
+    fun narrowProtectionAndLargePrintKeepBothTheCaptionAndPanelCorners() {
+        show(app.lernet.ui.nav.Dest.Settings, 150) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
+        rule.onNodeWithTag("settings_open_protection").performScrollTo().performClick()
+        val target = rule.onNodeWithTag("settings_leaks").performScrollTo().fetchSemanticsNode().boundsInWindow
+        val title = rule.onNodeWithText(rule.activity.getString(app.lernet.R.string.settings_leaks_row), useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInWindow
+        val value = rule.onNodeWithText(rule.activity.getString(app.lernet.R.string.settings_leaks_value), useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInWindow
+        org.junit.Assert.assertTrue(value.left >= target.left && value.right < target.right && value.top >= title.bottom - 1f)
+        shot("android-settings-protection-320-150")
+        val img = android.graphics.BitmapFactory.decodeFile("build/reports/ui/audit/android-settings-protection-320-150.png")
+        for (x in listOf(0, img.width - 1)) {
+            val pixel = img.getPixel(x, img.height - 1)
+            org.junit.Assert.assertTrue("dark foot rail, x=$x", android.graphics.Color.red(pixel) < 110 && android.graphics.Color.alpha(pixel) == 255)
+        }
+        img.recycle()
     }
 
     @Test fun settingsAppsThroughVpn() {
@@ -161,7 +188,36 @@ class UiV3ScreensTest {
         rule.onNodeWithText("Обновить журнал").performClick()
         rule.onNodeWithText("DNS · замер 2").assertExists()
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        rule.onNodeWithTag("journal_search").assertExists()
+        rule.onNodeWithText(rule.activity.getString(app.lernet.R.string.diag_need_vpn)).assertIsDisplayed()
+        rule.onNodeWithTag("technical_search").assertDoesNotExist()
+        rule.onNodeWithTag("journal_search").assertDoesNotExist()
+    }
+
+    @Test fun anEmptyJournalKeepsOnlyActiveFiltersUntilTheUserResetsThem() {
+        val source = androidx.compose.runtime.mutableStateOf(emptyList<LiveConn>())
+        show(app.lernet.ui.nav.Dest.Diag) { DiagScreen(DiagUiState(rows = source.value), {}, {}, emptyFlow()) }
+        val search = rule.onNodeWithTag("journal_search")
+        val filter = rule.onNodeWithTag("journal_filter_direct")
+        val reset = rule.onNodeWithTag("journal_restore_all")
+        search.assertDoesNotExist()
+        filter.assertDoesNotExist()
+        reset.assertDoesNotExist()
+        rule.onNodeWithText(rule.activity.getString(app.lernet.R.string.diag_need_vpn)).assertIsDisplayed()
+        shot("android-diag-empty")
+        rule.runOnIdle { source.value = rows }
+        filter.assertIsDisplayed().performTouchInput { click(center) }
+        search.performTextInput("unseen.example")
+        reset.assertIsDisplayed()
+        rule.runOnIdle { source.value = emptyList() }
+        search.assertIsDisplayed()
+        filter.assertIsDisplayed()
+        shot("android-diag-empty-filtered")
+        reset.performTouchInput { click(center) }
+        search.assertDoesNotExist()
+        filter.assertDoesNotExist()
+        rule.runOnIdle { source.value = rows }
+        rule.onNodeWithText("youtube.com · правило «YouTube»", substring = true).assertIsDisplayed()
+        filter.assertIsDisplayed()
     }
 
     @Test fun diagWithRows() {
@@ -180,7 +236,7 @@ class UiV3ScreensTest {
         show(app.lernet.ui.nav.Dest.Diag) { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) }
         rule.onNodeWithText("youtube.com · правило «YouTube»", substring = true).performClick()
         rule.onNodeWithTag("journal_details").assertExistsCompat()
-        shot("android-diag-details")
+        shot("android-diag-details", dialog = true)
     }
 
     @Test fun importEmpty() {
@@ -231,6 +287,7 @@ class UiV3ScreensTest {
                 )
         }
         shot("android-config-editor")
+        rule.onNodeWithText(rule.activity.getString(app.lernet.R.string.cfg_save)).assertDoesNotExist()
         app.lernet.ui.controls.ProfileProperty.entries.filter { it != app.lernet.ui.controls.ProfileProperty.DETAILS }.forEach { page ->
             rule.onNodeWithTag("profile_open_" + page.screenId).performScrollTo().performClick()
             if (page.screenId == "config-preview") {
@@ -254,12 +311,13 @@ class UiV3ScreensTest {
 
     @Test fun rulesList() {
         show(app.lernet.ui.nav.Dest.Routes) { app.lernet.ui.routes.RouteEditorScreen(rulesState, {}, {}) }
+        rule.onNodeWithTag("branch-list-open").performClick()
         shot("android-rules-list")
     }
 
     @Test fun rulesSchema() {
         show(app.lernet.ui.nav.Dest.Routes) { app.lernet.ui.routes.RouteEditorScreen(rulesState, {}, {}) }
-        rule.onNodeWithTag("branch-map-open").performClick()
+        rule.onNodeWithTag("expert-branch-map").assertIsDisplayed()
         shot("android-rules-schema")
     }
 

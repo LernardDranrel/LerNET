@@ -148,7 +148,7 @@ class DesktopStore(private val directory: Path = defaultDirectory()) {
         private set
 
     fun load(): StoredState {
-        if (!Files.exists(file) && !Files.exists(backup)) return StoredState()
+        if (!Files.exists(file) && !Files.exists(backup)) return initialState()
         return try {
             json.decodeFromString(Files.readString(file))
         } catch (primaryError: Exception) {
@@ -178,10 +178,20 @@ class DesktopStore(private val directory: Path = defaultDirectory()) {
     fun workDirectory(): Path = directory.also(Files::createDirectories)
 
     companion object {
+        internal val cassettePreview: Boolean get() = java.lang.Boolean.getBoolean("lernet.preview") &&
+            System.getProperty("lernet.preview.channel") == "cassette"
+
+        internal fun initialState(): StoredState =
+            if (cassettePreview) StoredState(mode = "PROXY", autostart = false) else StoredState()
+
         fun defaultDirectory(): Path = Path.of(
             System.getenv("APPDATA")?.takeIf { it.isNotBlank() }
                 ?: Path.of(System.getProperty("user.home"), "AppData", "Roaming").toString(),
-            "LerNET",
+            when {
+                cassettePreview -> "LerNET Cassette Preview"
+                java.lang.Boolean.getBoolean("lernet.preview") -> "LerNET Preview"
+                else -> "LerNET"
+            },
         )
     }
 }

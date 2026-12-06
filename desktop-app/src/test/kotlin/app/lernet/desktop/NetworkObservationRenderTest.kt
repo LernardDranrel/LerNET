@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
 import app.lernet.engine.net.observation.*
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Test
@@ -40,19 +41,60 @@ class NetworkObservationRenderTest {
         }
         try {
             pumpFrames(scene)
-            clickTag(scene, "Сетевой путь")
-            clickTag(scene, "network-nav-DNS")
+            selectPage(scene, "DNS")
             val page = allNodes(scene).single { tag(it) == "report_pages" }
             assertTrue(page.boundsInRoot.height >= 515f)
-            checkNotNull(page.config[SemanticsActions.ScrollBy].action).invoke(0f, 45000f)
+            // Start near the bottom, then use ordinary viewport-sized scrolling to reach the final record.
+            checkNotNull(page.config[SemanticsActions.ScrollToIndex].action).invoke(dns.rows.lastIndex)
             pumpFrames(scene)
-            val last = allNodes(scene).single { tag(it) == "network-row-row-180" }
-            assertTrue(last.boundsInRoot.top >= 0f && last.boundsInRoot.bottom <= 520f)
-            assertTrue(allNodes(scene).none { tag(it) == "network-menu" })
+            val viewport = page.boundsInRoot
+            fun atEnd(): Boolean {
+                val nodes = allNodes(scene)
+                val last = nodes.singleOrNull { tag(it) == "network-row-row-180" }?.boundsInRoot ?: return false
+                val menuVisible = nodes.filter { tag(it) == "network-menu" }.map { it.boundsInRoot }
+                    .any { it.width > 0f && it.height > 0f && it.overlaps(viewport) }
+                return last.width > 0f && last.height > 0f && last.top >= viewport.top && last.bottom <= viewport.bottom && !menuVisible
+            }
+            for (step in 0 until 10) {
+                if (atEnd()) break
+                checkNotNull(page.config[SemanticsActions.ScrollBy].action).invoke(0f, viewport.height)
+                pumpFrames(scene)
+            }
+            val visibleTags = allNodes(scene).filter { node ->
+                val bounds = node.boundsInRoot
+                tag(node) != null && bounds.width > 0 && bounds.height > 0 && bounds.overlaps(viewport)
+            }.joinToString { "${tag(it)}@${it.boundsInRoot}" }
+            assertTrue("Final DNS row should be visible in $viewport. Visible controls: $visibleTags", atEnd())
             assertTrue(allNodes(scene).count { it.config.contains(SemanticsProperties.VerticalScrollAxisRange) } == 1)
             saveFrame(scene, File("build/observation-previews/network-large-type-last.png"))
         } finally { scene.close() }
     }
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun returningFromASourceKeepsItsPositionInALongDirectory() {
+        val snapshot = fixtureSnapshot().copy(sources = List(52) { index ->
+            ObservationSource("fixture-$index", "Источник $index", "Управляемый снимок", rows = listOf(EvidenceRow("entry", "Запись")))
+        })
+        val scene = ImageComposeScene(690, 800, Density(1f)) {
+            MaterialTheme(colorScheme = desktopColors) {
+                DesktopNetworkObservation(snapshot, null, false, null, {}, {}, {}, null, {}, {}, false, "")
+            }
+        }
+        try {
+            pumpFrames(scene)
+            selectPage(scene, "ALL")
+            val list = allNodes(scene).single { tag(it) == "report_pages" }
+            val index = list.config[SemanticsProperties.IndexForKey]("source:fixture-38")
+            list.config[SemanticsActions.ScrollToIndex].action!!.invoke(index)
+            pumpFrames(scene)
+            val row = "network-source-fixture-38"
+            val before = allNodes(scene).single { tag(it) == row }.boundsInRoot.top
+            clickTag(scene, row)
+            clickText(scene, "К источникам раздела")
+            val after = allNodes(scene).single { tag(it) == row }.boundsInRoot.top
+            assertTrue("Source returned at $after, previously $before", kotlin.math.abs(after - before) <= 1f)
+        } finally { scene.close() }
+    }
+
     @OptIn(ExperimentalComposeUiApi::class)
     @Test fun renderPinnedBeforeAndAfterWithoutOpeningApplication() {
         File("build/observation-previews").mkdirs()
@@ -68,8 +110,7 @@ class NetworkObservationRenderTest {
             }
             try {
                 pumpFrames(scene)
-                clickTag(scene, "История")
-                clickTag(scene, "network-nav-CHANGES")
+                selectPage(scene, "CHANGES")
                 assertText(scene, "До и после отключения VPN")
                 assertText(scene, "Что стоит проверить")
                 saveFrame(scene, File("build/observation-previews/network-$width-comparison.png"))
@@ -97,13 +138,13 @@ class NetworkObservationRenderTest {
                 val menuKey = allNodes(scene).single { tag(it) == "network-menu" }
                 assertTrue(menuKey.config[SemanticsProperties.ContentDescription].contains("Меню отчёта"))
                 assertTrue(allNodes(scene).none { tag(it) == "network-export" })
-                val tabs = allNodes(scene).single { tag(it) == "Выводы" }.boundsInRoot
+                val tabs = allNodes(scene).single { tag(it) == "report-index" }.boundsInRoot
                 assertTrue(menuKey.boundsInRoot.bottom <= tabs.top)
                 val center = menuKey.boundsInRoot.center
                 scene.sendPointerEvent(PointerEventType.Press, center, buttons = PointerButtons(isPrimaryPressed = true))
                 scene.sendPointerEvent(PointerEventType.Release, center)
                 pumpFrames(scene)
-                assertTrue(allNodes(scene).single { tag(it) == "Выводы" }.boundsInRoot == tabs)
+                assertTrue(allNodes(scene).single { tag(it) == "report-index" }.boundsInRoot == tabs)
                 saveFrame(scene, File(destination, "network-$width-menu.png"))
                 clickText(scene, "Состав отчёта")
                 clickText(scene, "Сведения о соединениях")
@@ -128,10 +169,7 @@ class NetworkObservationRenderTest {
                 pages.forEach { (page, source) ->
                     scroll(scene, -10000f)
                     pumpFrames(scene)
-                    clickTag(scene, if (page in setOf("APPS", "SYSTEM", "EVENTS")) "Устройство" else "Сетевой путь")
-                    clickTag(scene, "network-nav-$page")
-                    assertTrue(allNodes(scene).any { tag(it) == "network-nav-$page" &&
-                        it.config.getOrElseNullable(SemanticsProperties.Selected) { null } == true })
+                    selectPage(scene, page)
                     val list = allNodes(scene).first { tag(it) == "report_pages" }
                     if (list.config[SemanticsProperties.IndexForKey]("source:$source") >= 0)
                         clickTag(scene, "network-source-$source", scroll = true)
@@ -149,8 +187,7 @@ class NetworkObservationRenderTest {
                 }
                 scroll(scene, -10000f)
                 pumpFrames(scene)
-                clickTag(scene, "Сетевой путь")
-                clickTag(scene, "network-nav-ROUTES")
+                selectPage(scene, "ROUTES")
                 saveFrame(scene, File(destination, "network-$width-routes.png"))
                 assertTrue(allNodes(scene).any { tag(it) == "network-route-playground" })
             } finally { scene.close() }
@@ -217,6 +254,15 @@ class NetworkObservationRenderTest {
 
     @OptIn(ExperimentalComposeUiApi::class)
     private fun allNodes(scene: ImageComposeScene) = scene.semanticsOwners.flatMap { nodes(it.rootSemanticsNode) }
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun selectPage(scene: ImageComposeScene, id: String) {
+        clickTag(scene, "report-index")
+        val picker = allNodes(scene).single { (it.config.getOrElseNullable(SemanticsProperties.IndexForKey) { null }?.invoke("page:$id") ?: -1) >= 0 }
+        val index = picker.config[SemanticsProperties.IndexForKey]("page:$id")
+        picker.config[SemanticsActions.ScrollToIndex].action!!.invoke(index)
+        pumpFrames(scene)
+        clickTag(scene, "report-page-$id")
+    }
     @OptIn(ExperimentalComposeUiApi::class)
     private fun clickTag(scene: ImageComposeScene, wanted: String, scroll: Boolean = false) {
         var match = allNodes(scene).firstOrNull { tag(it) == wanted }

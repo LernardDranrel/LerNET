@@ -9,6 +9,8 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.telephony.TelephonyManager
+import app.lernet.vpn.DefaultNetworkMonitor
+import app.lernet.vpn.readableSsid
 import app.lernet.engine.net.observation.EvidenceRow
 import app.lernet.engine.net.observation.ObservationSource
 import app.lernet.engine.net.observation.SourceState
@@ -37,9 +39,10 @@ internal class SystemRadioReader(context: Context) : AndroidRadioReader {
     @Suppress("DEPRECATION")
     override fun read(): AndroidRadio {
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
-        // The phone's own network, not LerNET's VPN: the first non-VPN network that carries internet.
-        val caps = connectivity.allNetworks.mapNotNull { connectivity.getNetworkCapabilities(it) }
-            .firstOrNull { !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
+        val network = DefaultNetworkMonitor.underlyingNetwork() ?: connectivity.activeNetwork
+        val caps = network?.let(connectivity::getNetworkCapabilities)?.takeIf {
+            !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
         val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         val cellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         val granted = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -47,8 +50,11 @@ internal class SystemRadioReader(context: Context) : AndroidRadioReader {
             val location = app.getSystemService(LocationManager::class.java)
             if (Build.VERSION.SDK_INT >= 28) location.isLocationEnabled else true
         }.getOrDefault(true)
-        val info = if (wifi) runCatching { app.getSystemService(WifiManager::class.java)?.connectionInfo }.getOrNull() else null
-        val ssid = info?.ssid?.trim('"')?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
+        val info = if (wifi) DefaultNetworkMonitor.currentWifiInfo(network) ?: when {
+            Build.VERSION.SDK_INT < 31 -> runCatching { app.getSystemService(WifiManager::class.java)?.connectionInfo }.getOrNull()
+            else -> caps?.transportInfo as? android.net.wifi.WifiInfo
+        } else null
+        val ssid = readableSsid(info?.ssid).takeIf { granted && locationOn && it.isNotEmpty() }
         val telephony = runCatching { app.getSystemService(TelephonyManager::class.java) }.getOrNull()
         return AndroidRadio(
             wifi = wifi,
@@ -70,7 +76,7 @@ internal object AndroidRadioText {
     const val NAME_NEEDS_PERMISSION =
         "Скрыто. Android выдаёт имя сети Wi-Fi только приложениям с доступом к геолокации; LerNET не определяет и не хранит местоположение"
     const val NAME_LOCATION_OFF = "Скрыто: на телефоне выключена геолокация, без неё Android не сообщает имя сети"
-    const val GENERATION_NOT_ASKED = "Скрыто: Android сообщает только с разрешением на звонки и состояние телефона; LerNET его не запрашивает"
+    const val GENERATION_NOT_ASKED = "Этот снимок не запрашивает поколение мобильной сети."
 
     fun needsPermission(source: ObservationSource): Boolean =
         source.id == "wlan" && source.rows.any { it.fields["Имя сети"] == NAME_NEEDS_PERMISSION }

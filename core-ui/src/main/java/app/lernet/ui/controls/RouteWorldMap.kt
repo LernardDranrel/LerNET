@@ -1,15 +1,20 @@
 package app.lernet.ui.controls
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -17,112 +22,295 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.ui.routes.MapPosition
 import app.lernet.ui.routes.RouteMapHop
-import app.lernet.ui.routes.mapSegments
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private val chartSea = Color(0xff102421)
+private val chartGlow = Color(0xffB2E5C9)
+private val chartBrass = Color(0xffE9C990)
+
+/** Interactive playback of measured observations. Collection and replay have separate controls. */
 @Composable
-fun RouteWorldMap(hops: List<RouteMapHop>, modifier: Modifier = Modifier) {
-    if (hops.isEmpty()) return
-    val base = instrumentPlate("route-world")
-    val groups = remember(hops) { hops.filter { it.position != null }.groupBy { requireNotNull(it.position) } }
-    val lines = remember(hops) {
-        hops.zipWithNext().filter { (a, b) -> b.number == a.number + 1 }.flatMap { (a, b) ->
-            val start = a.position
-            val end = b.position
-            if (start == null || end == null || start == end) emptyList() else mapSegments(start, end)
+fun RouteWorldMap(
+    hops: List<RouteMapHop>,
+    modifier: Modifier = Modifier,
+    target: String = "",
+    probing: Boolean = false,
+    origin: String = "От устройства · ICMP",
+) {
+    val reduced = LocalInstrumentMotionReduced.current
+    val numbers = remember(hops) { hops.map { it.number } }
+    val legs = remember(hops) { mappedLegs(hops) }
+    val maximum = hops.size.toFloat()
+    var position by rememberSaveable(target) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
+    var playing by remember(target) { mutableStateOf(false) }
+    var userChoice by rememberSaveable(target) { mutableStateOf<Int?>(null) }
+    val cursor = position.coerceIn(0f, maximum)
+    val active = userChoice?.let { number -> hops.find { it.number == number } }
+        ?: if (position.isFinite()) hops.getOrNull(cursor.toInt() - 1)
+        else hops.firstOrNull { it.position != null } ?: hops.firstOrNull()
+    val track = rememberLazyListState()
+    LaunchedEffect(playing, numbers, probing, reduced) {
+        if (!playing) return@LaunchedEffect
+        if (probing || reduced || hops.isEmpty()) {
+            playing = false
+            position = Float.POSITIVE_INFINITY
+            return@LaunchedEffect
+        }
+        val start = position.coerceIn(0f, maximum)
+        val duration = ((maximum - start) * 680f).roundToInt().coerceAtLeast(1)
+        animate(start, maximum, animationSpec = tween(duration, easing = LinearEasing)) { current, _ -> position = current }
+        playing = false
+    }
+    LaunchedEffect(active?.number) {
+        val index = hops.indexOf(active)
+        if (index >= 0) track.scrollToItem(index)
+    }
+    val choose: (RouteMapHop) -> Unit = { hop ->
+        playing = false
+        position = Float.POSITIVE_INFINITY
+        userChoice = hop.number
+    }
+    Column(modifier.fillMaxWidth().testTag("route_world").instrumentPlate(fasteners = true).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TraceDisplay(target, origin, probing, hops.lastOrNull()?.number ?: 0, active?.number)
+        TraceChart(hops, legs, cursor, active, target, choose)
+        if (hops.isNotEmpty()) {
+            val transport: () -> Unit = {
+                if (reduced) {
+                    position = maximum
+                    userChoice = hops.last().number
+                } else if (playing) playing = false else {
+                    if (cursor >= maximum) position = 0f
+                    userChoice = null
+                    playing = true
+                }
+            }
+            TraceTransport(cursor, maximum, probing, playing, reduced, transport, onReset = {
+                playing = false
+                position = 0f
+                userChoice = null
+            }, onSeek = {
+                playing = false
+                position = it.roundToInt().toFloat()
+                userChoice = null
+            })
+            LazyRow(Modifier.fillMaxWidth().selectableGroup().testTag("trace_hops"), state = track,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(hops, key = { it.number }) { hop -> TraceKey(hop, active == hop) { choose(hop) } }
+            }
+        }
+        TraceDetails(active, hops.any { it.position != null })
+    }
+}
+
+@Composable
+private fun TraceDisplay(target: String, origin: String, probing: Boolean, count: Int, selected: Int?) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).phosphorDisplay().padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(target.ifBlank { "Путь до VPN-сервера" }, style = MaterialTheme.typography.titleSmall, color = chartGlow)
+            Text(if (probing) "Измеряем · ICMP" else origin,
+                style = MaterialTheme.typography.labelSmall, color = LightGuide.muted, fontFamily = FontFamily.Monospace)
+        }
+        Column {
+            Text("ПЕРЕХОД", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted, fontFamily = FontFamily.Monospace)
+            val step = (selected ?: 0).toString().padStart(2, '0')
+            val total = count.toString().padStart(2, '0')
+            Text("$step / $total", Modifier.testTag("trace_step"), style = MaterialTheme.typography.labelLarge,
+                color = chartGlow, fontFamily = FontFamily.Monospace)
         }
     }
-    var selected by rememberSaveable { mutableStateOf<Int?>(null) }
-    val active = hops.firstOrNull { it.number == selected } ?: hops.firstOrNull { it.position != null } ?: hops.first()
+}
+
+@Composable
+private fun TraceChart(
+    hops: List<RouteMapHop>,
+    legs: List<List<Pair<MapPosition, MapPosition>>>,
+    cursor: Float,
+    active: RouteMapHop?,
+    target: String,
+    choose: (RouteMapHop) -> Unit,
+) {
+    val base = instrumentPlate("route-world")
+    val fitted = remember(hops) { RouteMapCamera.fit(hops) }
+    var adjusted by remember(target) { mutableStateOf<RouteMapCamera?>(null) }
+    var chartSize by remember { mutableStateOf(Size.Zero) }
+    val camera = adjusted ?: fitted
+    val latestCamera by rememberUpdatedState(camera)
+    val markers = remember(hops, cursor.toInt()) {
+        hops.take(cursor.toInt()).filter { it.position != null }.groupBy { requireNotNull(it.position) }
+    }
+    val latestMarkers by rememberUpdatedState(markers)
+    val latestActive by rememberUpdatedState(active)
+    val chooseHop by rememberUpdatedState(choose)
+    val drag = rememberTransformableState { zoom, pan, _ ->
+        if (chartSize.width > 0f && chartSize.height > 0f) {
+            val state = latestCamera.zoomBy(zoom)
+            adjusted = state.pan(pan, state.project(chartSize).world)
+        }
+    }
     val meter = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = LightGuide.paperInk)
-    val label = meter.measure("№ ${active.number}", labelStyle)
-    val track = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val latestActive by rememberUpdatedState(active)
-    Column(modifier.fillMaxWidth().testTag("route_world").clip(RoundedCornerShape(8.dp))
-        .background(LightGuide.well).border(1.dp, LightGuide.rim, RoundedCornerShape(8.dp))) {
-        Canvas(Modifier.fillMaxWidth().aspectRatio(2f).testTag("route_world_glass")
-            .semantics { contentDescription = "Карта маршрута. Стран с известным положением: ${groups.size}" }
-            .pointerInput(groups, hops) {
+    val label = active?.takeIf { it.position != null }?.let { meter.measure(it.description(), labelStyle) }
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(InstrumentShapes.medium)
+        .background(chartSea).border(1.dp, LightGuide.rim, InstrumentShapes.medium)) {
+        val height = (maxWidth * .66f).coerceIn(156.dp, 385.dp)
+        Canvas(Modifier.fillMaxWidth().height(height).testTag("route_world_glass")
+            .onSizeChanged { chartSize = Size(it.width.toFloat(), it.height.toFloat()) }
+            .semantics { contentDescription = "Карта маршрута. Стран с известным положением: ${markers.size}" }
+            .transformable(drag, canPan = { latestCamera.zoom > 1f }, lockRotationOnZoomPan = true)
+            .pointerInput(target) {
                 detectTapGestures { point ->
-                    fun distance(pos: MapPosition) = (point - Offset(pos.x * size.width, pos.y * size.height)).getDistance()
-                    val nearest = groups.keys.minByOrNull(::distance) ?: return@detectTapGestures
-                    if (distance(nearest) > 22.dp.toPx()) return@detectTapGestures
-                    val members = groups.getValue(nearest)
-                    val chosen = members[(members.indexOf(latestActive) + 1) % members.size]
-                    selected = chosen.number
-                    scope.launch { track.scrollToItem(hops.indexOf(chosen)) }
+                    val projection = latestCamera.project(Size(size.width.toFloat(), size.height.toFloat()))
+                    val nearest = latestMarkers.keys.minByOrNull { (point - projection.pixel(it)).getDistance() }
+                        ?: return@detectTapGestures
+                    if ((point - projection.pixel(nearest)).getDistance() <= 22.dp.toPx()) {
+                        val coincident = latestMarkers.getValue(nearest)
+                        chooseHop(coincident[(coincident.indexOf(latestActive) + 1) % coincident.size])
+                    }
                 }
             }) {
-            drawImage(base, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
-            fun MapPosition.pixel() = Offset(x * size.width, y * size.height)
-            for ((a, b) in lines) {
-                val start = a.pixel()
-                val delta = b.pixel() - start
-                drawLine(LightGuide.accent, start, b.pixel(), 1.6.dp.toPx(), StrokeCap.Round)
-                if (delta.getDistance() > 19.dp.toPx()) {
-                    val nose = start + delta * .56f
-                    val direction = delta / delta.getDistance()
-                    val tail = nose - direction * 5.dp.toPx()
-                    val wing = Offset(-direction.y, direction.x) * 2.8.dp.toPx()
-                    drawLine(LightGuide.phosphor, nose, tail + wing, 1.5.dp.toPx(), StrokeCap.Round)
-                    drawLine(LightGuide.phosphor, nose, tail - wing, 1.5.dp.toPx(), StrokeCap.Round)
+            val projection = camera.project(size)
+            if (projection.world.width <= 0f || projection.world.height <= 0f) return@Canvas
+            clipRect {
+                drawImage(base, dstOffset = IntOffset(projection.origin.x.roundToInt(), projection.origin.y.roundToInt()),
+                    dstSize = IntSize(projection.world.width.roundToInt(), projection.world.height.roundToInt()))
+                drawRect(Color(0x26143C2B))
+                legs.forEachIndexed { index, line ->
+                    val progress = (cursor - index).coerceIn(0f, 1f)
+                    if (progress > 0f && line.isNotEmpty()) drawLeg(line, projection, progress)
                 }
-            }
-            for (p in groups.keys) {
-                val lit = p == active.position
-                drawCircle(LightGuide.well, 4.5.dp.toPx(), p.pixel())
-                drawCircle(if (lit) LightGuide.paper else LightGuide.phosphor, 2.8.dp.toPx(), p.pixel())
-                if (lit) drawCircle(LightGuide.paper, 6.5.dp.toPx(), p.pixel(), style = Stroke(1.3.dp.toPx()))
-            }
-            active.position?.let { position ->
-                val pad = 3.dp.toPx()
-                val plaque = Size(label.size.width + 2 * pad, label.size.height + pad)
-                val dot = position.pixel()
-                val x = (dot.x + 8.dp.toPx()).coerceIn(0f,(size.width - plaque.width).coerceAtLeast(0f))
-                val y = (dot.y - plaque.height - 3.dp.toPx()).coerceIn(0f,(size.height - plaque.height).coerceAtLeast(0f))
-                drawRoundRect(LightGuide.paper, Offset(x,y), plaque, CornerRadius(pad))
-                drawText(label, topLeft = Offset(x + pad,y + pad/2))
-            }
-        }
-        LazyRow(Modifier.fillMaxWidth(), state = track, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            items(hops, key = { it.number }) { hop ->
-                val chosen = hop.number == active.number
-                Box(Modifier.sizeIn(minWidth = 44.dp, minHeight = 42.dp).clip(RoundedCornerShape(4.dp))
-                    .background(if (chosen) LightGuide.selection else LightGuide.glass)
-                    .selectable(chosen, role = Role.Tab) { selected = hop.number }
-                    .semantics { contentDescription = "Узел ${hop.number}. ${hop.description()}" }
-                    .testTag("route_hop_${hop.number}").padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                    Text(if (hop.tcpOnly) "TCP" else hop.number.toString(), color = if (chosen) LightGuide.paper else LightGuide.muted,
-                        style = MaterialTheme.typography.labelLarge)
+                for (location in markers.keys) {
+                    val lit = location == active?.position
+                    val point = projection.pixel(location)
+                    drawCircle(chartSea, 5.dp.toPx(), point)
+                    drawCircle(if (lit) chartBrass else chartGlow, 3.dp.toPx(), point)
+                    if (lit) drawCircle(chartBrass, 7.dp.toPx(), point, style = Stroke(1.3.dp.toPx()))
                 }
+                val location = active?.position
+                if (location != null && label != null) {
+                    val point = projection.pixel(location)
+                    val pad = 4.dp.toPx()
+                    val end = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                    if (point.x in 0f..size.width && point.y in 0f..size.height) {
+                        val width = label.size.width + 2 * pad
+                        val height = label.size.height + pad
+                        val anchor = Offset(
+                            (point.x + 8.dp.toPx()).coerceIn(1f, (end.width - width - 1f).coerceAtLeast(1f)),
+                            (point.y - height - 4.dp.toPx()).coerceIn(1f, (end.height - height - 1f).coerceAtLeast(1f)),
+                        )
+                        drawRoundRect(chartBrass, anchor, Size(width, height), CornerRadius(pad))
+                        drawText(label, topLeft = anchor + Offset(pad, pad / 2f))
+                    }
+                }
+                drawRect(Brush.radialGradient(listOf(Color.Transparent, Color(0x55203023)), center, size.maxDimension * .68f))
             }
         }
-        Column(Modifier.fillMaxWidth().padding(start = 11.dp, end = 11.dp, top = 2.dp, bottom = 9.dp)) {
-            Text("Узел ${active.number} · ${active.description()}", color = LightGuide.ink, style = MaterialTheme.typography.labelLarge)
-            val detail = listOfNotNull(active.ip, active.millis?.let { "$it мс" }).joinToString(" · ")
-            Text(detail.ifBlank { "Адрес узла неизвестен" }, color = LightGuide.phosphor, style = MaterialTheme.typography.bodySmall)
-            Text(if (groups.isEmpty()) "Для этих узлов страна не определена." else "Метки показывают страну по IP. Пропуски в маршруте разрывают линию.",
-                color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
+        Text("Natural Earth", color = chartGlow, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
+        Row(Modifier.align(Alignment.BottomEnd).padding(5.dp).instrumentPlate().padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            TraceChartKey("−", "Отдалить карту", "trace_zoom_out", camera.zoom > 1f) { adjusted = camera.zoomBy(1f / 1.4f) }
+            TraceChartKey("+", "Приблизить карту", "trace_zoom_in", camera.zoom < RouteMapCamera.MAX_ZOOM) { adjusted = camera.zoomBy(1.4f) }
+            TraceChartKey("Мир", "Показать весь мир", "trace_world_fit") {
+                adjusted = if (adjusted?.zoom == 1f) null else RouteMapCamera()
+            }
         }
+    }
+}
+
+@Composable
+private fun TraceChartKey(legend: String, name: String, tag: String, enabled: Boolean = true, action: () -> Unit) {
+    InstrumentAuxKey(action, Modifier.heightIn(min = 42.dp).widthIn(min = 42.dp).testTag(tag)
+        .semantics { contentDescription = name }, enabled = enabled) { Text(legend) }
+}
+
+private fun DrawScope.drawLeg(line: List<Pair<MapPosition, MapPosition>>, projection: RouteMapProjection, progress: Float) {
+    val pixels = line.map { (a, b) -> projection.pixel(a) to projection.pixel(b) }
+    val length = pixels.sumOf { (a, b) -> (b - a).getDistance().toDouble() }.toFloat()
+    var distance = length * progress
+    for ((a, b) in pixels) {
+        val delta = b - a
+        val width = delta.getDistance()
+        if (width <= 0f || distance <= 0f) continue
+        val flown = distance.coerceAtMost(width)
+        val nose = a + delta * (flown / width)
+        drawLine(chartGlow.copy(alpha = .17f), a, nose, 5.dp.toPx(), StrokeCap.Round)
+        drawLine(chartBrass, a, nose, 1.5.dp.toPx(), StrokeCap.Round)
+        if (distance <= width && flown >= 7.dp.toPx()) {
+            val direction = delta / width
+            val tail = nose - direction * 7.dp.toPx()
+            val wing = Offset(-direction.y, direction.x) * 3.dp.toPx()
+            drawLine(chartGlow, nose, tail + wing, 2.dp.toPx(), StrokeCap.Round)
+            drawLine(chartGlow, nose, tail - wing, 2.dp.toPx(), StrokeCap.Round)
+        }
+        distance -= flown
+    }
+}
+
+@Composable
+private fun TraceTransport(
+    cursor: Float, maximum: Float, probing: Boolean, playing: Boolean, reduced: Boolean,
+    toggle: () -> Unit, onReset: () -> Unit, onSeek: (Float) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        InstrumentCommand(toggle, Modifier.testTag("trace_play"), enabled = !probing) {
+            Text(if (reduced) "Весь путь" else if (playing) "Пауза" else "Воспроизвести")
+        }
+        TraceChartKey("⏮", "К началу записи", "trace_reset", !probing, onReset)
+        TraceScrubber(cursor, maximum, !probing, onSeek, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun TraceKey(hop: RouteMapHop, selected: Boolean, onSelect: () -> Unit) {
+    Box(Modifier.sizeIn(minWidth = 45.dp, minHeight = 44.dp).clip(InstrumentShapes.small)
+        .background(if (selected) LightGuide.selection else LightGuide.glass).border(1.dp, LightGuide.rim, InstrumentShapes.small)
+        .selectable(selected, role = Role.Tab, onClick = onSelect)
+        .semantics { contentDescription = "Узел ${hop.number}. ${hop.description()}" }
+        .testTag("route_hop_${hop.number}").padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+        Text(if (hop.tcpOnly) "TCP" else hop.number.toString().padStart(2, '0'),
+            color = if (selected) chartBrass else LightGuide.muted, style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun TraceDetails(hop: RouteMapHop?, mapped: Boolean) {
+    val note = when {
+        hop == null -> "После проверки здесь появятся переходы."
+        mapped -> "Метки показывают страну по IP. Пропуски разрывают линию."
+        else -> "Для этих узлов страна не определена."
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (hop != null) {
+            Text("Узел ${hop.number} · ${hop.description()}", color = LightGuide.ink, style = MaterialTheme.typography.labelLarge)
+            val detail = listOfNotNull(hop.ip, hop.millis?.let { "$it мс" }).joinToString(" · ")
+            Text(detail.ifBlank { "Адрес узла неизвестен" }, color = LightGuide.phosphor,
+                style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+        }
+        Text(note, color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
     }
 }

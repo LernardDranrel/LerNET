@@ -59,6 +59,10 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "app.lernet.desktop.MainKt"
+        if (providers.gradleProperty("lernetIsolatedPreview").orNull == "true") {
+            jvmArgs += "-Dlernet.preview=true"
+            if (providers.gradleProperty("lernetPreviewChannel").orNull == "cassette") jvmArgs += "-Dlernet.preview.channel=cassette"
+        }
         nativeDistributions {
             targetFormats(
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi,

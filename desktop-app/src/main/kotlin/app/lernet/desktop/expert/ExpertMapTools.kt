@@ -131,13 +131,13 @@ internal fun RuleInspector(
 
 @Composable
 internal fun BranchRuleInspector(
-    node: PolicyNode?, branches: DesktopRuleBranches, modifier: Modifier, close: (() -> Unit)?,
+    node: PolicyNode?, branches: DesktopRuleBranches, modifier: Modifier, dismissal: app.lernet.desktop.InspectorDismissal,
     focusId: String?, go: (String?) -> Unit, status: String?, destination: String,
     onEdit: () -> Unit, onAdd: (() -> Unit)?, actions: @Composable () -> Unit,
 ) {
     val children = branches.children[node?.id].orEmpty()
     RuleInspector(node?.let(::policyNodeTitle) ?: "Весь трафик",
-        if (children.isNotEmpty()) "Выбранная ветка" else "Выбранное правило", modifier, close) {
+        if (children.isNotEmpty()) "Выбранная ветка" else "Выбранное правило", modifier, dismissal.selection) {
         if (node != null) {
             InspectorValue("Условие", ExpertPolicyEditing.conditionSummary(node))
             if (children.isEmpty()) InspectorValue("Направить через", destination)
@@ -147,14 +147,14 @@ internal fun BranchRuleInspector(
         if (node == null) InspectorValue("По умолчанию", destination)
         HorizontalDivider(color = ExpertColors.border)
         if (node != null && children.isNotEmpty() && node.id != focusId) {
-            MapButton("В фокус", { go(node.id); close?.invoke() }, primary = true, modifier = Modifier.fillMaxWidth())
+            MapButton("В фокус", { go(node.id); dismissal.drawer?.invoke() }, primary = true, modifier = Modifier.fillMaxWidth())
         }
         MapButton(if (node == null) "Настроить ИНАЧЕ" else "Редактировать",
-            { onEdit(); close?.invoke() }, primary = node != null && children.isEmpty(), modifier = Modifier.fillMaxWidth())
-        if (onAdd != null) MapButton("+ Дочернее правило", { onAdd(); close?.invoke() }, modifier = Modifier.fillMaxWidth())
+            { onEdit(); dismissal.drawer?.invoke() }, primary = node != null && children.isEmpty(), modifier = Modifier.fillMaxWidth())
+        if (onAdd != null) MapButton("+ Дочернее правило", { onAdd(); dismissal.drawer?.invoke() }, modifier = Modifier.fillMaxWidth())
         actions()
         HorizontalDivider(color = ExpertColors.border)
-        InspectorTrail(branches.path(node?.id)) { go(it); close?.invoke() }
+        InspectorTrail(branches.path(node?.id)) { go(it); dismissal.drawer?.invoke() }
     }
 }
 

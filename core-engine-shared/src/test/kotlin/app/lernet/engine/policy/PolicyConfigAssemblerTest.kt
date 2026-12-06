@@ -33,6 +33,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +42,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PolicyConfigAssemblerTest {
+    @Test fun networkRulesAlsoSelectTheDnsBranchAndIsolateEarlierAnswers() {
+        val wifi = app.lernet.routing.ConnectionNetworkSelector("wifi", ssid = "CompanyOffice")
+        val office = PolicyNode("office", conditions = RuleConditions(blocks = listOf(
+            ConditionBlock(ConditionKind.CONNECTION_NETWORK, connection = wifi))), target = PolicyTarget.Direct)
+        val policy = NetworkPolicy(device = PolicyTree(PolicyScope.Device, listOf(office), PolicyTarget.Block))
+        for (platform in EnginePlatform.entries) {
+            val compiled = PolicyConfigAssembler.assemble(workspace(policy), platform)
+            assertTrue(compiled.errors.toString(), compiled.isValid)
+            val dns = root(compiled.policyJson).getValue("dns").jsonObject
+            assertEquals(JsonPrimitive(true), dns["disable_cache"])
+            val decisions = (dns.getValue("rules") as JsonArray).map { it.jsonObject }
+            val direct = decisions.indexOfFirst { it["lernet_network"] == wifi.runtimeJson() && it["server"] == JsonPrimitive("dns-direct") }
+            assertTrue(decisions.toString(), direct >= 0)
+            assertTrue(decisions.drop(direct + 1).any { it["action"] == JsonPrimitive("reject") && "lernet_network" !in it })
+        }
+    }
     @Test
     fun `visible otherwise keeps empty Direct transparent on both platforms`() {
         val policy = NetworkPolicy(device = PolicyBranchEditing.displayTree(PolicyTree(PolicyScope.Device)))
@@ -159,6 +176,27 @@ class PolicyConfigAssemblerTest {
     )
     private fun domain(value: String) = RuleConditions(blocks = listOf(ConditionBlock(ConditionKind.DOMAIN, listOf(value))))
     private fun workspace(policy: NetworkPolicy): PolicyWorkspace = PolicyMigration.migrate(legacy).copy(saved = policy, draft = policy)
+
+    @Test fun generatedTunnelDnsFollowsTheChosenNetworkExitWithCustomOutboundTags() {
+        val selected = PolicyNode("travel", conditions = RuleConditions(blocks = listOf(ConditionBlock(
+            ConditionKind.CONNECTION_NETWORK, connection = app.lernet.routing.ConnectionNetworkSelector("cellular", simSlot = 2)))),
+            target = PolicyTarget.Profile("nl"))
+        val policy = NetworkPolicy(device = PolicyTree(PolicyScope.Device, listOf(selected), PolicyTarget.Profile("de")))
+        val profiles = legacy.profiles.map { profile ->
+            val tagged = profile.outbounds.single().let {
+                it.copy(tag = profile.id, singBoxJson = it.singBoxJson.replace("\"proxy\"", "\"${profile.id}\""))
+            }
+            profile.copy(dnsPolicy = "TUNNEL", outbounds = listOf(tagged))
+        }
+        val workspace = workspace(policy).copy(legacy = legacy.copy(profiles = profiles))
+        for (platform in EnginePlatform.entries) {
+            val built = PolicyConfigAssembler.assemble(workspace, platform)
+            assertTrue(built.errors.toString(), built.isValid)
+            val detours = root(built.policyJson).getValue("dns").jsonObject.getValue("servers").jsonArray
+                .mapNotNull { it.jsonObject["detour"]?.jsonPrimitive?.content }.toSet()
+            assertTrue(detours.containsAll(built.exits.map { it.tag }))
+        }
+    }
     private fun root(raw: String) = Json.parseToJsonElement(raw).jsonObject
     private fun rules(config: PolicyAssembledConfig) = (root(config.policyJson).getValue("route").jsonObject.getValue("rules") as JsonArray)
         .map { it.jsonObject }

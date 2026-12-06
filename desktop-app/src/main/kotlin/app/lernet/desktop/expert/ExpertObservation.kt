@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,7 +105,7 @@ internal fun ExpertExits(
                 state.profiles.any { it.folderId == folder.id }
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Решения 23.10 п.4: все VPN-конфиги, как на телефоне.
+            if (!sleepingOnly) {
             item {
                 Text(app.lernet.engine.text.ExpertWords.ALL_CONFIGS, color = ExpertColors.text, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -123,34 +124,25 @@ internal fun ExpertExits(
                 items(state.profiles, key = { "all-" + it.id }) { profile ->
                     val live = state.exits.firstOrNull { it.profileId == profile.id }
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
-                            live?.let { selected = it.id } ?: run {
-                                importedInterfaceDetails = profile.takeIf { it.interfaceBinding != null }
-                            }
-                        },
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
                         if (owned) SubscriptionGlobe()
-                        Column(Modifier.weight(1f)) {
-                            Text(profile.name, color = ExpertColors.text)
-                            val folder = profile.folderId?.let { id -> state.folders.firstOrNull { it.id == id }?.name }
-                            Text(
-                                listOfNotNull(
-                                    if (owned) "из подписки" else null,
-                                    folder?.let { "папка «$it»" },
-                                    profile.protocol.takeIf { it.isNotBlank() },
-                                ).joinToString(" · ").ifBlank { "конфиг VPN" },
-                                color = ExpertColors.muted, fontSize = 12.sp,
-                            )
-                        }
+                        val folder = profile.folderId?.let { id -> state.folders.firstOrNull { it.id == id }?.name }
+                        val hint = listOfNotNull(if (owned) "из подписки" else null, folder?.let { "папка «$it»" },
+                            profile.protocol.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "конфиг VPN" }
+                        app.lernet.ui.controls.InstrumentJackRow(profile.name, hint, live?.let { exitDisplayName(it, state) }.orEmpty(), {
+                            when {
+                                live != null -> selected = live.id
+                                profile.interfaceBinding != null -> importedInterfaceDetails = profile
+                                else -> editingProfile = profile.id
+                            }
+                        }, Modifier.weight(1f).testTag("expert_exit_profile_" + profile.id))
                         if (owned && onCopyProfile != null) {
                             val copy = onCopyProfile
                             InstrumentAuxKey(onClick = { copy(profile.id) }) { Text("Скопировать себе") }
-                        }
-                        live?.let {
-                            ExpertTag(exitDisplayName(it, state), exitDisplayColor(it, state))
                         }
                     }
                 }
@@ -196,31 +188,11 @@ internal fun ExpertExits(
                             Text("Обновить список")
                         }
                     }
-                    members.forEach { profile ->
-                        val live = state.exits.firstOrNull { it.profileId == profile.id }
-                        val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(profile.name, color = ExpertColors.text, modifier = Modifier.weight(1f))
-                            if (owned && onCopyProfile != null) {
-                                val copy = onCopyProfile
-                                InstrumentAuxKey(onClick = { copy(profile.id) }) { Text("Скопировать себе") }
-                            }
-                            live?.let { ExpertTag(exitDisplayName(it, state), exitDisplayColor(it, state)) }
-                                ?: Text("в схеме", color = ExpertColors.muted, fontSize = 12.sp)
-                        }
-                    }
-                    if (members.isEmpty()) {
-                        Text("В папке пока нет конфигов.", color = ExpertColors.muted, fontSize = 12.sp,
-                            modifier = Modifier.padding(start = 12.dp))
-                    }
-                    InstrumentKey(onClick = { editingFolder = folder.id }, enabled = !state.busy) {
-                        Text("Настроить папку")
+                    InstrumentAuxKey(onClick = { editingFolder = folder.id }, enabled = !state.busy) {
+                        Text("Настройки папки · ${members.size}")
                     }
                 }
+            }
             }
             if (exits.isNotEmpty()) {
                 item { ExpertExitTableHeader() }
@@ -241,7 +213,7 @@ internal fun ExpertExits(
                     onSleep = { onIntent(ExpertIntent.SleepExit(exit.id)) },
                 )
             }
-            externalProfileDefinitions(
+            if (!sleepingOnly) externalProfileDefinitions(
                 state, { externalDetails = it }, {
                     editingExternal = it
                     externalEditor = true
@@ -389,10 +361,15 @@ internal fun ExpertEvents(
     // «События»: connections (search, filters, history) moved here from the pult, plus what LerNET did.
     var tab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        app.lernet.ui.controls.InstrumentTabs(listOf(0, 1), tab, {
-            if (it == 0) "Соединения · ${state.connections.count { c -> c.active == true }}"
-            else "Действия LerNET · ${state.events.size}"
-        }, { tab = it })
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (tab == 0) {
+                if (state.connections.isEmpty()) "Соединения" else "Соединения · ${state.connections.count { it.active == true }}"
+            } else if (state.events.isEmpty()) "Действия LerNET" else "Действия LerNET · ${state.events.size}",
+                Modifier.weight(1f), color = ExpertColors.text, fontWeight = FontWeight.SemiBold)
+            InstrumentAuxKey({ tab = 1 - tab }, Modifier.testTag("expert_event_source")) {
+                Text(if (tab == 0) "Действия LerNET" else "К соединениям")
+            }
+        }
         if (tab == 0) {
             ExpertLiveStreams(state, Modifier.weight(1f), simulate, showPath)
             return@Column

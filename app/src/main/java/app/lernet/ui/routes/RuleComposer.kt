@@ -128,6 +128,9 @@ private fun BlockCard(block: ConditionBlock, onChange: (ConditionBlock) -> Unit,
 @Composable
 private fun BlockValues(block: ConditionBlock, onChange: (ConditionBlock) -> Unit) {
     when (block.kind) {
+        ConditionKind.CONNECTION_NETWORK -> app.lernet.ui.controls.ConnectionNetworkEditor(block.connection) {
+            onChange(block.copy(connection = it))
+        }
         ConditionKind.DOMAIN -> PatternChipField(
             values = block.values,
             addLabel = stringResource(R.string.rule_add_domain),
@@ -317,6 +320,7 @@ internal fun blockTitle(kind: ConditionKind): String = when (kind) {
     ConditionKind.CIDR -> stringResource(R.string.rule_block_cidr)
     ConditionKind.APP -> stringResource(R.string.rule_block_app)
     ConditionKind.PROCESS -> stringResource(R.string.expert_condition_process)
+    ConditionKind.CONNECTION_NETWORK -> stringResource(R.string.rule_block_connection_network)
 }
 
 private fun <T> List<T>.replaceAt(index: Int, value: T): List<T> =

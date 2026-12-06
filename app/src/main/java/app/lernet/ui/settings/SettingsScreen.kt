@@ -226,7 +226,6 @@ private fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable Co
     InstrumentPlate(modifier, content = content)
 }
 
-/** A row that opens something: title (and hint), value on the right, chevron. 56 dp, whole row is the target. */
 @Composable
 private fun LinkRow(title: String, value: String, hint: String? = null, tag: String? = null, onClick: () -> Unit) {
     Row(
@@ -238,8 +237,9 @@ private fun LinkRow(title: String, value: String, hint: String? = null, tag: Str
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (value.isNotEmpty()) Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(if (value.isEmpty()) "›" else "$value ›", style = MaterialTheme.typography.bodyMedium,
+        Text("›", Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

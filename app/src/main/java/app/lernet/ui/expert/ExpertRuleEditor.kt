@@ -93,7 +93,7 @@ internal fun ExpertRuleEditor(
                                         values = block.values.map(String::trim)
                                             .filter(String::isNotEmpty).distinct(),
                                     )
-                                }.filter { it.values.isNotEmpty() },
+                                },
                             ),
                             redirect = if (address.isBlank() && port.isBlank()) {
                                 null

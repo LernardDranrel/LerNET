@@ -2,13 +2,13 @@
 
 package app.lernet.desktop.expert
 
+import androidx.compose.ui.platform.testTag
+
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentChoice
 import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentKey
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,11 +55,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lernet.engine.policy.DirectFamilyAvailability
-import app.lernet.engine.policy.ExpertTunnelHealth
+import app.lernet.engine.policy.ExpertPult
+import app.lernet.engine.policy.PultStatus
 import app.lernet.engine.policy.FlowInspection
 import app.lernet.routing.policy.PolicyBranchEditing
-import app.lernet.ui.controls.NetworkLever
-import app.lernet.ui.controls.NetworkLeverLamp
+import app.lernet.routing.policy.PolicyTarget
+import app.lernet.ui.controls.ExpertConnectionConsole
+import app.lernet.ui.controls.ExpertConsoleSource
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -75,7 +78,7 @@ internal fun ExpertLiveOverview(
     editRule: (String) -> Unit,
 ) {
     ExpertScrollableColumn(modifier.fillMaxSize(), spacing = 8) {
-        TunControl(state, onIntent, confirm)
+        TunControl(state, onIntent, confirm) { openPage(ExpertPage.EXITS) }
         ExpertSummaryTiles(state, openPage)
         val tree = remember(state.draft.device) { PolicyBranchEditing.displayTree(state.draft.device) }
         val roots = remember(tree) { tree.nodes.filter { it.parentId == null && !it.detached }
@@ -103,11 +106,15 @@ internal fun ExpertLiveOverview(
 /** Three counters, each a link to the one page where the details live; no number is repeated elsewhere on the pult. */
 @Composable
 internal fun ExpertSummaryTiles(state: ExpertUiState, openPage: (ExpertPage) -> Unit) {
-    val working = state.exits.count { it.phase == app.lernet.engine.policy.ExitPhase.READY }
     val words = app.lernet.engine.text.ExpertWords
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        // The phone's tiles, word for word (ExpertWords).
-        SummaryTile(words.TILE_EXITS, words.exitsValue(working, state.exits.size), Modifier.weight(1f)) { openPage(ExpertPage.EXITS) }
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val readiness = state.exits.takeIf { it.isNotEmpty() }?.let { exits ->
+            val ready = exits.count { it.phase == app.lernet.engine.policy.ExitPhase.READY }
+            "Выходы готовы · $ready из ${exits.size}"
+        }
+        SummaryTile(words.TILE_EXITS, "${state.profiles.size} всего", Modifier.weight(1f).testTag("expert_exits_open"), detail = readiness) {
+            openPage(ExpertPage.EXITS)
+        }
         SummaryTile(words.TILE_CONNECTIONS, words.connectionsValue(state.connections.count { it.active == true }), Modifier.weight(1f)) {
             openPage(ExpertPage.EVENTS)
         }
@@ -129,106 +136,76 @@ private fun SummaryTile(
     value: String,
     modifier: Modifier,
     valueColor: androidx.compose.ui.graphics.Color = ExpertColors.text,
+    detail: String? = null,
     onClick: () -> Unit,
 ) {
     Surface(
-        modifier.clickable(onClickLabel = "Открыть «$title»", onClick = onClick),
+        modifier.fillMaxHeight().clickable(onClickLabel = "Открыть «$title»", onClick = onClick),
         color = ExpertColors.panel, shape = RoundedCornerShape(8.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = ExpertColors.muted)
             Text("$value ›", style = MaterialTheme.typography.bodyMedium, color = valueColor, fontWeight = FontWeight.SemiBold)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = ExpertColors.muted)
         }
     }
 }
 
 @Composable
-private fun TunControl(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, confirm: (ExpertIntent) -> Unit) {
-    val running = state.phase in setOf(ExpertPhase.RUNNING, ExpertPhase.APPLYING)
-    val changing = state.phase in setOf(ExpertPhase.STARTING, ExpertPhase.STOPPING, ExpertPhase.APPLYING)
-    // One status drives the lever word, headline, counter and schema line (shared with Android).
+private fun TunControl(
+    state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, confirm: (ExpertIntent) -> Unit, openExits: () -> Unit,
+) {
     val pult = state.pultStatus
-    val accent by animateColorAsState(
-        when (pult) {
-            app.lernet.engine.policy.PultStatus.WORKING -> ExpertColors.green
-            app.lernet.engine.policy.PultStatus.PROBLEM -> MaterialTheme.colorScheme.error
-            app.lernet.engine.policy.PultStatus.OFF -> ExpertColors.muted
-            else -> ExpertColors.amber
-        },
-        tween(if (state.reducedMotion) 0 else 180), label = "tun-control",
-    )
-    Surface(color = ExpertColors.panel, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, accent.copy(alpha = .35f))) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            NetworkLever(
-                checked = state.desiredEnabled,
-                onCheckedChange = { enable -> if (enable) onIntent(ExpertIntent.Start) else confirm(ExpertIntent.Stop) },
-                enabled = !state.busy && !changing,
-                accessibleName = "Постоянный туннель: ${app.lernet.engine.policy.ExpertPult.headline(pult)}",
-                lamp = when (state.tunnelHealth) {
-                    ExpertTunnelHealth.OFF -> NetworkLeverLamp.OFF
-                    ExpertTunnelHealth.PENDING -> NetworkLeverLamp.PENDING
-                    ExpertTunnelHealth.HEALTHY -> NetworkLeverLamp.HEALTHY
-                    ExpertTunnelHealth.ERROR -> NetworkLeverLamp.ERROR
-                },
-                lampDescription = when (state.tunnelHealth) {
-                    ExpertTunnelHealth.OFF -> "Выключено"
-                    ExpertTunnelHealth.PENDING -> "Проверяем связь…"
-                    ExpertTunnelHealth.HEALTHY -> "Работает"
-                    ExpertTunnelHealth.ERROR -> "Сбой туннеля или одного из выходов"
-                },
-                stateLabel = app.lernet.engine.policy.ExpertPult.lever(pult),
-                reducedMotion = state.reducedMotion,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    when {
-                        pult == app.lernet.engine.policy.PultStatus.OFF && state.protection.systemGuardEnforced ->
-                            "Выключено · защита Windows блокирует обычный выход"
-                        else -> app.lernet.engine.policy.ExpertPult.headline(pult)
-                    },
-                    color = accent, style = MaterialTheme.typography.titleMedium
-                )
-                ExpertUptimeBlock(state)
-                // A network note goes under the headline, never instead of the state.
-                state.networkReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ExpertColors.amber) }
-                val policy = state.applied.takeIf { running } ?: state.saved
-                val words = app.lernet.engine.text.ExpertWords
-                // As on the phone: «Основной путь — … · сведения», the direct-exit facts open on demand.
-                var details by remember { mutableStateOf(false) }
-                val directFacts = state.directNetwork.takeIf { running }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Основной путь — ${ExpertPolicyEditing.targetName(policy.device.defaultTarget, state).replaceFirstChar { it.lowercase() }}",
-                        style = MaterialTheme.typography.bodySmall, color = ExpertColors.muted
-                    )
-                    if (directFacts != null) Text(
-                        if (details) words.HIDE_DETAILS else words.DETAILS,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { details = !details }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
-                }
-                if (details) directFacts?.let { facts ->
-                    Text(words.directFamilies(facts), style = MaterialTheme.typography.bodySmall, color = ExpertColors.muted)
-                    if (facts.ipv6 == DirectFamilyAvailability.UNAVAILABLE) {
-                        Text(words.NO_IPV6, style = MaterialTheme.typography.bodySmall, color = ExpertColors.muted)
-                    }
-                }
-            }
-            when (state.phase) {
-                ExpertPhase.STARTING -> InstrumentKey(onClick = { onIntent(ExpertIntent.Stop) }) { Text("Отменить запуск") }
-                ExpertPhase.FAILED -> InstrumentKey(onClick = { confirm(ExpertIntent.Stop) }, enabled = !state.busy) {
-                    Text("Завершить остановку")
-                }
-                else -> Unit
+    val running = ExpertPult.running(pult)
+    val changing = state.phase in setOf(ExpertPhase.STARTING, ExpertPhase.STOPPING, ExpertPhase.APPLYING)
+    val policy = state.applied?.takeIf { running } ?: state.saved
+    val target = policy.device.defaultTarget
+    val templateId = if (state.applied != null && running) state.appliedTemplateId else state.selectedTemplateId
+    val template = state.templateChoices.firstOrNull { it.id == templateId }?.name
+    val label = template?.let { "Схема «$it»" }.orEmpty()
+    val sourceName = when (target) {
+        is PolicyTarget.Profile -> state.profiles.firstOrNull { it.id == target.id }?.name
+        is PolicyTarget.Folder -> state.folders.firstOrNull { it.id == target.id }?.name
+        is PolicyTarget.Channel -> policy.channels.firstOrNull { it.id == target.id }?.name
+        else -> null
+    } ?: ExpertPolicyEditing.targetName(target, state)
+    val exit = when (target) {
+        is PolicyTarget.Profile -> state.exits.firstOrNull { it.profileId == target.id && it.folderId == null && it.channelId == null }
+        is PolicyTarget.Folder -> state.exits.filter { it.folderId == target.id && it.channelId == null }.singleOrNull()
+        is PolicyTarget.Channel -> state.exits.filter { it.channelId == target.id }.singleOrNull()
+        else -> null
+    }
+    val hint = state.networkReason ?: if (pult == PultStatus.OFF && state.protection.systemGuardEnforced) {
+        "Защита Windows блокирует обычный выход"
+    } else label
+    ExpertConnectionConsole(pult, state.tunnelHealth, state.desiredEnabled, !state.busy && !changing,
+        onCheckedChange = { enable -> if (enable) onIntent(ExpertIntent.Start) else confirm(ExpertIntent.Stop) },
+        runningSinceEpochMs = state.runningSinceEpochMs,
+        source = ExpertConsoleSource(target, sourceName, phase = exit?.phase, latencyMs = exit?.latencyMs),
+        onOpenExits = openExits,
+        reducedMotion = state.reducedMotion, statusHint = hint)
+    val directFacts = state.directNetwork?.takeIf { running }
+    if (directFacts != null) {
+        val words = app.lernet.engine.text.ExpertWords
+        var details by rememberSaveable { mutableStateOf(false) }
+        InstrumentAuxKey({ details = !details }, modifier = Modifier.testTag("expert_tunnel_details")) {
+            Text(if (details) words.HIDE_DETAILS else words.DETAILS)
+        }
+        if (details) {
+            Text(words.directFamilies(directFacts), style = MaterialTheme.typography.bodySmall, color = ExpertColors.muted)
+            if (directFacts.ipv6 == DirectFamilyAvailability.UNAVAILABLE) {
+                Text(words.NO_IPV6, style = MaterialTheme.typography.bodySmall, color = ExpertColors.muted)
             }
         }
     }
+    when (state.phase) {
+        ExpertPhase.STARTING -> InstrumentKey(onClick = { onIntent(ExpertIntent.Stop) }) { Text("Отменить запуск") }
+        ExpertPhase.FAILED -> InstrumentKey(onClick = { confirm(ExpertIntent.Stop) }, enabled = !state.busy) {
+            Text("Завершить остановку")
+        }
+        else -> Unit
+    }
 }
-
 
 @Composable
 internal fun ExpertLiveStreams(
@@ -244,6 +221,12 @@ internal fun ExpertLiveStreams(
     val finishedOnly = stateFilter == "CLOSED"
     val longOnly = stateFilter == "LONG"
     var protectedOnly by rememberSaveable { mutableStateOf(false) }
+    if (state.connections.isEmpty() && query.isEmpty() && stateFilter == "ALL" && !protectedOnly) {
+        Box(modifier.fillMaxWidth()) {
+            ExpertEmpty("Соединений пока нет", "Здесь появятся приложения, адреса и выбранные правила, когда через Эксперт пройдёт трафик.")
+        }
+        return
+    }
     var selected by remember { mutableStateOf<ExpertConnection?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val hasActive = state.connections.any { it.active == true }
@@ -571,25 +554,4 @@ private fun FlowContent(inspection: FlowInspection?, network: String?, protocol:
             Text(formatTraffic(transfer.bytes), fontSize = 12.sp)
         }
     }
-}
-
-/** «Без перерыва» counter; hidden unless the core confirmed a running TUN. */
-internal fun expertUptimeLabel(state: ExpertUiState, nowEpochMs: Long): String? {
-    val since = state.runningSinceEpochMs ?: return null
-    if (!app.lernet.engine.policy.ExpertPult.showsUptime(state.pultStatus)) return null
-    return app.lernet.engine.policy.ExpertUptime.format((nowEpochMs - since).coerceAtLeast(0))
-}
-
-@Composable
-private fun ExpertUptimeBlock(state: ExpertUiState) {
-    if (state.runningSinceEpochMs == null || !app.lernet.engine.policy.ExpertPult.showsUptime(state.pultStatus)) return
-    var now by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
-    androidx.compose.runtime.LaunchedEffect(state.runningSinceEpochMs, state.phase) {
-        while (true) {
-            now = System.currentTimeMillis()
-            kotlinx.coroutines.delay(30_000)
-        }
-    }
-    val label = expertUptimeLabel(state, now) ?: return
-    Text("Без перерыва · $label", style = MaterialTheme.typography.bodySmall, color = ExpertColors.muted)
 }

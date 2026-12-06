@@ -106,9 +106,11 @@ private fun InputContact(block: ConditionBlock, index: Int, last: Int, onClick: 
         ConditionKind.CIDR -> "IP-сеть"
         ConditionKind.APP -> "Приложение"
         ConditionKind.PROCESS -> "Процесс"
+        ConditionKind.CONNECTION_NETWORK -> "Сеть подключения"
     }
-    val value = block.values.firstOrNull().orEmpty()
-    val caption = if (block.values.size > 1) "$value · +${block.values.size - 1}" else value
+    val values = block.displayValues()
+    val value = values.firstOrNull().orEmpty()
+    val caption = if (values.size > 1) "$value · +${values.size - 1}" else value
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(vertical = 3.dp).chipHousing()
             .clickable(role = Role.Button, onClick = onClick).testTag("condition-contact-$index")

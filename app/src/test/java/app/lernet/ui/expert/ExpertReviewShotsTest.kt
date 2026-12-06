@@ -179,7 +179,7 @@ class ExpertReviewShotsTest {
     @Config(qualifiers = "w390dp-h1400dp-xxhdpi")
     fun pult() {
         expert(ExpertSection.OVERVIEW)
-        rule.onNodeWithTag("expert_diag").assertIsDisplayed()
+        rule.onNodeWithTag("expert_tab_journal").assertIsDisplayed()
         rule.onNodeWithTag("expert_settings").assertIsDisplayed()
         rule.onNodeWithTag("expert_pult_settings").assertIsDisplayed()
         capture("01-pult.png")

@@ -12,6 +12,7 @@ sealed class Dest(val route: String) {
     data object Diag : Dest("diag")
 
     data object Network : Dest("network")
+    data object Trace : Dest("trace")
 
     /** Audit R3: «Приложения через VPN». */
     data object Apps : Dest("apps")

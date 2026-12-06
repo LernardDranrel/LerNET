@@ -25,7 +25,7 @@ object RouteElse {
     }
 
     fun blankRules(nodes: List<RuleNode>): List<FieldError> = nodes.mapNotNull { node ->
-        if (isElse(node) || !node.match.isCatchAll()) {
+        if (isElse(node) || !node.match.isCatchAll() || node.conditions?.blocks?.any { it.filled() } == true) {
             null
         } else {
             FieldError(node.id, "match", BLANK)

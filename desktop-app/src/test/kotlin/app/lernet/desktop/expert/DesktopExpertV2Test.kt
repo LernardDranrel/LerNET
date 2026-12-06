@@ -26,21 +26,98 @@ import org.junit.Test
 @OptIn(ExperimentalComposeUiApi::class)
 class DesktopExpertV2Test {
     @Test
-    fun `the bottom bar lists the five expert sections`() {
-        // UI v3 (mockup 3): the sections use the bottom navigation; the simulator is «Проверка пути» (N7).
-        assertThat(ExpertNavPages.map { it.title }).containsExactly("Пульт", "Маршруты", "Выходы", "Проверка пути", "События").inOrder()
+    fun `one close action dismisses the drawer or the selection on the docked rail`() {
+        val tree = app.lernet.routing.policy.PolicyTree(app.lernet.routing.policy.PolicyScope.Device,
+            listOf(app.lernet.routing.policy.PolicyNode("office", title = "Офисный маршрут", conditions = app.lernet.routing.RuleConditions(
+                blocks = listOf(app.lernet.routing.ConditionBlock(app.lernet.routing.ConditionKind.DOMAIN, listOf("office.example")))),
+                target = app.lernet.routing.policy.PolicyTarget.Direct)))
+        for (width in listOf(760, 1440)) {
+            val state = androidx.compose.runtime.mutableStateOf(ExpertUiState(NetworkPolicy(device = tree), reducedMotion = true))
+            val scene = ImageComposeScene(width, 830, Density(1f)) {
+                MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                    DesktopExpert(state.value, {})
+                }
+            }
+            fun frame() = repeat(6) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); scene.render().close() }
+            fun clickable(text: String) = nodes(scene).filter { text in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            try {
+                frame()
+                nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == ExpertPage.ROUTES.title }
+                    .config[SemanticsActions.OnClick].action!!.invoke()
+                frame()
+                val origin = clickable("Офисный маршрут").single { it.config.contains(SemanticsProperties.Selected) }
+                origin.config[SemanticsActions.RequestFocus].action!!.invoke()
+                frame()
+                origin.config[SemanticsActions.OnClick].action!!.invoke()
+                frame()
+                val close = clickable("Закрыть").single()
+                assertThat(close.config.getOrNull(SemanticsProperties.TestTag) == "panel_close").isEqualTo(width == 760)
+                close.config[SemanticsActions.OnClick].action!!.invoke()
+                frame()
+                assertThat(clickable("Закрыть")).isEmpty()
+                assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == "workspace_inspector" }).isEqualTo(width == 1440)
+                assertThat(clickable("Офисный маршрут").any { it.config.getOrNull(SemanticsProperties.Focused) == true }).isTrue()
+                if (width == 760) {
+                    clickable("Офисный маршрут").single().config[SemanticsActions.OnClick].action!!.invoke()
+                    frame()
+                    state.value = ExpertUiState(NetworkPolicy(), reducedMotion = true)
+                    frame()
+                    clickable("Закрыть").single().config[SemanticsActions.OnClick].action!!.invoke()
+                    frame()
+                    assertThat(clickable("Офисный маршрут")).isEmpty()
+                    assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.Focused) == true }).isTrue()
+                }
+            } finally { scene.close() }
+        }
+    }
+
+    @Test
+    fun `configs tile counts the library separately from ready runtime exits`() {
+        val state = ExpertUiState(
+            NetworkPolicy(), profiles = listOf(ExpertProfile("office", "Офис"), ExpertProfile("home", "Дом")),
+        )
+        val runtime = listOf(
+            ExpertExit("primary", "Основной", "Офис", app.lernet.engine.policy.ExitPhase.READY),
+            ExpertExit("backup", "Запасной", "Офис", app.lernet.engine.policy.ExitPhase.SLEEPING),
+            ExpertExit("reserve", "Резерв", "Дом", app.lernet.engine.policy.ExitPhase.FAILED),
+        )
+        listOf(state, state.copy(phase = ExpertPhase.RUNNING, exits = runtime)).forEach { snapshot ->
+            val opened = mutableListOf<ExpertPage>()
+            val scene = ImageComposeScene(690, 180, Density(1f)) {
+                MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                    ExpertSummaryTiles(snapshot, opened::add)
+                }
+            }
+            try {
+                scene.render().close()
+                val tile = nodes(scene).single { "Конфиги" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                assertThat(texts(tile)).contains("2 всего ›")
+                if (snapshot.exits.isEmpty()) assertThat(texts(tile).any { it.contains("Выходы готовы") }).isFalse()
+                else assertThat(texts(tile)).contains("Выходы готовы · 1 из 3")
+                tile.config[SemanticsActions.OnClick].action!!.invoke()
+                assertThat(opened).containsExactly(ExpertPage.EXITS)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `the bottom bar fixes the three expert destinations`() {
+        assertThat(ExpertNavPages.map { it.title }).containsExactly("Пульт", "Схема", "Диагностика").inOrder()
         assertThat(ExpertNavPages).doesNotContain(ExpertPage.PROTECTION)
     }
 
     @Test
     fun `uptime is shown only for a confirmed running tunnel`() {
         val running = ExpertUiState(NetworkPolicy(), phase = ExpertPhase.RUNNING, runningSinceEpochMs = 0, tunnelHealth = app.lernet.engine.policy.ExpertTunnelHealth.HEALTHY)
-        assertThat(expertUptimeLabel(running, ((14 * 24 + 6) * 60 + 12) * 60_000L)).isEqualTo("14 дн 06 ч")
-        assertThat(expertUptimeLabel(running.copy(runningSinceEpochMs = null), 1_000)).isNull()
-        assertThat(expertUptimeLabel(running.copy(phase = ExpertPhase.STOPPED), 1_000)).isNull()
-        // Still checking the link: no counter next to «проверяем связь».
-        assertThat(expertUptimeLabel(running.copy(tunnelHealth = app.lernet.engine.policy.ExpertTunnelHealth.PENDING), 120_000)).isNull()
-        assertThat(expertUptimeLabel(running.copy(phase = ExpertPhase.APPLYING), 120_000)).isEqualTo("2 мин")
+        fun label(state: ExpertUiState, now: Long) =
+            app.lernet.engine.policy.ExpertUptime.label(state.pultStatus, state.runningSinceEpochMs, now)
+        assertThat(label(running, ((14 * 24 + 6) * 60 + 12) * 60_000L)).isEqualTo("14 дн 06 ч")
+        assertThat(label(running.copy(runningSinceEpochMs = null), 1_000)).isNull()
+        assertThat(label(running.copy(phase = ExpertPhase.STOPPED), 1_000)).isNull()
+        assertThat(label(running.copy(tunnelHealth = app.lernet.engine.policy.ExpertTunnelHealth.PENDING), 120_000)).isNull()
+        assertThat(label(running.copy(phase = ExpertPhase.APPLYING), 120_000)).isEqualTo("2 мин")
     }
 
     @Test
@@ -74,20 +151,24 @@ class DesktopExpertV2Test {
         }
         try {
             screenshot(scene, "windows-expert-v2-pult")
-            assertThat(nodes(scene).any { "Без перерыва · 14 дн 06 ч" in texts(it) }).isTrue()
+            assertThat(nodes(scene).any { "14 дн 06 ч" in texts(it) }).isTrue()
             // Sidebar to the window top: brand above mode tabs; sections stay in the left column.
             val brand = nodes(scene).first { "для Windows" in texts(it) }
             assertThat(brand.boundsInRoot.top).isAtMost(40f)
             val vpnTab = nodes(scene).first { "VPN" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
             assertThat(vpnTab.boundsInRoot.left).isAtLeast(196f)
             // N1: the bottom navigation leaves the library at the left.
-            listOf("Маршруты" to "schema", "Выходы" to "configs", "Проверка пути" to "rules", "События" to "events").forEach { (title, file) ->
-                val tab = nodes(scene).first { title in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            listOf("Схема" to "schema", "Диагностика" to "events", "Пульт" to "pult").forEach { (title, file) ->
+                val tab = nodes(scene).first {
+                    it.config.getOrNull(SemanticsProperties.TestTag) == title && it.config.getOrNull(SemanticsActions.OnClick) != null
+                }
                 assertThat(tab.boundsInRoot.left).isAtLeast(196f)
                 assertThat(tab.boundsInRoot.bottom).isAtLeast(840f)
                 tab.config[SemanticsActions.OnClick].action!!.invoke()
                 screenshot(scene, "windows-expert-v2-$file")
             }
+            openExits(scene)
+            screenshot(scene, "windows-expert-v2-configs")
             assertThat(intents).isEmpty()
         } finally {
             scene.close()
@@ -226,7 +307,7 @@ class DesktopExpertV2Test {
 
     private fun openExits(scene: ImageComposeScene) {
         repeat(3) { scene.render(it * 50_000_000L).close() }
-        val tab = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == ExpertPage.EXITS.title }
+        val tab = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "expert_exits_open" }
         tab.config[SemanticsActions.OnClick].action!!.invoke()
     }
 

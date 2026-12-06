@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import app.lernet.ui.controls.*
@@ -45,11 +48,12 @@ class QuickPanelRenderTest {
     @Test fun panelShowsTheLiveStateAndSelectsAnExitFromHundreds() {
         val sources = listOf(QuickSource("office", "Работа", folder = true)) + (1..300).map {
             QuickSource("profile-$it", if (it == 1) "Основной" else "Дежурный резерв · регион $it", group = "Работа", selected = it == 1) }
-        var selected: QuickSource? = null
+        var selected by mutableStateOf<QuickSource?>(null)
         rule.setContent {
             MaterialTheme(colorScheme = LightGuide.scheme) {
-                QuickConnectionPanel("Нет ответа через VPN", "До сервера · 24 мс", "Основной",
-                    sources, EdgeLink.LOST, { selected = it }, {})
+                QuickConnectionPanel("Нет ответа через VPN", "До сервера · 24 мс", selected?.name ?: "Основной",
+                    sources.map { row -> selected?.let { row.copy(selected = row.id == it.id) } ?: row },
+                    EdgeLink.LOST, { selected = it }, {})
             }
         }
         rule.onNodeWithText("Нет ответа через VPN").assertIsDisplayed()
@@ -64,9 +68,13 @@ class QuickPanelRenderTest {
             if (cropped !== image) cropped.recycle()
             image.recycle()
         }
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+        rule.onNodeWithTag("quick_search_open").performTouchInput { click(center) }
         rule.onNodeWithText("Конфиг или папка").performTextInput("300")
-        rule.onNodeWithText(sources.last().name).performClick()
+        rule.onNodeWithText(sources.last().name).performTouchInput { click(center) }
         rule.runOnIdle { assertEquals(sources.last(), selected) }
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+        assertFalse(org.robolectric.Shadows.shadowOf(rule.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)).isSoftInputVisible)
         rule.onNodeWithText(sources.last().name).assertIsDisplayed()
     }
 

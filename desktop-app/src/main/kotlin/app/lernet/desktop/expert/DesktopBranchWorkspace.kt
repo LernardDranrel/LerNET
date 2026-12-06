@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.lernet.ui.controls.RoutePresentation
 import app.lernet.ui.controls.RouteViewSelector
+import app.lernet.desktop.InspectorDismissal
 import app.lernet.routing.policy.PolicyCanvasPoint
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyTree
@@ -72,7 +73,7 @@ internal fun DesktopBranchWorkspace(
     selectedChannel: String? = null,
     openChannel: (String) -> Unit = {},
     highlighted: Set<String> = emptySet(),
-    inspector: @Composable (Modifier, close: (() -> Unit)?, focusId: String?, go: (String?) -> Unit) -> Unit,
+    inspector: @Composable (Modifier, InspectorDismissal, focusId: String?, go: (String?) -> Unit) -> Unit,
 ) {
     var savedView by rememberSaveable(tree.scope) { mutableStateOf(RoutePresentation.default.name) }
     val view = RoutePresentation.restore(savedView)
@@ -100,7 +101,8 @@ internal fun DesktopBranchWorkspace(
         savedView = RoutePresentation.MAP.name
     }
     val inspectorHost = app.lernet.desktop.LocalDesktopInspector.current
-    app.lernet.desktop.BindDesktopInspector { panel, close -> inspector(panel, close, actualFocus, ::changeFocus) }
+    val clearSelection: (() -> Unit)? = if (selectedId != null || selectedChannel != null) ({ onSelect(null) }) else null
+    app.lernet.desktop.BindDesktopInspector(clearSelection, focus) { panel, dismissal -> inspector(panel, dismissal, actualFocus, ::changeFocus) }
     fun openInspector() {
         if (inspectorHost == null) inspectorOpen = true else inspectorHost.open()
     }
@@ -170,9 +172,6 @@ internal fun DesktopBranchWorkspace(
                     primary = true, enabled = canAdd(parent)
                 )
             }
-            RouteViewSelector(effectiveView, { next ->
-                savedView = next.name
-            }, graphAvailable = graphProblem == null)
             graphProblem?.let { ExpertMessage("Схема показана списком", it, warning = true) }
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
@@ -187,6 +186,7 @@ internal fun DesktopBranchWorkspace(
                             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically
                         ) {
                             MapBreadcrumbs(branches.path(actualFocus), ::changeFocus, Modifier.weight(1f))
+                            RouteViewSelector(effectiveView, { savedView = it.name }, graphAvailable = graphProblem == null)
                             if (graphProblem == null && effectiveView == RoutePresentation.MAP && !narrow) {
                                 val expandable = remember(branches, actualFocus) {
                                     branches.visible(actualFocus, branches.children.keys.filterNotNull().toSet())
@@ -257,12 +257,15 @@ internal fun DesktopBranchWorkspace(
                         }
                     }
                 }
-                if (!narrow && inspectorHost == null) inspector(Modifier.width(inspectorWidth).wrapContentHeight(), null, actualFocus, ::changeFocus)
+                if (!narrow && inspectorHost == null) inspector(Modifier.width(inspectorWidth).wrapContentHeight(),
+                    InspectorDismissal(selection = clearSelection), actualFocus, ::changeFocus)
             }
         }
         if (inspectorHost == null && narrow && inspectorOpen && !overlayOpen) {
             Dialog(onDismissRequest = { inspectorOpen = false }) {
-                inspector(Modifier.widthIn(max = 390.dp).fillMaxWidth(), { inspectorOpen = false }, actualFocus, ::changeFocus)
+                val dismiss = { inspectorOpen = false }
+                inspector(Modifier.widthIn(max = 390.dp).fillMaxWidth(),
+                    InspectorDismissal(selection = dismiss, drawer = dismiss), actualFocus, ::changeFocus)
             }
         }
     }

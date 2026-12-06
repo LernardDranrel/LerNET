@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
@@ -15,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -26,9 +28,9 @@ val InstrumentShapes = androidx.compose.material3.Shapes(
     medium = RoundedCornerShape(7.dp), large = RoundedCornerShape(9.dp), extraLarge = RoundedCornerShape(11.dp),
 )
 
-private val shellMetal = listOf(Color(0xff253333), Color(0xff1e2d2e), Color(0xff192728))
-private val panelMetal = listOf(Color(0xff303e38), Color(0xff283633), Color(0xff202d2c))
-private val darkGlass = listOf(Color(0xff123330), Color(0xff102b2b), Color(0xff0a2325))
+private val shellMetal = listOf(Color(0xff303b3e), Color(0xff242d30), Color(0xff1e2629))
+private val panelMetal = listOf(Color(0xff3d4648), Color(0xff2e3538), Color(0xff252c30))
+private val darkGlass = listOf(Color(0xff233a32), Color(0xff1b2f2a), Color(0xff152326))
 
 fun Modifier.instrumentRail(): Modifier = background(Brush.linearGradient(shellMetal))
 
@@ -41,10 +43,13 @@ fun Modifier.libraryObjectSurface(selected: Boolean, lifted: Boolean = false, ta
 
 /** Etched traces stay on the chassis, anchored to its edges while the instruments scroll. */
 fun Modifier.instrumentDesk(): Modifier = drawWithCache {
-    val base = Brush.linearGradient(listOf(Color(0xff203330), LightGuide.background, Color(0xff111c1d)))
+    val base = Brush.linearGradient(listOf(Color(0xff282f34), LightGuide.background, Color(0xff171f21)))
     val unit = 1.dp.toPx()
-    val extent = minOf(size.width * .15f, 142.dp.toPx())
-    val trace = androidx.compose.ui.graphics.Path()
+    // At phone widths the reading surface has only a narrow margin. Extra copper belongs
+    // in the open chassis beside the panel, never behind a heading or a soft key.
+    val margin = (size.width - 740.dp.toPx()).coerceAtLeast(0f) / 2f
+    val extent = (10.dp.toPx() + margin).coerceAtMost(110.dp.toPx())
+    val trace = Path()
     val vias = mutableListOf<Offset>()
     fun bank(right: Boolean, top: Float, count: Int) {
         fun x(inset: Float) = if (right) size.width - inset else inset
@@ -60,8 +65,9 @@ fun Modifier.instrumentDesk(): Modifier = drawWithCache {
             vias += end
         }
     }
-    bank(false, size.height * .18f, 3)
-    bank(true, size.height * .48f, 3)
+    val tracks = if (extent >= 32.dp.toPx()) 3 else 2
+    bank(false, size.height * .18f, tracks)
+    bank(true, size.height * .48f, tracks)
     bank(false, size.height * .82f, 2)
     // A small surface-mount package terminates the lower bus. Keep the centre clear for type.
     val chipWidth = minOf(extent * .4f, 38f * unit)
@@ -91,15 +97,29 @@ fun Modifier.instrumentDesk(): Modifier = drawWithCache {
 }
 
 fun Modifier.instrumentGlass(): Modifier = background(Brush.linearGradient(darkGlass), InstrumentShapes.small)
-    .border(1.dp, Color(0xff345352), InstrumentShapes.small)
+    .border(1.dp, Color(0xff526b65), InstrumentShapes.small)
+
+internal fun Modifier.phosphorDisplay(): Modifier = instrumentGlass().clip(InstrumentShapes.small).drawWithCache {
+    val interval = 3.dp.toPx().coerceAtLeast(2f)
+    val scanlines = Path()
+    for (line in 1 until (size.height / interval).toInt()) {
+        val y = line * interval
+        scanlines.moveTo(0f, y)
+        scanlines.lineTo(size.width, y)
+    }
+    onDrawBehind { drawPath(scanlines, Color(0x19020D0C), style = Stroke(1f)) }
+}
 
 fun Modifier.instrumentPlate(fasteners: Boolean = false): Modifier = drawWithCache {
-    val radius = 7.dp.toPx()
+    val radius = (if (fasteners) 12.dp else 7.dp).toPx()
     val pixel = 1.dp.toPx()
     val base = Brush.linearGradient(panelMetal, Offset.Zero, Offset(size.width, size.height))
     val corner = CornerRadius(radius)
     val inset = pixel / 2f
     val inner = Size((size.width - pixel).coerceAtLeast(0f), (size.height - pixel).coerceAtLeast(0f))
+    val flange = 5.dp.toPx()
+    val hasFlange = fasteners && size.width >= 110.dp.toPx() && size.height >= 80.dp.toPx()
+    val flangeSize = Size((size.width - 2 * flange).coerceAtLeast(0f), (size.height - 2 * flange).coerceAtLeast(0f))
     val screws = if (fasteners && size.width >= 70.dp.toPx() && size.height >= 44.dp.toPx()) {
         val inset = 8.dp.toPx()
         listOf(Offset(inset, inset), Offset(size.width - inset, inset),
@@ -107,13 +127,17 @@ fun Modifier.instrumentPlate(fasteners: Boolean = false): Modifier = drawWithCac
     } else emptyList()
     onDrawBehind {
         drawRoundRect(base, cornerRadius = corner)
-        drawRoundRect(Color(0xff45564f), Offset(inset, inset), inner, CornerRadius((radius - inset).coerceAtLeast(0f)), style = Stroke(pixel))
+        drawRoundRect(LightGuide.rim, Offset(inset, inset), inner, CornerRadius((radius - inset).coerceAtLeast(0f)), style = Stroke(pixel))
+        if (hasFlange) {
+            drawRoundRect(Color(0x485F6156), Offset(flange, flange), flangeSize, CornerRadius(radius - flange), style = Stroke(pixel))
+        }
         drawLine(Color(0x279eafb0), Offset(radius, pixel * 2), Offset((size.width-radius).coerceAtLeast(radius), pixel * 2), pixel)
         for (center in screws) {
-            val r = 2.45.dp.toPx()
-            drawCircle(Color(0xff11191b), r, center)
-            drawCircle(Color(0xff546364), r * .70f, center)
-            drawLine(Color(0xff192222), center + Offset(-r*.45f, r*.28f), center + Offset(r*.45f, -r*.28f), pixel)
+            val r = 3.9.dp.toPx()
+            drawCircle(Color(0xff161b1c), r, center + Offset(0f, pixel))
+            drawCircle(Color(0xff75807f), r * .85f, center)
+            drawCircle(Color(0xff37494a), r * .73f, center + Offset(pixel * .4f, pixel * .3f))
+            drawLine(Color(0xffadc0bb), center + Offset(-r * .34f, r * .26f), center + Offset(r * .34f, -r * .26f), pixel)
         }
     }
 }
@@ -125,14 +149,17 @@ fun InstrumentPlate(modifier: Modifier = Modifier, fasteners: Boolean = false, c
 }
 
 @Composable
-fun InstrumentHeading(title: String, parent: String? = null, modifier: Modifier = Modifier) {
+fun InstrumentHeading(title: String, parent: String? = null, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
       val wide = maxWidth >= 460.dp
       Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 5.dp)) {
         if (!parent.isNullOrBlank()) Text(parent, color = LightGuide.accent, style = MaterialTheme.typography.labelSmall)
-        Text(title, color = LightGuide.ink, fontWeight = FontWeight.SemiBold,
-            style = if (wide) MaterialTheme.typography.headlineMedium.copy(fontSize = 27.sp, lineHeight = 33.sp)
-                else MaterialTheme.typography.headlineSmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text(title, Modifier.weight(1f), color = LightGuide.ink, fontWeight = FontWeight.Bold,
+                style = if (wide) MaterialTheme.typography.headlineMedium.copy(fontSize = 36.sp, lineHeight = 43.sp, letterSpacing = (-1).sp)
+                    else MaterialTheme.typography.headlineSmall.copy(fontSize = 27.sp, lineHeight = 32.sp, letterSpacing = (-.6).sp))
+            action?.invoke()
+        }
         PrintedDivider()
       }
     }

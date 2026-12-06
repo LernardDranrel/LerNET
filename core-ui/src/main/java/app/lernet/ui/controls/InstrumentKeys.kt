@@ -110,7 +110,30 @@ fun InstrumentChoice(selected: Boolean, onClick: () -> Unit, label: @Composable 
     modifier: Modifier = Modifier, enabled: Boolean = true) =
     InstrumentCap(onClick, modifier, enabled, Cap.CHOICE, selected = selected, padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)) { label() }
 
-data class InstrumentAction(val label: String, val act: () -> Unit, val enabled: Boolean, val tag: String, val primary: Boolean = false)
+/** Raised legend for a single larger clickable surface. The face shares its parent's stroke and focus. */
+@Composable
+internal fun LinkedKeyFace(label: String, glyph: KeyGlyph, interaction: MutableInteractionSource, reduced: Boolean,
+    modifier: Modifier = Modifier, brass: Boolean = false) {
+    val pressed by interaction.collectIsPressedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val travel by animateFloatAsState(if (pressed) 1f else 0f, tween(if (reduced) 0 else 85), label = "key-face")
+    val shape = InstrumentShapes.small
+    val top = if (brass) LightGuide.paper else if (hovered) LightGuide.bevel else LightGuide.elevated
+    val base = if (brass) LightGuide.paperShade else LightGuide.outlineMuted
+    val ink = if (brass) LightGuide.paperInk else LightGuide.ink
+    Box(modifier.background(LightGuide.well, shape).padding(start = 2.dp, top = 1.dp, end = 2.dp, bottom = 4.dp),
+        contentAlignment = Alignment.Center, propagateMinConstraints = true) {
+        Row(Modifier.graphicsLayer { translationY = 2.dp.toPx() * travel }
+            .background(Brush.verticalGradient(listOf(top, base)), shape).border(1.dp, LightGuide.bevel, shape)
+            .heightIn(min = 33.dp).padding(horizontal = 7.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            KeyIcon(glyph, Modifier.size(14.dp), tint = ink)
+            Text(label, color = ink, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+data class InstrumentAction(val label: String, val act: () -> Unit, val enabled: Boolean = true, val tag: String, val primary: Boolean = false)
 
 @Composable
 fun InstrumentActions(commands: List<InstrumentAction>) {

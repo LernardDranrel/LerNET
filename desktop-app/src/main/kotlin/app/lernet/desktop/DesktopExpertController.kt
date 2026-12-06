@@ -934,6 +934,7 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                         sourceIp = flow.sourceIp, sourcePort = flow.sourcePort, processName = flow.processName,
                         processPath = flow.application,
                         network = flow.network, sniffedProtocol = flow.sniffedProtocol, geoCountry = flow.geoCountry,
+                        physicalNetwork = flow.physicalNetwork,
                         observedAtMs = flow.observedAtMs, closedAtMs = flow.closedAtMs,
                         errorReason = flow.errorReason, state = flow.state, lastUpdateAtMs = flow.lastUpdateAtMs,
                         errorStage = flow.errorStage,

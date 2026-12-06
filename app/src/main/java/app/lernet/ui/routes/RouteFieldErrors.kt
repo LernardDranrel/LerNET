@@ -34,6 +34,7 @@ internal fun routeFieldErrorText(raw: String): String {
                     ConditionKind.CIDR -> stringResource(R.string.rule_block_cidr)
                     ConditionKind.APP -> stringResource(R.string.rule_block_app)
                     ConditionKind.PROCESS -> "Имя процесса"
+                    ConditionKind.CONNECTION_NETWORK -> stringResource(R.string.rule_block_connection_network)
                 }
                 stringResource(R.string.rule_block_empty, title)
             } else {

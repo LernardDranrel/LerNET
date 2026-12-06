@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import app.lernet.engine.log.CrashTrail
 import app.lernet.ui.nav.LerNetAppRoot
+import app.lernet.ui.network.ConnectionNetworkAccess
 import app.lernet.ui.theme.LerNetTheme
 import app.lernet.vpn.AlwaysOnOffer
 import dagger.hilt.android.AndroidEntryPoint
@@ -25,11 +26,18 @@ class MainActivity : ComponentActivity() {
         CrashTrail.mark("MainActivity.setContent")
         setContent {
             LerNetTheme {
-                LerNetAppRoot(openExits.value) { openExits.value = false }
+                ConnectionNetworkAccess {
+                    LerNetAppRoot(openExits.value) { openExits.value = false }
+                }
             }
         }
         CrashTrail.mark("MainActivity.onCreate done")
         if (savedInstanceState == null) handleLaunchAction(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        app.lernet.vpn.DefaultNetworkMonitor.refreshIdentityAccess()
     }
 
     override fun onNewIntent(intent: Intent) {

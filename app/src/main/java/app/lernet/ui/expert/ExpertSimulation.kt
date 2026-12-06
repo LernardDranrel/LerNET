@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.lernet.R
@@ -39,6 +40,8 @@ import app.lernet.config.transfer.TransferBundle
 import app.lernet.engine.policy.ExpertConnectionObservation
 import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.routing.RoutePlatform
+import app.lernet.routing.ConnectionNetworkFacts
+import kotlinx.serialization.json.Json
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyFlowMatcher
 import app.lernet.routing.policy.PolicyPreviewConfidence
@@ -80,6 +83,10 @@ internal fun ExpertSimulation(
     var country by rememberSaveable { mutableStateOf("") }
     var port by rememberSaveable { mutableStateOf("") }
     var network by rememberSaveable { mutableStateOf<String?>(null) }
+    val factsSaver = remember { androidx.compose.runtime.saveable.Saver<ConnectionNetworkFacts, String>(
+        save = { Json.encodeToString(it) }, restore = { Json.decodeFromString<ConnectionNetworkFacts>(it) }) }
+    var connectionFacts by rememberSaveable(stateSaver = factsSaver) { mutableStateOf(ConnectionNetworkFacts()) }
+    var networkObserved by rememberSaveable { mutableStateOf(true) }
     var preview by memory.preview
     var busy by remember { mutableStateOf(false) }
     var inputSource by rememberSaveable {
@@ -108,6 +115,8 @@ internal fun ExpertSimulation(
         country = connection.geoCountry.orEmpty()
         port = connection.destinationPort?.toString().orEmpty()
         network = connection.network
+        connectionFacts = connection.physicalNetwork ?: ConnectionNetworkFacts()
+        networkObserved = connection.physicalNetwork != null
         protocol = connection.sniffedProtocol
         sourceIp = connection.sourceIp.orEmpty()
         sourcePort = connection.sourcePort?.toString().orEmpty()
@@ -128,7 +137,12 @@ internal fun ExpertSimulation(
         SimulationSource.CURRENT -> runtime.appliedPolicy ?: runtime.saved
     }
     val latestPolicy by rememberUpdatedState(policy)
-    val inputKey = listOf(policy, bundle, domain, address, packageName, processName, country, port, network, sourceIp, sourcePort, protocol)
+    val input = PolicySimulationInput(domain = domain.trim().ifBlank { null }, destinationIp = address.trim().ifBlank { null },
+        sourceIp = sourceIp.trim().ifBlank { null }, processName = processName.trim().ifBlank { null },
+        packageName = packageName.trim().ifBlank { null }, network = network, protocol = protocol,
+        destinationPort = port.toIntOrNull(), sourcePort = sourcePort.toIntOrNull(), geoCountry = country.trim().ifBlank { null },
+        connection = connectionFacts, connectionObserved = networkObserved)
+    val inputKey = listOf(policy, bundle, input)
     LaunchedEffect(inputKey) {
         if (memory.simulationInputs != inputKey) preview = null
         memory.simulationInputs = inputKey
@@ -149,6 +163,8 @@ internal fun ExpertSimulation(
                 inputSource = SimulationInputSource.NEW; history = null; editorOpen = true; showHistoryPath = false
                 domain = ""; address = ""; packageName = ""; processName = ""; country = ""; port = ""
                 sourceIp = ""; sourcePort = ""; network = null; protocol = null; preview = null; failure = null
+                connectionFacts = ConnectionNetworkFacts()
+                networkObserved = true
             }, enabled = !busy, tag = "simulation_create"),
         ))
         if (inputSource != SimulationInputSource.NEW) {
@@ -191,6 +207,10 @@ internal fun ExpertSimulation(
         }
         if (editorOpen) {
             Text(stringResource(inputSource.label), style = MaterialTheme.typography.titleSmall)
+            if (!inputLocked) app.lernet.ui.controls.SimulationNetworkEditor(connectionFacts, policy) {
+                connectionFacts = it
+                networkObserved = true
+            }
             SimulationField(domain, { domain = it }, R.string.expert_simulation_domain, inputLocked)
             SimulationField(address, { address = it }, R.string.expert_simulation_ip, inputLocked)
             SimulationField(packageName, { packageName = it }, R.string.expert_simulation_package, inputLocked)
@@ -221,12 +241,6 @@ internal fun ExpertSimulation(
         if (history != null || inputSource != SimulationInputSource.HISTORY) InstrumentCommand(onClick = {
             showHistoryPath = false
             val selectedPolicy = policy ?: return@InstrumentCommand
-            val input = PolicySimulationInput(
-                domain = domain.trim().ifBlank { null }, destinationIp = address.trim().ifBlank { null },
-                processName = processName.trim().ifBlank { null }, packageName = packageName.trim().ifBlank { null },
-                                network = network, protocol = protocol, destinationPort = port.toIntOrNull(), geoCountry = country.trim().ifBlank { null },
-                sourceIp = sourceIp.trim().ifBlank { null }, sourcePort = sourcePort.toIntOrNull()
-            )
             busy = true
             failure = null
             scope.launch {
@@ -252,10 +266,9 @@ internal fun ExpertSimulation(
         }
         failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         preview?.let { (checkedPolicy, result) ->
+            Text(if (networkObserved) input.connection.asSelector().caption() else "Сеть подключения не записана",
+                modifier = Modifier.testTag("simulation_result_network"), style = MaterialTheme.typography.labelLarge)
             ExpertPreview(result, checkedPolicy, bundle)
-            val input = PolicySimulationInput(domain.trim().ifBlank { null }, address.trim().ifBlank { null },
-                sourceIp.trim().ifBlank { null }, processName.trim().ifBlank { null }, packageName.trim().ifBlank { null },
-                network, protocol, port.toIntOrNull(), sourcePort.toIntOrNull(), country.trim().ifBlank { null })
             ExpertSimulationPath(result, checkedPolicy, bundle, input)
         }
         if (historyOpen) {
@@ -301,7 +314,9 @@ private fun ExpertPreview(preview: PolicyRoutePreview, policy: NetworkPolicy, bu
         preview.selected?.let { selected ->
             selected.rule.nodeIds.forEach { Text(names[it]?.title?.ifBlank { stringResource(R.string.expert_rule_unnamed) } ?: it) }
             if (selected.rule.nodeIds.isEmpty()) Text(stringResource(R.string.expert_simulation_default))
-            Text(targetTitle(selected.rule.target.target, bundle, policy), style = MaterialTheme.typography.titleSmall)
+            val color = if (selected.rule.target.target == app.lernet.routing.policy.PolicyTarget.Block)
+                MaterialTheme.colorScheme.error else app.lernet.ui.controls.LightGuide.success
+            Text(targetTitle(selected.rule.target.target, bundle, policy), style = MaterialTheme.typography.titleSmall, color = color)
             if (selected.rule.protected) ExpertHint(R.string.expert_rule_protected)
             selected.rule.redirect?.let {
                 Text("${it.address.orEmpty()}:${it.port?.toString().orEmpty()}", style = MaterialTheme.typography.bodySmall)

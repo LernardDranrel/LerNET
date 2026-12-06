@@ -36,6 +36,8 @@ internal class UnderlayCallbackState<N, C, L> {
 
     fun snapshot(): Facts<N, C, L>? = complete()
 
+    fun isSelected(network: N): Boolean = network == selected
+
     private fun complete(): Facts<N, C, L>? {
         val network = selected ?: return null
         val caps = capabilities ?: return null

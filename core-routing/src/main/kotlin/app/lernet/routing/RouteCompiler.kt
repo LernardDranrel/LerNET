@@ -134,7 +134,7 @@ object RouteCompiler {
     }
 
     private fun isDefaultTail(rule: CompiledRule): Boolean {
-        val emptyBody = rule.body == null || rule.body.isEmpty()
+        val emptyBody = (rule.body ?: rule.conditions?.let(ConditionJson::of)).isNullOrEmpty()
         val namedElse = rule.action == RouteAction.PROXY && rule.pipeName.isNotBlank()
         return rule.match.isCatchAll() && emptyBody && !namedElse
     }
@@ -198,9 +198,7 @@ object RouteCompiler {
     fun validateConditions(nodeId: String, conditions: RuleConditions): List<FieldError> {
         val match = ConditionCodec.project(conditions)
         val node = RuleNode(nodeId, null, true, 0, match, RouteAction.PROXY, conditions = conditions)
-        val emptyBlock = conditions.blocks.any { block -> block.values.none { PatternSign.body(it).isNotBlank() } }
-        val required = if (emptyBlock) listOf(FieldError(nodeId, "match", "Заполните все блоки условий правила")) else emptyList()
-        return (validate(node) + required).distinct()
+        return validate(node)
     }
 
     fun assignTreeOrder(nodes: List<RuleNode>): Map<String, Int> {
@@ -228,11 +226,7 @@ object RouteCompiler {
 
     private fun validate(node: RuleNode): List<FieldError> {
         val errors = mutableListOf<FieldError>()
-        if (!node.match.isCatchAll() &&
-            node.conditions?.blocks?.any { block ->
-                block.values.none { PatternSign.body(it).isNotBlank() }
-            } == true
-        ) {
+        if (node.conditions?.blocks?.any { !it.filled() } == true) {
             errors += FieldError(node.id, "match", "Заполните все блоки условий правила")
         }
         node.match.domains.forEach { value ->

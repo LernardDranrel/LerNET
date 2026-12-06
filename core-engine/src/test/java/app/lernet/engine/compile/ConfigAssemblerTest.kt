@@ -23,6 +23,28 @@ import org.junit.Test
 import app.lernet.engine.compile.EnginePlatform
 
 class ConfigAssemblerTest {
+    @Test fun physicalNetworkOverridesTheImplicitLanShortcutAndProtectsNamesOnBothPlatforms() {
+        val selector = app.lernet.routing.ConnectionNetworkSelector("wifi", ssid = "CompanyOffice")
+        val conditions = app.lernet.routing.RuleConditions(blocks = listOf(
+            app.lernet.routing.ConditionBlock(app.lernet.routing.ConditionKind.CONNECTION_NETWORK, connection = selector)))
+        val branches = RouteCompiler.compile(listOf(
+            RuleNode("office", null, true, 0, RuleMatch(), RouteAction.DIRECT, conditions = conditions),
+            RuleNode("else", null, true, 1, RuleMatch(), RouteAction.BLOCK)))
+        for (platform in EnginePlatform.entries) {
+            val assembled = ConfigAssembler.assemble(sampleOutbound(), branches, RunMode.FULL_VPN, "info", platform = platform)
+            assertThat(assembled.errors).isEmpty()
+            val config = Json.parseToJsonElement(assembled.json).jsonObject
+            val rules = config.getValue("route").jsonObject.getValue("rules").jsonArray.map { it.jsonObject }
+            assertThat(rules.none { "ip_is_private" in it }).isTrue()
+            assertThat(rules.any { it["lernet_network"] == selector.runtimeJson() && it["outbound"]?.jsonPrimitive?.content == "direct" }).isTrue()
+            val dns = config.getValue("dns").jsonObject
+            val queries = dns.getValue("rules").jsonArray.map { it.jsonObject }
+            assertThat(queries.first().getValue("lernet_network")).isEqualTo(selector.runtimeJson())
+            assertThat(queries.first().getValue("server").jsonPrimitive.content).isEqualTo(DnsBlock.DIRECT_TAG)
+            assertThat(queries.last().getValue("action").jsonPrimitive.content).isEqualTo("reject")
+            assertThat(dns.getValue("disable_cache").jsonPrimitive.content).isEqualTo("true")
+        }
+    }
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test

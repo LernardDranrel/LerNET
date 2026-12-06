@@ -14,12 +14,15 @@
     <string name="expert_actions_hint">Применение схемы, пробуждение и отказ выходов, смена выхода. Новые сверху.</string>
     <!-- Expert: pult tiles (m4) -->
     <string name="expert_tile_exits">Конфиги</string>
+    <string name="expert_library_total">%1$d всего</string>
+    <string name="expert_panel_ready_exits">Выходы готовы · %1$d из %2$d</string>
     <string name="expert_tile_connections">Соединения</string>
     <string name="expert_tile_protection">Защита</string>
     <string name="expert_tile_protection_on">включена</string>
     <string name="expert_tile_protection_check">проверь</string>
     <string name="expert_tile_open">Открыть «%1$s»</string>
-    <string name="expert_section_simulation_short">Проверка</string>
+    <string name="expert_section_simulation_short">Путь</string>
+    <string name="expert_section_schema_short">Схема</string>
     <string name="expert_menu_app_settings">Настройки приложения</string>
     <string name="expert_menu_network">Анализ сети</string>
     <string name="expert_more">Ещё</string>
@@ -176,6 +179,7 @@
     <string name="journal_save_record">Сохранить запись</string>
     <string name="journal_hint">Нажмите строку — откроются подробности. В ⋮: скопировать, отправить журнал, сохранить запись, анализ сети.</string>
     <string name="journal_nothing_found">Ничего не найдено. Измените поиск или фильтр.</string>
+    <string name="journal_restore_all">Сбросить поиск и фильтр</string>
     <string name="journal_details">Подробнее</string>
     <string name="journal_check">Проверить отклик адреса</string>
     <string name="journal_where">Куда</string>

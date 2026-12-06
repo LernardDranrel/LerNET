@@ -2,6 +2,8 @@ package app.lernet.desktop.expert
 
 import androidx.compose.runtime.saveable.mapSaver
 import app.lernet.routing.policy.PolicySimulationInput
+import app.lernet.routing.ConnectionNetworkFacts
+import kotlinx.serialization.json.Json
 
 internal val ExpertInputSaver = mapSaver<PolicySimulationInput>(
     save = { value ->
@@ -16,6 +18,8 @@ internal val ExpertInputSaver = mapSaver<PolicySimulationInput>(
             "destinationPort" to value.destinationPort,
             "sourcePort" to value.sourcePort,
             "geoCountry" to value.geoCountry,
+            "connection" to Json.encodeToString(value.connection),
+            "connectionObserved" to value.connectionObserved,
         )
     },
     restore = { saved ->
@@ -30,6 +34,9 @@ internal val ExpertInputSaver = mapSaver<PolicySimulationInput>(
             destinationPort = saved["destinationPort"] as? Int,
             sourcePort = saved["sourcePort"] as? Int,
             geoCountry = saved["geoCountry"] as? String,
+            connection = (saved["connection"] as? String)?.let { Json.decodeFromString<ConnectionNetworkFacts>(it) }
+                ?: ConnectionNetworkFacts(),
+            connectionObserved = saved["connectionObserved"] as? Boolean ?: true,
         )
     },
 )
@@ -64,6 +71,7 @@ internal val ExpertConnectionSaver = mapSaver<ExpertConnection?>(
                 "network" to value.network,
                 "sniffedProtocol" to value.sniffedProtocol,
                 "geoCountry" to value.geoCountry,
+                "physicalNetwork" to value.physicalNetwork?.let { Json.encodeToString(it) },
                 "observedAtMs" to value.observedAtMs,
                 "closedAtMs" to value.closedAtMs,
                 "errorReason" to value.errorReason,
@@ -103,6 +111,7 @@ internal val ExpertConnectionSaver = mapSaver<ExpertConnection?>(
                 network = saved["network"] as? String,
                 sniffedProtocol = saved["sniffedProtocol"] as? String,
                 geoCountry = saved["geoCountry"] as? String,
+                physicalNetwork = (saved["physicalNetwork"] as? String)?.let { Json.decodeFromString<ConnectionNetworkFacts>(it) },
                 observedAtMs = saved["observedAtMs"] as? Long,
                 closedAtMs = saved["closedAtMs"] as? Long,
                 errorReason = saved["errorReason"] as? String,

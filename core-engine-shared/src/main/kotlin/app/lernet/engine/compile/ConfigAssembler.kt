@@ -124,10 +124,12 @@ object ConfigAssembler {
         val proxyAccess = if (mode == RunMode.PROXY) userProxy ?: LocalProxyAccess.random(LocalProxyAccess.USER_PORT) else null
         val inbound = inboundFor(mode, defaults, platform, proxyAccess)
         val preparedDns = DnsBlock.prepare(dnsJson, outbound.tag, dnsPolicy, defaults.directDnsServer)
-        val dns = preparedDns.dns
-        val prefix = appRules(appProxy, outbound.tag) + platformRules(mode, platform, outbound.tag) + bypassRules(mode, platform, defaults)
+        val userRules = RouteCompiler.toSingBoxRules(activeRoute, outbound.tag, pipeTags)
+        val networkAware = userRules.any(ConnectionNetworkDns::usesUplink)
+        val dns = if (networkAware) ConnectionNetworkDns.apply(preparedDns.dns, userRules, activeRoute.finalAction) else preparedDns.dns
+        val prefix = appRules(appProxy, outbound.tag) + platformRules(mode, networkAware) + bypassRules(mode, platform, defaults)
         val rules = prefix +
-            RouteCompiler.toSingBoxRules(activeRoute, outbound.tag, pipeTags) +
+            userRules +
             finalReject(activeRoute)
         val finalTag = when (activeRoute.finalAction) {
             RouteAction.PROXY -> outbound.tag
@@ -236,7 +238,7 @@ object ConfigAssembler {
             )
         }
 
-    private fun platformRules(mode: RunMode, platform: EnginePlatform, proxyTag: String): List<JsonObject> =
+    private fun platformRules(mode: RunMode, networkAware: Boolean): List<JsonObject> =
         buildList {
             // Canonical: sniff without inbound so TCP rematches after timeout.
             // Hijack port 53 then protocol=dns (sing-box#3878). Never mixed.
@@ -258,7 +260,8 @@ object ConfigAssembler {
                     put("action", "hijack-dns")
                 },
             )
-            if (mode == RunMode.FULL_VPN) {
+            // A private address on an unfamiliar uplink can belong to a different LAN.
+            if (mode == RunMode.FULL_VPN && !networkAware) {
                 add(
                     buildJsonObject {
                         put("ip_is_private", true)

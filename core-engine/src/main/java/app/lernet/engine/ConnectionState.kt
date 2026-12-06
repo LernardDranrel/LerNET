@@ -55,6 +55,7 @@ data class ConnectionSnapshot(
     val nextCheckAtMs: Long? = null,
     val reachability: TunnelReachability = TunnelReachability.UNCHECKED,
     val cleanup: EngineCleanup = EngineCleanup.NONE,
+    val runningSinceEpochMs: Long? = null,
 ) {
     val vpnStatus: VpnStatus get() = when (cleanup) {
         EngineCleanup.STOPPING -> VpnStatus.STOPPING

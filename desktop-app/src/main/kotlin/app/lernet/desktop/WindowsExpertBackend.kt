@@ -554,6 +554,7 @@ internal class WindowsExpertBackend(
                         sniffedProtocol = flow.nativeString("protocol", 64),
                         inspection = FlowInspection.fromNative(flow),
                         geoCountry = flow.nativeString("geo_country", 2),
+                        physicalNetwork = app.lernet.routing.ConnectionNetworkFacts.fromNative(flow["physical_network"]),
                         observedAtMs = observedAtMs,
                         lastUpdateAtMs = flow.nativeLong("updated_ms")?.takeIf { it > 0 },
                         closedAtMs = flow.nativeLong("closed_ms")?.takeIf { it > 0 },

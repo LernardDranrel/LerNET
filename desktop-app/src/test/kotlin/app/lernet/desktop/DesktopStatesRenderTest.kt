@@ -282,6 +282,49 @@ class DesktopStatesRenderTest {
     }
 
     @Test
+    fun journalSelectionUsesOneCloseAndReturnsToTheRequest() {
+        val controller = DesktopController(DesktopStore(Files.createTempDirectory("lernet-inspector-journal")))
+        val history = listOf(LiveConnection("a", "office.example", "192.0.2.1:443", "", "rule", listOf("direct"),
+            20, 40, "", "tcp"))
+        try {
+            for (width in listOf(760, 1440)) {
+                val docked = width == 1440
+                val expanded = androidx.compose.runtime.mutableStateOf(false)
+                val host = DesktopInspectorHost { expanded.value = true }
+                val scene = ImageComposeScene(width, 830, Density(1f), content = theme {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalDesktopInspector provides host) {
+                        androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
+                            Column(Modifier.weight(1f)) {
+                                Diagnostics(TunnelSnapshot(TunnelStatus.RUNNING), CoreDiagnostics(connections = history), history, controller)
+                            }
+                            DesktopInspector("Сеанс", emptyList(), null, expanded.value, { expanded.value = false }, docked, 320.dp)
+                        }
+                    }
+                })
+                fun render() = repeat(6) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); scene.render().close() }
+                fun actions(text: String) = nodes(scene).filter { node ->
+                    node.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) != null &&
+                        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text in it.text }
+                }
+                try {
+                    render()
+                    val caller = actions("office.example").single()
+                    caller.config[androidx.compose.ui.semantics.SemanticsActions.RequestFocus].action!!.invoke()
+                    render()
+                    caller.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
+                    render()
+                    val close = actions("Закрыть").single()
+                    assertThat(close.config.getOrNull(SemanticsProperties.TestTag) == "panel_close").isEqualTo(!docked)
+                    close.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
+                    render()
+                    assertThat(actions("Закрыть")).isEmpty()
+                    assertThat(actions("office.example").single().config.getOrNull(SemanticsProperties.Focused)).isTrue()
+                } finally { scene.close() }
+            }
+        } finally { controller.close() }
+    }
+
+    @Test
     fun journalWithRows() {
         val dir = Files.createTempDirectory("lernet-journal")
         DesktopStore(dir).save(sample())

@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,6 +23,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import app.lernet.config.model.Profile
@@ -49,6 +54,99 @@ import org.robolectric.annotation.GraphicsMode
 class ConnectionHeroTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun lateMetadataStaysOnItsCassetteThroughoutBothDirectionsOfTravel() {
+        data class Paper(val kind: String, val name: String, val detail: String, val country: String? = null)
+        data class Frame(val name: String, val words: Set<String>, val flags: Set<String>, val top: Float)
+        val basic = Paper("КОНФИГ", "До загрузки", "без папки")
+        val studio = Group("studio", "Студия", listOf("a"))
+        var group by mutableStateOf<Group?>(null)
+        var name by mutableStateOf(basic.name)
+        var country by mutableStateOf<String?>(null)
+        var folder by mutableStateOf(false)
+        val clock = rule.mainClock
+        clock.autoAdvance = false
+        rule.setContent { LerNetTheme { Box(Modifier.width(320.dp)) {
+            ProfileLine(if (folder) group?.name else name, group, empty = false, onChange = {},
+                sourceId = if (folder) "folder/studio" else "profile/a", folderSource = folder,
+                activeExit = "Основной выход", assignedCountry = if (folder) null else country)
+        } } }
+        fun frame(): Frame {
+            val parts = rule.onAllNodes(hasAnyAncestor(hasTestTag("home_profile_line")), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+            val nameplate = parts.single { it.config.getOrNull(SemanticsProperties.TestTag) == "home_profile_name" }
+            val text = parts.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { word -> word.text } }.toSet()
+            val flags = parts.flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+                .filter { it.startsWith("страна ") }.toSet()
+            return Frame(nameplate.config[SemanticsProperties.Text].single().text, text, flags, nameplate.boundsInRoot.top)
+        }
+        val trace = StringBuilder("step\tclockMs\ttopPx\tkind\tname\tdetail\tflag\texchanging\n")
+        fun check(step: String, shot: Frame, paper: Paper) {
+            val report = com.google.common.truth.Truth.assertWithMessage("$step @${clock.currentTime}ms: $shot")
+            report.that(shot.name).isEqualTo(paper.name)
+            report.that(shot.words).containsAtLeast(paper.kind, paper.detail)
+            report.that(shot.flags).containsExactlyElementsIn(listOfNotNull(paper.country))
+            trace.appendLine(listOf(step, clock.currentTime, shot.top, paper.kind, paper.name, paper.detail,
+                paper.country.orEmpty(), "Смена…" in shot.words).joinToString("\t"))
+        }
+        clock.advanceTimeBy(48)
+        val rest = frame().also { check("initial", it, basic) }.top
+        fun updateInPlace(previous: Paper, paper: Paper, change: () -> Unit) {
+            rule.runOnIdle(change)
+            var updated = false
+            repeat(8) {
+                clock.advanceTimeByFrame()
+                val shot = frame()
+                // A frame scheduled before the UI received the new metadata may still show
+                // the entire old print. Once any new print appears it must stay on the carrier.
+                if (!updated && shot.name == previous.name) check("before-update", shot, previous)
+                else {
+                    check("in-place", shot, paper)
+                    updated = true
+                }
+                assertThat(shot.top).isWithin(.5f).of(rest)
+                assertThat(shot.words).doesNotContain("Смена…")
+            }
+            assertThat(updated).isTrue()
+        }
+        fun exchange(from: Paper, to: Paper, change: () -> Unit) {
+            rule.runOnIdle(change)
+            var incoming = false
+            var sawMovingOld = false
+            var sawMovingNew = false
+            repeat(36) {
+                clock.advanceTimeByFrame()
+                val shot = frame()
+                if (shot.name == from.name) {
+                    assertThat(incoming).isFalse()
+                    check("eject", shot, from)
+                    sawMovingOld = sawMovingOld || shot.top < rest - 1f
+                } else {
+                    incoming = true
+                    check("insert", shot, to)
+                    sawMovingNew = sawMovingNew || shot.top < rest - 1f
+                }
+            }
+            assertThat(sawMovingOld).isTrue()
+            assertThat(sawMovingNew).isTrue()
+            val mounted = frame()
+            check("seated", mounted, to)
+            assertThat(mounted.top).isWithin(.5f).of(rest)
+            assertThat(mounted.words).doesNotContain("Смена…")
+        }
+        val loaded = Paper("КОНФИГ", "Studio A", "папка «Студия»", "страна конфига · DE")
+        updateInPlace(basic, loaded) { group = studio; name = loaded.name; country = "DE" }
+        val folderLabel = Paper("ПАПКА", "Студия", "По порядку")
+        exchange(loaded, folderLabel) { folder = true }
+        val revised = folderLabel.copy(name = "Монтажная", detail = "Стабильность")
+        updateInPlace(folderLabel, revised) {
+            group = studio.copy(name = revised.name,
+                connection = studio.connection.copy(order = app.lernet.config.model.MemberOrder.STABILITY))
+        }
+        exchange(revised, loaded.copy(detail = "папка «Монтажная»")) { folder = false }
+        File("build/reports/ui/cassette-touch/late-label-frames.tsv").apply { parentFile?.mkdirs(); writeText(trace.toString()) }
+    }
 
     @Test
     fun connectingPowerControlLetsUserCancelTheSession() {
@@ -114,7 +212,7 @@ class ConnectionHeroTest {
 
     @Test
     fun mobileHomeShowsServerAndTunnelLatency() {
-        var openedOwner: String? = null
+        var openedLibrary = 0
         var reachability by mutableStateOf(TunnelReachability.VERIFIED)
         var probeLatency by mutableStateOf<Long?>(147L)
         val profile = Profile(
@@ -144,18 +242,17 @@ class ConnectionHeroTest {
                         probes = mapOf(profile.id to ProfileProbe(tcpMs = 46, reachable = true, tunnelMs = probeLatency, tunnelChecked = true)),
                     ),
                     onIntent = {},
-                    onOpenDrawer = {},
+                    onOpenDrawer = { openedLibrary++ },
                     onOpenSettings = {},
                     onOpenDiag = {},
-                    onOpenRoutes = { openedOwner = it },
                     onRefreshHop = {},
                     onOpenExpert = {},
                 )
             }
         }
         rule.onNodeWithContentDescription("Отключить").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Правила").assertIsEnabled().performClick()
-        rule.runOnIdle { assertThat(openedOwner).isEqualTo(profile.id) }
+        rule.onNodeWithTag("home_profile_change").performScrollTo().performTouchInput { click(center) }
+        rule.runOnIdle { assertThat(openedLibrary).isEqualTo(1) }
         rule.onNodeWithTag("home_profile_name", useUnmergedTree = true).assertTextEquals(profile.name).assertIsDisplayed()
         // m1: one «Связь» card below the button; on a 844 dp screen it is reached by scrolling.
         rule.onNodeWithText("отвечает · 46 мс").performScrollTo().assertIsDisplayed()
@@ -219,7 +316,7 @@ class ConnectionHeroTest {
                         skippedRules = listOf("Блокнот на работе"),
                     ),
                     onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                    onOpenRoutes = {}, onRefreshHop = {},
+                    onRefreshHop = {},
                 )
             }
         }

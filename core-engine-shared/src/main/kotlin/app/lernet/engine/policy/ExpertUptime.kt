@@ -3,10 +3,12 @@ package app.lernet.engine.policy
 /** «Без перерыва» counter next to the Expert lever: how long the shared TUN has stayed up. */
 object ExpertUptime {
     /** Null when the tunnel is not running or the start time is unknown — nothing is invented. */
-    fun label(runtime: ExpertRuntimeState, nowEpochMs: Long): String? {
-        val since = runtime.runningSinceEpochMs ?: return null
-        if (!ExpertPult.showsUptime(ExpertPult.status(runtime))) return null
-        return format((nowEpochMs - since).coerceAtLeast(0))
+    fun label(runtime: ExpertRuntimeState, nowEpochMs: Long): String? =
+        label(ExpertPult.status(runtime), runtime.runningSinceEpochMs, nowEpochMs)
+
+    fun label(status: PultStatus, startedAt: Long?, nowEpochMs: Long): String? {
+        if (startedAt == null || !ExpertPult.showsUptime(status)) return null
+        return format((nowEpochMs - startedAt).coerceAtLeast(0))
     }
 
     fun format(elapsedMs: Long): String {

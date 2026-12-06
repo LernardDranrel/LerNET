@@ -19,7 +19,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import app.lernet.R
 import app.lernet.config.repo.RuleNodeRecord
-import app.lernet.routing.RuleMatch
 
 @Composable
 internal fun RouteRuleExtras(
@@ -28,12 +27,11 @@ internal fun RouteRuleExtras(
     namingNodeId: String?,
     onIntent: (RouteEditorIntent) -> Unit,
 ) {
-    val match = RuleMatch(node.apps, node.domains, node.domainSuffixes, node.ipCidrs, node.geoip, node.processes)
     if (node.processes.isNotEmpty()) {
         Text("Условие Windows-процесса сохранено для переноса. На Android настройте для этого правила приложение отдельно.",
             color = MaterialTheme.colorScheme.error)
     }
-    if (match.isCatchAll() && node.pipeName.isNotBlank()) {
+    if (node.isElseRule() && node.pipeName.isNotBlank()) {
         Text(stringResource(R.string.route_catchall_pipe), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (showsNamedPipe(node, nodes, namingNodeId)) {

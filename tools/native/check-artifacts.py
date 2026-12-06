@@ -2,13 +2,14 @@
 
 from pathlib import Path
 import hashlib
+import os
 import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGE = ROOT / "build/v1.1.0-native"
 
-for name in ("lernet-core.exe", "lernet-protection-service.exe", "libbox-expert.aar"):
+for name in ("sing-box.exe", "lernet-core.exe", "lernet-protection-service.exe", "libbox-expert.aar"):
     path = STAGE / name
     actual = hashlib.sha256(path.read_bytes()).hexdigest()
     expected = Path(str(path) + ".sha256").read_text(encoding="ascii").strip()
@@ -23,7 +24,7 @@ with zipfile.ZipFile(STAGE / "libbox-expert.aar") as archive:
     classes = STAGE / "expert-classes.jar"
     classes.write_bytes(archive.read("classes.jar"))
 
-javap = ROOT / "jdk/jdk-21.0.12.1+1/bin/javap.exe"
+javap = Path(os.environ.get("JAVA_HOME", ROOT / "jdk/jdk-21.0.12.1+1")) / "bin/javap.exe"
 session = subprocess.check_output([str(javap), "-classpath", str(classes), "io.nekohasekai.libbox.ExpertSession"], text=True)
 libbox = subprocess.check_output([str(javap), "-classpath", str(classes), "io.nekohasekai.libbox.Libbox"], text=True)
 session_signatures = (
@@ -40,6 +41,7 @@ for signature in session_signatures:
         raise SystemExit(f"Missing generated ExpertSession signature {signature}")
 for signature in (
     "java.lang.String expertCapabilities()",
+    "void setLerNetPhysicalNetwork(java.lang.String)",
     "io.nekohasekai.libbox.ExpertSession newExpertSession(java.lang.String, io.nekohasekai.libbox.PlatformInterface)",
 ):
     if signature not in libbox:

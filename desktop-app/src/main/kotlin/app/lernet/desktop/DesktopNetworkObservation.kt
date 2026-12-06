@@ -11,11 +11,11 @@ import app.lernet.ui.controls.rememberReportMatches
 import app.lernet.ui.controls.reportSearch
 import app.lernet.ui.controls.reportSource
 import app.lernet.ui.controls.InstrumentJackRow
-import app.lernet.ui.controls.ReportSections
+import app.lernet.ui.controls.ReportPage
+import app.lernet.ui.controls.ReportPageIndex
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
-import app.lernet.ui.controls.ReportTabs
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
@@ -98,7 +98,7 @@ private val reportPages = mapOf(
     "Сетевой путь" to listOf(ObservationPage.ADAPTERS, ObservationPage.ROUTES, ObservationPage.DNS, ObservationPage.FILTERS),
     "Устройство" to listOf(ObservationPage.APPS, ObservationPage.SYSTEM, ObservationPage.EVENTS),
     "История" to listOf(ObservationPage.CHANGES, ObservationPage.ALL),
-)
+).flatMap { (section, pages) -> pages.map { ReportPage(it.name, it.title, section) } }
 
 /** A read-only view: all operating-system work belongs to the caller. */
 @Composable
@@ -112,10 +112,12 @@ internal fun DesktopNetworkObservation(
     comparisonSnapshot: NetworkSnapshot? = snapshot,
 ) {
     var page by remember { mutableStateOf(ObservationPage.OVERVIEW) }
-    val sectionListState = remember(page) { LazyListState() }
+    val indexListState = remember(page) { LazyListState() }
     var query by remember { mutableStateOf("") }
     val snapshotId = snapshot?.id
     var linkedSource by remember(snapshotId) { mutableStateOf<String?>(null) }
+    val sourceListState = remember(page, linkedSource) { LazyListState() }
+    val sectionListState = if (linkedSource == null) indexListState else sourceListState
     fun selectPage(next: ObservationPage) {
         linkedSource = null
         query = ""
@@ -155,12 +157,9 @@ internal fun DesktopNetworkObservation(
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                 }
-                item("report-navigation") { Column {
-                    val chapter = reportPages.entries.first { page in it.value }
-                    ReportTabs(reportPages.keys.toList(), chapter.key, { it }, { selectPage(reportPages.getValue(it).first()) })
-                    if (chapter.value.size > 1) ReportSections(chapter.value, page, { it.title }, ::selectPage,
-                        tag = { "network-nav-${it.name}" })
-                } }
+                item("report-navigation") {
+                    ReportPageIndex(reportPages, page.name, { selectPage(ObservationPage.valueOf(it)) })
+                }
                 if (searchWholeReport) {
                     snapshot?.let { reportSearch(it, query, matches) { value -> query = value } }
                 }
@@ -173,9 +172,7 @@ internal fun DesktopNetworkObservation(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (!error.isNullOrBlank()) Notice("Действие не завершилось", error, MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.height(12.dp))
-                    Text(page.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text(page.help, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp, bottom = 16.dp))
+                    Text(page.help, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } }
                 if (snapshot == null) {
                     item { EmptyObservation(busy) }

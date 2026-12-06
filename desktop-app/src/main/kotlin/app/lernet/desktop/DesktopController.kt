@@ -488,6 +488,8 @@ class DesktopController internal constructor(
     private val probeSequence = AtomicLong()
     private val probeTickets = ConcurrentHashMap<String, Long>()
     private val coreInstallLock = Any()
+
+    internal fun connectionInfoExecutable(): Path = BundledCore.installForInspection(store.workDirectory())
     private val probePool = Executors.newFixedThreadPool(3) { task ->
         Thread(task, "lernet-windows-probe").apply { isDaemon = true }
     }
@@ -509,12 +511,15 @@ class DesktopController internal constructor(
         val saved = state.value.saved
         val profiles = saved.profiles.filter { it.id in profileIds }
         if (profiles.isEmpty()) return
+        val runningMember = runningProfileId()
         val tickets = profiles.associate { profile ->
             val ticket = probeSequence.incrementAndGet()
             probeTickets[profile.id] = ticket
             mutable.update { it.copy(probes = it.probes + (profile.id to ProbeResult(
                 message = "Ждёт очереди", checking = true,
                 tunnelMessage = ProbeResult.WAITING, serverProtocol = EndpointProbe.protocol(profile),
+                latencyIsEndToEnd = intensity == LinkCheck.Intensity.FULL || profile.id == runningMember,
+                directCheckUnavailable = !EndpointProbe.isTcp(profile),
             ))) }
             profile.id to ticket
         }
@@ -526,15 +531,18 @@ class DesktopController internal constructor(
                 if (probeTickets[profile.id] != ticket) return@forEachIndexed
                 if (index > 0) runCatching { Thread.sleep(BackupRotation.buttonGapMs()) }
                 val running = tunnel.state.value.status == TunnelStatus.RUNNING
-                val active = running && profile.id == state.value.saved.selectedProfileId
+                val active = running && profile.id == runningProfileId()
                 val access = (AppTraffic.route as? AppTraffic.Route.Through)?.access?.takeIf { running }
+                val tcp = EndpointProbe.isTcp(profile)
+                val plan = LinkCheck.plan(active, running, tcp, intensity)
                 mutable.update { it.copy(probes = it.probes + (profile.id to ProbeResult(
                     message = "Проверяем…", checking = true,
                     tunnelMessage = ProbeResult.WAITING, serverProtocol = EndpointProbe.protocol(profile),
+                    latencyIsEndToEnd = plan.server == LinkCheck.Server.LIVE || plan.fullPath == LinkCheck.FullPath.DIAGNOSTIC,
+                    directCheckUnavailable = !tcp,
                 ))) }
                 // One algorithm with Android (LinkCheck): budget first, one by one; FULL may open a temp core.
                 // vpnRunning for plan = tunnel is up (active uses LIVE; others dial direct / DIAGNOSTIC).
-                val plan = LinkCheck.plan(active, running, EndpointProbe.isTcp(profile), intensity)
                 when (plan.server) {
                     LinkCheck.Server.LIVE -> {
                         // The running config: one fresh request through the VPN, budgeted like any connection.
@@ -594,6 +602,7 @@ class DesktopController internal constructor(
             // A silent UDP server cannot be told from a dead one in advance (same as Android); a TCP connect would always fail.
             mutable.update { it.copy(probes = it.probes + (profile.id to ProbeResult(
                 message = "UDP-конфиг заранее не проверить", tunnelMessage = later, serverProtocol = EndpointProbe.protocol(profile),
+                directCheckUnavailable = true,
             ))) }
             return
         }

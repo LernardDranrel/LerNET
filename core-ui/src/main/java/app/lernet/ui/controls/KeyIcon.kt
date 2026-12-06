@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-enum class KeyGlyph { Add, Remove, MoreHorizontal, MoreVertical, FitView, Menu }
+enum class KeyGlyph { Add, Remove, MoreHorizontal, MoreVertical, FitView, Menu, Eject, Branch, Next, Search, Signal }
 
 /** Marks are centred on the moving cap, independently of the surrounding font and its baseline. */
 @Composable
@@ -21,6 +21,48 @@ fun KeyIcon(glyph: KeyGlyph, modifier: Modifier = Modifier, description: String?
     Canvas(modifier.size(18.dp).then(accessible)) {
         val unit = size.minDimension / 18f
         when (glyph) {
+            KeyGlyph.Signal -> {
+                for (radius in listOf(3.5f, 6f, 8.5f)) {
+                    val pivot = center + Offset(0f, 4f * unit)
+                    drawArc(tint, 228f, 84f, false, pivot - Offset(radius * unit, radius * unit),
+                        androidx.compose.ui.geometry.Size(radius * 2 * unit, radius * 2 * unit),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.35f * unit, cap = StrokeCap.Round))
+                }
+                drawCircle(tint, 1.15f * unit, center + Offset(0f, 4f * unit))
+            }
+            KeyGlyph.Search -> {
+                val lens = center - Offset(2f * unit, 2f * unit)
+                drawCircle(tint, 4.7f * unit, lens, style = androidx.compose.ui.graphics.drawscope.Stroke(1.7f * unit))
+                drawLine(tint, lens + Offset(3.5f * unit, 3.5f * unit), center + Offset(6f * unit, 6f * unit),
+                    2f * unit, StrokeCap.Round)
+            }
+            KeyGlyph.Next -> {
+                val tip = center + Offset(2.5f * unit, 0f)
+                drawLine(tint, center + Offset(-2.5f * unit, -4.5f * unit), tip, 2f * unit, StrokeCap.Round)
+                drawLine(tint, tip, center + Offset(-2.5f * unit, 4.5f * unit), 2f * unit, StrokeCap.Round)
+            }
+            KeyGlyph.Branch -> {
+                val a = center + Offset(-5.5f * unit, 0f)
+                for (dy in listOf(-4.5f, 4.5f)) {
+                    val b = center + Offset(5.5f * unit, dy * unit)
+                    drawLine(tint, a, Offset(center.x, a.y), 1.6f * unit)
+                    drawLine(tint, center, Offset(center.x, b.y), 1.6f * unit)
+                    drawLine(tint, Offset(center.x, b.y), b, 1.6f * unit)
+                    drawCircle(tint, 2f * unit, b)
+                }
+                drawCircle(tint, 2f * unit, a)
+            }
+            KeyGlyph.Eject -> {
+                val triangle = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(center.x, center.y - 5.5f * unit)
+                    lineTo(center.x + 6f * unit, center.y + unit)
+                    lineTo(center.x - 6f * unit, center.y + unit)
+                    close()
+                }
+                drawPath(triangle, tint)
+                drawLine(tint, center + Offset(-6f * unit, 4.5f * unit),
+                    center + Offset(6f * unit, 4.5f * unit), 2f * unit)
+            }
             KeyGlyph.Menu -> {
                 for (line in -1..1) {
                     val y = center.y + line * 4.5f * unit

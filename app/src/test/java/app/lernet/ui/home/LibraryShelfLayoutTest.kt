@@ -106,6 +106,9 @@ class LibraryShelfLayoutTest {
             assertEquals("4:3 flag", flag.width * 3f, flag.height * 4f, 3f)
         }
         val drawer = ui.onNodeWithTag("library_drawer").fetchSemanticsNode().boundsInRoot
+        ui.onNodeWithTag("library_search").assertDoesNotExist()
+        ui.onNodeWithTag("library_search_toggle").performTouchInput { click(center) }
+        ui.mainClock.advanceTimeBy(300)
         val input = ui.onNodeWithTag("library_search")
         val field = input.fetchSemanticsNode().boundsInRoot
         assertTrue(field.left - drawer.left >= 10f && drawer.right - field.right >= 10f)

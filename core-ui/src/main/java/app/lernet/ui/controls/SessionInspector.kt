@@ -25,16 +25,32 @@ data class InspectorReading(val label: String, val value: String, val tone: Colo
 
 data class ServerDelay(val millis: Long?)
 
-fun pathReadings(noNetwork: Boolean, serverMs: Long?, reachability: TunnelReachability, tunnelMs: Long? = null): List<InspectorReading> {
+/** A direct check of the selected endpoint. A measurement inside a tunnel has different semantics. */
+sealed interface EndpointObservation {
+    data object Checking : EndpointObservation
+    data class Answer(val millis: Long) : EndpointObservation
+    data class NoAnswer(val detail: String? = null) : EndpointObservation
+}
+
+fun pathReadings(noNetwork: Boolean, serverMs: Long?, reachability: TunnelReachability, tunnelMs: Long? = null,
+    lastEndpoint: EndpointObservation? = null): List<InspectorReading> {
+    val delay = serverMs ?: (lastEndpoint as? EndpointObservation.Answer)?.millis
     val network = when {
         noNetwork -> InspectorReading("Исходная сеть", "Сеть недоступна", LightGuide.warning, "Платформа сообщила о потере исходной сети.")
-        serverMs != null -> InspectorReading("Исходная сеть", "Доступна при замере сервера", LightGuide.success,
+        delay != null -> InspectorReading("Исходная сеть", "Доступна при замере сервера", LightGuide.success,
             "Соединение с сервером измерялось через исходную сеть.")
         else -> InspectorReading("Исходная сеть", "Нет измерения")
     }
-    val server = if (serverMs == null) InspectorReading("Сервер VPN", "Нет измерения", serverDelay = ServerDelay(null)) else
-        InspectorReading("Сервер VPN", "Ответ за $serverMs мс", LightGuide.success,
-            "Измерено время установки TCP-соединения до сервера.", ServerDelay(serverMs))
+    val server = when {
+        delay != null -> InspectorReading("Сервер VPN", "Ответ за $delay мс", LightGuide.success,
+            if (serverMs != null) "Измерено время установки соединения до сервера в текущем сеансе."
+            else "Последний прямой замер до сервера выбранного конфига.", ServerDelay(delay))
+        lastEndpoint is EndpointObservation.Checking -> InspectorReading("Сервер VPN", "Проверяем сервер…", LightGuide.warning,
+            "Идёт проверка выбранного конфига.", ServerDelay(null))
+        lastEndpoint is EndpointObservation.NoAnswer -> InspectorReading("Сервер VPN", "Сервер не отвечает", LightGuide.problem,
+            lastEndpoint.detail?.takeIf { it.isNotBlank() } ?: "При последней прямой проверке выбранного конфига ответ не получен.", ServerDelay(null))
+        else -> InspectorReading("Сервер VPN", "Нет измерения", serverDelay = ServerDelay(null))
+    }
     val tunnel = when (reachability) {
         TunnelReachability.UNCHECKED -> InspectorReading("Трафик через VPN", "Нет измерения")
         TunnelReachability.RETRYING -> InspectorReading("Трафик через VPN", "Повторная проверка", LightGuide.warning)
@@ -63,6 +79,7 @@ fun InstrumentLamp(tone: Color, modifier: Modifier = Modifier) {
 @Composable
 fun SessionInspector(
     title: String, readings: List<InspectorReading>, onReport: (() -> Unit)?, modifier: Modifier = Modifier, onJournal: (() -> Unit)? = null,
+    onTrace: (() -> Unit)? = null,
 ) {
     var expanded by rememberSaveable(title) { mutableStateOf<String?>(null) }
     Column(modifier.fillMaxHeight().instrumentRail().padding(14.dp).testTag("session_inspector"),
@@ -94,6 +111,8 @@ fun SessionInspector(
                 HorizontalDivider(color=LightGuide.outlineMuted)
             }
         }
+        if (onTrace != null) InstrumentJackRow("Карта до VPN-сервера", "", "", onTrace,
+            Modifier.testTag("inspector_trace"))
         if (onJournal != null) LightGuideKey("Журнал сеанса", onJournal, Modifier.fillMaxWidth().testTag("inspector_journal"))
         if (onReport != null) LightGuideKey("Открыть отчёт сети", onReport, Modifier.fillMaxWidth())
     }

@@ -122,13 +122,15 @@ internal fun ExpertRoutePreview(
     ExpertScrollableColumn(modifier) {
         // No panel title: the left column already says «Проверка пути» (as on the phone).
         ExpertPanel("") {
-            Text(app.lernet.engine.text.PathCheckWords.HINT,
-                color = ExpertColors.muted, fontSize = 13.sp)
-            ExpertSelect<String?>("Соединение из истории", listOf(null to app.lernet.engine.text.PathCheckWords.CHOOSE) + state.connections.map {
-                it.id to "${it.application} · ${it.destination} · ${it.protocol}"
-            }, history?.id) { id -> state.connections.firstOrNull { it.id == id }?.let(::load) }
-            InstrumentActions(listOf(
-                InstrumentAction(PathCheckWords.CREATE, {
+            if (state.connections.isNotEmpty()) {
+                if (!editable) Text(PathCheckWords.HINT, color = ExpertColors.muted, fontSize = 13.sp)
+                ExpertSelect<String?>("Соединение из истории", listOf(null to PathCheckWords.CHOOSE) + state.connections.map {
+                    it.id to "${it.application} · ${it.destination} · ${it.protocol}"
+                }, history?.id) { id -> state.connections.firstOrNull { it.id == id }?.let(::load) }
+            }
+            InstrumentActions(buildList {
+                if (!editable || history != null || example != PolicySimulationInput() || port.isNotBlank() || sourcePort.isNotBlank())
+                    add(InstrumentAction(PathCheckWords.CREATE, {
                     history = null
                     example = PolicySimulationInput()
                     port = ""
@@ -138,14 +140,14 @@ internal fun ExpertRoutePreview(
                     version = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
                     showRecorded = false
                     calculated = false
-                }, enabled = true, tag = "simulation_create"),
-                InstrumentAction(if (editorOpen) PathCheckWords.HIDE_EDITOR else PathCheckWords.EDIT, {
+                }, enabled = true, tag = "simulation_create"))
+                if (history != null || editable) add(InstrumentAction(if (editorOpen) PathCheckWords.HIDE_EDITOR else PathCheckWords.EDIT, {
                     editable = true; editorOpen = !editorOpen; showRecorded = false
                     version = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
                     calculated = false
-                }, enabled = history != null || editable, tag = "simulation_edit"),
-            ))
-            ExpertTag(if (history == null) PathCheckWords.TAG_NEW else if (editable) PathCheckWords.TAG_MODIFIED else PathCheckWords.TAG_HISTORY)
+                }, enabled = true, tag = "simulation_edit"))
+            })
+            if (history != null || editable) ExpertTag(if (history == null) PathCheckWords.TAG_NEW else if (editable) PathCheckWords.TAG_MODIFIED else PathCheckWords.TAG_HISTORY)
             history?.let { flow ->
                 Text("${flow.application} → ${flow.destination} · ${flow.protocol}", color = ExpertColors.text)
                 Text("Наблюдалось: ${flow.decision}", color = ExpertColors.muted, fontSize = 12.sp)
@@ -163,16 +165,24 @@ internal fun ExpertRoutePreview(
                 val current = if (state.applied != null) PreviewVersion.APPLIED else PreviewVersion.SAVED
                 val versions = if (state.hasDraftChanges) listOf(current, PreviewVersion.DRAFT) else listOf(current)
                 val selected = if (version == PreviewVersion.APPLIED || version == PreviewVersion.SAVED) current else version
-                InstrumentTabs(versions, selected,
+                if (versions.size > 1) InstrumentTabs(versions, selected,
                     title = { if (it == PreviewVersion.DRAFT) PathCheckWords.DRAFT_KEY else PathCheckWords.CURRENT_KEY },
                     onSelect = { version = it; showRecorded = false; calculated = true },
                     reactivateSelected = true)
+                else if (version == PreviewVersion.RECORDED) InstrumentAuxKey({
+                    version = current
+                    showRecorded = false
+                    calculated = true
+                }) { Text("Рассчитать по текущей схеме") }
             }
             if (showRecorded && policy != null && unresolvedRecordedNodes.isNotEmpty()) ExpertMessage("Узлы записанного пути недоступны",
                 "Узлов записи нет в доступной схеме. Подсветка не подтверждена; можно выполнить новый расчёт.", warning = true)
             if (history != null && version == PreviewVersion.RECORDED && policy == null) ExpertMessage("Записанная схема недоступна",
                 "Снимок схемы этого соединения не сохранён. Его прежний путь нельзя подсветить, но можно выполнить расчёт по текущей схеме.", warning = true)
             if (editorOpen) {
+                if (editable) app.lernet.ui.controls.SimulationNetworkEditor(example.connection, policy) {
+                    example = example.copy(connection = it, connectionObserved = true)
+                }
                 InstrumentField(example.domain.orEmpty(), { example = example.copy(domain = it.known()) }, Modifier.fillMaxWidth(),
                     label = { Text(app.lernet.engine.text.PathCheckWords.DOMAIN) }, singleLine = true, enabled = editable)
                 InstrumentField(example.destinationIp.orEmpty(), { example = example.copy(destinationIp = it.known()) }, Modifier.fillMaxWidth(),
@@ -215,10 +225,12 @@ internal fun ExpertRoutePreview(
         }
         preview?.takeIf { !showRecorded }?.let { result ->
             ExpertPanel("Результат локального расчёта") {
+                Text(if (input.connectionObserved) input.connection.asSelector().caption() else "Сеть подключения не записана", color = ExpertColors.muted)
                 when (result.confidence) {
                     PolicyPreviewConfidence.MATCHED -> {
                         val rule = requireNotNull(result.selected).rule
-                        Text(ExpertPolicyEditing.targetName(rule.target.target, state), color = ExpertColors.green, fontSize = 20.sp)
+                        val color = if (rule.target.target == app.lernet.routing.policy.PolicyTarget.Block) ExpertColors.red else ExpertColors.green
+                        Text(ExpertPolicyEditing.targetName(rule.target.target, state), color = color, fontSize = 20.sp)
                         if (rule.protected) ExpertTag("Прямой выход запрещён для всей ветки")
                         rule.redirect?.let { redirect -> Text("Перенаправление: ${redirect.address ?: "исходный адрес"}:${redirect.port ?: "исходный порт"}",
                             color = ExpertColors.muted) }

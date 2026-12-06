@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
@@ -81,8 +83,11 @@ fun InstrumentField(value: String, onValueChange: (String) -> Unit, modifier: Mo
 @Composable
 fun InstrumentSearch(value: String, onValueChange: (String) -> Unit, hint: String,
     modifier: Modifier = Modifier, wellHeight: Dp = 38.dp) {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     InstrumentField(value, onValueChange, modifier.semantics { contentDescription = hint }, singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), wellHeight = wellHeight,
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide() }),
         wellPadding = PaddingValues(start = 11.dp, end = 5.dp, top = 2.dp, bottom = 2.dp),
         placeholder = { CompactLabel(hint, "Поиск", style = MaterialTheme.typography.bodySmall) },
         leadingIcon = {

@@ -20,6 +20,10 @@ import app.lernet.ui.controls.InstrumentMenuItem
 import app.lernet.ui.controls.InstrumentSwitch
 
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -62,11 +66,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -74,6 +80,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
@@ -123,11 +130,47 @@ fun ConfigDrawer(
     actions: DrawerActions,
     onDragActiveChange: (Boolean) -> Unit = {},
     activeFolderId: String? = null,
+    visible: Boolean = true,
+    onClose: (() -> Unit)? = null,
+    choosingSource: Boolean = false,
     header: @Composable () -> Unit = {},
 ) {
     var editingId by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var requestSearchFocus by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    val dismissFocus = remember { FocusRequester() }
+    var searchFocused by remember { mutableStateOf(false) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    fun dismissInput() {
+        if (searching) {
+            keyboard?.hide()
+            focus.clearFocus(force = true)
+        }
+        requestSearchFocus = false
+    }
+    fun finishSearch() {
+        dismissInput()
+        searching = false
+        query = ""
+    }
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var sawSearchKeyboard by remember { mutableStateOf(false) }
+    LaunchedEffect(visible, searching, imeVisible) {
+        if (!visible || searching && searchFocused && sawSearchKeyboard && !imeVisible) finishSearch()
+        sawSearchKeyboard = visible && searching && imeVisible
+    }
+    BackHandler(visible && (searching || onClose != null)) {
+        if (searching) finishSearch() else onClose?.invoke()
+    }
+    val opening = remember(choosingSource, groups, profiles, activeFolderId, activeProfileId) {
+        if (choosingSource) sourceShelfOpening(groups, profiles, activeFolderId, activeProfileId) else ShelfOpening()
+    }
+    val libraryFolders = rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
+    val pickerFolders = rememberSaveable(choosingSource, opening.folder) { mutableStateOf(opening.folder?.let { setOf(it) }.orEmpty()) }
+    var expandedGroups by if (choosingSource) pickerFolders else libraryFolders
     var creatingGroup by remember { mutableStateOf(false) }
     var settingsGroup by remember { mutableStateOf<String?>(null) }
     var createMenu by remember { mutableStateOf(false) }
@@ -140,7 +183,26 @@ fun ConfigDrawer(
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var listBounds by remember { mutableStateOf(Rect.Zero) }
     val dropZones = remember { mutableStateMapOf<String, DrawerDropZone>() }
-    val listState = rememberLazyListState()
+    val libraryScroll = rememberLazyListState()
+    val pickerScroll = key(choosingSource, opening.folder) { rememberLazyListState(opening.firstIndex) }
+    val listState = if (choosingSource) pickerScroll else libraryScroll
+    var revealFolderMember by remember(visible, choosingSource) { mutableStateOf<Pair<String, String>?>(null) }
+    val reducedMotion = app.lernet.ui.controls.LocalInstrumentMotionReduced.current
+    LaunchedEffect(revealFolderMember, listState) {
+        val (folderId, memberId) = revealFolderMember ?: return@LaunchedEffect
+        // Wait for the newly inserted rows. A disclosure at the bottom of the viewport
+        // must reveal its contents, while a fully visible folder should stay still.
+        withFrameNanos { }
+        val layout = listState.layoutInfo
+        val header = layout.visibleItemsInfo.firstOrNull { it.key == "group:${folderId}" }
+        val lastPreview = layout.visibleItemsInfo.firstOrNull { it.key == "member:${folderId}:${memberId}" }
+        if (header != null && (lastPreview == null || lastPreview.offset + lastPreview.size > layout.viewportEndOffset)) {
+            val roomAbove = (layout.viewportEndOffset - layout.viewportStartOffset) / 3
+            if (reducedMotion) listState.scrollToItem(header.index, -roomAbove)
+            else listState.animateScrollToItem(header.index, -roomAbove)
+        }
+        revealFolderMember = null
+    }
     val view = LocalView.current
     val density = LocalDensity.current
     DisposableEffect(Unit) { onDispose { onDragActiveChange(false) } }
@@ -178,6 +240,7 @@ fun ConfigDrawer(
                 )
             }
             if (source != null && docked) {
+                finishSearch()
                 if (source.folder) actions.onSelectFolder(source.id) else actions.onSelect(source.id)
             } else if (source != null && target != null && currentProfiles.any {
                     it.id == source.id && !SubscriptionFolders.owned(it.subscriptionUrl)
@@ -220,7 +283,7 @@ fun ConfigDrawer(
             if (drag != null) expandedGroups = expandedGroups + folder.id
         }
     }
-    val visible = remember(profiles, query) {
+    val filteredProfiles = remember(profiles, query) {
         if (query.isBlank()) profiles else profiles.filter { it.name.contains(query, ignoreCase = true) }
     }
     groups.firstOrNull { it.id == settingsGroup }?.let { group ->
@@ -268,16 +331,39 @@ fun ConfigDrawer(
                         Text("Вставить в слот VPN", Modifier.weight(1f).background(
                             if (over) LightGuide.selection else LightGuide.well, app.lernet.ui.controls.InstrumentShapes.small)
                             .padding(7.dp), color = LightGuide.accent)
-                    } else Text(stringResource(R.string.drawer_title) + " · " + profiles.size,
+                    } else Text(if (choosingSource) "Источник VPN" else stringResource(R.string.drawer_title) + " · " + profiles.size,
                         style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    InstrumentIconKey(onClick = { actions.onProbe(profiles.map { it.id }) }, enabled = profiles.isNotEmpty()) {
+                    if (profiles.isNotEmpty() || groups.isNotEmpty()) {
+                        InstrumentIconKey({
+                            if (searching) finishSearch() else {
+                                requestSearchFocus = true
+                                searching = true
+                            }
+                        }, Modifier.testTag("library_search_toggle")) {
+                            if (searching) Icon(LerNetSymbols.close(), "Закрыть поиск")
+                            else Icon(Icons.Filled.Search, stringResource(R.string.search_profiles))
+                        }
+                    }
+                    if (choosingSource && onClose != null) InstrumentIconKey({
+                        finishSearch()
+                        onClose()
+                    }, Modifier.focusRequester(dismissFocus).testTag("library_picker_close")) {
+                        Icon(LerNetSymbols.close(), "Закрыть выбор источника")
+                    }
+                    LaunchedEffect(visible, choosingSource, onClose != null) {
+                        if (visible && choosingSource && onClose != null) {
+                            withFrameNanos { }
+                            if (!searching) dismissFocus.requestFocus()
+                        }
+                    }
+                    if (!choosingSource) InstrumentIconKey(onClick = { actions.onProbe(profiles.map { it.id }) }, enabled = profiles.isNotEmpty()) {
                         Icon(
                             LerNetSymbols.probe(), contentDescription = "Проверить все конфиги",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Box {
-                        InstrumentIconKey(onClick = { createMenu = true }) {
+                    if (!choosingSource) Box {
+                        InstrumentIconKey(onClick = { dismissInput(); createMenu = true }) {
                             KeyIcon(KeyGlyph.Add, description = stringResource(R.string.drawer_create))
                         }
                         InstrumentMenu(expanded = createMenu, onDismissRequest = { createMenu = false }) {
@@ -300,15 +386,23 @@ fun ConfigDrawer(
                         }
                     }
                 }
-                if (profiles.isNotEmpty() || groups.isNotEmpty()) {
+                if (visible && searching) {
                     InstrumentSearch(query, { query = it }, stringResource(R.string.search_profiles),
-                        Modifier.fillMaxWidth().testTag("library_search"), wellHeight = 46.dp)
+                        Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.hasFocus }
+                            .focusRequester(searchFocus).testTag("library_search"), wellHeight = 46.dp)
+                    LaunchedEffect(requestSearchFocus) {
+                        if (requestSearchFocus) {
+                            searchFocus.requestFocus()
+                            keyboard?.show()
+                            requestSearchFocus = false
+                        }
+                    }
                 }
-                val known = profiles.mapNotNull { probes[it.id] }
-                if (known.isNotEmpty()) {
+                val known = profiles.mapNotNull { probes[it.id] }.filter { it.running || it.reachable != null }
+                if (!choosingSource && known.isNotEmpty()) {
                     val done = known.filter { !it.running }
                     Text(app.lernet.engine.text.ConfigListWords.summary(done.size, profiles.size,
-                        done.count { it.reachable }, known.any { it.running }),
+                        done.count { it.reachable == true }, known.any { it.running }),
                         color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -331,7 +425,7 @@ fun ConfigDrawer(
             HorizontalDivider(color = LightGuide.outlineMuted)
             if (profiles.isEmpty() && groups.isEmpty()) {
                 EmptyProfiles(Modifier.weight(1f))
-            } else if (visible.isEmpty() && groups.none { it.name.contains(query, ignoreCase = true) }) {
+            } else if (filteredProfiles.isEmpty() && groups.none { it.name.contains(query, ignoreCase = true) }) {
                 Text(
                     stringResource(R.string.search_profiles_empty),
                     modifier = Modifier
@@ -342,9 +436,10 @@ fun ConfigDrawer(
                 )
             } else {
                 val grouped = groups.flatMap { it.profileIds }.toSet()
-                val ungrouped = visible.filter { it.id !in grouped }
+                val ungrouped = filteredProfiles.filter { it.id !in grouped }
+                val ungroupedOrder = profiles.mapNotNull { it.id.takeUnless(grouped::contains) }
                 val allById = profiles.associateBy { it.id }
-                val visibleById = visible.associateBy { it.id }
+                val visibleById = filteredProfiles.associateBy { it.id }
                 Box(
                     Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { layerBounds = it.boundsInRoot() },
                 ) {
@@ -352,7 +447,8 @@ fun ConfigDrawer(
                         state = listState,
                         modifier = Modifier.fillMaxSize()
                             .onGloballyPositioned { listBounds = it.boundsInRoot() }
-                            .pointerInput(Unit) {
+                            .pointerInput(choosingSource) {
+                                if (choosingSource) return@pointerInput
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = { local ->
                                         val pointer = listBounds.topLeft + local
@@ -401,8 +497,15 @@ fun ConfigDrawer(
                                             "group:${group.id}", DrawerZoneKind.FOLDER, bounds, group.id,
                                         )
                                     },
-                                    onExpand = { expandedGroups = if (group.id in expandedGroups) expandedGroups - group.id else expandedGroups + group.id },
+                                    onExpand = {
+                                        val openingFolder = group.id !in expandedGroups
+                                        expandedGroups = if (openingFolder) expandedGroups + group.id else expandedGroups - group.id
+                                        revealFolderMember = if (openingFolder) {
+                                            members.take(2).lastOrNull()?.let { group.id to it.id }
+                                        } else null
+                                    },
                                     onActivate = {
+                                        finishSearch()
                                         val moving = movingId
                                         if (moving != null) {
                                             if (!SubscriptionFolders.owned(group.subscriptionUrl)) {
@@ -423,6 +526,8 @@ fun ConfigDrawer(
                                     index = folderIndex,
                                     folderCount = groups.size,
                                     actions = actions,
+                                    choosingSource = choosingSource,
+                                    onOpenMenu = ::dismissInput,
                                 )
                             }
                             if (group.id in expandedGroups || query.isNotBlank()) {
@@ -431,6 +536,7 @@ fun ConfigDrawer(
                                     Box(Modifier.animateItem().padding(start = 48.dp)) {
                                         ProfileDrawerItem(
                                             profile, group.name, activeFolderId == null && profile.id == activeProfileId, actions,
+                                            siblings = group.profileIds, folderId = group.id,
                                             assignedCountry = group.connection.countries[profile.id],
                                             rename = RenameHooks(
                                                 editing = profile.id == editingId,
@@ -450,7 +556,10 @@ fun ConfigDrawer(
                                                 )
                                             },
                                             onMoveRequested = { chooseFolderFor = profile.id },
+                                            onOpenMenu = ::dismissInput,
+                                            choosingSource = choosingSource,
                                             onClick = {
+                                                finishSearch()
                                                 val moving = movingId
                                                 if (moving == null) {
                                                     actions.openProfile(profile.id)
@@ -493,12 +602,12 @@ fun ConfigDrawer(
                                             "ungrouped", DrawerZoneKind.UNGROUPED, bounds.boundsInRoot(),
                                         )
                                     }
-                                    .clickable {
-                                        movingId?.let {
-                                            actions.onMoveProfile(it, null, 0)
+                                    .then(movingId?.let { id ->
+                                        Modifier.clickable {
+                                            actions.onMoveProfile(id, null, 0)
                                             movingId = null
                                         }
-                                    }
+                                    } ?: Modifier)
                                     .padding(LerNetDimens.screenPadding),
                             )
                         }
@@ -508,6 +617,7 @@ fun ConfigDrawer(
                         Box(Modifier.animateItem()) {
                             ProfileDrawerItem(
                                 profile = profile,
+                                siblings = ungroupedOrder, folderId = null,
                                 selected = activeFolderId == null && profile.id == activeProfileId,
                                 actions = actions,
                                 rename = RenameHooks(
@@ -526,7 +636,10 @@ fun ConfigDrawer(
                                     dropZones[key] = DrawerDropZone(key, DrawerZoneKind.PROFILE, bounds, profileId = profile.id)
                                 },
                                 onMoveRequested = { chooseFolderFor = profile.id },
+                                onOpenMenu = ::dismissInput,
+                                choosingSource = choosingSource,
                                 onClick = {
+                                    finishSearch()
                                     val moving = movingId
                                     if (moving == null) {
                                         actions.openProfile(profile.id)
@@ -596,6 +709,25 @@ fun ConfigDrawer(
     }
 }
 
+private data class ShelfOpening(val folder: String? = null, val firstIndex: Int = 0)
+
+/** Counts exactly the folder headers, visible members and ungrouped header that this LazyColumn emits. */
+private fun sourceShelfOpening(groups: List<Group>, profiles: List<Profile>, folderId: String?, profileId: String?): ShelfOpening {
+    val chosenFolder = groups.indexOfFirst { it.id == folderId }
+    val folderIndex = if (chosenFolder >= 0) chosenFolder else groups.indexOfFirst { profileId in it.profileIds }
+    if (folderIndex >= 0) {
+        val group = groups[folderIndex]
+        val available = profiles.mapTo(mutableSetOf()) { it.id }
+        val memberIndex = if (chosenFolder >= 0) 0 else group.profileIds.filter(available::contains).indexOfFirst { it == profileId }
+        // Keep the header for the first two members, otherwise the immediately preceding cassette.
+        return ShelfOpening(group.id, folderIndex + if (memberIndex > 1) memberIndex else 0)
+    }
+    if (profileId == null) return ShelfOpening()
+    val grouped = groups.flatMapTo(mutableSetOf()) { it.profileIds }
+    val index = profiles.filterNot { it.id in grouped }.indexOfFirst { it.id == profileId }
+    return ShelfOpening(firstIndex = if (index >= 0) groups.size + index else 0)
+}
+
 @Composable
 private fun FolderHeader(
     group: Group,
@@ -611,10 +743,13 @@ private fun FolderHeader(
     index: Int,
     folderCount: Int,
     actions: DrawerActions,
+    onOpenMenu: () -> Unit,
+    choosingSource: Boolean,
 ) {
     var menu by remember { mutableStateOf(false) }
     LibraryObjectRow(
-        modifier = Modifier.fillMaxWidth().onGloballyPositioned { onBounds(it.boundsInRoot()) }.testTag("library_folder_" + group.id).clickable(onClick = onActivate),
+        modifier = Modifier.fillMaxWidth().onGloballyPositioned { onBounds(it.boundsInRoot()) }.testTag("library_folder_" + group.id)
+            .clickable(enabled = !choosingSource || group.profileIds.isNotEmpty(), onClick = onActivate),
         leadingContent = {
             val subscription = SubscriptionFolders.owned(group.subscriptionUrl)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -625,37 +760,34 @@ private fun FolderHeader(
             }
         },
         headlineContent = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(group.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false))
-                if (group.autoFailover) {
-                    // The same «АВТО» tag as the Windows column (an icon alone said nothing).
-                    Surface(shape = RoundedCornerShape(5.dp), color = app.lernet.ui.theme.LerNetOk.copy(alpha = .12f),
-                        modifier = Modifier.semantics { contentDescription = app.lernet.engine.text.ConfigListWords.AUTO_DESCRIPTION }) {
-                        Text(app.lernet.engine.text.ConfigListWords.AUTO, color = app.lernet.ui.theme.LerNetOk, style = MaterialTheme.typography.labelSmall,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
-                    }
-                }
-            }
+            Text(group.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
         },
         supportingContent = {
             // As in the Windows column: «2 конфига», then «Отвечают: 1 из 2» (or the check in progress).
-            val results = group.profileIds.mapNotNull(probe::get)
+            val results = group.profileIds.mapNotNull(probe::get).filter { it.running || it.reachable != null }
             Column {
-                Text(app.lernet.engine.text.ConfigListWords.configCount(group.profileIds.size))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(app.lernet.engine.text.ConfigListWords.configCount(group.profileIds.size), Modifier.weight(1f, fill = false))
+                    if (group.autoFailover) {
+                        Surface(shape = RoundedCornerShape(5.dp), color = app.lernet.ui.theme.LerNetOk.copy(alpha = .12f),
+                            modifier = Modifier.semantics { contentDescription = app.lernet.engine.text.ConfigListWords.AUTO_DESCRIPTION }) {
+                            Text(app.lernet.engine.text.ConfigListWords.AUTO, color = app.lernet.ui.theme.LerNetOk,
+                                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                        }
+                    }
+                }
                 if (results.any { it.running }) {
                     Text(app.lernet.engine.text.ConfigListWords.folderChecking(results.count { it.running }, group.profileIds.size))
                 } else if (results.isNotEmpty()) {
-                    Text(app.lernet.engine.text.ConfigListWords.folderAnswer(results.count { it.reachable }, group.profileIds.size), color = MaterialTheme.colorScheme.primary)
+                    Text(app.lernet.engine.text.ConfigListWords.folderAnswer(results.count { it.reachable == true }, group.profileIds.size), color = MaterialTheme.colorScheme.primary)
                 }
             }
         },
         selected = selected || moving || dropHighlighted,
         trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!choosingSource) Row(verticalAlignment = Alignment.CenterVertically) {
                 Box {
-                    InstrumentIconKey(onClick = { menu = true }) {
+                    InstrumentIconKey(onClick = { onOpenMenu(); menu = true }) {
                         KeyIcon(KeyGlyph.MoreVertical, description = stringResource(R.string.more))
                     }
                     InstrumentMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -769,6 +901,8 @@ private fun ProfileDrawerItem(
     location: String = "Без папки",
     selected: Boolean,
     actions: DrawerActions,
+    siblings: List<String>,
+    folderId: String?,
     rename: RenameHooks,
     assignedCountry: String? = null,
     probe: ProfileProbe?,
@@ -776,6 +910,8 @@ private fun ProfileDrawerItem(
     dragging: Boolean,
     onBounds: (Rect) -> Unit,
     onMoveRequested: () -> Unit,
+    onOpenMenu: () -> Unit,
+    choosingSource: Boolean,
     onClick: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -797,10 +933,23 @@ private fun ProfileDrawerItem(
                 InlineRenameRow(current = profile.name, rename = rename)
             }
         } else {
-            ProfileActionBlock(
-                profile, location, selected, actions, menu, assignedCountry,
-                probe, moving, onMoveRequested, onClick
-            ) { menu = it }
+            val check = probe?.let {
+                app.lernet.engine.text.ConfigCheckWords.line(checking = it.running, budgetWaitMs = it.budgetWaitMs,
+                    serverOk = it.reachable == true, serverMs = it.tcpMs, serverChecked = it.reachable != null && !it.running,
+                    tunnelMs = it.tunnelMs, tunnelFailed = it.tunnelChecked && it.tunnelMs == null)
+            }
+            ProfileActionBlock(profile, selected, assignedCountry, check, probe?.budgetWaitMs != null, moving, onClick) {
+                if (!choosingSource) {
+                    val index = if (menu) siblings.indexOf(profile.id) else -1
+                    ProfileOverflow(profile, location, actions, probe?.running == true, check?.text, selected,
+                        earlier = if (index > 0) ({ actions.onMoveProfile(profile.id, folderId, index - 1) }) else null,
+                        later = if (index >= 0 && index < siblings.lastIndex) ({ actions.onMoveProfile(profile.id, folderId, index + 1) }) else null,
+                        onMoveRequested = onMoveRequested, expanded = menu, onExpanded = {
+                            if (it) onOpenMenu()
+                            menu = it
+                        })
+                }
+            }
         }
     }
 }
@@ -808,19 +957,18 @@ private fun ProfileDrawerItem(
 @Composable
 private fun ProfileActionBlock(
     profile: Profile,
-    location: String,
     selected: Boolean,
-    actions: DrawerActions,
-    menu: Boolean, assignedCountry: String?,
-    probe: ProfileProbe?,
+    assignedCountry: String?,
+    check: app.lernet.engine.text.ConfigCheckWords.Line?,
+    awaitingBudget: Boolean,
     moving: Boolean,
-    onMoveRequested: () -> Unit,
     onClick: () -> Unit,
-    onMenu: (Boolean) -> Unit,
+    trailing: @Composable () -> Unit,
 ) {
     LibraryObjectRow(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("library_profile_" + profile.id)
             .clickable(onClick = onClick)
             .heightIn(min = LerNetDimens.buttonMinHeight),
         headlineContent = {
@@ -831,14 +979,7 @@ private fun ProfileActionBlock(
             val line = if (moving) {
                 app.lernet.engine.text.ConfigCheckWords.Line(stringResource(R.string.drawer_move_selected),
                     app.lernet.engine.text.ConfigCheckWords.Tone.NEUTRAL)
-            } else {
-                probe?.let {
-                    app.lernet.engine.text.ConfigCheckWords.line(
-                        checking = it.running, budgetWaitMs = it.budgetWaitMs, serverOk = it.reachable, serverMs = it.tcpMs,
-                        serverChecked = !it.running, tunnelMs = it.tunnelMs, tunnelFailed = it.tunnelChecked && it.tunnelMs == null,
-                    )
-                }
-            }
+            } else check
             LibraryProfileDetails(profile.name, assignedCountry, profile.selectedOutbound()?.singBoxJson) {
                 line?.let {
                     app.lernet.ui.controls.CompactLabel(
@@ -848,7 +989,7 @@ private fun ProfileActionBlock(
                             app.lernet.engine.text.ConfigCheckWords.Tone.BAD -> MaterialTheme.colorScheme.error
                             app.lernet.engine.text.ConfigCheckWords.Tone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        maxLines = if (probe?.budgetWaitMs != null) 2 else 1,
+                        maxLines = if (awaitingBudget) 2 else 1,
                     )
                 }
             }
@@ -858,7 +999,7 @@ private fun ProfileActionBlock(
                 LibraryMediaGlyph(folder = false)
             }
         },
-        trailingContent = { ProfileOverflow(profile, location, actions, probe, onMoveRequested, menu, onMenu) },
+        trailingContent = trailing,
         selected = moving || selected,
     )
 }
@@ -895,7 +1036,8 @@ private fun ActiveMark(selected: Boolean) {
 }
 
 @Composable
-private fun ProfileOverflow(profile: Profile, location: String, actions: DrawerActions, probe: ProfileProbe?,
+private fun ProfileOverflow(profile: Profile, location: String, actions: DrawerActions, probing: Boolean,
+    measurement: String?, selected: Boolean, earlier: (() -> Unit)?, later: (() -> Unit)?,
     onMoveRequested: () -> Unit, expanded: Boolean, onExpanded: (Boolean) -> Unit) {
     InstrumentIconKey(onClick = { onExpanded(true) }) {
         KeyIcon(KeyGlyph.MoreVertical, description = stringResource(R.string.more))
@@ -906,7 +1048,7 @@ private fun ProfileOverflow(profile: Profile, location: String, actions: DrawerA
     if (!expanded) return
     val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
     CassetteBench(profile.name, profile.selectedOutbound()?.type?.uppercase() ?: "Конфиг", location,
-        probe?.tcpMs?.let { "$it мс" } ?: "Нет измерения", probe?.running == true,
+        measurement ?: "Нет измерения", probing,
         close = { onExpanded(false) }, probe = { actions.onProbe(listOf(profile.id)) },
         copy = { onExpanded(false); actions.onDuplicate(profile.id) },
         edit = if (owned) null else ({ onExpanded(false); actions.onConfig(profile.id) }),
@@ -914,7 +1056,9 @@ private fun ProfileOverflow(profile: Profile, location: String, actions: DrawerA
         rename = if (owned) null else ({ name -> actions.onRename(profile.id, name) }),
         move = if (owned) null else ({ onExpanded(false); onMoveRequested() }),
         remove = if (owned) null else ({ onExpanded(false); deleting = true }),
-        select = if (actions.managementOnly) null else ({ onExpanded(false); actions.openProfile(profile.id) }))
+        select = if (actions.managementOnly || selected) null else ({ onExpanded(false); actions.openProfile(profile.id) }),
+        earlier = earlier?.takeUnless { owned }?.let { shift -> { onExpanded(false); shift() } },
+        later = later?.takeUnless { owned }?.let { shift -> { onExpanded(false); shift() } })
 }
 
 @Composable

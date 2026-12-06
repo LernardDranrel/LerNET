@@ -41,10 +41,14 @@ internal fun RuleEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 InstrumentHeading(title)
-                Column(
-                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp), content = content
-                )
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalContentColor provides app.lernet.ui.controls.LightGuide.ink
+                ) {
+                    Column(
+                        Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp), content = content
+                    )
+                }
                 errors()
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)

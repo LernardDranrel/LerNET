@@ -55,6 +55,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -196,37 +198,29 @@ internal fun ExpertGraph(
                 else -> MaterialTheme.colorScheme.surfaceContainerHighest
             }
             add(canvasNode(PolicyCanvasKeys.node(node.id)) {
+                val otherwise = PolicyOtherwise.isOtherwise(node)
+                val nodeTitle = app.lernet.ui.routes.branchRuleTitle(node)
+                val condition = if (otherwise) stringResource(R.string.expert_otherwise_hint) else app.lernet.ui.routes.branchRuleCondition(node)
+                val children = tree.nodes.any { it.parentId == node.id && !it.detached }
+                val target = if (children) stringResource(R.string.expert_branching_root) else targetTitle(node.target, bundle, policy)
                 InstrumentCard(
                     onClick = { onSelect?.invoke(PolicyCanvasKeys.node(node.id)) ?: onEdit(node) },
                     colors = CardDefaults.cardColors(containerColor = fill),
-                    modifier = cardModifier().testTag("branch-map-node:" + node.id),
+                    modifier = cardModifier().testTag("branch-map-node:" + node.id).semantics {
+                        contentDescription = listOf(nodeTitle, condition, target).joinToString(". ")
+                    },
                     border = if (selectedKey == PolicyCanvasKeys.node(node.id) || node.id in shownHighlights) {
                         BorderStroke(2.dp, pathColor)
                     } else {
                         null
                     },
                 ) {
-                    SchemaNodeSurface(Modifier.fillMaxWidth().weight(1f), containerColor = fill) {
-                        val nodeTitle = if (PolicyOtherwise.isOtherwise(node)) {
-                            stringResource(R.string.expert_otherwise_title)
-                        } else {
-                            node.title.ifBlank { stringResource(R.string.expert_rule_unnamed) }
-                        }
-                        ChipTitle(BranchGlyph.forNode(node.target, tree.nodes.any {
-                            it.parentId == node.id && !it.detached }), nodeTitle, inactiveNode)
-                        Text(
-                            if (tree.nodes.any { it.parentId == node.id && !it.detached }) {
-                                stringResource(R.string.expert_branching_root)
-                            } else {
-                                targetTitle(node.target, bundle, policy)
-                            },
-                            style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                        if (PolicyOtherwise.isOtherwise(node)) {
-                            Text(
-                                stringResource(R.string.expert_otherwise_hint),
-                                style = MaterialTheme.typography.labelSmall, maxLines = 2,
-                            )
+                    SchemaNodeSurface(Modifier.fillMaxWidth().weight(1f), containerColor = fill, compact = frameEditingBranch) {
+                        ChipTitle(BranchGlyph.forNode(node.target, children), nodeTitle, inactiveNode)
+                        Text(target, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (otherwise) {
+                            Text(stringResource(R.string.expert_otherwise_legend), Modifier.fillMaxWidth().testTag("otherwise-legend:" + node.id),
+                                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (inactiveNode) {
                             Text(
@@ -237,7 +231,7 @@ internal fun ExpertGraph(
                                         else -> R.string.expert_inactive_android
                                     }
                                 ),
-                                style = MaterialTheme.typography.labelSmall, maxLines = 2
+                                style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -283,8 +277,14 @@ internal fun ExpertGraph(
             node.state.x = position.x; node.state.y = position.y
         }
     }
-    fun centerRoot() {
-        if (!frameEditingBranch) {
+    val framePath = readOnly && highlightRoot
+    val pathKeys = if (framePath) {
+        if (nodes.size <= 3) nodes.map { it.id }
+        else listOf(PolicyCanvasKeys.ROOT) + tree.nodes.filter { it.id in shownHighlights }.map { PolicyCanvasKeys.node(it.id) } +
+            channelNodes.filter { it.id in highlightedChannels }.map { PolicyCanvasKeys.channel(it.id) }
+    } else emptyList()
+    fun centerView() {
+        if (!frameEditingBranch && !framePath) {
             if (viewportSize.width == 0) return
             val root = world(PolicyCanvasKeys.ROOT) * density
             val scale = canvasState.viewport.scale
@@ -294,18 +294,19 @@ internal fun ExpertGraph(
             return
         }
         val scopeKey = focusBranch?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
-        val keys = listOf(scopeKey) + tree.nodes.filter { it.parentId == focusBranch && !it.detached }.map { PolicyCanvasKeys.node(it.id) }
+        val keys = if (framePath) pathKeys else listOf(scopeKey) +
+            tree.nodes.filter { it.parentId == focusBranch && !it.detached }.map { PolicyCanvasKeys.node(it.id) }
         centered = frameBranch(canvasState, viewportSize, keys.map { key ->
             Rect(world(key)*density, Size(NODE_WIDTH*density, nodeHeight*density))
         }, 12f*density)
     }
-    LaunchedEffect(tree.scope, focusBranch, viewportSize) { if (!centered) centerRoot() }
+    LaunchedEffect(tree.scope, focusBranch, viewportSize, pathKeys) { if (!centered || framePath) centerView() }
     LaunchedEffect(tree.positions) {
-        if (centerAfterAlign && tree.positions.isEmpty()) { centerRoot(); centerAfterAlign = false }
+        if (centerAfterAlign && tree.positions.isEmpty()) { centerView(); centerAfterAlign = false }
     }
     Column(modifier.padding(horizontal = LerNetDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        SchemaCanvasControls(canvasState, onCenter = ::centerRoot, frameLabel = stringResource(
-            if (frameEditingBranch) R.string.branch_map_fit else R.string.expert_graph_root),
+        SchemaCanvasControls(canvasState, onCenter = ::centerView, frameLabel = stringResource(
+            if (frameEditingBranch || framePath) R.string.branch_map_fit else R.string.expert_graph_root),
             overview = { if (frameEditingBranch) app.lernet.ui.routes.BoardOverview(canvasState, base.keys.map { key ->
                 Rect(world(key)*density,Size(NODE_WIDTH*density,nodeHeight*density))
             },viewportSize) },
@@ -314,7 +315,7 @@ internal fun ExpertGraph(
                 dragged.clear()
                 centerAfterAlign = tree.positions.isNotEmpty()
                 onAlign()
-                if (!centerAfterAlign) centerRoot()
+                if (!centerAfterAlign) centerView()
             }))
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { viewportSize = it }) {
             SchemaCanvas(canvasState, nodes, Modifier.fillMaxSize().testTag("expert-branch-map"))

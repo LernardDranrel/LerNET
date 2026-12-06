@@ -143,6 +143,15 @@ func (n *borrowedNetwork) LerNETIngressIdentity() *dialer.LerNETIngressIdentity 
 	return n.ingressIdentity.Load()
 }
 
+func (n *borrowedNetwork) LerNETBoundUnderlay() (string, int) {
+	if n.underlay != nil {
+		if current := n.underlay.Load(); current != nil {
+			return current.Name, current.Index
+		}
+	}
+	return "", 0
+}
+
 func (n *borrowedNetwork) Start(adapter.StartStage) error { return nil }
 func (n *borrowedNetwork) Close() error                   { return nil }
 func (n *borrowedNetwork) Initialize([]adapter.RuleSet)   {}

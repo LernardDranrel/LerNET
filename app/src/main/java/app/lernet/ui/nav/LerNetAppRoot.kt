@@ -78,6 +78,7 @@ import app.lernet.ui.home.HomeIntent
 import app.lernet.ui.home.HomeScreen
 import app.lernet.ui.home.HomeUiState
 import app.lernet.ui.home.HomeViewModel
+import app.lernet.ui.home.selectedPathEvidence
 import app.lernet.ui.importcfg.ImportScreen
 import app.lernet.ui.importcfg.ImportViewModel
 import app.lernet.ui.motion.motionTween
@@ -120,8 +121,21 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
     val homeViewModel: HomeViewModel = hiltViewModel()
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    DismissInputOnDrawerOpen(drawerState)
+    var choosingSource by rememberSaveable { mutableStateOf(false) }
     var drawerDragActive by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    fun openLibrary() {
+        choosingSource = false
+        scope.launch { drawerState.open() }
+    }
+    fun chooseSource() {
+        choosingSource = true
+        scope.launch { drawerState.open() }
+    }
+    LaunchedEffect(drawerState.currentValue, drawerState.targetValue) {
+        if (drawerState.isClosed && drawerState.targetValue == DrawerValue.Closed) choosingSource = false
+    }
     fun openAppPage(route: String) {
         scope.launch { drawerState.close() }
         navController.navigate(route) { launchSingleTop = true }
@@ -166,18 +180,16 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
         )
     }
     val shareLogs: () -> Unit = { saveJournal.launch(LogShare.SUGGESTED_NAME) }
-    var crashDialogOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(homeState.offerLastLogs) {
-        if (homeState.offerLastLogs) crashDialogOpen = true
-    }
+    var crashDeferred by rememberSaveable { mutableStateOf(false) }
+    val acknowledgeCrash = { homeViewModel.onIntent(HomeIntent.DismissLastLogs) }
     PendingCrashDialog(
-        visible = homeState.offerLastLogs && crashDialogOpen,
-        onShare = {
+        visible = homeState.offerLastLogs && !crashDeferred,
+        onSave = {
             shareLogs()
-            homeViewModel.onIntent(HomeIntent.DismissLastLogs)
-            crashDialogOpen = false
+            acknowledgeCrash()
         },
-        onDismiss = { crashDialogOpen = false },
+        onClose = acknowledgeCrash,
+        onDismissRequest = { crashDeferred = true },
     )
     ObserveVpnPermission(homeViewModel)
     ObserveDeleteUndo(homeViewModel, snackbar)
@@ -188,6 +200,9 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
         gesturesEnabled = !drawerDragActive,
         drawerContent = {
             ConfigDrawer(
+                visible = drawerState.targetValue == DrawerValue.Open,
+                choosingSource = choosingSource,
+                onClose = { scope.launch { drawerState.close() } },
                 profiles = homeState.profiles,
                 groups = homeState.groups,
                 activeProfileId = homeState.activeProfile?.id,
@@ -228,15 +243,16 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                 add(InspectorReading("Ревизия схемы", runtime?.appliedRevision?.toString() ?: "Применение не подтверждено"))
                 add(InspectorReading("Библиотека", "${homeState.profiles.size} конфигов"))
             } else {
-                addAll(app.lernet.ui.controls.pathReadings(snapshot.waitingForNetwork, snapshot.serverTcpMs, snapshot.reachability))
+                addAll(homeState.selectedPathEvidence().readings(snapshot.waitingForNetwork))
             }
         }
         SessionInspectorDrawer(if (expertMode) "Эксперт" else "Проверка пути", readings, if (expertMode) ({ openAppPage(Dest.Network.route) }) else null,
-            onJournal = { openAppPage(Dest.Diag.route) }) {
+            onJournal = { openAppPage(Dest.Diag.route) },
+            onTrace = if (!expertMode && homeState.activeProfile != null) ({ openAppPage(Dest.Trace.route) }) else null) {
         CompositionLocalProvider(LocalWorkspaceStatus provides stripStatus(homeState.snapshot, homeState.activeProfile?.name, expertState.runtime)) {
         val showSections = !expertMode && homeState.profiles.isNotEmpty()
         WorkspaceFrame(secondary, showSections, header = {
-            WorkspaceToolbar(expertMode, { scope.launch { drawerState.open() } }, { openAppPage(Dest.Diag.route) },
+            WorkspaceToolbar(expertMode, ::openLibrary, if (expertMode || !showSections) ({ openAppPage(Dest.Diag.route) }) else null,
                 { openAppPage(Dest.Settings.route) }, { openAppPage(Dest.Home.route) }, { openAppPage(Dest.Expert.route) })
         }, footer = {
           if (showSections) entry?.let { VpnSections(navController, it, homeState) }
@@ -250,7 +266,8 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                 navController = navController,
                 homeViewModel = homeViewModel,
                 homeState = homeState,
-                onOpenDrawer = { scope.launch { drawerState.open() } },
+                onOpenDrawer = ::openLibrary,
+                onChooseSource = ::chooseSource,
                 expertSection = expertSection, onExpertSection = { expertSection = it },
                 isExpert = { expertNow.value },
                 onShareLogs = shareLogs,
@@ -258,7 +275,7 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
                     pendingImportGroupId?.let { homeViewModel.assignImportedToGroup(it, ids) }
                     pendingImportGroupId = null
                 },
-                showCrashBanner = homeState.offerLastLogs && !crashDialogOpen,
+                showCrashBanner = homeState.offerLastLogs && crashDeferred,
                 onRestore = { importFile.launch(arrayOf("*/*")) },
                 onAddConfig = {
                     pendingImportGroupId = homeState.groups.firstOrNull { it.id == homeState.settings.selectedFolderId && it.subscriptionUrl == null }?.id
@@ -301,24 +318,20 @@ private const val DEBUG_NAV_EXTRA = "lernet_nav"
 @Composable
 private fun PendingCrashDialog(
     visible: Boolean,
-    onShare: () -> Unit,
-    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    onClose: () -> Unit,
+    onDismissRequest: () -> Unit,
 ) {
     if (!visible) return
     InstrumentDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onDismissRequest,
         title = { Text(stringResource(R.string.crash_title)) },
         text = { Text(stringResource(R.string.crash_body)) },
         confirmButton = {
-            InstrumentAuxKey(
-                onClick = {
-                    onShare()
-                    onDismiss()
-                },
-            ) { Text(stringResource(R.string.share_last_log)) }
+            InstrumentAuxKey(onClick = onSave) { Text(stringResource(R.string.share_last_log)) }
         },
         dismissButton = {
-            InstrumentAuxKey(onClick = onDismiss) { Text(stringResource(R.string.dismiss_crash)) }
+            InstrumentAuxKey(onClick = onClose) { Text(stringResource(R.string.dismiss_crash)) }
         },
     )
 }
@@ -457,6 +470,7 @@ private fun AppNavHost(
     homeViewModel: HomeViewModel,
     homeState: HomeUiState,
     onOpenDrawer: () -> Unit,
+    onChooseSource: () -> Unit,
     onShareLogs: () -> Unit,
     onImported: (List<String>) -> Unit,
     showCrashBanner: Boolean,
@@ -502,10 +516,13 @@ private fun AppNavHost(
                     }
                 },
                 onOpenDrawer = onOpenDrawer,
+                onChooseSource = onChooseSource,
                 onOpenSettings = { navController.navigate(Dest.Settings.route) },
                 onOpenDiag = { navController.navigate(Dest.Diag.route) },
-                onOpenRoutes = { ownerId -> navController.navigate(Dest.Routes.of(ownerId)) },
                 onRefreshHop = homeViewModel::refreshHop,
+                onOpenTrace = { navController.navigate(Dest.Trace.route) { launchSingleTop = true } },
+                onOpenRoutes = { owner -> navController.navigate(Dest.Routes.of(owner)) { launchSingleTop = true } },
+                onOpenNetwork = { navController.navigate(Dest.Network.route) { launchSingleTop = true } },
                 onOpenExpert = { navController.navigate(Dest.Expert.route) { launchSingleTop = true } },
                 expertActive = expertActive,
                 showCrashBanner = showCrashBanner,
@@ -522,6 +539,11 @@ private fun AppNavHost(
                 onVpn = { navController.navigate(Dest.Home.route) { popUpTo(Dest.Home.route) { inclusive = true }; launchSingleTop = true } },
                 simpleActive = homeState.snapshot.state in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING, ConnectionState.RECONNECTING),
             )
+        }
+        composable(Dest.Trace.route) {
+            app.lernet.ui.status.TraceScreen(homeState, homeViewModel::refreshHop, homeViewModel::cancelHop,
+                onBack = { navController.popBackStack() },
+                onJournal = { navController.navigate(Dest.Diag.route) { launchSingleTop = true } })
         }
         secondaryDestinations(navController, homeViewModel, onShareLogs, onImported, isExpert,
             takeInput = { pendingInput.also { pendingInput = "" } })
@@ -584,6 +606,7 @@ private fun NavGraphBuilder.secondaryDestinations(
             events = vm.events,
             onOpenNetwork = { navController.navigate(Dest.Network.route) },
             readSessionJournal = vm::sessionJournal,
+            onOpenTrace = { navController.navigate(Dest.Trace.route) { launchSingleTop = true } },
         )
     }
     composable(Dest.Network.route) {

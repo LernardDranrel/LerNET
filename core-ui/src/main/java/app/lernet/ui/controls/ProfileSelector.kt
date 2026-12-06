@@ -10,6 +10,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -20,23 +23,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private const val CassetteAspect = 880f / 444f
+private const val FullLabelMinimum = 250f
+
 private data class CassetteLabel(val id: String, val kind: String, val name: String, val detail: String, val mark: CountryMark?)
+
+enum class CassetteKind(val legend: String) { PROFILE("Конфиг"), FOLDER("Папка"), CHANNEL("Канал") }
 
 @Composable
 fun EmptyCassetteSlot(choose: () -> Unit, error: String? = null) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.widthIn(max = 358.dp).fillMaxWidth().aspectRatio(800f / 390f)
+        BoxWithConstraints(Modifier.widthIn(max = 530.dp).fillMaxWidth().aspectRatio(CassetteAspect)
             .clip(InstrumentShapes.medium).clickable(role = Role.Button, onClickLabel = "Выбрать файл конфига", onClick = choose)
             .testTag("first_file_slot")) {
             PrintedPart("slot-base", Modifier.matchParentSize())
@@ -54,16 +61,22 @@ fun EmptyCassetteSlot(choose: () -> Unit, error: String? = null) {
 /** Source identity drives the mechanism. Measurements only update the fixed display below it. */
 @Composable
 fun ProfileSelector(
-    name: String, subtitle: String, changeLabel: String, rulesLabel: String,
-    onChoose: (() -> Unit)?, onRules: (() -> Unit)?,
+    name: String, subtitle: String, changeLabel: String, onChoose: (() -> Unit)?,
     sourceId: String = name, folder: Boolean = false, latencyMs: Long? = null,
     activeExit: String? = null, verified: Boolean = false, reducedMotion: Boolean = false,
     modifier: Modifier = Modifier, dropTarget: Boolean = false, assignedCountry: String? = null, outboundJson: String? = null,
+    labelKind: CassetteKind = if (folder) CassetteKind.FOLDER else CassetteKind.PROFILE,
+    buttonTitle: String = "Сменить",
 ) {
-    val mark = if (folder) null else profileCountry(name, assignedCountry, outboundJson)
-    val target = CassetteLabel(sourceId, if (folder) "Папка" else "Конфиг", name, subtitle, mark)
+    val mark = if (labelKind == CassetteKind.PROFILE) profileCountry(name, assignedCountry, outboundJson) else null
+    val target = CassetteLabel(sourceId, labelKind.legend, name, subtitle, mark)
     var seated by remember { mutableStateOf(target) }
     val travel = remember { Animatable(0f) }
+    // Keep the last printed label when a folder membership or name arrives after the cassette.
+    // The outgoing carrier still shows that entire label until the slot is empty.
+    SideEffect {
+        if (seated.id == target.id && seated != target) seated = target
+    }
     LaunchedEffect(target.id, reducedMotion) {
         if (reducedMotion) {
             seated = target
@@ -78,25 +91,28 @@ fun ProfileSelector(
     }
     val exchanging = !reducedMotion && (seated.id != target.id || travel.value > 0f)
     val label = if (reducedMotion || seated.id == target.id) target else seated
-    val choose = if (onChoose == null) Modifier else Modifier.testTag("home_profile_change")
-        .clickable(role = Role.Button, onClickLabel = changeLabel, onClick = onChoose)
-    val rules = if (onRules == null) Modifier else Modifier.testTag("home_profile_rules")
-        .clickable(role = Role.Button, onClick = onRules).semantics { contentDescription = rulesLabel }
-    Column(modifier.widthIn(max = 358.dp).fillMaxWidth().testTag("home_profile_line")
-        .then(if (dropTarget) Modifier.border(2.dp, LightGuide.phosphor, InstrumentShapes.medium) else Modifier),
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val choose = if (onChoose == null) Modifier else Modifier.clip(InstrumentShapes.medium)
+        .hoverable(interaction)
+        .clickable(interaction, indication = null, role = Role.Button, onClickLabel = changeLabel, onClick = onChoose)
+        .testTag("home_profile_change")
+    Box(modifier.widthIn(max = 530.dp).fillMaxWidth().testTag("home_profile_line")) {
+      Column(Modifier.fillMaxWidth().then(choose)
+        .then(if (dropTarget || focused) Modifier.border(2.dp, LightGuide.phosphor, InstrumentShapes.medium) else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(800f / 390f).clip(InstrumentShapes.medium)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(CassetteAspect).clip(InstrumentShapes.medium)) {
             val w = maxWidth
             val h = maxHeight
             PrintedPart("slot-base", Modifier.matchParentSize())
             CassetteFace(label.kind, label.name, label.detail, label.mark,
                 Modifier.matchParentSize().graphicsLayer {
                     translationY = -size.height * ((travel.value - .27f) / .73f).coerceIn(0f, 1f)
-                }, choose, rules, verified && !exchanging, reducedMotion, "home_profile_name")
+                }, verified = verified && !exchanging, reducedMotion = reducedMotion, nameTag = "home_profile_name")
             BayLatches(w, h) { (travel.value / .27f).coerceIn(0f, 1f) }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth(.94f)) {
-            val largeType = maxWidth.value / LocalDensity.current.fontScale < 235f
+        BoxWithConstraints(Modifier.fillMaxWidth(.99f).padding(top = 2.dp)) {
+            val largeType = maxWidth.value / LocalDensity.current.fontScale < FullLabelMinimum
             Column {
                 if (largeType) Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -104,50 +120,64 @@ fun ProfileSelector(
                     Text(listOf(label.kind, label.detail).filter(String::isNotBlank).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
                 }
-                Row(Modifier.fillMaxWidth().testTag("source_telemetry").instrumentGlass().height(IntrinsicSize.Min)
-                    .heightIn(min = 39.dp).padding(horizontal = 9.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Readout("До сервера", latencyMs?.takeUnless { exchanging }?.let { "$it мс" } ?: "—", Modifier.weight(1f))
-                    Spacer(Modifier.fillMaxHeight().width(1.dp).background(LightGuide.phosphor.copy(alpha = .22f)))
-                    Readout("Выход", if (exchanging) "Смена…" else activeExit ?: "—", Modifier.weight(1.5f))
+                val display: @Composable (Modifier) -> Unit = { width ->
+                    Row(width.testTag("source_telemetry").phosphorDisplay().height(IntrinsicSize.Min)
+                        .heightIn(min = 44.dp).padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Readout("До сервера", latencyMs?.takeUnless { exchanging }?.let { "$it мс" } ?: "—", Modifier.weight(1f))
+                        Spacer(Modifier.fillMaxHeight().width(1.dp).background(LightGuide.phosphor.copy(alpha = .22f)))
+                        Readout("Выход", if (exchanging) "Смена…" else activeExit ?: "—", Modifier.weight(1.15f))
+                    }
+                }
+                if (largeType || onChoose == null) {
+                    display(Modifier.fillMaxWidth())
+                    if (onChoose != null) LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, reducedMotion,
+                        Modifier.fillMaxWidth().padding(top = 3.dp), brass = true)
+                } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    display(Modifier.weight(1f))
+                    LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, reducedMotion, brass = true)
                 }
             }
         }
+      }
     }
 }
 
 /** All cassette surfaces use the same print area and moving parts as the mounted source. */
 @Composable
 internal fun CassetteFace(kind: String, name: String, detail: String, mark: CountryMark? = null,
-    modifier: Modifier = Modifier, choose: Modifier = Modifier, rules: Modifier = Modifier,
+    modifier: Modifier = Modifier,
     verified: Boolean = false, reducedMotion: Boolean = true, nameTag: String? = null) {
-    BoxWithConstraints(modifier.fillMaxWidth().aspectRatio(800f / 390f)) {
+    BoxWithConstraints(modifier.fillMaxWidth().aspectRatio(CassetteAspect)) {
         val w = maxWidth
         val h = maxHeight
-        val expandedText = w.value / LocalDensity.current.fontScale < 250f
+        val expandedText = w.value / LocalDensity.current.fontScale < FullLabelMinimum
         PrintedPart("carrier", Modifier.matchParentSize())
         // These bounds are in the native coordinate system of the Blender plate.
-        Box(Modifier.offset(w * .148f, h * .224f).size(w * .515f, h * .451f)
-            .clip(RoundedCornerShape(3.dp)).then(choose)) {
-            if (!expandedText && (kind.isNotBlank() || mark != null)) Row(Modifier.offset(w * .044f, h * .012f),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                mark?.let { FlagStamp(it, Modifier.size(13.dp, 9.dp)) }
-                Text(kind.uppercase(), color = LightGuide.paperInk, fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
+        Column(Modifier.offset(w * .167f, h * .287f).size(w * .385f, h * .361f)
+            .clip(RoundedCornerShape(2.dp)), verticalArrangement = Arrangement.Center) {
+            if (!expandedText && (kind.isNotBlank() || mark != null)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    mark?.let { FlagStamp(it, Modifier.size(13.dp, 9.dp)) }
+                    Text(kind.uppercase(), color = LightGuide.paperInk, fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace, fontSize = (w.value * .025f).coerceIn(8f, 13f).sp, maxLines = 1)
+                }
             }
-            Text(name, Modifier.offset(w * .044f, h * (if (expandedText) .066f else .109f))
-                .width(w * .438f).then(if (nameTag == null) Modifier else Modifier.testTag(nameTag)), fontFamily = FontFamily.Serif,
+            Text(name, Modifier.fillMaxWidth().then(if (nameTag == null) Modifier else Modifier.testTag(nameTag)),
+                fontFamily = FontFamily.Serif,
                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontWeight = FontWeight.Bold,
-                color = LightGuide.paperInk, fontSize = (w.value / 19f).coerceIn(14f, 19f).sp,
-                lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!expandedText && detail.isNotBlank()) Text(detail,
-                Modifier.offset(w * .044f, h * .298f).width(w * .438f), color = LightGuide.paperInk,
-                fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = Color(0xff232723), fontSize = (w.value * .055f).coerceIn(13f, 34f).sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!expandedText && detail.isNotBlank()) {
+                Spacer(Modifier.fillMaxWidth().padding(vertical = h * .018f).height(1.dp).background(Color(0x66493619)))
+                Text(detail, color = LightGuide.paperInk, fontSize = (w.value * .028f).coerceIn(9f, 14f).sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        Box(Modifier.offset(w * .66f, h * .227f).size(w * .193f, h * .45f).then(rules),
-            contentAlignment = Alignment.Center) {
-            CassetteReel(verified, reducedMotion, Modifier.size(w * .152f))
-        }
+        val reel = w * .0912f
+        CassetteReel(verified, reducedMotion, 0f, Modifier.offset(w * .669f - reel / 2, h * .46f - reel / 2).size(reel))
+        CassetteReel(verified, reducedMotion, 60f, Modifier.offset(w * .7795f - reel / 2, h * .46f - reel / 2).size(reel))
     }
 }
 
@@ -168,18 +198,20 @@ private fun PrintedPart(name: String, modifier: Modifier) {
 @Composable
 private fun BayLatches(width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, opened: () -> Float) {
     for (left in listOf(true, false)) {
-        PrintedPart("latch", Modifier.offset(width * (if (left) .021f else .877f), height * .38f)
-            .size(width * .102f, height * .20f).graphicsLayer {
-                rotationZ = if (left) -90f * opened() else 180f + 90f * opened()
+        PrintedPart("latch", Modifier.offset(width * (if (left) .031f else .917f), height * .416f)
+            .size(width * .052f).graphicsLayer {
+                rotationZ = if (left) -67f * opened() else 180f + 67f * opened()
             })
     }
 }
 
 @Composable
-private fun CassetteReel(verified: Boolean, reducedMotion: Boolean, modifier: Modifier) {
+private fun CassetteReel(verified: Boolean, reducedMotion: Boolean, start: Float, modifier: Modifier) {
     val angle = if (verified && !reducedMotion) {
         val motion = rememberInfiniteTransition(label = "source-reel")
-        motion.animateFloat(0f, 360f, infiniteRepeatable(tween(3900, easing = LinearEasing)), label = "rotation")
+        val distance = if (start == 0f) 360f else -360f
+        val period = if (start == 0f) 4200 else 3700
+        motion.animateFloat(0f, distance, infiniteRepeatable(tween(period, easing = LinearEasing)), label = "rotation")
     } else null
-    PrintedPart("reel", modifier.graphicsLayer { rotationZ = angle?.value ?: 0f })
+    PrintedPart("reel", modifier.graphicsLayer { rotationZ = start + (angle?.value ?: 0f) })
 }

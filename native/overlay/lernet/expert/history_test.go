@@ -21,6 +21,23 @@ type handshakeHistoryConn struct {
 	success, failure int
 }
 
+func TestHistoryCapturesNetworkUsedByRouteAndReject(t *testing.T) {
+	h := newFlowHistory(4)
+	sample := &adapter.LerNETPhysical{Transport: "wifi", SSID: "CompanyOffice"}
+	h.add(3, adapter.InboundContext{LerNETPhysical: sample}, nil)
+	sample.SSID = "Guest"
+	h.addRecord(3, adapter.InboundContext{LerNETPhysical: sample}, nil, "blocked", "policy_reject", true)
+	h.add(3, adapter.InboundContext{}, nil)
+	snapshot := h.snapshot()
+	if snapshot[0].PhysicalNetwork.SSID != "CompanyOffice" || snapshot[1].PhysicalNetwork.SSID != "Guest" || snapshot[2].PhysicalNetwork != nil {
+		t.Fatal("history lost or fabricated physical network facts")
+	}
+	snapshot[1].PhysicalNetwork.SSID = "mutated"
+	if h.snapshot()[1].PhysicalNetwork.SSID != "Guest" {
+		t.Fatal("history shared a mutable snapshot")
+	}
+}
+
 func (c *handshakeHistoryConn) HandshakeSuccess() error      { c.success++; return nil }
 func (c *handshakeHistoryConn) HandshakeFailure(error) error { c.failure++; return nil }
 

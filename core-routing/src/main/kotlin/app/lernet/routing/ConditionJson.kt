@@ -30,7 +30,7 @@ object ConditionJson {
 
     private fun blockJson(block: ConditionBlock): JsonObject? {
         val values = block.values.map { it.trim() }.filter { it.isNotEmpty() }
-        if (values.isEmpty()) return null
+        if (values.isEmpty() && block.kind != ConditionKind.CONNECTION_NETWORK) return null
         val body = when (block.kind) {
             ConditionKind.DOMAIN -> domainJson(values)
             ConditionKind.GEOIP -> geoJson(values)
@@ -38,6 +38,10 @@ object ConditionJson {
             ConditionKind.CIDR -> signedField(values, "ip_cidr")
             ConditionKind.APP -> signedField(values, "package_name")
             ConditionKind.PROCESS -> signedField(values, "process_name")
+            ConditionKind.CONNECTION_NETWORK -> buildJsonObject {
+                // Invalid imported blocks are rejected by validation. Never reduce one to an unconditional rule.
+                put(ConnectionNetworkSelector.FIELD, block.connection?.runtimeJson() ?: buildJsonObject { })
+            }
         }
         return body.takeIf { it.isNotEmpty() }
     }

@@ -47,8 +47,8 @@ fun AppearanceControls(scale: Int, reduced: Boolean, onScale: (Int) -> Unit, onR
                 Text("Учебный пульт. Его можно попробовать при любом состоянии подключения.",
                     style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
                 GroupLegend("Кассета")
-                ProfileSelector(if (mounted) "Резерв" else "Основная", "Учебный конфиг", "Сменить кассету", "",
-                    onChoose = { mounted = !mounted }, onRules = null, reducedMotion = reduced)
+                ProfileSelector(if (mounted) "Резерв" else "Основная", "Учебный конфиг", "Сменить кассету",
+                    onChoose = { mounted = !mounted }, reducedMotion = reduced)
                 GroupLegend("Рубильник")
                 NetworkLever(lever, { lever = it }, "Учебный рубильник", if (lever) "Включён" else "Выключен",
                     if (lever) NetworkLeverLamp.HEALTHY else NetworkLeverLamp.OFF, if (lever) "Горит" else "Погашена", reducedMotion = reduced)

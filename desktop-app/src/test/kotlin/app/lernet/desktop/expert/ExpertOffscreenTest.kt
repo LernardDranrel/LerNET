@@ -82,9 +82,9 @@ class ExpertOffscreenTest {
         }
         try {
             repeat(3) { scene.render(0).close() }
-            click(scene, "Маршруты")
-            val view = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
-            view.config[SemanticsActions.OnClick].action!!.invoke()
+            click(scene, "Схема")
+            val view = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-list-open" }
+            assertThat(view.config[SemanticsProperties.StateDescription]).isEqualTo("Схема")
             repeat(3) { scene.render(0).close() }
             val root = nodes(scene).first { "Начало схемы" in texts(it) }
             val branch = nodes(scene).first { "Работа" in texts(it) && "Вложенные правила · 1" in texts(it) }
@@ -159,35 +159,36 @@ class ExpertOffscreenTest {
         try {
             screenshot(scene, "overview")
             assertThat(nodes(scene).any { texts(it).contains("Общий") }).isTrue()
-            // v3 sections (m3): «Выходы» became «Конфиги», connections live in «События», protection is «Защита и DNS».
-            listOf("Маршруты", "Проверка пути", "Выходы", "События", "Защита и DNS").forEach { title ->
+            listOf("Схема", "Проверка пути", "Пульт", "Выходы", "Диагностика", "Защита и DNS").forEach { title ->
                 if (title == "Защита и DNS") openExpertNavigation(scene)
                 val navigation = nodes(scene).first {
-                    texts(it).contains(title) && it.config.getOrNull(SemanticsActions.OnClick) != null
+                    (texts(it).contains(title) || title == "Выходы" && it.config.getOrNull(SemanticsProperties.TestTag) == "expert_exits_open") &&
+                        it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
                 navigation.config[SemanticsActions.OnClick].action!!.invoke()
                 screenshot(
                     scene,
                     when (title) {
-                        "Маршруты" -> "schema"
+                        "Схема" -> "schema"
                         "Проверка пути" -> "preview"
                         "Выходы" -> "exits"
-                        "События" -> "events"
+                        "Диагностика" -> "events"
+                        "Пульт" -> "overview-return"
                         else -> "protection"
                     }
                 )
-                if (title == "Маршруты") {
+                if (title == "Схема") {
                     fun tab(tag: String) = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
-                    fun selected(tag: String) = tab(tag).config[SemanticsProperties.Selected]
-                    assertThat(selected("branch-map-open")).isTrue()
+                    fun view(tag: String) = tab(tag).config[SemanticsProperties.StateDescription]
+                    assertThat(view("branch-list-open")).isEqualTo("Схема")
                     tab("branch-list-open").config[SemanticsActions.OnClick].action!!.invoke()
                     repeat(4) { scene.render(0).close() }
-                    assertThat(selected("branch-list-open")).isTrue()
+                    assertThat(view("branch-map-open")).isEqualTo("Список")
                     assertThat(nodes(scene).none { "Расположение" in texts(it) }).isTrue()
                     tab("branch-map-open").config[SemanticsActions.OnClick].action!!.invoke()
                     screenshot(scene, "routing-board")
-                    assertThat(selected("branch-map-open")).isTrue()
-                    assertThat(selected("branch-list-open")).isFalse()
+                    assertThat(view("branch-list-open")).isEqualTo("Схема")
+                    assertThat(nodes(scene).none { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }).isTrue()
                     val fit = nodes(scene).firstOrNull { "Вписать" in texts(it) }
                     fit?.config?.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
                     repeat(4) { scene.render(0).close() }

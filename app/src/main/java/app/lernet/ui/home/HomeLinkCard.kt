@@ -5,6 +5,7 @@ import app.lernet.ui.components.InstrumentSheet
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.EndpointObservation
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -46,14 +47,12 @@ import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.status.HopPathLine
 import app.lernet.ui.theme.LerNetOk
 
-/** Audit H3 (mockup m1): «Нидерланды · папка «Работа» · автосмена — Правила · Сменить ›». */
 @Composable
 internal fun ProfileLine(
     name: String?,
     group: Group?,
     empty: Boolean,
     onChange: () -> Unit,
-    onRules: (() -> Unit)?,
     proxyMode: Boolean = false,
     sourceId: String = name.orEmpty(),
     folderSource: Boolean = false,
@@ -77,9 +76,7 @@ internal fun ProfileLine(
         name = name ?: stringResource(if (empty) R.string.empty_profiles else R.string.no_profile),
         subtitle = subtitle,
         changeLabel = stringResource(R.string.home_change_profile),
-        rulesLabel = stringResource(R.string.home_profile_rules),
         onChoose = onChange,
-        onRules = onRules,
         sourceId = sourceId, folder = folderSource, activeExit = activeExit,
         assignedCountry = assignedCountry, outboundJson = outboundJson,
         latencyMs = latencyMs, verified = verified, reducedMotion = app.lernet.ui.motion.rememberReduceMotion(),
@@ -92,16 +89,15 @@ internal fun ProfileLine(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSnapshot: ConnectionSnapshot, onRefreshHop: () -> Unit) {
-    val profileId = state.activeProfile?.id
-    val probe = profileId?.let(state.probes::get)
+internal fun LinkCard(state: HomeUiState, path: SelectedPathEvidence, onIntent: (HomeIntent) -> Unit,
+    hopSnapshot: ConnectionSnapshot, onRefreshHop: () -> Unit, onOpenTrace: (() -> Unit)? = null) {
+    val profileId = path.profileId
+    val probe = path.probe
     val snapshot = state.snapshot
-    val connected = snapshot.state == ConnectionState.CONNECTED
+    val connected = path.session?.state == ConnectionState.CONNECTED
     val running = probe?.running == true
-    val liveServerMs = snapshot.serverTcpMs.takeIf { profileId != null && snapshot.activeProfileId == profileId }
-    val serverMs = if (probe != null && !probe.running) probe.tcpMs else liveServerMs
-    val tunnelMs = probe?.tunnelMs.takeIf { connected && !running && snapshot.activeProfileId == profileId }
-    val tunnel = HomeWords.tunnelReading(snapshot.vpnStatus, tunnelMs)
+    val tunnelMs = path.tunnelMs
+    val tunnel = HomeWords.tunnelReading(path.session?.vpnStatus ?: app.lernet.engine.policy.VpnStatus.OFF, tunnelMs)
     var pathSheet by rememberSaveable { mutableStateOf(false) }
     androidx.compose.material3.Surface(
         Modifier.fillMaxWidth().testTag("home_link_card"), shape = MaterialTheme.shapes.large,
@@ -149,13 +145,13 @@ internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSna
         HorizontalDivider()
         LinkRow(
             stringResource(R.string.home_link_server),
-            when {
-                running -> stringResource(R.string.home_link_checking)
-                serverMs != null -> stringResource(R.string.home_link_answers, serverMs)
-                probe != null && !probe.reachable -> stringResource(R.string.home_link_no_answer)
-                else -> stringResource(R.string.home_link_unchecked)
+            when (val server = path.server) {
+                EndpointObservation.Checking -> stringResource(R.string.home_link_checking)
+                is EndpointObservation.Answer -> stringResource(R.string.home_link_answers, server.millis)
+                is EndpointObservation.NoAnswer -> stringResource(R.string.home_link_no_answer)
+                null -> stringResource(R.string.home_link_unchecked)
             },
-            good = serverMs != null && !running, bad = probe != null && !probe.running && !probe.reachable,
+            good = path.server is EndpointObservation.Answer, bad = path.server is EndpointObservation.NoAnswer,
         )
         if (connected) {
             val traffic = TrafficDisplay.format(snapshot.uplinkBps, snapshot.downlinkBps, snapshot.uplinkTotal, snapshot.downlinkTotal, snapshot.dnsOk)
@@ -180,8 +176,7 @@ internal fun LinkCard(state: HomeUiState, onIntent: (HomeIntent) -> Unit, hopSna
             tag = "home_link_path",
             onClick = if (profileId != null) {
                 {
-                    if (hops.isEmpty() && !hopSnapshot.hopRunning) onRefreshHop()
-                    pathSheet = true
+                    if (onOpenTrace == null) pathSheet = true else onOpenTrace()
                 }
             } else null,
         )

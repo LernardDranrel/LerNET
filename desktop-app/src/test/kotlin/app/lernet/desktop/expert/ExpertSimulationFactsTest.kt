@@ -34,7 +34,7 @@ class ExpertSimulationFactsTest {
     @Test
     fun `display labels never substitute unknown flow facts`() {
         val flow = ExpertConnection("flow", "Браузер", "example.org:443", "TCP", "Напрямую", "")
-        assertThat(flow.simulationInput()).isEqualTo(PolicySimulationInput())
+        assertThat(flow.simulationInput()).isEqualTo(PolicySimulationInput(connectionObserved = false))
     }
 
     @Test
@@ -44,12 +44,14 @@ class ExpertSimulationFactsTest {
             domain = "example.org", destinationIp = "203.0.113.2", destinationPort = 443,
             sourceIp = "192.0.2.1", sourcePort = 50000, processName = "browser.exe",
             network = "tcp", sniffedProtocol = "tls", geoCountry = "DE",
+            physicalNetwork = app.lernet.routing.ConnectionNetworkFacts("wifi", "CompanyOffice"),
         )
         assertThat(flow.simulationInput()).isEqualTo(
             PolicySimulationInput(
                 domain = "example.org", destinationIp = "203.0.113.2", destinationPort = 443,
                 sourceIp = "192.0.2.1", sourcePort = 50000, processName = "browser.exe",
                 network = "tcp", protocol = "tls", geoCountry = "DE",
+                connection = app.lernet.routing.ConnectionNetworkFacts("wifi", "CompanyOffice"),
             ),
         )
     }

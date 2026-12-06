@@ -78,6 +78,12 @@ fun AppsThroughVpnScreen(bypass: Set<String>, onChange: (Set<String>) -> Unit, o
             }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
         }
     }
+    val visible = remember(apps, bypass, query, showSystem) {
+        val known = apps.orEmpty()
+        val visibleIds = known.mapTo(mutableSetOf()) { it.packageName }
+        val preserved = (bypass - visibleIds).map { DeviceApp(it, it, false) }
+        visibleApps(known + preserved, query, showSystem, bypass).sortedBy { it.packageName !in bypass }
+    }
     fun set(next: Set<String>) {
         changed = true
         onChange(next)
@@ -118,9 +124,8 @@ fun AppsThroughVpnScreen(bypass: Set<String>, onChange: (Set<String>) -> Unit, o
                     }
                 }
             }
-            val list = apps
-            if (list == null) item { CircularProgressIndicator(Modifier.padding(16.dp)) }
-            else items(visibleApps(list, query, showSystem, bypass), key = { it.packageName }) { app ->
+            if (apps == null && visible.isEmpty()) item { CircularProgressIndicator(Modifier.padding(16.dp)) }
+            items(visible, key = { it.packageName }) { app ->
                 val through = app.packageName !in bypass
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 56.dp)

@@ -1,46 +1,175 @@
 package app.lernet.ui.controls
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
-/** The power socket, status glass and cassette are mounted on one immovable faceplate. */
 @Composable
-fun ConnectionConsole(status: String, hint: String?, signal: Color, modifier: Modifier = Modifier,
-    power: @Composable (Dp) -> Unit, source: (@Composable () -> Unit)? = null) {
-    BoxWithConstraints(modifier.fillMaxWidth().testTag("home_center").instrumentPlate(fasteners = true)) {
-        val windowPixels = LocalWindowInfo.current.containerSize.width
-        val viewportWidth = if (windowPixels > 0) with(LocalDensity.current) { windowPixels.toDp() } else maxWidth
-        val compact = viewportWidth <= 760.dp
-        val readoutWidth = if (compact) 310.dp else 358.dp
-        val powerDiameter = if (compact) 133.dp else (viewportWidth * .15f).coerceIn(123.dp, 179.dp)
-        Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 8.dp else 12.dp)
-            .padding(top = if (compact) 10.dp else 14.dp, bottom = if (compact) 13.dp else 17.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Box(Modifier.fillMaxWidth().testTag("console_socket"), contentAlignment = Alignment.Center) {
-                SocketVents(Modifier.matchParentSize())
-                power(powerDiameter)
-            }
-            Column(Modifier.widthIn(max = readoutWidth).fillMaxWidth().heightIn(min = 82.dp)
-                .instrumentGlass().padding(horizontal = 12.dp, vertical = 7.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(status, Modifier.testTag("home_state"), color = signal, style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                if (!hint.isNullOrBlank()) Text(hint, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center)
-            }
-            if (source != null) Box(Modifier.widthIn(max = readoutWidth).fillMaxWidth()) { source() }
+fun sessionElapsed(runningSinceEpochMs: Long?, clock: () -> Long = System::currentTimeMillis): String? {
+    if (runningSinceEpochMs == null) return null
+    val now by produceState(clock(), runningSinceEpochMs) {
+        while (true) {
+            value = clock()
+            delay(1_000)
         }
     }
+    val seconds = ((now - runningSinceEpochMs) / 1_000).coerceAtLeast(0)
+    val minutes = seconds / 60
+    val even = (if (minutes < 60) minutes else minutes % 60).toString().padStart(2, '0')
+    return if (minutes < 60) "$even:${(seconds % 60).toString().padStart(2, '0')}"
+        else "${minutes / 60}:$even"
+}
+
+/** The readout spans both bays. Source selection and power keep separate targets. */
+@Composable
+fun ConnectionConsole(
+    status: String,
+    hint: String?,
+    signal: Color,
+    modifier: Modifier = Modifier,
+    power: @Composable (Dp) -> Unit,
+    source: (@Composable () -> Unit)? = null,
+    actionLabel: String? = null,
+    elapsed: String? = null,
+    controlLabel: String = "ПИТАНИЕ",
+    statusTag: String = "home_state",
+    sourceLabel: String = "ИСТОЧНИК",
+    sourceCaption: String = "УСТАНОВЛЕН",
+) {
+    BoxWithConstraints(modifier.fillMaxWidth().testTag("home_center").instrumentPlate(fasteners = true)) {
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val twoBays = source != null && maxWidth >= 566.dp * fontScale
+        val horizontalPower = !twoBays && maxWidth >= 288.dp * fontScale
+        val diameter = if (twoBays) (maxWidth * .25f).coerceIn(145.dp, 211.dp)
+            else (maxWidth * .31f).coerceIn(91.dp, 128.dp)
+        Column(Modifier.fillMaxWidth().padding(if (twoBays) 24.dp else 13.dp),
+            verticalArrangement = Arrangement.spacedBy(if (twoBays) 21.dp else 9.dp)) {
+            SessionDisplay(status, hint, signal, elapsed, statusTag, twoBays)
+            if (twoBays) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(19.dp)) {
+                    PowerBay(diameter, controlLabel, actionLabel, Modifier.weight(.72f), wide = true, power = power)
+                    VerticalDivider(Modifier.padding(top = 17.dp).height(diameter + 62.dp), color = LightGuide.outlineMuted)
+                    CassetteSourceBay(Modifier.weight(1.75f), sourceLabel, sourceCaption, source)
+                }
+            } else {
+                if (horizontalPower) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Engraving(controlLabel, Modifier.weight(1f))
+                        Box(Modifier.testTag("console_socket")) { power(diameter) }
+                        PowerCaption(actionLabel, Modifier.weight(1f))
+                    }
+                } else {
+                    PowerBay(diameter, controlLabel, actionLabel, Modifier.fillMaxWidth(), wide = false, power = power)
+                }
+                if (source != null) CassetteSourceBay(Modifier.fillMaxWidth(), sourceLabel, sourceCaption, source)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionDisplay(
+    status: String, hint: String?, signal: Color, elapsed: String?, statusTag: String, wide: Boolean,
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = if (wide) 81.dp else 68.dp).phosphorDisplay()
+        .padding(horizontal = if (wide) 17.dp else 11.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 13.dp else 8.dp)) {
+        Canvas(Modifier.size(if (wide) 12.dp else 9.dp)) {
+            drawCircle(signal.copy(alpha = .14f), size.minDimension / 2)
+            drawCircle(signal, size.minDimension * .34f)
+            drawCircle(Color.White.copy(alpha = .45f), size.minDimension * .13f, center + Offset(-.7.dp.toPx(), -.8.dp.toPx()))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(status, Modifier.testTag(statusTag).semantics { liveRegion = LiveRegionMode.Polite },
+                color = signal, style = if (wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold)
+            if (!hint.isNullOrBlank()) {
+                Text(hint, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        VerticalDivider(Modifier.height(32.dp), color = LightGuide.rim)
+        Column(Modifier.widthIn(min = 52.dp, max = if (wide) 152.dp else 81.dp).testTag("session_elapsed")) {
+            Engraving("СЕАНС", align = TextAlign.Start)
+            Text(elapsed ?: "—", color = LightGuide.phosphor,
+                style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
+                fontFamily = FontFamily.Monospace)
+        }
+    }
+}
+
+@Composable
+private fun PowerBay(
+    diameter: Dp, controlLabel: String, actionLabel: String?, modifier: Modifier, wide: Boolean, power: @Composable (Dp) -> Unit,
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Engraving(controlLabel)
+        Box(Modifier.testTag("console_socket")) { power(diameter) }
+        PowerCaption(actionLabel)
+        if (wide) {
+            Canvas(Modifier.padding(top = 11.dp).size(73.dp, 20.dp)) {
+                repeat(9) {
+                    val x = size.width * (it + 1) / 10f
+                    drawLine(Color(0xff171f21), Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                    drawLine(Color(0x60757D79), Offset(x + 1.7.dp.toPx(), 1.dp.toPx()),
+                        Offset(x + 1.7.dp.toPx(), size.height), 1.dp.toPx())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CassetteSourceBay(modifier: Modifier, label: String, caption: String, source: @Composable () -> Unit) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Engraving(label, align = TextAlign.Start)
+            Engraving(caption, align = TextAlign.End)
+        }
+        source()
+    }
+}
+
+@Composable
+private fun PowerCaption(text: String?, modifier: Modifier = Modifier) {
+    Text(text.orEmpty(), modifier.clearAndSetSemantics {}, textAlign = TextAlign.Center,
+        color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun Engraving(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) {
+    Text(text, modifier, textAlign = align, color = LightGuide.muted, fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.SemiBold, fontSize = 10.sp, letterSpacing = .65.sp)
 }

@@ -4,6 +4,9 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasText
@@ -12,6 +15,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
@@ -46,19 +54,14 @@ class NetworkObservationScreenTest {
         rule.onNodeWithTag("report_pages").performScrollToNode(hasText("192.0.2.10/24"))
         rule.onNodeWithText("192.0.2.10/24").performScrollTo().assertIsDisplayed()
         capture("android-network-overview.png")
-        rule.onNodeWithTag("report_pages").performScrollToNode(hasText("Сетевой путь"))
-        rule.onNodeWithText("Сетевой путь").performClick()
-        if (rule.onAllNodesWithTag("report-section-picker").fetchSemanticsNodes().isNotEmpty())
-            rule.onNodeWithTag("report-section-picker").performClick()
-        rule.onNodeWithText("DNS и прокси").performScrollTo().performClick()
+        openPage("source-dns", "android-network-index.png")
         rule.onNodeWithTag("report_pages").performScrollToNode(hasText("wlan0"))
         rule.onNodeWithText("wlan0").performScrollTo().performClick()
         rule.onNodeWithText("1.1.1.1").performScrollTo().assertIsDisplayed()
         capture("android-dns-record.png", dialog = true)
         rule.onNodeWithText("К записям").performClick()
         capture("android-network-dns-explanation.png")
-        rule.onNodeWithTag("report_pages").performScrollToNode(hasText("История"))
-        rule.onNodeWithText("История").performClick()
+        openPage("history")
         rule.onNodeWithText("Нужны два снимка.", substring = true).assertIsDisplayed()
         capture("android-network-changes.png")
     }
@@ -71,13 +74,28 @@ class NetworkObservationScreenTest {
         rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = odd), {}, {}, {}, {}) } }
         rule.onNodeWithText("Необычных значений: 2").assertIsDisplayed()
         capture("android-network-unusual.png")
-        rule.onNodeWithContentDescription("Скопировать всё").performClick()
+        rule.onNodeWithTag("report-actions").performTouchInput { click(center) }
+        rule.onNodeWithText("Скопировать всё").performTouchInput { click(center) }
         rule.runOnIdle {
             val clip = rule.activity.getSystemService(android.content.ClipboardManager::class.java).primaryClip
             val text = clip?.getItemAt(0)?.text?.toString().orEmpty()
             assertThat(text).contains("MTU: 1400 байт (обычно: 1500) — необычно")
             assertThat(text).contains("HTTP-прокси сети: 192.0.2.5:3128")
         }
+    }
+
+    @Test fun firstReadingHasOneRefreshActionAndLosingTheViewedSourceReturnsToFindings() {
+        var refreshes = 0
+        var state by mutableStateOf(NetworkObservationUiState())
+        rule.setContent { LerNetTheme { NetworkObservationScreen(state, {}, { refreshes++; state = state.copy(snapshot = snapshot) }, {}, {}) } }
+        rule.onNodeWithTag("report-actions").assertDoesNotExist()
+        rule.onNodeWithText("Прочитать настройки").performTouchInput { click(center) }
+        rule.runOnIdle { assertThat(refreshes).isEqualTo(1) }
+        openPage("source-dns")
+        rule.onNodeWithTag("network-guide-dns").assertIsDisplayed()
+        rule.runOnIdle { state = state.copy(snapshot = snapshot.copy(sources = snapshot.sources.filterNot { it.id == "dns" })) }
+        rule.onNodeWithTag("network-guide-dns").assertDoesNotExist()
+        rule.onNodeWithText("Выводы").assertIsDisplayed()
     }
 
     @Test fun externalObserverIsContactedOnlyAfterExplicitConfirmation() {
@@ -106,7 +124,8 @@ class NetworkObservationScreenTest {
     @Test fun exportSelectsConnectionEvidenceBeforeOpeningTheFilePicker() {
         var selected: app.lernet.engine.net.observation.ReportContents? = null
         rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot), {}, {}, {}, { selected = it }) } }
-        rule.onNodeWithContentDescription("Сохранить снимок в файл").performClick()
+        rule.onNodeWithTag("report-actions").performTouchInput { click(center) }
+        rule.onNodeWithText("Состав отчёта и экспорт").performTouchInput { click(center) }
         rule.onNodeWithText("Сведения о соединениях").performClick()
         capture("android-network-export.png", dialog = true)
         rule.onNodeWithText("Сохранить в файл").performClick()
@@ -130,9 +149,9 @@ class NetworkObservationScreenTest {
         row.assertIsDisplayed().performClick()
         val source = sample.sources.first { it.id in selected.sourceIds }
         rule.onNodeWithTag("report-source-${source.id}").performScrollTo().performClick()
-        if (rule.onAllNodesWithTag("report-section-picker").fetchSemanticsNodes().isNotEmpty())
-            rule.onNodeWithTag("report-section-picker").assertIsDisplayed()
-        else rule.onNodeWithTag(source.title).assertIsDisplayed()
+        rule.onNodeWithTag("network-guide-" + source.id).assertIsDisplayed()
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        row.assertIsDisplayed()
     }
 
     @Test fun longDnsSourceScrollsAsOnePageAtLargeType() {
@@ -142,7 +161,7 @@ class NetworkObservationScreenTest {
         rule.setContent { LerNetTheme { app.lernet.ui.controls.InstrumentAppearance(150, true) {
             NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot.copy(sources = listOf(dns))), {}, {}, {}, {})
         } } }
-        rule.onNodeWithText("Сетевой путь").performClick()
+        openPage("source-dns")
         val page = rule.onNodeWithTag("report_pages")
         page.performScrollToNode(hasTestTag("network-row-row-180"))
         val row = rule.onNodeWithTag("network-row-row-180")
@@ -152,6 +171,14 @@ class NetworkObservationScreenTest {
         rule.onNodeWithText("192.0.2.180").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("К записям").performClick()
         row.assertIsDisplayed()
+    }
+
+    private fun openPage(id: String, frame: String? = null) {
+        rule.onNodeWithTag("report-index").performTouchInput { click(center) }
+        frame?.let { capture(it, dialog = true) }
+        val target = "report-page-" + id
+        rule.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasTestTag(target))
+        rule.onNodeWithTag(target).assertIsDisplayed().performTouchInput { click(center) }
     }
 
     private fun capture(name: String, dialog: Boolean = false) {

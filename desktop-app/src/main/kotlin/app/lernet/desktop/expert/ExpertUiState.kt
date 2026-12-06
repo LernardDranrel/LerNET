@@ -169,6 +169,7 @@ data class ExpertConnection(
     val errorStage: String? = null,
     val closeReason: String? = null,
     val inspection: FlowInspection? = null,
+    val physicalNetwork: app.lernet.routing.ConnectionNetworkFacts? = null,
 )
 
 data class ExpertEvent(

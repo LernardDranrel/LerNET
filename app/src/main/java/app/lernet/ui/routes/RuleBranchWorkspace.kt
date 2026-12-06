@@ -137,8 +137,8 @@ internal fun RuleBranchWorkspace(
             InstrumentAuxKey({ path = true }, Modifier.testTag("branch-path")) {
                 Text(stringResource(R.string.expert_branch_path, index.path(parent?.id).size + 1))
             }
+            RouteViewSelector(navigation.view, { navigation.view = it }, modifier = Modifier.padding(start = 4.dp))
         }
-        RouteViewSelector(navigation.view, { navigation.view = it })
         HorizontalDivider()
         when (navigation.view) {
             BranchView.LIST -> listStates.SaveableStateProvider(parent?.id?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT) {

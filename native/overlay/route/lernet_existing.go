@@ -9,6 +9,7 @@ import (
 // Re-evaluate only terminal policy decisions; do not read from their live socket
 // or start another DNS/sniff operation while committing a generation.
 func (r *Router) LerNETRejectExisting(metadata adapter.InboundContext) bool {
+	metadata.LerNETPhysical = nil // New policy publication evaluates today's uplink.
 	if r.LerNETOwnerUnknown(&metadata) {
 		return true
 	}

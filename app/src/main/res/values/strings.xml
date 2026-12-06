@@ -9,6 +9,7 @@
     <string name="transfer_warning_body">Архив содержит адреса серверов и ключи доступа к VPN. Сохраняйте и передавайте его только тем, кому доверяете.</string>
     <string name="transfer_save">Сохранить архив</string>
     <string name="app_name">LerNET</string>
+    <string name="svetovod_console">Пульт</string>
     <string name="state_disconnected">Отключено</string>
     <string name="state_connecting">Подключаемся…</string>
     <string name="state_connected">Подключено</string>
@@ -176,6 +177,7 @@
     <string name="rule_block_domain">Домен</string>
     <string name="rule_block_geo">Страна</string>
     <string name="rule_block_private">Локальные сети</string>
+    <string name="rule_block_connection_network">Сеть подключения</string>
     <string name="rule_block_cidr">Сеть</string>
     <string name="rule_block_app">Приложение</string>
     <string name="rule_pick_app">Выбрать установленное приложение</string>
@@ -218,7 +220,7 @@
     <string name="share_last_log">Сохранить последний журнал</string>
     <string name="share_logs_hint">Отчёт о последнем сеансе. Выберите, куда сохранить файл — потом его можно отправить кому угодно.</string>
     <string name="crash_title">Прошлый сеанс LerNET оборвался</string>
-    <string name="crash_body">Прошлый сеанс оборвался. Отправить отчёт разработчику?</string>
+    <string name="crash_body">Журнал прошлого сеанса можно сохранить в текстовый файл.</string>
     <string name="dismiss_crash">Закрыть</string>
     <string name="logs_share_failed">Не удалось сохранить журнал</string>
     <string name="logs_save_failed">Не удалось сохранить журнал</string>

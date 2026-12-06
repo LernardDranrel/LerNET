@@ -152,6 +152,7 @@ data class ExpertConnectionObservation(
     val packageNames: List<String> = emptyList(),
     val inspection: FlowInspection? = null,
     val identity: TunIdentity? = null,
+    val physicalNetwork: app.lernet.routing.ConnectionNetworkFacts? = null,
 )
 
 enum class ExpertSessionPhase { STOPPED, STARTING, RUNNING, STOPPING, FAILED }

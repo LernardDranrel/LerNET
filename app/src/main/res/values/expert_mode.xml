@@ -4,11 +4,11 @@
     <string name="expert_tab_expert">Эксперт</string>
     <string name="expert_active_on_simple">Сетью управляет экспертная схема · открыть</string>
     <string name="expert_section_overview">Пульт</string>
-    <string name="expert_section_schema">Маршруты</string>
+    <string name="expert_section_schema">Схема</string>
     <string name="expert_section_exits">Выходы</string>
     <string name="expert_section_safety">Защита и DNS</string>
     <string name="expert_section_activity">Запросы</string>
-    <string name="expert_section_journal">События</string>
+    <string name="expert_section_journal">Диагностика</string>
     <string name="expert_stopped">Выключено</string>
     <string name="expert_starting">Включаем…</string>
     <string name="expert_running">Работает</string>
@@ -216,7 +216,5 @@
     <string name="expert_health_save_error">Не удалось записать настройки проверок. Форма сохранена; повтори попытку или открой её заново, если параметры изменились в другом окне.</string>
     <string name="expert_top_settings">Настройки</string>
     <string name="expert_bottom_menu">Разделы эксперта</string>
-    <string name="expert_splash_title">Эксперт</string>
-    <string name="expert_splash_body">Здесь ты сам решаешь, куда идёт каждое соединение. Рычаги — на пульте, правила — на схеме.</string>
     <string name="expert_uptime_title">Без перерыва</string>
 </resources>

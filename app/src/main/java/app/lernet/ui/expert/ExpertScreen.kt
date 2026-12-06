@@ -88,17 +88,20 @@ import app.lernet.engine.policy.tunnelHealth
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.routing.policy.PolicyHealthSettings
+import app.lernet.routing.policy.PolicyTarget
+import app.lernet.engine.policy.ExpertPult
+import app.lernet.engine.policy.PultStatus
 import app.lernet.ui.components.PanelCard
 import app.lernet.ui.controls.ExpertTemplatePicker
 import app.lernet.ui.controls.TemplateAction
-import app.lernet.ui.controls.NetworkLever
-import app.lernet.ui.controls.NetworkLeverLamp
+import app.lernet.ui.controls.ExpertConnectionConsole
+import app.lernet.ui.controls.ExpertConsoleSource
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.motion.rememberReduceMotion
 
 internal enum class ExpertSection(val label: Int, val short: Int = label) {
     OVERVIEW(R.string.expert_section_overview),
-    SCHEMA(R.string.expert_section_schema),
+    SCHEMA(R.string.expert_section_schema, R.string.expert_section_schema_short),
     SIMULATION(R.string.expert_section_simulation, R.string.expert_section_simulation_short),
     EXITS(R.string.expert_section_exits),
     JOURNAL(R.string.expert_section_journal),
@@ -121,7 +124,6 @@ internal fun ExpertRoute(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val appSnackbar = app.lernet.ui.nav.LocalAppSnackbar.current
     val snackbar = remember(appSnackbar) { appSnackbar ?: SnackbarHostState() }
-    val splash = rememberExpertSplash(context)
     var switchPrompt by rememberSaveable { mutableStateOf(false) }
     var startTemplateId by rememberSaveable { mutableStateOf(templateId) }
     var handover by rememberSaveable(stateSaver = ExpertOptionalJsonSaver<Pair<String, NetworkPolicy>>()) { mutableStateOf<Pair<String, NetworkPolicy>?>(null) }
@@ -281,9 +283,8 @@ internal fun ExpertRoute(
         onSettings = onSettings,
         onOpenDiag = onOpenDiag,
         onNetwork = onNetwork,
-        frameAnimateIn = !splash.firstEntry,
+        frameAnimateIn = true,
     )
-    if (splash.visible) ExpertSplash()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -349,6 +350,11 @@ internal fun ExpertScreen(
                         }
                         InstrumentMenu(archiveMenu, onDismissRequest = { archiveMenu = false }) {
                             InstrumentMenuItem(
+                                text = { Text(stringResource(R.string.cd_diag)) },
+                                onClick = { archiveMenu = false; onOpenDiag() },
+                                modifier = Modifier.testTag("expert_diag"),
+                            )
+                            InstrumentMenuItem(
                                 text = { Text(stringResource(R.string.expert_section_safety)) },
                                 onClick = { archiveMenu = false; selectSection(ExpertSection.SAFETY) },
                                 modifier = Modifier.testTag("expert_menu_safety"),
@@ -409,6 +415,11 @@ internal fun ExpertScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+                            InstrumentAuxKey({ selectSection(ExpertSection.SIMULATION) }, Modifier.testTag("expert_tab_simulation")) {
+                                Text(stringResource(R.string.expert_section_simulation))
+                            }
+                        }
                         androidx.compose.runtime.key(state.selectedTemplateId) {
                             ExpertSchema(runtime, bundle, onIntent, Modifier.weight(1f), onSaveDraft, requestedDeviceRule) { requestedDeviceRule = null }
                         }
@@ -431,8 +442,14 @@ internal fun ExpertScreen(
                             protectedId = state.appliedTemplateId,
                         )
                         ExpertTemplateState(state, onIntent) { selectSection(ExpertSection.SCHEMA) }
-                        ExpertStatus(state, onIntent, onStart, reduced)
-                        ExpertTiles(runtime, state, ::selectSection)
+                        ExpertStatus(state, onIntent, onStart, reduced) {
+                            sectionStates.removeState(ExpertSection.EXITS)
+                            selectSection(ExpertSection.EXITS)
+                        }
+                        ExpertTiles(runtime, state, bundle.profiles.size) { next ->
+                            if (next == ExpertSection.EXITS) sectionStates.removeState(ExpertSection.EXITS)
+                            selectSection(next)
+                        }
                         DeviceRuleOverview(runtime.draft, bundle) { id ->
                             requestedDeviceRule = id
                             selectSection(ExpertSection.SCHEMA)
@@ -613,123 +630,69 @@ private fun ExpertStatus(
     state: ExpertUiState,
     onIntent: (ExpertIntent) -> Unit,
     onStart: () -> Unit,
-    reducedMotion: Boolean = false,
+    reducedMotion: Boolean,
+    openExits: () -> Unit,
 ) {
     val runtime = requireNotNull(state.runtime)
+    val inventory = requireNotNull(state.inventory)
     val health = runtime.tunnelHealth
-    // One status drives the lever word, the headline, the counter and the schema line.
-    val pult = app.lernet.engine.policy.ExpertPult.status(runtime)
-    val problemText = runtime.networkReason ?: when {
-        health == ExpertTunnelHealth.ERROR -> {
-            val failedExit = runtime.exits.firstOrNull {
-                it.phase == app.lernet.engine.policy.ExitPhase.FAILED || it.phase == app.lernet.engine.policy.ExitPhase.DEGRADED
-            }
-            if (runtime.phase == ExpertSessionPhase.FAILED) {
-                runtime.errors.firstOrNull() ?: stringResource(R.string.expert_lamp_error)
-            } else {
-                failedExit?.reason ?: failedExit?.let { stringResource(it.phase.titleResource()) }
-                    ?: stringResource(R.string.expert_lamp_error)
-            }
+    val pult = ExpertPult.status(runtime)
+    val enabled = !runtime.applying && runtime.phase !in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)
+    val running = ExpertPult.running(pult)
+    val policy = runtime.appliedPolicy?.takeIf { running } ?: runtime.saved
+    val target = policy.device.defaultTarget
+    val templateId = if (runtime.appliedPolicy != null && running) state.appliedTemplateId else state.selectedTemplateId
+    val template = state.templates.firstOrNull { it.id == templateId }?.name
+    val label = template?.let { "Схема «$it»" }.orEmpty()
+    val sourceName = when (target) {
+        is PolicyTarget.Profile -> inventory.profiles.firstOrNull { it.id == target.id }?.name
+        is PolicyTarget.Folder -> inventory.groups.firstOrNull { it.id == target.id }?.name
+        is PolicyTarget.Channel -> policy.channels.firstOrNull { it.id == target.id }?.name
+        else -> null
+    } ?: targetTitle(target, inventory, policy)
+    val exit = when (target) {
+        is PolicyTarget.Profile -> runtime.exits.firstOrNull {
+            it.key.profileId == target.id && it.key.folderId == null && it.key.channelId == null
         }
-        health == ExpertTunnelHealth.PENDING && runtime.phase == ExpertSessionPhase.RUNNING ->
-            stringResource(R.string.expert_lamp_pending)
+        is PolicyTarget.Folder -> runtime.exits.firstOrNull {
+            it.key == runtime.actualFolderSelections[target.id] && it.key.channelId == null
+        }
+        is PolicyTarget.Channel -> runtime.exits.filter { it.key.channelId == target.id }.singleOrNull()
         else -> null
     }
-    val statusText = if (pult == app.lernet.engine.policy.PultStatus.PROBLEM) {
-        problemText ?: app.lernet.engine.policy.ExpertPult.headline(pult)
-    } else {
-        app.lernet.engine.policy.ExpertPult.headline(pult)
-    }
-    // A network note (e.g. no network) is shown under the headline, never instead of the state.
-    val note = if (pult == app.lernet.engine.policy.PultStatus.HOLDING) problemText
-        else runtime.networkReason?.takeIf { pult != app.lernet.engine.policy.PultStatus.PROBLEM }
+    val problem = runtime.networkReason ?: runtime.errors.firstOrNull() ?: stringResource(R.string.expert_lamp_error)
+    val headline = if (pult == PultStatus.PROBLEM) problem
+        else ExpertPult.headline(pult)
+    val hint = runtime.networkReason?.takeUnless { it == headline } ?: label
+    ExpertConnectionConsole(pult, health, runtime.desiredEnabled, enabled,
+        onCheckedChange = { if (it) onStart() else onIntent(ExpertIntent.Stop) },
+        runningSinceEpochMs = runtime.runningSinceEpochMs,
+        source = ExpertConsoleSource(target, sourceName, phase = exit?.phase, latencyMs = exit?.latencyMs),
+        onOpenExits = openExits,
+        reducedMotion = reducedMotion, statusText = headline, statusHint = hint)
+    val directFacts = runtime.directNetwork.takeIf { running }
     var details by rememberSaveable { mutableStateOf(false) }
-    PanelCard {
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val stacked = maxWidth < 242.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.4f
-            val summary: @Composable () -> Unit = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(statusText, style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.testTag("expert_pult_headline"),
-                        color = when (pult) {
-                            app.lernet.engine.policy.PultStatus.PROBLEM -> MaterialTheme.colorScheme.error
-                            app.lernet.engine.policy.PultStatus.WORKING -> MaterialTheme.colorScheme.secondary
-                            app.lernet.engine.policy.PultStatus.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.tertiary
-                        })
-                    note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
-                    ExpertUptimeLine(runtime)
-                    state.inventory?.let { inventory ->
-                        val policy = runtime.appliedPolicy ?: runtime.saved
-                        Text(stringResource(R.string.expert_default_path_summary,
-                            targetTitle(policy.device.defaultTarget, inventory, policy).replaceFirstChar { it.lowercase() }),
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (runtime.directNetwork != null && runtime.phase == ExpertSessionPhase.RUNNING) {
-                        InstrumentAuxKey({ details = !details }, modifier = Modifier.testTag("expert_tunnel_details")) {
-                            Text(if (details) app.lernet.engine.text.ExpertWords.HIDE_DETAILS else app.lernet.engine.text.ExpertWords.DETAILS)
-                        }
-                    }
-                }
-            }
-            val lever: @Composable () -> Unit = {
-                NetworkLever(
-                    checked = runtime.desiredEnabled,
-                    enabled = !runtime.applying &&
-                        runtime.phase !in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING),
-                    onCheckedChange = { if (it) onStart() else onIntent(ExpertIntent.Stop) },
-                    accessibleName = stringResource(R.string.expert_tunnel_title),
-                    lamp = when (runtime.tunnelHealth) {
-                        ExpertTunnelHealth.OFF -> NetworkLeverLamp.OFF
-                        ExpertTunnelHealth.PENDING -> NetworkLeverLamp.PENDING
-                        ExpertTunnelHealth.HEALTHY -> NetworkLeverLamp.HEALTHY
-                        ExpertTunnelHealth.ERROR -> NetworkLeverLamp.ERROR
-                    },
-                    lampDescription = stringResource(
-                        when (runtime.tunnelHealth) {
-                            ExpertTunnelHealth.OFF -> R.string.expert_lamp_off
-                            ExpertTunnelHealth.PENDING -> R.string.expert_lamp_pending
-                            ExpertTunnelHealth.HEALTHY -> R.string.expert_lamp_healthy
-                            ExpertTunnelHealth.ERROR -> R.string.expert_lamp_error
-                        }
-                    ),
-                    stateLabel = app.lernet.engine.policy.ExpertPult.lever(pult),
-                    reducedMotion = reducedMotion,
-                )
-            }
-            if (stacked) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    summary()
-                    lever()
-                }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    lever()
-                    Column(Modifier.weight(1f)) { summary() }
-                }
+    if (directFacts != null) {
+        InstrumentAuxKey({ details = !details }, modifier = Modifier.testTag("expert_tunnel_details")) {
+            Text(if (details) app.lernet.engine.text.ExpertWords.HIDE_DETAILS else app.lernet.engine.text.ExpertWords.DETAILS)
+        }
+        if (details) {
+            Text(app.lernet.engine.text.ExpertWords.directFamilies(directFacts), style = MaterialTheme.typography.bodySmall)
+            if (directFacts.ipv6 == DirectFamilyAvailability.UNAVAILABLE) {
+                Text(app.lernet.engine.text.ExpertWords.NO_IPV6, style = MaterialTheme.typography.bodySmall)
             }
         }
-        androidx.compose.animation.AnimatedVisibility(details) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                runtime.directNetwork?.takeIf { runtime.phase == ExpertSessionPhase.RUNNING }?.let { facts ->
-                    Text(app.lernet.engine.text.ExpertWords.directFamilies(facts), style = MaterialTheme.typography.bodySmall)
-                    if (facts.ipv6 == DirectFamilyAvailability.UNAVAILABLE) {
-                        Text(app.lernet.engine.text.ExpertWords.NO_IPV6, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-        runtime.errors.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
-        state.restoreWarning?.let {
-            Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
-        }
-        ExpertInactiveProtections(state)
-        if (runtime.phase == ExpertSessionPhase.STARTING) {
-            InstrumentKey({ onIntent(ExpertIntent.Stop) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_cancel_start)) }
-        }
-        if (runtime.phase == ExpertSessionPhase.FAILED) {
-            InstrumentCommand({ onIntent(ExpertIntent.Stop) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_stop)) }
-        }
+    }
+    runtime.errors.filterNot { it == headline }.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
+    state.restoreWarning?.let {
+        Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+    }
+    ExpertInactiveProtections(state)
+    if (runtime.phase == ExpertSessionPhase.STARTING) {
+        InstrumentKey({ onIntent(ExpertIntent.Stop) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_cancel_start)) }
+    }
+    if (runtime.phase == ExpertSessionPhase.FAILED) {
+        InstrumentCommand({ onIntent(ExpertIntent.Stop) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.expert_stop)) }
     }
 }
 
@@ -751,28 +714,6 @@ private fun ExpertInactiveProtections(state: ExpertUiState) {
             color = MaterialTheme.colorScheme.tertiary,
             style = MaterialTheme.typography.bodySmall
         )
-    }
-}
-
-/** «Без перерыва»: how long the shared TUN has stayed up; hidden when the core has not confirmed a start. */
-@Composable
-internal fun ExpertUptimeLine(runtime: app.lernet.engine.policy.ExpertRuntimeState) {
-    var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(runtime.runningSinceEpochMs, runtime.phase) {
-        while (true) {
-            now = System.currentTimeMillis()
-            kotlinx.coroutines.delay(30_000)
-        }
-    }
-    val label = app.lernet.engine.policy.ExpertUptime.label(runtime, now) ?: return
-    // Mockup m4: one line «БЕЗ ПЕРЕРЫВА · 14 дн 06 ч».
-    Row(Modifier.testTag("expert_uptime"), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(R.string.expert_uptime_title).uppercase() + " · ",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.tertiary,
-        )
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
     }
 }
 
@@ -819,9 +760,7 @@ private fun ExpertPultSettings(
 
 /** Audit X1 (mockup m4): three tiles that lead to Конфиги, События and Защита instead of a long text link. */
 @Composable
-private fun ExpertTiles(runtime: app.lernet.engine.policy.ExpertRuntimeState, state: ExpertUiState, open: (ExpertSection) -> Unit) {
-    val exits = runtime.exits
-    val working = exits.count { it.phase == app.lernet.engine.policy.ExitPhase.READY }
+private fun ExpertTiles(runtime: app.lernet.engine.policy.ExpertRuntimeState, state: ExpertUiState, profileCount: Int, open: (ExpertSection) -> Unit) {
     val active = runtime.connections.count { it.active == true }
     // Одна логика с Windows (ExpertWords.protectionOk): нет тихих веток + защита при отказе.
     val failureGuard = state.environment?.crashProtectionVerified != false
@@ -830,29 +769,36 @@ private fun ExpertTiles(runtime: app.lernet.engine.policy.ExpertRuntimeState, st
         runtime.inactiveNodeIds.size, failureGuard, dnsGuard,
     )
     val words = app.lernet.engine.text.ExpertWords
-    Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ExpertTile(stringResource(R.string.expert_tile_exits), words.exitsValue(working, exits.size),
-            Modifier.weight(1f).testTag("expert_tile_exits")) { open(ExpertSection.EXITS) }
+    val exitsReady = runtime.exits.takeIf { it.isNotEmpty() }?.let { exits ->
+        stringResource(R.string.expert_panel_ready_exits, exits.count { it.phase == app.lernet.engine.policy.ExitPhase.READY }, exits.size)
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val asRows = maxWidth < 280.dp || maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale < 280.dp
+        val tiles: @Composable (Modifier) -> Unit = { tile ->
+        ExpertTile(stringResource(R.string.expert_tile_exits), stringResource(R.string.expert_library_total, profileCount),
+            tile.testTag("expert_tile_exits"), asRows, detail = exitsReady) { open(ExpertSection.EXITS) }
         ExpertTile(stringResource(R.string.expert_tile_connections), words.connectionsValue(active),
-            Modifier.weight(1f).testTag("expert_open_events")) { open(ExpertSection.JOURNAL) }
+            tile.testTag("expert_open_events"), asRows) { open(ExpertSection.JOURNAL) }
         ExpertTile(stringResource(R.string.expert_tile_protection), words.protectionValue(protectionOk),
-            Modifier.weight(1f).testTag("expert_tile_safety"), warn = !protectionOk) { open(ExpertSection.SAFETY) }
+            tile.testTag("expert_tile_safety"), asRows, warn = !protectionOk) { open(ExpertSection.SAFETY) }
+        }
+        if (asRows) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            tiles(Modifier.fillMaxWidth())
+        } else Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) { tiles(Modifier.weight(1f).fillMaxHeight()) }
     }
 }
 
 @Composable
-private fun ExpertTile(title: String, value: String, modifier: Modifier, warn: Boolean = false, onClick: () -> Unit) {
+private fun ExpertTile(title: String, value: String, modifier: Modifier, asRow: Boolean, warn: Boolean = false,
+                      detail: String? = null, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val label = stringResource(R.string.expert_tile_open, title)
-    Column(
-        modifier.fillMaxHeight().heightIn(min = 64.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+    val plate = modifier.heightIn(min = if (asRow) 52.dp else 64.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
             .background(scheme.surfaceVariant.copy(alpha = .55f))
             .clickable(onClickLabel = label, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-        // A narrow phone cut «0 активных ›» to «0 активных»: the value now shrinks a little to keep its arrow on one line.
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    val reading: @Composable () -> Unit = {
         androidx.compose.foundation.text.BasicText(
             "$value ›",
             style = MaterialTheme.typography.titleMedium.copy(
@@ -864,6 +810,18 @@ private fun ExpertTile(title: String, value: String, modifier: Modifier, warn: B
                 minFontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp), maxFontSize = MaterialTheme.typography.titleMedium.fontSize,
             ),
         )
+    }
+    Column(plate, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (asRow) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Box(Modifier.weight(1.3f), contentAlignment = Alignment.CenterEnd) { reading() }
+        } else {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            reading()
+        }
+        if (detail != null) Text(detail, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant, textAlign = if (asRow) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start)
     }
 }
 

@@ -105,4 +105,5 @@ private fun typeLabel(kind: ConditionKind): Int = when (kind) {
     ConditionKind.CIDR -> R.string.rule_block_cidr
     ConditionKind.APP -> R.string.rule_block_app
     ConditionKind.PROCESS -> R.string.rule_block_app
+    ConditionKind.CONNECTION_NETWORK -> R.string.rule_block_connection_network
 }

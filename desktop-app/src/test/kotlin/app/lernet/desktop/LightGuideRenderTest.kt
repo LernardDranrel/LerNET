@@ -169,8 +169,8 @@ class LightGuideRenderTest {
             val control = node(scene, "Постоянный туннель")
             val bounds = control.boundsInRoot
             assertThat(control.config.getOrNull(SemanticsProperties.ToggleableState)).isEqualTo(ToggleableState.On)
-            val lampX = bounds.center.x.toInt()
-            val lampY = (bounds.top + 18.5f).toInt()
+            val lampX = (bounds.center.x + 32.1f).toInt()
+            val lampY = (bounds.top + 33f).toInt()
             val litPixel = Color(before.getRGB(lampX, lampY))
             assertThat(litPixel.red - litPixel.green).isAtLeast(.12f)
             val start = Offset(bounds.center.x, bounds.top + 44f)
@@ -182,28 +182,28 @@ class LightGuideRenderTest {
             }
             pointer(PointerEventType.Move, start)
             pointer(PointerEventType.Press, start, true)
-            for (shift in 4..22 step 2) pointer(PointerEventType.Move, start + Offset(0f, -shift.toFloat()), true)
+            for (shift in 4..22 step 2) pointer(PointerEventType.Move, start + Offset(0f, shift.toFloat()), true)
             val middle = bitmap(capture(scene, time))
             assertThat(middle.getRGB(lampX, lampY)).isEqualTo(before.getRGB(lampX, lampY))
             assertThat((32..95).any { dy ->
                 val y = bounds.top.toInt() + dy
-                middle.getRGB(lampX, y) != before.getRGB(lampX, y)
+                middle.getRGB(bounds.center.x.toInt(), y) != before.getRGB(bounds.center.x.toInt(), y)
             }).isTrue()
             assertThat(requests).isEmpty()
             time += 720
-            pointer(PointerEventType.Release, start + Offset(0f, -22f))
+            pointer(PointerEventType.Release, start + Offset(0f, 22f))
             assertThat(requests).isEmpty()
             pointer(PointerEventType.Move, start)
             pointer(PointerEventType.Press, start, true)
-            for (shift in 4..55 step 3) pointer(PointerEventType.Move, start + Offset(0f, -shift.toFloat()), true)
-            pointer(PointerEventType.Release, start + Offset(0f, -55f))
+            for (shift in 4..55 step 3) pointer(PointerEventType.Move, start + Offset(0f, shift.toFloat()), true)
+            pointer(PointerEventType.Release, start + Offset(0f, 55f))
             assertThat(requests).containsExactly(false)
             assertThat(node(scene, "Постоянный туннель").config.getOrNull(SemanticsProperties.ToggleableState))
                 .isEqualTo(ToggleableState.On)
             focus.requestFocus()
-            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyDown))
             assertThat(requests).containsExactly(false)
-            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyUp))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyUp))
             assertThat(requests).containsExactly(false, false)
         } finally {
             scene.close()
@@ -234,6 +234,43 @@ class LightGuideRenderTest {
             assertThat(node(scene, "Режим работы").boundsInRoot).isEqualTo(segment)
         } finally {
             scene.close()
+        }
+    }
+
+    @Test
+    fun headerShowsEitherTheWholeStatusOrAFocusableNamedLamp() {
+        val caption = "Отключено"
+        // The 670-pixel desktop window leaves 656 logical pixels inside its native frame.
+        for ((width, scale) in listOf(656 to 150, 760 to 100)) {
+            var clicks = 0
+            val header = scene(width, 120) {
+                app.lernet.ui.controls.InstrumentAppearance(scale, true) {
+                    CompositionLocalProvider(LocalDesktopHeaderActions provides DesktopHeaderActions({}, {}, {})) {
+                        DesktopModeTabs(false, {}, WorkspaceStatus(caption), true, { clicks++ }, showBrand = true)
+                    }
+                }
+            }
+            try {
+                header.render(0).close()
+                val lamp = tag(header, "workspace_status")
+                val text = lamp.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+                assertThat(lamp.config[SemanticsProperties.ContentDescription]).containsExactly(caption)
+                assertThat(lamp.boundsInRoot.right).isAtMost(tag(header, "inspector_toggle").boundsInRoot.left)
+                if (scale == 150) {
+                    assertThat(text).isEmpty()
+                    assertThat(lamp.boundsInRoot.width).isWithin(1f).of(32f)
+                    lamp.config[SemanticsActions.RequestFocus].action!!.invoke()
+                    header.render(50_000_000L).close()
+                    assertThat(tag(header, "workspace_status").config[SemanticsProperties.Focused]).isTrue()
+                    assertThat(nodes(header).any {
+                        it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { value -> value.text == caption }
+                    }).isTrue()
+                } else {
+                    assertThat(text).containsExactly(caption)
+                }
+                tag(header, "workspace_status").config[SemanticsActions.OnClick].action!!.invoke()
+                assertThat(clicks).isEqualTo(1)
+            } finally { header.close() }
         }
     }
 
@@ -517,20 +554,77 @@ class LightGuideRenderTest {
         } finally { overlay.close() }
     }
 
+    @Test fun exchangingAProfileAndFolderKeepsTheLastPrintedLabelOfTheOutgoingCassette() {
+        data class Label(val id: String, val name: String, val detail: String, val folder: Boolean = false)
+        val source = mutableStateOf(Label("a", "Первый черновик", "Исходная подпись"))
+        val scene = scene(440, 290) {
+            val label = source.value
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                app.lernet.ui.controls.ProfileSelector(label.name, label.detail, "Сменить", {}, sourceId = label.id,
+                    folder = label.folder, latencyMs = if (label.folder) 31 else 12, verified = true)
+            }
+        }
+        var now = 0L
+        fun advance(frames: Int) = repeat(frames) {
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            now += 16_000_000L
+            scene.render(now).close()
+        }
+        fun checkLabel(vararg expected: String) {
+            val texts = nodes(scene, merged = false).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+            expected.forEach { assertThat(texts).contains(it) }
+        }
+        fun save(name: String) {
+            scene.render(now).use { image ->
+                val destination = File("build/cassette-label-review").apply { mkdirs() }.resolve("$name.png")
+                requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { destination.writeBytes(it.bytes) }
+            }
+        }
+        try {
+            advance(6)
+            source.value = Label("a", "Офисный шлюз", "Папка · Студия")
+            advance(3)
+            checkLabel("КОНФИГ", "Офисный шлюз", "Папка · Студия", "12 мс")
+            save("cassette-profile-seated")
+            source.value = Label("group", "Работа", "По задержке", folder = true)
+            advance(4)
+            checkLabel("КОНФИГ", "Офисный шлюз", "Папка · Студия", "Смена…")
+            save("cassette-profile-leaving")
+            advance(4)
+            save("cassette-profile-travel")
+            advance(30)
+            source.value = Label("group", "Работа и резерв", "По стабильности", folder = true)
+            advance(3)
+            checkLabel("ПАПКА", "Работа и резерв", "По стабильности", "31 мс")
+            save("cassette-folder-seated")
+            source.value = Label("a", "Офисный шлюз", "Папка · Студия")
+            advance(4)
+            checkLabel("ПАПКА", "Работа и резерв", "По стабильности", "Смена…")
+            save("cassette-folder-leaving")
+            advance(4)
+            save("cassette-folder-travel")
+            advance(30)
+            checkLabel("КОНФИГ", "Офисный шлюз", "Папка · Студия", "12 мс")
+        } finally { scene.close() }
+    }
+
     @Test fun rapidCassetteChangesKeepTelemetryWithTheSeatedProfile() {
         val source = mutableStateOf(1)
         val reduced = mutableStateOf(false)
         val scene = scene(520, 270) {
             val id = source.value
-            app.lernet.ui.controls.ProfileSelector("Профиль $id", "VLESS", "Сменить", "Правила", {}, {},
+            app.lernet.ui.controls.ProfileSelector("Профиль $id", "VLESS", "Выбрать кассету", {},
                 sourceId = id.toString(), latencyMs = id * 17L, activeExit = "Выход $id", verified = true,
                 reducedMotion = reduced.value)
         }
-        fun labels() = nodes(scene).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        fun labels() = nodes(scene, merged = false).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        fun telemetry() = nodes(scene, merged = false).single { it.config.getOrNull(SemanticsProperties.TestTag) == "source_telemetry" }.boundsInRoot
         fun frame(ms: Int) = scene.render(ms * 1_000_000L).close()
         try {
             for (ms in 0..96 step 16) frame(ms)
-            val lcd = tag(scene, "source_telemetry").boundsInRoot
+            val lcd = telemetry()
+            val actions = nodes(scene).filter { it.config.contains(SemanticsActions.OnClick) }
+            assertThat(actions.map { it.config.getOrNull(SemanticsProperties.TestTag) }).containsExactly("home_profile_change")
             assertThat(labels()).contains("17 мс")
             source.value = 2
             for (ms in 112..160 step 16) frame(ms)
@@ -539,7 +633,7 @@ class LightGuideRenderTest {
             source.value = 3
             for (ms in 176..880 step 16) frame(ms)
             assertThat(labels()).containsAtLeast("Профиль 3", "51 мс", "Выход 3")
-            assertThat(tag(scene, "source_telemetry").boundsInRoot).isEqualTo(lcd)
+            assertThat(telemetry()).isEqualTo(lcd)
             reduced.value = true
             source.value = 4
             for (ms in 896..944 step 16) frame(ms)
@@ -567,9 +661,9 @@ class LightGuideRenderTest {
         return false
     }
 
-    private fun nodes(scene: ImageComposeScene): List<SemanticsNode> {
+    private fun nodes(scene: ImageComposeScene, merged: Boolean = true): List<SemanticsNode> {
         fun flatten(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::flatten)
-        return scene.semanticsOwners.flatMap { flatten(it.rootSemanticsNode) }
+        return scene.semanticsOwners.flatMap { flatten(if (merged) it.rootSemanticsNode else it.unmergedRootSemanticsNode) }
     }
 
     private fun node(scene: ImageComposeScene, label: String) = nodes(scene).first {

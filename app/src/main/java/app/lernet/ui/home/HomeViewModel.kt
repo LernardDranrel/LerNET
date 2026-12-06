@@ -97,7 +97,8 @@ data class HomeUiState(
 data class ProfileProbe(
     val running: Boolean = false,
     val tcpMs: Long? = null,
-    val reachable: Boolean = false,
+    /** Null until the endpoint was actually checked (a skipped or cancelled attempt has no result). */
+    val reachable: Boolean? = null,
     val tunnelMs: Long? = null,
     val tunnelChecked: Boolean = false,
     val requestId: Long = 0,
@@ -421,6 +422,8 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun cancelHop() = controller.cancelHop()
+
     fun onIntent(intent: HomeIntent) {
         if (intent is HomeIntent.SetMode || intent is HomeIntent.SelectProfile || intent is HomeIntent.SelectFolder || intent in setOf(
                 HomeIntent.ToggleConnect, HomeIntent.Disconnect, HomeIntent.ConfirmSwitch, HomeIntent.ConfirmModeSwitch, HomeIntent.ConfirmApplyRoutes,
@@ -565,7 +568,7 @@ class HomeViewModel @Inject constructor(
         val key = if (access != null) null else app.lernet.engine.policy.HandshakeKey.fromOutboundJson(outboundJson)
         if ((access != null || key != null) && !awaitBudget(id, requestId, key)) return null
         val result = probe.check(endpoint, access, userAsked = true)
-        return ProfileProbe(tcpMs = result?.latencyMs, reachable = result?.ok == true, throughTunnel = result?.throughTunnel == true)
+        return ProfileProbe(tcpMs = result?.latencyMs, reachable = result?.ok, throughTunnel = result?.throughTunnel == true)
     }
 
     private suspend fun probeProfiles(ids: List<String>, intensity: app.lernet.engine.policy.LinkCheck.Intensity = app.lernet.engine.policy.LinkCheck.Intensity.GENTLE) {
@@ -590,7 +593,7 @@ class HomeViewModel @Inject constructor(
                 val plan = app.lernet.engine.policy.LinkCheck.plan(active, connected,
                     endpoint?.transport == app.lernet.engine.net.ProbeTransport.TCP, intensity)
                 val server = when {
-                    endpoint == null -> ProfileProbe(reachable = false)
+                    endpoint == null -> ProfileProbe()
                     // The running config is already connected: measure it through the tunnel only.
                     plan.server == app.lernet.engine.policy.LinkCheck.Server.LIVE ->
                         ProfileProbe(reachable = true, tcpMs = snapshot.serverTcpMs)
@@ -605,11 +608,10 @@ class HomeViewModel @Inject constructor(
                 }
                 // Полная проверка при выключенном VPN: отдельное рукопожатие к серверу уже в checkServer;
                 // временного второго ядра на телефоне нет — путь через туннель честно «при подключении».
-                val diagnostic = plan.fullPath == app.lernet.engine.policy.LinkCheck.FullPath.DIAGNOSTIC
                 val result = server?.copy(
                     tunnelMs = tunnel?.getOrNull(),
                     measuredAt = tunnel?.let { System.currentTimeMillis() },
-                    tunnelChecked = tunnel != null || diagnostic,
+                    tunnelChecked = tunnel != null,
                     requestId = requestId,
                 )
                 overlay.update { old ->

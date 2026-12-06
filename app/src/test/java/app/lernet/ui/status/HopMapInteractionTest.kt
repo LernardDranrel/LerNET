@@ -5,6 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -53,5 +57,59 @@ class HopMapInteractionTest {
             if (panel !== bitmap) panel.recycle()
             bitmap.recycle()
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp-mdpi")
+    fun replayPausesAtTheSameHopAndZoomDoesNotRestartMeasurement() {
+        val saved = listOf(
+            HopStop("84.200.69.80", "DE", false, rttMs = 24),
+            HopStop(null, null, true),
+            HopStop("8.8.8.8", "US", false, rttMs = 92),
+        )
+        val snapshot = app.lernet.engine.ConnectionSnapshot.idle().copy(hops = saved, hopHost = "vpn.example")
+        ui.setContent {
+            LerNetTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    HopPathLine(snapshot, { error("Replay must use saved hops") })
+                }
+            }
+        }
+        ui.onNodeWithTag("trace_zoom_in").performClick()
+        ui.onNodeWithTag("trace_world_fit").performClick()
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithTag("trace_play").performClick()
+        ui.mainClock.advanceTimeBy(870)
+        ui.onNodeWithText("Пауза").assertIsDisplayed()
+        ui.onNodeWithTag("trace_play").performClick()
+        ui.mainClock.advanceTimeBy(50)
+        val frozen = ui.onNodeWithTag("trace_step").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+        ui.mainClock.advanceTimeBy(3000)
+        assertEquals(frozen, ui.onNodeWithTag("trace_step").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text])
+        ui.onNodeWithTag("route_hop_2").performClick()
+        ui.mainClock.advanceTimeByFrame()
+        ui.mainClock.autoAdvance = true
+        ui.onNodeWithText("Узел 2 · Без ответа").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun serverTraceCanBeOpenedFromPastedOutputWithoutADeviceProbe() {
+        ui.setContent {
+            LerNetTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    app.lernet.ui.controls.TraceSurface({}, {}) {}
+                }
+            }
+        }
+        ui.onNodeWithTag("trace_origin_server").performClick()
+        ui.onNodeWithTag("trace_import").performClick()
+        ui.onNodeWithTag("trace_import_text").performTextInput("ошибка")
+        ui.onNodeWithTag("trace_import_confirm").performClick()
+        ui.onNodeWithText("Переходы не найдены.", substring = true).assertIsDisplayed()
+        ui.onNodeWithTag("trace_import_text").performTextReplacement("1  10.1.0.1  1.51 ms\n2  * * *\n3  8.8.8.8  51 ms")
+        ui.onNodeWithTag("trace_import_confirm").performClick()
+        ui.onNodeWithText("Измерение на выходе VPN").assertIsDisplayed()
+        ui.onNodeWithTag("route_hop_2").performClick()
+        ui.onNodeWithText("Узел 2 · Без ответа").performScrollTo().assertIsDisplayed()
     }
 }

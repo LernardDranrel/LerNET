@@ -29,6 +29,7 @@ data class TunnelSnapshot(
     val reconnectAttempt: Int = 0,
     val failure: TunnelFailure? = null,
     val attemptId: Long = 0,
+    val runningSinceEpochMs: Long? = null,
 )
 
 interface TunnelLifecycle {
@@ -134,7 +135,8 @@ class WindowsBoxProcess internal constructor(
                 synchronized(processLock) {
                     if (running.isAlive && desired && generation.get() == ticket && process === running) {
                         mutable.update {
-                            it.copy(status = TunnelStatus.RUNNING, message = "Ядро запущено")
+                            it.copy(status = TunnelStatus.RUNNING, message = "Ядро запущено",
+                                runningSinceEpochMs = System.currentTimeMillis())
                         }
                         lifecycle?.let { listener -> runCatching { listener.coreRunning() } }
                     }

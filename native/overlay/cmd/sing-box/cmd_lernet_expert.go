@@ -1,3 +1,5 @@
+//go:build !lernet_generic
+
 package main
 
 import (

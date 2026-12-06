@@ -44,7 +44,7 @@ fun EngineDefaultsPanel(
     InstrumentPlate(Modifier.testTag("settings_experts")) {
         Text("Наследуемые значения", style = MaterialTheme.typography.titleMedium, color = LightGuide.ink)
         HorizontalDivider(color = LightGuide.rim)
-        SettingsSelector("Как отправлять DNS", dnsPolicy, listOf(DnsPolicy.PROFILE, DnsPolicy.TUNNEL, DnsPolicy.UNDERLAY),
+        InstrumentSelector("Как отправлять DNS", dnsPolicy, listOf(DnsPolicy.PROFILE, DnsPolicy.TUNNEL, DnsPolicy.UNDERLAY),
             { when (it) {
                 DnsPolicy.PROFILE -> "По профилю"
                 DnsPolicy.TUNNEL -> "Через туннель"
@@ -60,7 +60,7 @@ fun EngineDefaultsPanel(
             SettingsSwitchRow(SettingsWords.TLS_FRAGMENT, defaults.tlsRecordFragment,
                 onFragmentTls, Modifier.testTag("settings_tls_fragment"))
         }
-        SettingsSelector(SettingsWords.KEY_SHARE, keyShare, listOf(RealityKeyShare.AUTO, RealityKeyShare.HYBRID, RealityKeyShare.CLASSICAL),
+        InstrumentSelector(SettingsWords.KEY_SHARE, keyShare, listOf(RealityKeyShare.AUTO, RealityKeyShare.HYBRID, RealityKeyShare.CLASSICAL),
             { when (it) {
                 RealityKeyShare.AUTO -> SettingsWords.KEY_SHARE_AUTO
                 RealityKeyShare.HYBRID -> SettingsWords.KEY_SHARE_HYBRID
@@ -85,9 +85,9 @@ fun EngineDefaultsPanel(
 }
 
 @Composable
-private fun <T> SettingsSelector(title: String, selected: T, options: List<T>, label: (T) -> String, select: (T) -> Unit, tag: String) {
+internal fun <T> InstrumentSelector(title: String, selected: T, options: List<T>, label: (T) -> String, select: (T) -> Unit, tag: String) {
     var expanded by remember { mutableStateOf(false) }
-    val angle by animateFloatAsState(-42f + options.indexOf(selected) * 42f,
+    val angle by animateFloatAsState(-42f + 84f * options.indexOf(selected).coerceAtLeast(0) / (options.size - 1).coerceAtLeast(1),
         tween(if (LocalInstrumentMotionReduced.current) 0 else 150), label = "selector detent")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, color = LightGuide.muted, style = MaterialTheme.typography.labelLarge)

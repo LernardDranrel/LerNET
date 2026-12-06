@@ -57,11 +57,35 @@ edits the module cache. Build results and SHA256 sidecars are:
 
 ```text
 build/v1.1.0-native/lernet-core.exe
+build/v1.1.0-native/sing-box.exe  (Simple mode and the read-only network picker)
 build/v1.1.0-native/lernet-protection-service.exe
 build/v1.1.0-native/libbox-expert.aar  (arm64-v8a + x86_64, Android API 24)
 ```
 
 Building these files does not start a VPN, install a service or change routes.
+
+## Physical network conditions
+
+The route and DNS rule walkers accept `lernet_network`. A rule contains
+`transport` (`wifi`, `cellular`, or `ethernet`) and can narrow that transport
+by exact `ssid`, by active `sim_slot` (one-based) / local `subscription`, or
+by Ethernet `adapter` / `profile`. All supplied fields must match one physical
+uplink. Missing OS information falls through to the next rule. A rule walk
+holds one observation for all its branches. Each new DNS question obtains a
+fresh observation, including questions on an existing DNS connection.
+
+Windows resolves the bound underlay of a running session and verifies the
+hardware interface is up. Without a binding it compares the best physical
+default routes for IPv4 and IPv6. Tied adapters or different winners across
+families yield an unknown connection. WLAN queries run
+against that adapter's GUID. Ethernet profile IDs come from connected Windows
+Network List Manager connections on the same adapter. The ordinary client
+command `sing-box.exe lernet-network-info` uses that collector for the
+editor. Only the separately built Expert executable exposes its privileged
+command. Android publishes the measured non-VPN underlay to
+`Libbox.setLerNetPhysicalNetwork`; the native matcher checks its interface
+index against libbox's live default interface. A cleared sample revokes the
+previous identity.
 
 ## Android Simple health probes
 

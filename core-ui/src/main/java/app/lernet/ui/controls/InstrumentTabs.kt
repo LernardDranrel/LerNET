@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.focus.FocusRequester
@@ -37,6 +39,9 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -45,13 +50,26 @@ import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.unit.*
 import kotlin.math.roundToInt
 
+private val idleSteel = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+    .31f, 0f, 0f, 0f, 5f,
+    0f, .34f, 0f, 0f, 8f,
+    0f, 0f, .36f, 0f, 10f,
+    0f, 0f, 0f, 1f, 0f,
+)))
+private val warmBrass = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+    1.07f, 0f, 0f, 0f, 2f,
+    0f, .99f, 0f, 0f, 0f,
+    0f, 0f, .89f, 0f, 0f,
+    0f, 0f, 0f, 1f, 0f,
+)))
+
 /** The outer rail stays put. Each label travels on the face photographed at the matching depth. */
 @Composable
 fun <T> InstrumentTabs(
     items: List<T>, selected: T, title: (T) -> String, onSelect: (T) -> Unit,
     modifier: Modifier = Modifier, tag: (T) -> String = { title(it) }, enabled: (T) -> Boolean = { true },
     minKeyHeight: Dp = 48.dp, reducedMotion: Boolean = LocalInstrumentMotionReduced.current,
-    reactivateSelected: Boolean = false,
+    reactivateSelected: Boolean = false, accessibilityTitle: (T) -> String = title,
 ) {
     if (items.isEmpty()) return
     val density = LocalDensity.current
@@ -119,8 +137,10 @@ fun <T> InstrumentTabs(
                         if (items[next] != selected) onSelect(items[next])
                         true
                     }
+                    val accessible = accessibilityTitle(item)
+                    val legend = if (accessible == labels[index]) Modifier else Modifier.semantics { contentDescription = accessible }
                     RadioKey(labels[index], active, enabled(item), reducedMotion, if (scrolls || ' ' !in labels[index]) style else legends[index],
-                        arrows.width(keyWidth).height(keyHeight).bringIntoViewRequester(reveal).testTag(tag(item)), keyHeight) {
+                        arrows.width(keyWidth).height(keyHeight).bringIntoViewRequester(reveal).then(legend).testTag(tag(item)), keyHeight) {
                         if (!active || reactivateSelected) onSelect(item)
                     }
                 }
@@ -139,7 +159,11 @@ private fun RadioKey(label: String, latched: Boolean, enabled: Boolean, reducedM
     val depth by animateFloatAsState(if (latched || pressing) 1f else 0f,
         tween(if (reducedMotion) 0 else if (latched || pressing) 100 else 145), label = "radio-key-travel")
     val strip = instrumentPlate("radio-keys")
-    val ink = if (enabled) Color(0xff242821) else Color(0xff595948)
+    val ink = when {
+        !enabled -> LightGuide.muted
+        depth >= .58f -> Color(0xff292722)
+        else -> LightGuide.ink
+    }
     Box(modifier.selectable(latched, source, indication = null, enabled = enabled, role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize().padding(1.dp)) {
@@ -152,8 +176,14 @@ private fun RadioKey(label: String, latched: Boolean, enabled: Boolean, reducedM
             val edge = 20
             val side = (edge * h.toFloat() / frameHeight).roundToInt().coerceIn(1, w / 2)
             fun slice(src: Int, sw: Int, dst: Int, dw: Int) {
-                if (dw > 0) drawImage(strip, IntOffset(src, frame * frameHeight), IntSize(sw, frameHeight),
-                    IntOffset(dst, 0), IntSize(dw, h), filterQuality = FilterQuality.Medium)
+                if (dw <= 0) return
+                val origin = IntOffset(src, frame * frameHeight)
+                val portion = IntSize(sw, frameHeight)
+                val offset = IntOffset(dst, 0)
+                val face = IntSize(dw, h)
+                drawImage(strip, origin, portion, offset, face, colorFilter = idleSteel, filterQuality = FilterQuality.Medium)
+                if (depth > 0f) drawImage(strip, origin, portion, offset, face, alpha = depth,
+                    colorFilter = warmBrass, filterQuality = FilterQuality.Medium)
             }
             slice(0, edge, 0, side)
             slice(edge, strip.width - edge*2, side, w - side*2)
@@ -200,7 +230,15 @@ enum class RoutePresentation(val title: String, val tag: String) {
 }
 
 @Composable
-fun RouteViewSelector(view: RoutePresentation, select: (RoutePresentation) -> Unit, graphAvailable: Boolean = true) {
-    InstrumentTabs(RoutePresentation.entries, view, { it.title }, select,
-        tag = { it.tag }, enabled = { it == RoutePresentation.LIST || graphAvailable })
+fun RouteViewSelector(view: RoutePresentation, select: (RoutePresentation) -> Unit,
+                      graphAvailable: Boolean = true, modifier: Modifier = Modifier) {
+    val toList = view == RoutePresentation.MAP
+    if (!toList && !graphAvailable) return
+    val next = if (toList) RoutePresentation.LIST else RoutePresentation.MAP
+    InstrumentAuxKey({ select(next) }, modifier.heightIn(min = 44.dp).testTag(next.tag)
+        .semantics { stateDescription = view.title }) {
+        KeyIcon(if (toList) KeyGlyph.Menu else KeyGlyph.Branch, Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (toList) "К списку" else "К схеме")
+    }
 }

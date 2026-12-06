@@ -4,6 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -19,6 +22,49 @@ import org.junit.Test
 
 @OptIn(ExperimentalComposeUiApi::class)
 class WorkspaceGeometryTest {
+    @Test fun eitherEndOfTheCassetteSelectsAProfileWithoutFocusingTheFilter() {
+        val store = DesktopStore(Files.createTempDirectory("lernet-cassette-selection"))
+        store.save(StoredState(profiles = listOf(
+            StoredProfile("a", "Основной", "VLESS", emptyList(), ""),
+            StoredProfile("b", "Резерв", "VLESS", emptyList(), ""),
+        ), selectedProfileId = "a", mode = "PROXY", autostart = false))
+        val controller = DesktopController(store, SimpleTunnelGuard({ error("Unexpected firewall access") },
+            { error("Unexpected adapter access") }, { error("Unexpected DHCP access") }))
+        try {
+            for (width in listOf(690, 1280)) {
+                val scene = ImageComposeScene(width, 870, Density(1f)) {
+                    MaterialTheme(colorScheme = desktopColors) {
+                        DesktopScreen(controller, {}, {}, preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)),
+                            reducedMotion = true)
+                    }
+                }
+                var elapsed = 0L
+                fun frames() { repeat(6) { elapsed += 64_000_000L; scene.render(elapsed).close() } }
+                fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
+                fun tagged(tag: String) = scene.semanticsOwners.flatMap { walk(it.rootSemanticsNode) }
+                    .firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+                fun tap(tag: String, fraction: Float) {
+                    val rect = requireNotNull(tagged(tag)) { tag }.boundsInRoot
+                    val position = Offset(rect.left + rect.width * fraction, rect.center.y)
+                    scene.sendPointerEvent(PointerEventType.Press, position, buttons = PointerButtons(isPrimaryPressed = true))
+                    scene.sendPointerEvent(PointerEventType.Release, position)
+                    frames()
+                }
+                try {
+                    frames()
+                    for ((x, next) in listOf(.25f to "b", .75f to "a")) {
+                        tap("home_profile_line", x)
+                        assertNotNull("chooser opened at $width / $x", tagged("cancel_cassette_selection"))
+                        assertFalse("search stays inactive", requireNotNull(tagged("library_search")).config.getOrNull(SemanticsProperties.Focused) == true)
+                        tap("library_profile_$next", .4f)
+                        assertEquals(next, controller.state.value.saved.selectedProfileId)
+                        assertNull(tagged("cancel_cassette_selection"))
+                    }
+                } finally { scene.close() }
+            }
+        } finally { controller.close() }
+    }
+
     @Test fun railsMeetTheWholeHeaderAndKeepEveryActionInside() {
         val store = DesktopStore(Files.createTempDirectory("lernet-workspace-geometry"))
         store.save(StoredState(profiles = listOf(StoredProfile("a", "Germany", "VLESS", emptyList(), "")),
@@ -48,8 +94,8 @@ class WorkspaceGeometryTest {
                         val settings = requireNotNull(bounds("top_settings"))
                         val library = bounds("workspace_library")
                         val inspector = bounds("workspace_inspector")
-                        val expectedLeft = if (width > 760) (width * .21f).coerceIn(228f, 278f) else 0f
-                        val expectedRight = if (width >= 1140) (width * .23f).coerceIn(255f, 324f) else 0f
+                        val expectedLeft = if (width > 760) (width * .1745f).coerceIn(218f, 260f) else 0f
+                        val expectedRight = if (width >= 1140) (width * .19f).coerceIn(228f, 280f) else 0f
                         assertEquals("$width left", expectedLeft, library?.width ?: 0f, 1f)
                         assertEquals("$width right", expectedRight, inspector?.width ?: 0f, 1f)
                         assertEquals(bounds("library_grip")?.right ?: 0f, header.left, 1f)
@@ -59,8 +105,11 @@ class WorkspaceGeometryTest {
                         assertTrue("settings gutter at $width / $scale", header.right - settings.right >= 8f)
                         assertTrue(header.bottom - settings.bottom >= 4f)
                         val socket = requireNotNull(bounds("console_socket"))
-                        val expectedDiameter = if (width <= 760) 133f else (width * .15f).coerceIn(123f, 179f)
-                        assertEquals("power uses the viewport at $width / $scale", expectedDiameter, socket.height, 1f)
+                        val console = requireNotNull(bounds("home_center"))
+                        val expectedDiameter = if (console.width >= 566 * scale) (console.width * .25f).coerceIn(145f, 211f)
+                            else (console.width * .31f).coerceIn(91f, 128f)
+                        assertEquals("power fits the faceplate at $width / $scale", expectedDiameter, socket.height, 1f)
+                        assertEquals("the button is round at $width / $scale", socket.height, socket.width, 1f)
                         if (width == 1280) {
                             val frame = scene.render(1_300_000_000L).use { image ->
                                 image.encodeToData(EncodedImageFormat.PNG)!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
@@ -73,10 +122,15 @@ class WorkspaceGeometryTest {
                         if (width == 1280 && scale == 1f) {
                             val console = requireNotNull(bounds("home_center"))
                             val cassette = requireNotNull(bounds("home_profile_line"))
-                            assertEquals("power shares the deck centre", console.center.x, socket.center.x, 1f)
-                            assertEquals("cassette shares the deck centre", console.center.x, cassette.center.x, 1f)
-                            assertTrue("deck extends below the socket", cassette.top > socket.bottom)
-                            assertTrue("cassette fits between the fasteners", cassette.width in 260f..386f)
+                            assertTrue("cassette inside the deck at $width", cassette.left > console.left && cassette.right < console.right)
+                            if (console.width >= 580f) {
+                                assertTrue("socket occupies the left bay", socket.left >= console.left && socket.right < cassette.left)
+                                assertTrue("cassette and socket share a row", cassette.top <= socket.bottom && socket.top <= cassette.bottom)
+                            } else {
+                                assertEquals("power shares the deck centre", console.center.x, socket.center.x, 1f)
+                                assertEquals("cassette shares the deck centre", console.center.x, cassette.center.x, 1f)
+                                assertTrue("deck extends below the socket", cassette.top > socket.bottom)
+                            }
                         }
                         if (library != null) {
                             val search = requireNotNull(bounds("library_search"))

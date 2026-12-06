@@ -260,10 +260,13 @@ class WindowsConfigTest {
     fun parsesWindowsTracerouteWithoutInventingSilentHop() {
         val first = WindowsTracer.parseLine("  1    <1 мс     1 мс     1 мс  192.168.1.1")
         val silent = WindowsTracer.parseLine("  2     *        *        *     Превышен интервал ожидания")
+        val ipv6 = WindowsTracer.parseLine("  3     17 ms    19 ms     *     2001:4860:4860::8888")
         assertThat(first?.ip).isEqualTo("192.168.1.1")
         assertThat(first?.rttMs).isEqualTo(1)
         assertThat(silent?.number).isEqualTo(2)
         assertThat(silent?.ip).isNull()
+        assertThat(ipv6?.ip).isEqualTo("2001:4860:4860::8888")
+        assertThat(ipv6?.rttMs).isEqualTo(17)
     }
 
     @Test

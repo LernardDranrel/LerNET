@@ -177,7 +177,7 @@ object ExpertPolicyEditing {
         if (node.conditions.blocks.isEmpty()) return "Весь трафик этой ветки"
         val join = if (node.conditions.join == MatchJoin.AND) " И " else " ИЛИ "
         return node.conditions.blocks.joinToString(join) { block ->
-            "${kindName(block.kind)}: ${block.values.joinToString(", ")}"
+            "${kindName(block.kind)}: ${block.displayValues().joinToString(", ")}"
         }
     }
 
@@ -188,5 +188,6 @@ object ExpertPolicyEditing {
         ConditionKind.CIDR -> "IP / подсеть"
         ConditionKind.APP -> "Приложение Android"
         ConditionKind.PROCESS -> "Программа Windows"
+        ConditionKind.CONNECTION_NETWORK -> "Сеть подключения"
     }
 }

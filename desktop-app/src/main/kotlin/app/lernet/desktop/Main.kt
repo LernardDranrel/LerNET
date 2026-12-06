@@ -6,6 +6,7 @@ import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
 
 import app.lernet.ui.controls.CassetteBench
+import app.lernet.ui.controls.EndpointObservation
 import app.lernet.ui.controls.ConnectionConsole
 import app.lernet.ui.controls.CompactLabel
 import app.lernet.ui.controls.FirstProfilePanel
@@ -35,6 +36,7 @@ import app.lernet.ui.controls.InstrumentField
 import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.instrumentDesk
 import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentJackRow
 import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
 import app.lernet.ui.controls.RouteWorldMap
@@ -217,7 +219,7 @@ fun main(args: Array<String>) {
 private fun launchDesktop(instance: DesktopInstance, autostart: Boolean) {
     var startupFallbackMessage: String? = null
     if (System.getProperty("os.name").startsWith("Windows")) {
-        val saved = runCatching { DesktopStore().load() }.getOrDefault(StoredState())
+        val saved = runCatching { DesktopStore().load() }.getOrElse { DesktopStore.initialState() }
         if (autostart && !saved.autostart) return
         // The Expert left on comes back at sign-in and needs the administrator rights of its TUN.
         val expertResume = autostart && runCatching { DesktopSessionMarks(DesktopStore().workDirectory()).expertResumeWanted }.getOrDefault(false)
@@ -392,7 +394,14 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                         showBrand = true,
                     )
                     }
-                    CompositionLocalProvider(LocalWorkspacePanes provides remember { WorkspacePaneSettings() }) {
+                    val networkScope = rememberCoroutineScope()
+                    val connectionNetworks = remember(controller, networkScope) {
+                        DesktopConnectionNetworks(networkScope, controller::connectionInfoExecutable)
+                    }
+                    CompositionLocalProvider(
+                        LocalWorkspacePanes provides remember { WorkspacePaneSettings() },
+                        app.lernet.ui.controls.LocalConnectionNetworkReader provides { connectionNetworks.inventory.collectAsState().value },
+                    ) {
                     Crossfade(expertTab, Modifier.weight(1f).fillMaxWidth(),
                         animationSpec = tween(if (reducedMotion) 0 else 160), label = "workspace") { showExpert ->
                         modeStates.SaveableStateProvider(showExpert) {
@@ -646,7 +655,7 @@ private fun DesktopNetworkWorkspace(controller: DesktopController, onClose: (() 
 }
 
 private enum class Tab(val label: String) {
-    PROFILES("Подключение"), ROUTES("Правила"), DIAGNOSTICS("Журнал"), NETWORK("Сеть"), SETTINGS("Настройки")
+    PROFILES("Пульт"), ROUTES("Схема"), DIAGNOSTICS("Диагностика"), NETWORK("Сеть"), TRACE("Трасса"), SETTINGS("Настройки")
 }
 /** Fixed state for screenshot tests: [page] is a page name (PROFILES, ROUTES, DIAGNOSTICS, SETTINGS). */
 internal data class DesktopScreenPreview(
@@ -772,14 +781,34 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     }
     val commands = remember { DesktopLibraryCommands() }
     var routeOwnerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var beforeTrace by remember { mutableStateOf(Tab.DIAGNOSTICS) }
+    fun openTrace() = navigate {
+        if (tab != Tab.TRACE) beforeTrace = tab
+        tab = Tab.TRACE
+    }
     var libraryOpen by rememberSaveable { mutableStateOf(false) }
-    var libraryFocusRequest by remember { mutableIntStateOf(0) }
+    var choosingCassette by remember { mutableStateOf(false) }
+    val mainFocus = androidx.compose.ui.platform.LocalFocusManager.current
+    val cassetteFocus = remember { FocusRequester() }
+    var pickerCaller by remember { mutableStateOf<FocusRequester?>(null) }
+    LaunchedEffect(choosingCassette, tab, editorId) {
+        if (tab != Tab.PROFILES || editorId != null) {
+            choosingCassette = false
+            pickerCaller = null
+        } else if (!choosingCassette) {
+            pickerCaller?.let { caller ->
+                pickerCaller = null
+                withFrameNanos {}
+                if (!runCatching { caller.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter) }.getOrDefault(false)) cassetteFocus.requestFocus()
+            }
+        }
+    }
     var inspectorOpen by rememberSaveable { mutableStateOf(false) }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var dockTarget by remember { mutableStateOf(false) }
     val paneSettings = LocalWorkspacePanes.current ?: remember { WorkspacePaneSettings() }
     val inspectorHost = remember(paneSettings) { DesktopInspectorHost { paneSettings.inspectorHidden = false; inspectorOpen = true } }
-    CompositionLocalProvider(LocalDesktopInspector provides inspectorHost) {
+    CompositionLocalProvider(LocalDesktopInspector provides inspectorHost.takeIf { ui.saved.profiles.isNotEmpty() }) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val showInspector = ui.saved.profiles.isNotEmpty()
     val panes = DesktopPaneWidths(maxWidth, paneSettings)
@@ -788,14 +817,14 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     val library: @Composable () -> Unit = {
         DesktopWorkspaceSidebar(width = panes.library, showBrand = showSidebarBrand) {
             ConfigList(ui.saved, tunnel, ui.busy, ui.probes, controller, compact = true, shelfView = shelfView,
-                focusRequest = libraryFocusRequest,
-                onFolderSelected = { id -> libraryOpen = false; navigate { controller.selectFolder(id); tab = Tab.PROFILES } },
+                choosing = choosingCassette, onEndSelection = { choosingCassette = false; libraryOpen = false },
+                onFolderSelected = { id -> libraryOpen = false; choosingCassette = false; navigate { controller.selectFolder(id); tab = Tab.PROFILES } },
                 onEditor = { profile -> libraryOpen = false; navigate { editorId = profile.id; tab = Tab.PROFILES } },
                 dockBounds = { dockBounds }, onDockHover = { dockTarget = it },
                 onImport = { groupId -> commands.openImport(groupId) },
                 onGroupRoutes = { groupId -> libraryOpen = false; navigate { routeOwnerId = "grp_$groupId"; tab = Tab.ROUTES } },
                 onExportGroup = commands::exportGroup,
-                onSelect = { id -> libraryOpen = false; navigate { controller.select(id); tab = Tab.PROFILES } },
+                onSelect = { id -> libraryOpen = false; choosingCassette = false; navigate { controller.select(id); tab = Tab.PROFILES } },
                 onProfileRoutes = { id -> libraryOpen = false; navigate { routeOwnerId = id; tab = Tab.ROUTES } },
             ) {
                 commands.CreateKey(controller)
@@ -806,7 +835,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
         if (dockLibrary) { library(); PaneGrip(true, panes) }
         Column(Modifier.weight(1f).fillMaxHeight().instrumentDesk()) {
             CompositionLocalProvider(LocalDesktopHeaderActions provides DesktopHeaderActions(
-                library = { if (panes.canDockLibrary) paneSettings.libraryHidden = dockLibrary else libraryOpen = true },
+                library = { choosingCassette = false; if (panes.canDockLibrary) paneSettings.libraryHidden = dockLibrary else libraryOpen = true },
                 inspector = if (showInspector) ({ if (panes.canDockInspector) paneSettings.inspectorHidden = dockInspector else inspectorOpen = true }) else null,
                 libraryDocked = dockLibrary, inspectorDocked = dockInspector,
                 settings = { navigate { tab = Tab.SETTINGS } },
@@ -822,7 +851,13 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                     Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.vpnStatus(tunnel), ui.probes, ui.tunnelLatencyMs, trace, controller,
                         runningProfileId = if (preview == null) controller.runningProfileId() else preview.runningProfileId,
                         dockTarget = dockTarget, onDockBounds = { dockBounds = it },
-                        onOpenLibrary = { if (panes.canDockLibrary) paneSettings.libraryHidden = false else libraryOpen = true; libraryFocusRequest++ },
+                        cassetteFocus = cassetteFocus,
+                        onOpenLibrary = { caller ->
+                            pickerCaller = caller
+                            mainFocus.clearFocus(force = true)
+                            choosingCassette = true
+                            if (!dockLibrary) libraryOpen = true
+                        },
                         onFirstImport = { raw ->
                             val group = ui.saved.groups.firstOrNull { it.id == ui.saved.selectedFolderId && it.subscriptionUrl == null }
                                 ?: ui.saved.groups.singleOrNull { it.subscriptionUrl == null }
@@ -835,10 +870,22 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         tried = ui.tried.takeIf { holding }, diagnostics = diagnostics,
                         onOpenRules = { owner -> routeOwnerId = owner; tab = Tab.ROUTES },
-                        onOpenJournal = { tab = Tab.DIAGNOSTICS }, connectionError = ui.connectionError, reducedMotion = reducedMotion)
+                        connectionError = ui.connectionError, reducedMotion = reducedMotion, onOpenTrace = ::openTrace,
+                        onNetworkReport = { tab = Tab.NETWORK },
+                        onInspectPath = { paneSettings.inspectorHidden = false; if (!dockInspector) inspectorOpen = true })
                     Tab.NETWORK -> DesktopNetworkWorkspace(controller)
                     Tab.ROUTES -> DesktopRoutes(ui.saved, controller, routeOwnerId)
-                    Tab.DIAGNOSTICS -> Diagnostics(tunnel, diagnostics, connectionHistory, controller)
+                    Tab.DIAGNOSTICS -> {
+                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                InstrumentAuxKey(::openTrace, Modifier.testTag("diagnostics_trace")) { Text("Трасса") }
+                                InstrumentAuxKey({ tab = Tab.NETWORK }, Modifier.testTag("diagnostics_network")) { Text("Сеть устройства") }
+                            }
+                            Box(Modifier.weight(1f).fillMaxWidth()) { Diagnostics(tunnel, diagnostics, connectionHistory, controller) }
+                        }
+                    }
+                    Tab.TRACE -> DesktopTracePage(ui.saved, trace, controller, onBack = { tab = beforeTrace },
+                        onJournal = { tab = Tab.DIAGNOSTICS })
                     Tab.SETTINGS -> Settings(ui.saved, controller, onRequestElevation, onOpenNetwork = onOpenNetwork,
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         locked = ui.busy || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RECONNECTING))
@@ -846,15 +893,17 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
               }
               DesktopNotices(ui, tunnel, holding, tab, controller, Modifier.align(Alignment.BottomCenter))
             }
-            InstrumentTabs(Tab.entries.filter { it != Tab.SETTINGS }, tab, { it.label }, { next -> navigate { tab = next } },
-                tag = { "top_${it.name.lowercase()}" })
+            val primary = listOf(Tab.PROFILES, Tab.ROUTES, Tab.DIAGNOSTICS)
+            val active = if (tab in setOf(Tab.NETWORK, Tab.TRACE)) Tab.DIAGNOSTICS else tab
+            InstrumentTabs(primary, active, { it.label }, { next -> navigate { tab = next } },
+                tag = { "top_${it.name.lowercase()}" }, reactivateSelected = tab != active)
         }
         if (showInspector) {
             val vpn = ui.vpnStatus(tunnel)
             val readings = buildList {
-                val member = (if (preview == null) controller.runningProfileId() else preview.runningProfileId) ?: ui.saved.selectedProfileId
-                val measured = ui.probes[member]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs
-                addAll(app.lernet.ui.controls.pathReadings(ui.waitingForNetwork, measured, ui.reachability, ui.tunnelLatencyMs))
+                val runningMember = if (preview == null) controller.runningProfileId() else preview.runningProfileId
+                addAll(app.lernet.ui.controls.pathReadings(ui.waitingForNetwork, null, ui.reachability, ui.tunnelLatencyMs,
+                    lastEndpoint = ui.inspectorEndpoint(runningMember)))
                 ui.connectionError?.let { add(InspectorReading("Причина", it.message, LightGuide.problem)) }
             }
             val contextTitle = when (tab) {
@@ -862,6 +911,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 Tab.ROUTES -> "Область правил"
                 Tab.DIAGNOSTICS -> "Текущий сеанс"
                 Tab.NETWORK -> "Источник наблюдений"
+                Tab.TRACE -> "Проверка пути"
                 Tab.SETTINGS -> "Настройки клиента"
             }
             val details = when (tab) {
@@ -883,10 +933,12 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
             if (dockInspector) PaneGrip(false, panes)
             DesktopInspector(if (profile == null) contextTitle else "Свойства профиля", profileReadings ?: details, null,
                 inspectorOpen && !panes.canDockInspector, { inspectorOpen = false }, dockInspector, panes.inspector,
-                if (tab == Tab.PROFILES && profile == null) ({ navigate { tab = Tab.DIAGNOSTICS } }) else null)
+                if (tab == Tab.PROFILES && profile == null) ({ navigate { tab = Tab.DIAGNOSTICS } }) else null,
+                if (profile == null && tab != Tab.TRACE) ::openTrace else null)
         }
     }
-    if (!panes.canDockLibrary && libraryOpen) DesktopSideSheet(true, { libraryOpen = false }, panes.library, library)
+    if (!dockLibrary && libraryOpen) DesktopSideSheet(true, { libraryOpen = false; choosingCassette = false }, panes.library,
+        title = if (choosingCassette) null else "Библиотека", content = library)
     }
     }
     leaveEditor?.let { leave ->
@@ -934,11 +986,15 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     controller: DesktopController, compact: Boolean = false, onImport: (String?) -> Unit, onGroupRoutes: (String) -> Unit,
     onExportGroup: (StoredGroup) -> Unit, onSelect: (String) -> Unit, onProfileRoutes: (String) -> Unit = {},
     dockBounds: () -> Rect? = { null }, onDockHover: (Boolean) -> Unit = {}, onEditor: ((StoredProfile) -> Unit)? = null,
-    focusRequest: Int = 0, shelfView: DesktopShelfView = remember { DesktopShelfView() },
+    choosing: Boolean = false, onEndSelection: () -> Unit = {}, shelfView: DesktopShelfView = remember { DesktopShelfView() },
     inspect: ((String, Boolean) -> Unit)? = null, onFolderSelected: (String) -> Unit = controller::selectFolder, addAction: @Composable () -> Unit) {
     // Сознательная смена конфига всегда разрешена (решения 23.10 п.1): спрашиваем, не блокируем.
     val selectProfile = confirmedProfileSelection(saved, tunnel, onSelect)
     val selectFolder = confirmedProfileSelection(saved, tunnel, onFolderSelected, folder = true)
+    if (choosing) {
+        DesktopCassetteChooser(saved, probes, shelfView, onEndSelection, selectProfile, selectFolder)
+        return
+    }
     var settingsGroup by remember { mutableStateOf<String?>(null) }
     val search = shelfView.search
     val grouped = remember(saved.profiles) { saved.profiles.groupBy { it.groupId } }
@@ -1067,10 +1123,8 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
             }
             if (saved.profiles.isNotEmpty() || saved.groups.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                val focus = remember { FocusRequester() }
                 InstrumentSearch(search, { shelfView.search = it }, "Поиск по библиотеке",
-                    Modifier.fillMaxWidth().focusRequester(focus).testTag("library_search"))
-                LaunchedEffect(focusRequest) { if (focusRequest > 0) focus.requestFocus() }
+                    Modifier.fillMaxWidth().testTag("library_search"))
             }
             val known = saved.profiles.mapNotNull { probes[it.id] }
             if (known.isNotEmpty()) {
@@ -1135,12 +1189,13 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                 if (subscription) SubscriptionGlobe() else FolderGlyph()
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
+                                    Text(group.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(group.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f, fill = false))
+                                        Text(configCount(saved.profiles.count { it.groupId == group.id }),
+                                            color = muted, fontSize = 12.sp, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
                                         if (group.autoSwap) {
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(app.lernet.engine.text.ConfigListWords.AUTO, color = green, fontSize = 12.sp,
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(app.lernet.engine.text.ConfigListWords.AUTO, color = green, fontSize = 10.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 modifier = Modifier.clip(RoundedCornerShape(4.dp))
                                                     .background(green.copy(alpha = .12f))
@@ -1148,15 +1203,14 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                                     .semantics { contentDescription = app.lernet.engine.text.ConfigListWords.AUTO_DESCRIPTION })
                                         }
                                     }
-                                    Text(configCount(saved.profiles.count { it.groupId == group.id }),
-                                        color = muted, fontSize = 12.sp, maxLines = 1)
                                     val groupResults = saved.profiles.filter { it.groupId == group.id }.mapNotNull { probes[it.id] }
                                     val groupTotal = saved.profiles.count { it.groupId == group.id }
                                     if (groupResults.any { it.checking }) {
-                                        Text(app.lernet.engine.text.ConfigListWords.folderChecking(groupResults.count { it.checking }, groupTotal), color = muted, fontSize = 12.sp, maxLines = 1)
+                                        Text(app.lernet.engine.text.ConfigListWords.folderChecking(groupResults.count { it.checking }, groupTotal),
+                                            color = muted, fontSize = 12.sp, maxLines = 2)
                                     } else if (groupResults.isNotEmpty()) {
                                         Text(app.lernet.engine.text.ConfigListWords.folderAnswer(groupResults.count { it.latencyMs != null }, groupTotal),
-                                            color = blue, fontSize = 12.sp, maxLines = 1)
+                                            color = blue, fontSize = 12.sp, maxLines = 2)
                                     }
                                 }
                                 GroupActionButton("Проверить серверы папки",
@@ -1194,6 +1248,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                     items(if (group.id in expanded || search.isNotBlank()) visible else emptyList(), key = { it.id }) { profile ->
                         DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
                         ProfileRow(profile, saved.selectedFolderId == null && profile.id == saved.selectedProfileId, true, probes[profile.id],
+                            canMoveEarlier = grouped[group.id]?.firstOrNull()?.id != profile.id, canMoveLater = grouped[group.id]?.lastOrNull()?.id != profile.id,
                             onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
                             onDuplicate = { controller.duplicateProfile(profile.id) }, onRename = { controller.rename(profile.id, it) },
                             groups = saved.groups.filter { !SubscriptionFolders.owned(it.subscriptionUrl) }, onSetGroup = { destination ->
@@ -1211,6 +1266,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                 items(grouped[null].orEmpty().filter { it.name.contains(search, true) }, key = { it.id }) { profile ->
                     DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
                     ProfileRow(profile, saved.selectedFolderId == null && profile.id == saved.selectedProfileId, true, probes[profile.id],
+                        canMoveEarlier = grouped[null]?.firstOrNull()?.id != profile.id, canMoveLater = grouped[null]?.lastOrNull()?.id != profile.id,
                         onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
                         onDuplicate = { controller.duplicateProfile(profile.id) }, onRename = { controller.rename(profile.id, it) },
                         groups = saved.groups.filter { !SubscriptionFolders.owned(it.subscriptionUrl) }, onSetGroup = { destination ->
@@ -1262,11 +1318,12 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
 internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnStatus, probes: Map<String, ProbeResult>, tunnelLatencyMs: Long?, trace: TraceSnapshot,
     controller: DesktopController, onImport: (String?) -> Unit,
     localProxy: LocalProxyAccess?, tried: FailoverReport?, diagnostics: CoreDiagnostics,
-    onOpenRules: (String) -> Unit, onOpenJournal: () -> Unit, detail: String? = null,
+    onOpenRules: (String) -> Unit, detail: String? = null,
     connectionError: ConnectionError? = null, reducedMotion: Boolean = false, runningProfileId: String? = null,
     dockTarget: Boolean = false, onDockBounds: (Rect?) -> Unit = {},
     onFirstImport: ((String) -> Unit)? = null, onFirstFolder: ((String) -> Unit)? = null, onRestore: (() -> Unit)? = null,
-    onOpenLibrary: (() -> Unit)? = null) {
+    onOpenLibrary: ((FocusRequester) -> Unit)? = null, cassetteFocus: FocusRequester = remember { FocusRequester() },
+    onOpenTrace: (() -> Unit)? = null, onNetworkReport: (() -> Unit)? = null, onInspectPath: (() -> Unit)? = null) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     if (selected == null) {
         val folder = saved.groups.firstOrNull { it.id == saved.selectedFolderId && it.subscriptionUrl == null }
@@ -1303,13 +1360,22 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     }
     var attentionOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 680.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            InstrumentHeading("Подключение")
+        Column(Modifier.widthIn(max = 826.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            InstrumentHeading("Пульт", action = { app.lernet.ui.controls.CassetteMechanismButton() })
             val hint = detail?.takeIf { it.isNotBlank() && it != statusTitle && !failed }
-                ?: if (!holding && !failed && vpn.action != VpnAction.WAIT) {
-                    if (active) HomeWords.TAP_DISCONNECT else HomeWords.TAP_CONNECT
-                } else null
-            ConnectionConsole(statusTitle, hint, statusTone, power = { diameter ->
+                ?: when (vpn) {
+                    VpnStatus.ONLINE -> "Туннель активен"
+                    VpnStatus.OFF -> "Кассета установлена"
+                    else -> null
+                }
+            ConnectionConsole(statusTitle, hint, statusTone,
+                actionLabel = if (holding || failed) null else when (vpn.action) {
+                    VpnAction.CONNECT -> "Подключить"
+                    VpnAction.DISCONNECT -> "Отключить"
+                    VpnAction.WAIT -> null
+                },
+                elapsed = app.lernet.ui.controls.sessionElapsed(tunnel.runningSinceEpochMs.takeIf { tunnel.status == TunnelStatus.RUNNING }),
+                power = { diameter ->
                 ConnectionPower(vpn, statusTitle, reducedMotion, diameter) {
                     when (vpn.action) {
                         VpnAction.CONNECT -> controller.connect()
@@ -1318,13 +1384,25 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                     }
                 }
             }, source = {
-                HomeProfileLine(saved, selected, group, proxyMode, onOpenLibrary,
+                HomeProfileLine(saved, selected, group, proxyMode, cassetteFocus, onOpenLibrary,
                     dockTarget = dockTarget, onDockBounds = onDockBounds,
                     latencyMs = probes[selected.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs,
                     activeExit = runningProfileId?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
-                    verified = vpn == VpnStatus.ONLINE && runningProfileId == selected.id, reducedMotion = reducedMotion,
-                    onRules = { onOpenRules(routeOwner(selected)) })
+                    verified = vpn == VpnStatus.ONLINE && runningProfileId == selected.id, reducedMotion = reducedMotion)
             })
+            app.lernet.ui.controls.ConnectionPathStrip(
+                network = if (vpn == VpnStatus.WAITING_NETWORK) "Нет связи" else "Исходная сеть",
+                scheme = group?.name ?: "Правила профиля",
+                exit = when {
+                    vpn == VpnStatus.OFF -> "Отключён"
+                    proxyMode -> "Через прокси"
+                    vpn == VpnStatus.ONLINE -> "Через VPN"
+                    else -> "Состояние сеанса"
+                },
+                openNetwork = onNetworkReport,
+                openScheme = { onOpenRules(routeOwner(selected)) },
+                openExit = onInspectPath,
+            )
             if (attention.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().testTag("home_attention"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     attention.first()()
@@ -1339,18 +1417,16 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
             // While LerNET holds the tunnel the report says what was tried; the checks would only repeat it.
             ProfileDnsPanel(selected.dnsJson, selected.selectedOutbound?.tag ?: "proxy",
                 app.lernet.config.model.DnsPolicy.fromStorage(selected.dnsPolicy.takeUnless { it == "SYSTEM" } ?: saved.defaultDnsPolicy), saved.directDnsServer)
-            if (!holding) HomeLinkPanel(selected, endpoint, tunnel, vpn, probes[selected.id], tunnelLatencyMs, diagnostics, trace, controller)
-            InstrumentKey(onClick = onOpenJournal, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("home_journal_row")) {
-                Text(HomeWords.JOURNAL_ROW)
-            }
+            if (!holding) HomeLinkPanel(selected, endpoint, tunnel, vpn, probes[selected.id], tunnelLatencyMs,
+                diagnostics, trace, controller, onOpenTrace)
         }
     }
 }
 
 @Composable
-private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: StoredGroup?, proxyMode: Boolean,
-    onOpenLibrary: (() -> Unit)?, latencyMs: Long?, activeExit: String?, verified: Boolean,
-    reducedMotion: Boolean, dockTarget: Boolean, onDockBounds: (Rect?) -> Unit, onRules: () -> Unit) {
+private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: StoredGroup?, proxyMode: Boolean, focus: FocusRequester,
+    onOpenLibrary: ((FocusRequester) -> Unit)?, latencyMs: Long?, activeExit: String?, verified: Boolean,
+    reducedMotion: Boolean, dockTarget: Boolean, onDockBounds: (Rect?) -> Unit) {
     val directory = group?.takeIf { it.id == saved.selectedFolderId }
     DisposableEffect(Unit) { onDispose { onDockBounds(null) } }
     Box {
@@ -1358,10 +1434,9 @@ private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: 
             name = directory?.name ?: selected.name,
             subtitle = directory?.let { app.lernet.ui.controls.orderLabel(it.connection.order) }
                 ?: HomeWords.profileSubtitle(group?.name, group?.autoSwap == true, proxyMode),
-            modifier = Modifier.onGloballyPositioned { onDockBounds(it.boundsInWindow()) }, dropTarget = dockTarget,
-            changeLabel = HomeWords.CHANGE, rulesLabel = HomeWords.RULES,
-            onChoose = onOpenLibrary,
-            onRules = onRules,
+            modifier = Modifier.focusRequester(focus).onGloballyPositioned { onDockBounds(it.boundsInWindow()) }, dropTarget = dockTarget,
+            changeLabel = "Выбрать кассету",
+            onChoose = onOpenLibrary?.let { open -> { open(focus) } },
             sourceId = directory?.let { "folder/${it.id}" } ?: "profile/${selected.id}", folder = directory != null,
             assignedCountry = group?.connection?.countries?.get(selected.id), outboundJson = selected.selectedOutbound?.singBoxJson,
             activeExit = activeExit, latencyMs = latencyMs, verified = verified, reducedMotion = reducedMotion,
@@ -1403,7 +1478,7 @@ internal fun confirmedProfileSelection(saved: StoredState, tunnel: TunnelSnapsho
 /** The phone's error card: what failed, «Подробнее» with the technical line, «Повторить», «Другой конфиг», the journal. */
 @Composable
 private fun HomeFailedCard(error: ConnectionError?, technical: String, selected: StoredProfile,
-    controller: DesktopController, onOpenRules: (String) -> Unit, onOpenLibrary: (() -> Unit)?) {
+    controller: DesktopController, onOpenRules: (String) -> Unit, onOpenLibrary: ((FocusRequester) -> Unit)?) {
     // As on the phone the card names what failed; «Не удалось подключиться» is already the headline above it.
     val title = (error?.message ?: technical.takeIf { it.isNotBlank() && it !in plainStates })
         ?.let { app.lernet.engine.text.UserText.clean(it, it) }?.takeIf { it.isNotBlank() } ?: HomeWords.FAILED
@@ -1426,7 +1501,10 @@ private fun HomeFailedCard(error: ConnectionError?, technical: String, selected:
                     colors = ButtonDefaults.buttonColors(containerColor = desktopColors.error, contentColor = desktopColors.onError)) {
                     Text(HomeWords.RETRY)
                 }
-                if (onOpenLibrary != null) InstrumentKey(onClick = onOpenLibrary, modifier = Modifier.weight(1f)) { Text(HomeWords.OTHER_CONFIG) }
+                if (onOpenLibrary != null) {
+                    val focus = remember { FocusRequester() }
+                    InstrumentKey(onClick = { onOpenLibrary(focus) }, modifier = Modifier.weight(1f).focusRequester(focus)) { Text(HomeWords.OTHER_CONFIG) }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 error?.routeOwnerId?.let { owner -> InstrumentAuxKey(colors = onCard, onClick = { controller.dismissConnectionError(); onOpenRules(owner) }) { Text("Открыть правила") } }
@@ -1454,7 +1532,8 @@ private fun HomeNote(text: String) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.compile.OwnedOutbound?, tunnel: TunnelSnapshot, vpn: VpnStatus,
-    probe: ProbeResult?, tunnelLatencyMs: Long?, diagnostics: CoreDiagnostics, trace: TraceSnapshot, controller: DesktopController) {
+    probe: ProbeResult?, tunnelLatencyMs: Long?, diagnostics: CoreDiagnostics, trace: TraceSnapshot, controller: DesktopController,
+    onOpenTrace: (() -> Unit)? = null) {
     var pathOpen by remember { mutableStateOf(false) }
     var fullConfirm by remember { mutableStateOf(false) }
     val running = tunnel.status == TunnelStatus.RUNNING
@@ -1513,7 +1592,7 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
             sameTarget && trace.running -> HomeWords.CHECKING
             hops.isEmpty() -> HomeWords.PATH_CHECK
             else -> HomeWords.pathValue(hopsCount(hops.size), country)
-        }, link = true, tag = "home_link_path") { pathOpen = true }
+        }, link = true, tag = "home_link_path") { if (onOpenTrace == null) pathOpen = true else onOpenTrace() }
     }
     if (pathOpen) {
         InstrumentDialog(
@@ -1754,6 +1833,7 @@ internal fun ProfileGlyph() = LibraryMediaGlyph(folder = false)
 
 @Composable
 private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boolean, probe: ProbeResult?, onProbe: () -> Unit,
+    canMoveEarlier: Boolean, canMoveLater: Boolean,
     onMove: (Int) -> Unit, onDuplicate: () -> Unit, onRename: (String) -> Unit, groups: List<StoredGroup>, onSetGroup: (String?) -> Unit,
     allowMount: Boolean, dragging: Boolean, insertionAfter: Boolean?, indent: Boolean, dragOffset: Offset,
     onBounds: (Rect) -> Unit,
@@ -1815,16 +1895,22 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                     }
                     if (menu) CassetteBench(profile.name, profile.selectedOutbound?.type?.uppercase() ?: "Конфиг",
                         groups.firstOrNull { it.id == profile.groupId }?.name ?: if (owned) "Подписка" else "Без папки",
-                        probe?.latencyMs?.let { "$it мс" } ?: "Нет измерения", probe?.checking == true,
+                        configCheckLine(probe)?.text ?: "Нет измерения", probe?.checking == true,
                         close = { menu = false }, probe = onProbe, copy = { menu = false; onDuplicate() },
                         edit = if (owned) null else ({ menu = false; onEdit() }),
                         rules = if (owned) null else ({ menu = false; onRules() }),
                         rename = onRename.takeUnless { owned },
                         move = if (owned) null else ({ menu = false; folderMenu = true }),
                         remove = if (owned) null else ({ menu = false; pendingDelete = true }),
-                        select = if (allowMount) ({ menu = false; onClick() }) else null,
-                        earlier = if (owned) null else ({ menu = false; onMove(-1) }),
-                        later = if (owned) null else ({ menu = false; onMove(1) }))
+                        select = if (allowMount && !selected) ({ menu = false; onClick() }) else null,
+                        earlier = if (owned || !canMoveEarlier) null else ({ menu = false; onMove(-1) }),
+                        later = if (owned || !canMoveLater) null else ({ menu = false; onMove(1) }),
+                        measurementDetail = probe?.let { result ->
+                            val line = configCheckLine(result)
+                            if (line?.tone != app.lernet.engine.text.ConfigCheckWords.Tone.BAD) null
+                            else (if (result.tunnelFailed && result.latencyMs != null) result.tunnelMessage else result.message)
+                                .lineSequence().firstOrNull()?.trim()?.takeIf { it.isNotEmpty() && !it.equals(line.text, ignoreCase = true) }
+                        })
                     if (folderMenu) app.lernet.ui.controls.MoveProfileDialog(profile.name, profile.groupId,
                         groups.map { it.id to it.name }, { folderMenu = false }, { destination ->
                             folderMenu = false
@@ -1862,7 +1948,21 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
     }
 }
 
+internal fun DesktopUiState.inspectorEndpoint(runningMember: String?): EndpointObservation? {
+    val member = runningMember ?: saved.selectedProfileId ?: return null
+    val probe = probes[member] ?: return null
+    if (probe.latencyIsEndToEnd || probe.directCheckUnavailable) return null
+    return when {
+        probe.checking || probe.budgetWaitMs != null -> EndpointObservation.Checking
+        probe.latencyMs != null -> EndpointObservation.Answer(probe.latencyMs)
+        probe.message.isNotBlank() -> EndpointObservation.NoAnswer(probe.message.lineSequence().first().trim())
+        else -> null
+    }
+}
+
 internal fun configCheckLine(probe: ProbeResult?): app.lernet.engine.text.ConfigCheckWords.Line? = probe?.let {
+    if (it.directCheckUnavailable && !it.checking) return@let app.lernet.engine.text.ConfigCheckWords.Line(
+        it.message, app.lernet.engine.text.ConfigCheckWords.Tone.NEUTRAL, "Без замера")
     app.lernet.engine.text.ConfigCheckWords.line(
         checking = it.checking, budgetWaitMs = it.budgetWaitMs, serverOk = it.latencyMs != null, serverMs = it.latencyMs,
         serverChecked = !it.checking, tunnelMs = it.tunnelLatencyMs, tunnelFailed = it.tunnelFailed,
@@ -1927,6 +2027,7 @@ internal fun Diagnostics(
     var query by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(JournalKind.ALL) }
     var selectedId by rememberSaveable { mutableStateOf(initialSelectedId) }
+    val journalModeFocus = remember { FocusRequester() }
     val rows = remember(history, diagnostics.connections) {
         (diagnostics.connections + history).distinctBy { it.id }.sortedByDescending { it.lastSeenAt.takeIf { t -> t > 0 } ?: Long.MAX_VALUE }
     }
@@ -1935,7 +2036,14 @@ internal fun Diagnostics(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
             val modes: @Composable () -> Unit = {
-                SegmentedChoice(listOf("requests" to "Запросы", "log" to JournalWords.TECHNICAL), display) { display = it }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (display == "log") JournalWords.TECHNICAL else "Запросы", Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    InstrumentAuxKey({ display = if (display == "log") "requests" else "log" },
+                        Modifier.focusRequester(journalModeFocus).testTag(if (display == "log") "journal_requests" else "journal_log")) {
+                        Text(if (display == "log") "К запросам" else JournalWords.TECHNICAL)
+                    }
+                }
             }
             val actions = listOf(
                 InstrumentAction("Скопировать журнал", {
@@ -1958,7 +2066,7 @@ internal fun Diagnostics(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.widthIn(max = 400.dp * scale).fillMaxWidth()) { modes() }
+                    modes()
                     if (display == "log") InstrumentActions(actions)
                 }
             }
@@ -1971,7 +2079,7 @@ internal fun Diagnostics(
             TechnicalJournal(tunnel.logs, Modifier.weight(1f))
             return@Column
         }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (rows.isNotEmpty() || query.isNotEmpty() || kind != JournalKind.ALL) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             InstrumentSearch(query, { query = it }, JournalWords.SEARCH, Modifier.fillMaxWidth().testTag("journal_search"))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             JournalKind.entries.forEach { option ->
@@ -1983,7 +2091,16 @@ internal fun Diagnostics(
         Spacer(Modifier.height(8.dp))
         val labels = remember(rows) { rows.associate { it.id to WindowsProcessIdentity.resolve(it.process) } }
         val visible = rows.filter { journalMatches(it, labels[it.id]?.label.orEmpty(), query, kind) }
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        val inspector = LocalDesktopInspector.current
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val selected = rows.firstOrNull { it.id == selectedId }
+            if (selected != null && inspector != null) BindDesktopInspector({ selectedId = null }, journalModeFocus) { area, dismissal ->
+                JournalDetails(selected, area, dismissal.selection)
+            } else if (selected != null && maxWidth < 680.dp) {
+                JournalDetails(selected, Modifier.fillMaxWidth()) { selectedId = null }
+                return@BoxWithConstraints
+            }
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             LazyColumn(Modifier.weight(1f).fillMaxHeight().testTag("journal_list"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (visible.isEmpty()) item {
                     Text(when {
@@ -1996,7 +2113,10 @@ internal fun Diagnostics(
                     val process = labels[row.id] ?: WindowsProcessIdentity.resolve(row.process)
                     val chosen = row.id == selectedId
                     Surface(color = if (chosen) desktopColors.secondaryContainer else panel, shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().clickable { selectedId = if (chosen) null else row.id }) {
+                        modifier = Modifier.fillMaxWidth().inspectorOrigin().clickable {
+                            selectedId = if (chosen) null else row.id
+                            if (!chosen) inspector?.open?.invoke()
+                        }) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             process.icon?.let { icon ->
                                 Image(bitmap = icon, contentDescription = null, modifier = Modifier.size(28.dp))
@@ -2013,8 +2133,8 @@ internal fun Diagnostics(
                     }
                 }
             }
-            val selected = rows.firstOrNull { it.id == selectedId }
-            if (selected != null) JournalDetails(selected) { selectedId = null }
+                if (inspector == null && selected != null) JournalDetails(selected, Modifier.width(320.dp)) { selectedId = null }
+            }
         }
     }
 }
@@ -2033,13 +2153,13 @@ private fun JournalBadge(route: JournalRoute) {
 
 /** Audit J8: details in a side panel, the same words as the phone's bottom sheet. */
 @Composable
-private fun JournalDetails(row: LiveConnection, onClose: () -> Unit) {
+private fun JournalDetails(row: LiveConnection, modifier: Modifier, onClose: (() -> Unit)?) {
     val process = remember(row.process) { WindowsProcessIdentity.resolve(row.process) }
-    Panel(Modifier.width(360.dp).fillMaxHeight().testTag("journal_details")) {
+    Panel(modifier.fillMaxHeight().testTag("journal_details")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(process.label.ifBlank { JournalWords.SYSTEM }, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            InstrumentAuxKey(onClick = onClose) { Text("Закрыть") }
+            if (onClose != null) InstrumentAuxKey(onClick = onClose) { Text("Закрыть") }
         }
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             JournalDetail(JournalWords.WHERE, row.destination)
@@ -2074,21 +2194,25 @@ private fun JournalDetail(label: String, value: String) {
 }
 
 @Composable
-internal fun HopJourney(trace: TraceSnapshot, server: String, onTrace: () -> Unit) {
+internal fun HopJourney(trace: TraceSnapshot, server: String, onCancel: (() -> Unit)? = null, onTrace: () -> Unit) {
     var expanded by rememberSaveable(server) { mutableStateOf(false) }
     val reached = trace.message.startsWith("Маршрут до сервера найден") || trace.hops.any { it.ip == server }
-    Panel(modifier = Modifier.animateContentSize()) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Сервер назначения", fontWeight = FontWeight.SemiBold)
                 Text(server.ifBlank { "Адрес появится после выбора конфига" }, color = muted, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            InstrumentAuxKey(onClick = onTrace, enabled = server.isNotBlank() && !trace.running) {
-                Text(if (trace.running) "Проверяем…" else "Проверить путь")
+            if (trace.running && onCancel != null) {
+                InstrumentAuxKey(onCancel, Modifier.testTag("trace_cancel")) { Text("Остановить") }
+            } else {
+                InstrumentAuxKey(onClick = onTrace, enabled = server.isNotBlank() && !trace.running) {
+                    Text(if (trace.running) "Проверяем…" else "Проверить путь")
+                }
             }
         }
-        TraceMap(trace)
+        TraceMap(trace, server)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (trace.running) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp)
             else Box(Modifier.size(6.dp).background(if (reached) green else desktopColors.outline, CircleShape))
@@ -2108,9 +2232,9 @@ internal fun HopJourney(trace: TraceSnapshot, server: String, onTrace: () -> Uni
 }
 
 @Composable
-private fun TraceMap(trace: TraceSnapshot) {
+private fun TraceMap(trace: TraceSnapshot, target: String) {
     val stops = remember(trace.hops) { trace.hops.map { RouteMapHop(it.number, it.ip, it.country, it.rttMs) } }
-    androidx.compose.runtime.key(trace.target) { RouteWorldMap(stops) }
+    RouteWorldMap(stops, target = target, probing = trace.running)
 }
 
 @Composable
@@ -2285,6 +2409,16 @@ internal fun SettingsSwitch(title: String, hint: String, checked: Boolean, onCha
     }
 }
 
+internal object WindowsRunningPrograms {
+    fun executableNames(): List<String> = runCatching {
+        ProcessHandle.allProcesses().use { processes ->
+            processes.iterator().asSequence().mapNotNull { process ->
+                process.info().command().orElse(null)?.let { Path.of(it).fileName?.toString() }
+            }.filter { it.endsWith(".exe", ignoreCase = true) }.toList()
+        }
+    }.getOrDefault(emptyList())
+}
+
 /**
  * Audit R3: «Программы через VPN». A checked program goes through the VPN; an unchecked one goes direct
  * (a first route rule `process_name → direct`). The list is the running programs plus the ones already chosen.
@@ -2294,13 +2428,7 @@ private fun ProgramsThroughVpn(saved: StoredState, controller: DesktopController
     var query by rememberSaveable { mutableStateOf("") }
     var added by rememberSaveable { mutableStateOf("") }
     var changed by rememberSaveable { mutableStateOf(false) }
-    val running = remember {
-        runCatching {
-            ProcessHandle.allProcesses().iterator().asSequence().mapNotNull { process ->
-                process.info().command().orElse(null)?.let { Path.of(it).fileName?.toString() }
-            }.filter { it.endsWith(".exe", ignoreCase = true) }.toList()
-        }.getOrDefault(emptyList())
-    }
+    val running = remember { WindowsRunningPrograms.executableNames() }
     val bypass = saved.bypassApps
     val names = (running + bypass).distinctBy(String::lowercase).sortedBy(String::lowercase)
         .filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) }

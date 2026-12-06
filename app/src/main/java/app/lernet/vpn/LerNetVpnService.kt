@@ -1,7 +1,6 @@
 package app.lernet.vpn
 
 import android.content.Intent
-import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
@@ -50,7 +49,7 @@ class LerNetVpnService : VpnService(), TunOwner {
     override fun onCreate() {
         super.onCreate()
         CrashTrail.mark("VpnService.onCreate")
-        DefaultNetworkMonitor.attach(getSystemService(ConnectivityManager::class.java))
+        DefaultNetworkMonitor.attach(this)
         try {
             ExpertVpnSession.attachService(serviceInstance)
         } catch (failure: IllegalStateException) {

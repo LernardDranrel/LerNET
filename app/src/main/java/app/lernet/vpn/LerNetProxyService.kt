@@ -2,7 +2,6 @@ package app.lernet.vpn
 
 import android.app.Service
 import android.content.Intent
-import android.net.ConnectivityManager
 import android.os.IBinder
 import app.lernet.config.repo.ConfigRepository
 import app.lernet.engine.ConnectionController
@@ -27,7 +26,7 @@ class LerNetProxyService : Service() {
     override fun onCreate() {
         super.onCreate()
         CrashTrail.mark("ProxyService.onCreate")
-        DefaultNetworkMonitor.attach(getSystemService(ConnectivityManager::class.java))
+        DefaultNetworkMonitor.attach(this)
         val next = LibboxPlatform(applicationContext, vpn = null, tunRequired = false)
         platform = next
         LibboxPlatformRegistry.register(next)

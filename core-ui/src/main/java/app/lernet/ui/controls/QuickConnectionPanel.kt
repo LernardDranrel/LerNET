@@ -15,6 +15,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -32,7 +36,20 @@ data class QuickSource(val id: String, val name: String, val folder: Boolean = f
 fun QuickConnectionPanel(status: String, detail: String?, active: String?, sources: List<QuickSource>, link: EdgeLink,
     pick: (QuickSource) -> Unit, close: () -> Unit, expertExits: (() -> Unit)? = null, feedback: QuickFeedback? = null,
     modifier: Modifier = Modifier) {
-    var query by rememberSaveable { mutableStateOf("") }
+    val expert = expertExits != null
+    var query by rememberSaveable(expert) { mutableStateOf("") }
+    var searching by rememberSaveable(expert) { mutableStateOf(false) }
+    var requestEntry by remember { mutableStateOf(false) }
+    val entry = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun finishSearch() {
+        focus.clearFocus()
+        keyboard?.hide()
+        requestEntry = false
+        searching = false
+        query = ""
+    }
     val rows = remember(sources, query) {
         val filter = query.trim()
         sources.filter { it.name.contains(filter, true) || it.group.contains(filter, true) }
@@ -44,16 +61,24 @@ fun QuickConnectionPanel(status: String, detail: String?, active: String?, sourc
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (expertExits == null) "Конфиги VPN" else "Выходы Эксперта", Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium, color = LightGuide.ink)
-            InstrumentAuxKey(close, Modifier.heightIn(min = 44.dp)) { Text("Закрыть") }
+            if (!expert && sources.isNotEmpty()) InstrumentIconKey({
+                if (searching) finishSearch() else { searching = true; requestEntry = true }
+            }, Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp).testTag("quick_search_open")) {
+                KeyIcon(KeyGlyph.Search, description = if (searching) "Закрыть поиск" else "Найти конфиг или папку")
+            }
+            InstrumentAuxKey({ finishSearch(); close() }, Modifier.heightIn(min = 44.dp)) { Text("Закрыть") }
+        }
+        if (searching && !expert) {
+            InstrumentSearch(query, { query = it }, "Конфиг или папка", Modifier.fillMaxWidth().focusRequester(entry))
+            LaunchedEffect(requestEntry) {
+                if (requestEntry) { entry.requestFocus(); keyboard?.show(); requestEntry = false }
+            }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             val pinStatus = maxHeight >= (280f * LocalDensity.current.fontScale).dp
             val header: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth().background(LightGuide.background), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     QuickReadout(status, detail, active, link, feedback.takeIf { expertExits == null })
-                    if (expertExits == null && sources.isNotEmpty()) {
-                        InstrumentSearch(query, { query = it }, "Конфиг или папка", Modifier.fillMaxWidth())
-                    }
                 }
             }
             LazyColumn(Modifier.fillMaxWidth(), state = scroll, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -70,7 +95,7 @@ fun QuickConnectionPanel(status: String, detail: String?, active: String?, sourc
                     val available = !row.selected && feedback?.pending != true
                     Row(Modifier.fillMaxWidth().libraryObjectSurface(row.selected)
                         .semantics { selected = row.selected }
-                        .clickable(enabled = available, role = Role.Button) { pick(row) }
+                        .clickable(enabled = available, role = Role.Button) { finishSearch(); pick(row) }
                         .heightIn(min = 50.dp).padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.width(35.dp), contentAlignment = Alignment.Center) { LibraryMediaGlyph(row.folder) }

@@ -146,7 +146,7 @@ fun ConfigEditorScreen(
             }
         },
         bottomBar = {
-            if (!state.loading && !state.missing && state.subscriptionUrl == null) {
+            if (!state.loading && !state.missing && state.subscriptionUrl == null && (state.dirty || state.saving)) {
                 InstrumentCommand(
                     onClick = { onIntent(ConfigEditorIntent.Save) },
                     enabled = !state.saving,

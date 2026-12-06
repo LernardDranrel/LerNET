@@ -7,19 +7,12 @@ import app.lernet.ui.components.InstrumentSheet
 
 import app.lernet.ui.controls.InstrumentAuxKey
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,7 +36,6 @@ import app.lernet.engine.live.ChannelWatch
 import app.lernet.engine.net.HopCard
 import app.lernet.engine.net.HopPath
 import app.lernet.engine.net.HopSilence
-import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.theme.LerNetDimens
 import app.lernet.ui.theme.lernetButton
 
@@ -56,6 +47,7 @@ fun HopPathLine(
     onRefresh: () -> Unit,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    onCancel: (() -> Unit)? = null,
 ) {
     var sheetOpen by remember { mutableStateOf(false) }
     val channelUp = snapshot.state == ConnectionState.CONNECTED && !ChannelWatch.isHonestlyUnhealthy(snapshot.channel)
@@ -65,8 +57,7 @@ fun HopPathLine(
     } else {
         null
     }
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(stringResource(R.string.home_hop_title), style = MaterialTheme.typography.titleSmall)
@@ -78,23 +69,18 @@ fun HopPathLine(
                         )
                     }
                 }
-                InstrumentAuxKey(onClick = onRefresh, enabled = enabled && !probing, modifier = Modifier.lernetButton()) {
-                    Text(stringResource(if (probing) R.string.home_hop_checking else R.string.home_hop_check))
+                if (probing && onCancel != null) {
+                    InstrumentAuxKey(onClick = onCancel, modifier = Modifier.lernetButton()) { Text("Остановить") }
+                } else {
+                    InstrumentAuxKey(onClick = onRefresh, enabled = enabled && !probing, modifier = Modifier.lernetButton()) {
+                        Text(stringResource(if (probing) R.string.home_hop_checking else R.string.home_hop_check))
+                    }
                 }
             }
-            if (snapshot.hops.isNotEmpty()) {
-                val mapped = remember(snapshot.hops) { snapshot.hops.mapIndexed { i, hop ->
-                    RouteMapHop(i + 1, hop.address.takeUnless { hop.timedOut }, hop.country, hop.rttMs, hop.synthetic)
-                } }
-                androidx.compose.runtime.key(snapshot.hopHost) { RouteWorldMap(mapped) }
-            } else if (probing) AwaitingPulse()
-            if (snapshot.hops.isEmpty() && !probing) {
-                Text(
-                    stringResource(R.string.home_hop_start_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            val mapped = remember(snapshot.hops) { snapshot.hops.mapIndexed { i, hop ->
+                RouteMapHop(i + 1, hop.address.takeUnless { hop.timedOut }, hop.country, hop.rttMs, hop.synthetic)
+            } }
+            RouteWorldMap(mapped, target = snapshot.hopHost, probing = probing)
             when (note) {
                 HopSilence.PARTIAL -> Text(
                     stringResource(R.string.hop_channel_ok_partial),
@@ -120,7 +106,6 @@ fun HopPathLine(
                     Text(stringResource(R.string.home_hop_details))
                 }
             }
-        }
     }
     if (sheetOpen && snapshot.hops.isNotEmpty()) {
         HopCardsSheet(
@@ -129,32 +114,6 @@ fun HopPathLine(
             onDismiss = { sheetOpen = false },
         )
     }
-}
-
-@Composable
-private fun AwaitingPulse() {
-    val reduceMotion = rememberReduceMotion()
-    val alpha = if (reduceMotion) {
-        1f
-    } else {
-        val transition = rememberInfiniteTransition(label = "hopAwait")
-        val animated by transition.animateFloat(
-            initialValue = 0.25f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 700, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "hopAwaitAlpha",
-        )
-        animated
-    }
-    Text(
-        stringResource(R.string.hop_awaiting_chip),
-        style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.alpha(alpha),
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

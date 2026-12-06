@@ -22,13 +22,23 @@ enum class ConditionKind {
     CIDR,
     APP,
     PROCESS,
+    CONNECTION_NETWORK,
 }
 
 @Serializable
 data class ConditionBlock(
     val kind: ConditionKind,
     val values: List<String> = emptyList(),
-)
+    val connection: ConnectionNetworkSelector? = null,
+) {
+    fun filled() = if (kind == ConditionKind.CONNECTION_NETWORK) {
+        connection?.valid() == true
+    } else {
+        values.any { PatternSign.body(it).isNotBlank() }
+    }
+
+    fun displayValues() = if (kind == ConditionKind.CONNECTION_NETWORK) listOfNotNull(connection?.caption()) else values
+}
 
 @Serializable
 data class RuleConditions(
@@ -140,6 +150,7 @@ object ConditionCodec {
                 ConditionKind.CIDR -> cidrs += values
                 ConditionKind.APP -> apps += values
                 ConditionKind.PROCESS -> processes += values
+                ConditionKind.CONNECTION_NETWORK -> Unit // Stored in structured blocks only.
             }
         }
         return RuleMatch(apps, domains, suffixes, cidrs, geoip, processes)

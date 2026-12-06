@@ -71,8 +71,8 @@ internal class DesktopPaneWidths(private val width: Dp, private val state: Works
     val dockLibrary = canDockLibrary && !state.libraryHidden
     val dockInspector = canDockInspector && !state.inspectorHidden
     private val centerReserve = 414.dp
-    private val preferredLibrary = state.libraryWidth ?: (width * .21f).coerceIn(228.dp, 278.dp)
-    private val preferredInspector = state.inspectorWidth ?: (width * .23f).coerceIn(255.dp, 324.dp)
+    private val preferredLibrary = state.libraryWidth ?: (width * .1745f).coerceIn(218.dp, 260.dp)
+    private val preferredInspector = state.inspectorWidth ?: (width * .19f).coerceIn(228.dp, 280.dp)
     private val maximumLibrary = (width - centerReserve - if (dockInspector) 212.dp else 0.dp).coerceIn(218.dp, 540.dp)
     val library = if (canDockLibrary) preferredLibrary.coerceIn(218.dp, maximumLibrary) else minOf(width * .88f, 348.dp)
     private val maximumInspector = (width - centerReserve - if (dockLibrary) library else 0.dp).coerceIn(212.dp, 540.dp)

@@ -220,7 +220,7 @@ internal fun RuleBranchSearch(index: RuleBranchIndex, rootTitle: String, onOpen:
         index.byId.values.filter { node ->
             val label = if (node.otherwise) otherwise else node.title.ifBlank { unnamed }
             label.contains(term, ignoreCase = true) || node.title.contains(term, ignoreCase = true) ||
-                node.conditions.blocks.any { block -> block.values.any { it.contains(term, ignoreCase = true) } }
+                node.conditions.blocks.any { block -> block.displayValues().any { it.contains(term, ignoreCase = true) } }
         }
     }
     ExpertFormDialog(

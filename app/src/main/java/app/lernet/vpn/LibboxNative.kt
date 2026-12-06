@@ -55,6 +55,7 @@ object LibboxNative {
             GomobileBridge(context.applicationContext, basePath, workingPath, tempPath),
             onLocaleFailure = ::onLocaleFailure,
         )
+        DefaultNetworkMonitor.enableNativeFacts()
         loadedVersion = version
         return version
     }

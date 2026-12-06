@@ -14,11 +14,16 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -29,6 +34,10 @@ import app.lernet.config.transfer.TransferOutbound
 import app.lernet.config.transfer.TransferProfile
 import app.lernet.engine.policy.ExpertIntent
 import app.lernet.engine.policy.ExpertRuntimeState
+import app.lernet.engine.policy.ExpertSessionPhase
+import app.lernet.engine.policy.ExpertExitKey
+import app.lernet.engine.policy.ExpertExitState
+import app.lernet.engine.policy.ExitPhase
 import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionKind
 import app.lernet.routing.RuleConditions
@@ -39,6 +48,8 @@ import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
 import app.lernet.routing.policy.PolicyTree
 import app.lernet.ui.theme.LerNetTheme
+import app.lernet.ui.controls.InstrumentAppearance
+import app.lernet.ui.routes.BranchSelection
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import org.junit.Rule
@@ -78,6 +89,99 @@ class ExpertBranchNavigationTest {
             }
         }
         compose.onNodeWithTag("expert_tab_schema").performClick()
+    }
+
+    @Test
+    fun coldPanelCountsLibraryCassettesAndOpensThoseCassettesAfterTheChannelsWereViewed() {
+        val library = bundle.copy(profiles = listOf(office, office.copy(id = "reserve", name = "Запас")))
+        val cold = ExpertRuntimeState(saved = NetworkPolicy())
+        val runtime = mutableStateOf(cold)
+        val scale = mutableStateOf(100)
+        compose.setContent {
+            LerNetTheme { InstrumentAppearance(scale.value, true) {
+                ExpertScreen(ExpertUiState(runtime.value, library), remember { SnackbarHostState() },
+                    {}, intents::add, {}, {}, {}, false)
+            } }
+        }
+        val tile = compose.onNodeWithTag("expert_tile_exits")
+        tile.performScrollTo().assertTextContains("2 всего", substring = true)
+        capture("expert-library-total")
+        compose.onNodeWithText("Выходы готовы", substring = true).assertDoesNotExist()
+        compose.runOnIdle {
+            runtime.value = runtime.value.copy(phase = ExpertSessionPhase.RUNNING, desiredEnabled = true, exits = listOf(
+                ExpertExitState(ExpertExitKey("office"), ExitPhase.READY),
+                ExpertExitState(ExpertExitKey("reserve"), ExitPhase.SLEEPING),
+                ExpertExitState(ExpertExitKey("office", "backup-channel"), ExitPhase.FAILED),
+            ))
+            scale.value = 150
+        }
+        tile.performScrollTo().assertTextContains("2 всего", substring = true)
+            .assertTextContains("Выходы готовы · 1 из 3")
+        capture("expert-library-readiness-150")
+        compose.runOnIdle {
+            scale.value = 100
+            runtime.value = cold
+        }
+        tile.performTouchInput { click(center) }
+        compose.onNodeWithText(office.name).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Запас").performScrollTo().assertIsDisplayed()
+        val channels = compose.activity.getString(R.string.expert_channels_heading)
+        compose.onNode(hasText(channels) and hasAnyAncestor(hasTestTag("expert_exits_segments")))
+            .performScrollTo().performTouchInput { click(center) }
+        compose.onNodeWithText(office.name).assertDoesNotExist()
+        compose.onNodeWithTag("expert_tab_overview").performTouchInput { click(center) }
+        tile.performScrollTo().performTouchInput { click(center) }
+        compose.onNodeWithText(office.name).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun fallbackHasOneWholeLegendAtNormalAndLargeType() {
+        val scale = mutableStateOf(100)
+        val tree = PolicyTree(PolicyScope.Device, listOf(PolicyNode("else", otherwise = true, target = PolicyTarget.Block)))
+        compose.setContent {
+            LerNetTheme { InstrumentAppearance(scale.value, true) {
+                ExpertScreen(ExpertUiState(ExpertRuntimeState(saved = NetworkPolicy(device = tree)), bundle),
+                    remember { SnackbarHostState() }, {}, intents::add, {}, {}, {}, false)
+            } }
+        }
+        compose.onNodeWithTag("expert_tab_schema").performClick()
+        for (size in listOf(100, 150)) {
+            compose.runOnIdle { scale.value = size }
+            compose.onNodeWithTag("branch-map-fit").performClick()
+            val printed = compose.onNodeWithTag("otherwise-legend:else", useUnmergedTree = true)
+                .assertIsDisplayed().assertTextEquals("Нет совпадений").fetchSemanticsNode()
+            val layout = mutableListOf<TextLayoutResult>()
+            compose.runOnIdle { printed.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layout) }
+            val node = compose.onNodeWithTag("branch-map-node:else").fetchSemanticsNode()
+            val text = layout.single()
+            val geometry = "fontScale=$size% layout=${text.size} paragraph=${text.multiParagraph.width} lineRight=${text.getLineRight(0)} lineBottom=${text.getLineBottom(0)} " +
+                "clippedX=${text.didOverflowWidth} clippedY=${text.didOverflowHeight} ellipsis=${text.isLineEllipsized(0)} " +
+                "text=${printed.boundsInRoot} chip=${node.boundsInRoot}"
+            capture("else-legend-$size")
+            File("build/reports/ui/android-else-geometry-$size.txt").writeText(geometry)
+            com.google.common.truth.Truth.assertWithMessage(geometry).that(text.hasVisualOverflow).isFalse()
+            com.google.common.truth.Truth.assertWithMessage(geometry).that(text.isLineEllipsized(0)).isFalse()
+            val description = node.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].joinToString()
+            assertThat(description).contains(compose.activity.getString(R.string.expert_otherwise_hint))
+            val card = node.boundsInRoot
+            assertThat(printed.boundsInRoot.bottom).isAtMost(card.bottom + 1f)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp-mdpi")
+    fun trimmedSelectionOpensTheWholeConditionWithoutEnteringEditMode() {
+        val full = (1..18).joinToString(" ИЛИ ") { "branch-$it.office.example" }
+        compose.setContent {
+            LerNetTheme { InstrumentAppearance(150, true) {
+                BranchSelection("Филиалы", full, null, true, {}) { error("Full condition should open read-only") }
+            } }
+        }
+        compose.onNodeWithTag("branch-full-condition").assertIsDisplayed().performTouchInput { click(center) }
+        compose.onNodeWithTag("branch-full-condition-text").assertTextEquals(full)
+        capture("branch-full-condition-150", dialog = true)
+        compose.onNodeWithText(compose.activity.getString(R.string.expert_close)).performTouchInput { click(center) }
+        compose.onNodeWithTag("branch-full-condition-text").assertDoesNotExist()
     }
 
     @Test
@@ -139,16 +243,16 @@ class ExpertBranchNavigationTest {
             assertThat(intents).isEmpty()
         }
         capture("branch-map")
-        val legend = compose.onNodeWithText("Маршруты", useUnmergedTree = true).fetchSemanticsNode()
+        val legend = compose.onNodeWithText("Схема", useUnmergedTree = true).fetchSemanticsNode()
         val printed = mutableListOf<TextLayoutResult>()
         compose.runOnIdle { legend.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(printed) }
         val layout = printed.single()
         assertThat(layout.lineCount).isEqualTo(1)
         com.google.common.truth.Truth.assertWithMessage(
-            "Маршруты: face %s, text %sx%s, %s", layout.size,
+            "Схема: face %s, text %sx%s, %s", layout.size,
             layout.multiParagraph.width, layout.multiParagraph.height, layout.layoutInput.style
         ).that(layout.hasVisualOverflow).isFalse()
-        compose.onNodeWithText("События", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Диагностика", useUnmergedTree = true).assertIsDisplayed()
 
         compose.onNodeWithTag("branch-map-edit").assertIsDisplayed().performClick()
         val name = compose.onNodeWithText(compose.activity.getString(R.string.expert_rule_title))

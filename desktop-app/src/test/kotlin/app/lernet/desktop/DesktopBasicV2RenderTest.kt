@@ -35,7 +35,7 @@ class DesktopBasicV2RenderTest {
         }
         try {
             screenshot(scene, "windows-basic-v2-home")
-            listOf("Правила", "Журнал", "Сеть").forEach { word ->
+            listOf("Пульт", "Схема", "Диагностика").forEach { word ->
                 assertThat(nodes(scene).any { texts(it).any { t -> t == word } }).isTrue()
             }
             assertThat(nodes(scene).any { "Анализ сети ↗" in texts(it) }).isFalse()
@@ -85,11 +85,11 @@ class DesktopBasicV2RenderTest {
         try {
             screenshot(scene, "vpn-branch-home")
             click(scene, "Правила")
-            assertThat(awaitNode(scene, "Схема по умолчанию") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
-                .config[SemanticsProperties.Selected]).isTrue()
-            click(scene, "Список")
+            assertThat(awaitNode(scene, "Схема по умолчанию") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-list-open" }
+                .config[SemanticsProperties.StateDescription]).isEqualTo("Схема")
+            click(scene, "К списку")
             screenshot(scene, "vpn-branch-list")
-            click(scene, "Схема")
+            click(scene, "К схеме")
             screenshot(scene, "vpn-branch-map")
             assertThat(nodes(scene).any { "Маршруты" in texts(it) }).isTrue()
             val fold = awaitNode(scene, "Раскрыть · Рабочие сервисы") { "Раскрыть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }

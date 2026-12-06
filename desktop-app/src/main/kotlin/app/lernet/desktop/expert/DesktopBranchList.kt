@@ -1,5 +1,7 @@
 package app.lernet.desktop.expert
 
+import app.lernet.desktop.inspectorOrigin
+
 import app.lernet.ui.controls.BranchGlyph
 import app.lernet.ui.controls.BranchIcon
 
@@ -136,7 +138,7 @@ internal fun DesktopBranchList(
                 }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 60.dp).onGloballyPositioned { bounds[node.id] = it.routeEditorBounds() }
-                        .then(drag).selectable(node.id == selectedId, role = Role.Button) { select(node) }.padding(10.dp),
+                        .then(drag).inspectorOrigin().selectable(node.id == selectedId, role = Role.Button) { select(node) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val iconColor = when {
@@ -177,7 +179,7 @@ internal fun DesktopBranchList(
 
 @Composable
 internal fun BranchListChannel(name: String, sources: String, target: String, open: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(10.dp)) {
+    Column(Modifier.fillMaxWidth().inspectorOrigin().clickable(role = Role.Button, onClick = open).padding(10.dp)) {
         Text("Канал · " + name, color = ExpertColors.amber, fontWeight = FontWeight.Medium)
         Text("Входящие ветки · " + sources.ifBlank { "нет" }, color = ExpertColors.muted, fontSize = 13.sp)
         Text(target, color = ExpertColors.text, fontSize = 13.sp)

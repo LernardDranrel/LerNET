@@ -214,6 +214,7 @@ class ConnectionController(
     private var pathTraced: Boolean = false
     private val pathGeneration = AtomicInteger(0)
     private var pathJob: Job? = null
+    private val pathLock = Any()
     private var shownHops: List<HopStop> = emptyList()
     private var shownHopHost: String = ""
     private var shownHopTimedOut: Boolean = false
@@ -726,6 +727,11 @@ class ConnectionController(
         machineState = next
         val hops = _snapshot.value
         _snapshot.value = next.snapshot.copy(
+            runningSinceEpochMs = if (next.snapshot.state == ConnectionState.CONNECTED) {
+                hops.runningSinceEpochMs?.takeIf {
+                    hops.state == ConnectionState.CONNECTED && next.snapshot.activeProfileId == hops.activeProfileId
+                } ?: clock()
+            } else null,
             cleanup = if (commands.any { it is PolicyCommand.StopEngine } || repeatCleanup) EngineCleanup.STOPPING else hops.cleanup,
             waitingForNetwork = hops.waitingForNetwork && !underlayAvailable(),
             // Cleared only by real evidence that traffic flows again, or by the user's stop: an engine
@@ -1497,11 +1503,19 @@ class ConnectionController(
         scheduleTrace(force = true, targetOverride = endpoint)
     }
 
-    private fun dropInFlightPath() {
+    fun cancelHop() {
+        synchronized(pathLock) {
+            if (pathJob?.isActive != true && !shownHopRunning) return
+            dropInFlightPath()
+            rememberHops(shownHops, running = false)
+        }
+    }
+
+    private fun dropInFlightPath() = synchronized(pathLock) {
+        pathGeneration.incrementAndGet()
         pathJob?.cancel()
         pathJob = null
         pathTraced = false
-        pathGeneration.incrementAndGet()
         shownHopRunning = false
     }
 
@@ -1519,7 +1533,7 @@ class ConnectionController(
      * Background hop map. Launched on [Dispatchers.IO] so ping waits never touch Main.
      * Connect / OutboundReady never join this job.
      */
-    private fun scheduleTrace(force: Boolean, targetOverride: OutboundEndpoint? = null) {
+    private fun scheduleTrace(force: Boolean, targetOverride: OutboundEndpoint? = null) = synchronized(pathLock) {
         if (!force && pathTraced) return
         val target = targetOverride ?: pendingEndpoint ?: return
         pathTraced = true
@@ -1535,8 +1549,10 @@ class ConnectionController(
     }
 
     private fun publishHops(stops: List<HopStop>, running: Boolean, generation: Int, host: String) {
-        if (generation != pathGeneration.get()) return
-        rememberHops(stops, running, host)
+        synchronized(pathLock) {
+            if (generation != pathGeneration.get()) return
+            rememberHops(stops, running, host)
+        }
     }
 
     /**

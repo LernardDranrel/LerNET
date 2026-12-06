@@ -68,7 +68,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -143,21 +143,21 @@ internal fun RouteEditorCanvas(
     onRevealed: () -> Unit = {},
     connections: DrawScope.(RouteCanvasTransform) -> Unit,
     content: @Composable BoxScope.(RouteCanvasTransform) -> Unit,
-) {
+) = BoxWithConstraints(modifier) {
     val density = LocalDensity.current.density
-    var viewport by remember(owner) { mutableStateOf(IntSize.Zero) }
+    val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
+    fun fit(readable: Boolean = false) = overview?.fit(bounds, viewport, density, readable)
+        ?: RouteCanvasTransform.fit(bounds, viewport, density)
     val transformSaver = remember {
         listSaver<RouteCanvasTransform, Float>(
             save = { listOf(it.zoom, it.pan.x, it.pan.y) },
             restore = { RouteCanvasTransform(it[0], Offset(it[1], it[2])) },
         )
     }
-    var transform by rememberSaveable(owner, stateSaver = transformSaver) { mutableStateOf(RouteCanvasTransform()) }
+    var transform by rememberSaveable(owner, stateSaver = transformSaver) { mutableStateOf(fit(readable = true)) }
     var fitted by rememberSaveable(owner) { mutableStateOf(false) }
     val focus = remember(owner) { FocusRequester() }
     LaunchedEffect(owner) { focus.requestFocus() }
-    fun fit(readable: Boolean = false) = overview?.fit(bounds, viewport, density, readable)
-        ?: RouteCanvasTransform.fit(bounds, viewport, density)
     LaunchedEffect(owner, viewport, bounds, fitted, overview?.dragging, reveal) {
         if (overview?.dragging == true) fitted = true
         if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
@@ -181,7 +181,7 @@ internal fun RouteEditorCanvas(
     }
     val wheelZoom by rememberUpdatedState<(Float, Offset) -> Unit> { delta, at -> zoom(transform.zoom - delta * .08f, at) }
     Box(
-        modifier.clipToBounds().background(if (overview == null) LightGuide.background else LightGuide.surface).onSizeChanged { viewport = it }
+        Modifier.fillMaxSize().clipToBounds().background(if (overview == null) LightGuide.background else LightGuide.surface)
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) {

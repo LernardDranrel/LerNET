@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
 import app.lernet.ui.theme.LerNetDimens
 
 /** Both graph renderers inherit the app's text colors, rather than canvas-library defaults. */
@@ -21,6 +22,7 @@ import app.lernet.ui.theme.LerNetDimens
 internal fun SchemaNodeSurface(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    compact: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val onCard = MaterialTheme.colorScheme.onSurface
@@ -29,8 +31,9 @@ internal fun SchemaNodeSurface(
         LocalTextStyle provides TextStyle(color = onCard),
     ) {
         Column(
-            modifier.fillMaxWidth().background(containerColor).padding(LerNetDimens.contentPadding),
-            verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
+            modifier.fillMaxWidth().background(containerColor).padding(horizontal = LerNetDimens.contentPadding,
+                vertical = if (compact) 8.dp else LerNetDimens.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else LerNetDimens.itemGap),
             content = content,
         )
     }

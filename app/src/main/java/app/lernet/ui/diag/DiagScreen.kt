@@ -117,6 +117,7 @@ fun DiagScreen(
     events: Flow<DiagEvent>,
     onOpenNetwork: () -> Unit = {},
     readSessionJournal: suspend () -> List<String> = { emptyList() },
+    onOpenTrace: (() -> Unit)? = null,
 ) {
     val metrics = rememberCompactMetrics()
     val context = LocalContext.current
@@ -158,8 +159,11 @@ fun DiagScreen(
                         InstrumentMenuItem(text = { Text(stringResource(R.string.journal_copy)) }, onClick = { menu = false; onIntent(DiagIntent.CopyLogs) })
                         InstrumentMenuItem(text = { Text(stringResource(R.string.journal_share)) }, onClick = { menu = false; onIntent(DiagIntent.ShareLogs) })
                         if (!technical) InstrumentMenuItem(text = { Text(stringResource(R.string.journal_save_record)) }, onClick = { menu = false; onIntent(DiagIntent.ExportRecording) })
-                        HorizontalDivider()
-                        InstrumentMenuItem(text = { Text(stringResource(R.string.expert_device_network)) }, onClick = { menu = false; onOpenNetwork() })
+                        if (technical || onOpenTrace == null) {
+                            HorizontalDivider()
+                            InstrumentMenuItem(text = { Text(stringResource(R.string.expert_device_network)) },
+                                onClick = { menu = false; onOpenNetwork() })
+                        }
                     }
                 },
 
@@ -186,15 +190,25 @@ fun DiagScreen(
             }
         }
         val visible = rows.filter { journalMatches(it, title(it), query, filter) }
+        val filtering = query.isNotEmpty() || filter != JournalFilter.ALL
+        val showTools = rows.isNotEmpty() || filtering
+        val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         LazyColumn(
             Modifier.padding(padding).fillMaxSize().padding(horizontal = metrics.gutter).testTag("journal_list"),
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            item {
+            if (onOpenTrace != null) item(key = "trace-and-network") {
+                app.lernet.ui.controls.InstrumentActions(listOf(
+                    app.lernet.ui.controls.InstrumentAction("Трасса", onOpenTrace, tag = "diagnostics_trace"),
+                    app.lernet.ui.controls.InstrumentAction(stringResource(R.string.expert_device_network), onOpenNetwork, tag = "diagnostics_network"),
+                ))
+            }
+            if (showTools) item(key = "search") {
                 InstrumentSearch(query, { query = it }, stringResource(R.string.journal_search), Modifier.fillMaxWidth().testTag("journal_search"), wellHeight = 46.dp)
             }
-            item {
+            if (showTools) item(key = "filter") {
                 // Scrolls sideways on a narrow phone instead of breaking «Без ответа» into letters.
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,6 +227,14 @@ fun DiagScreen(
                 !state.vpnUp && rows.isEmpty() -> item { EmptyNote(stringResource(R.string.diag_need_vpn)) }
                 rows.isEmpty() -> item { EmptyNote(stringResource(R.string.diag_empty)) }
                 visible.isEmpty() -> item { EmptyNote(stringResource(R.string.journal_nothing_found)) }
+            }
+            if (filtering && visible.isEmpty()) item(key = "restore-all") {
+                InstrumentAuxKey(onClick = {
+                    focus.clearFocus()
+                    keyboard?.hide()
+                    query = ""
+                    filter = JournalFilter.ALL
+                }, modifier = Modifier.testTag("journal_restore_all")) { Text(stringResource(R.string.journal_restore_all)) }
             }
             items(visible, key = { it.id }) { row ->
                 JournalRow(row, title(row)) { selectedId = row.id }

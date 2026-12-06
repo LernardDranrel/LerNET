@@ -15,6 +15,7 @@ import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.VpnTone
 import app.lernet.ui.controls.ConnectionPowerButton
 import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.sessionElapsed
 import app.lernet.ui.motion.rememberReduceMotion
 
 @Composable
@@ -25,6 +26,7 @@ internal fun ConnectionHero(
     onToggle: () -> Unit,
     // Holding and failure already offer the action next to their explanation.
     showAction: Boolean = true,
+    runningSinceEpochMs: Long? = null,
     source: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -42,14 +44,17 @@ internal fun ConnectionHero(
     }
     var lockedUntil by remember { mutableLongStateOf(0L) }
     val hint = when {
-        vpn.action == VpnAction.WAIT -> null
-        !enabled -> R.string.home_choose_before_connect
-        !showAction -> null
-        vpn.action == VpnAction.DISCONNECT -> R.string.home_tap_disconnect
-        else -> R.string.home_tap_connect
+        vpn == VpnStatus.WAITING_NETWORK -> "Ждём восстановления сети"
+        vpn == VpnStatus.ONLINE -> "Туннель активен"
+        vpn.action == VpnAction.WAIT || !showAction -> null
+        !enabled -> stringResource(R.string.home_choose_before_connect)
+        vpn == VpnStatus.OFF -> "Кассета установлена"
+        else -> null
     }
-    ConnectionConsole(status, hint?.let { stringResource(it) },
-        if (vpn == VpnStatus.OFF) scheme.onSurface else signal, source = source, power = { diameter ->
+    ConnectionConsole(status, hint,
+        if (vpn == VpnStatus.OFF) scheme.onSurface else signal, source = source,
+        actionLabel = action.takeIf { enabled && showAction && vpn.action != VpnAction.WAIT },
+        elapsed = sessionElapsed(runningSinceEpochMs), power = { diameter ->
         ConnectionPowerButton(
             action = action,
             status = status,

@@ -59,7 +59,7 @@ internal fun branchRuleCondition(node: PolicyNode): String {
     val privateLabel = stringResource(R.string.field_geo_private)
     val join = stringResource(if (node.conditions.join == MatchJoin.AND) R.string.rule_join_and else R.string.rule_join_or)
     val blocks = node.conditions.blocks.map { block ->
-        val values = block.values.map { shownValue(block.kind, it, privateLabel) }
+        val values = block.displayValues().map { shownValue(block.kind, it, privateLabel) }
         val type = blockTitle(block.kind)
         if (values.isEmpty() || values.singleOrNull() == type) type else "$type · ${values.joinToString(", ")}"
     }

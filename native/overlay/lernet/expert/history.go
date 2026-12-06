@@ -35,37 +35,38 @@ type FlowInspection struct {
 }
 
 type Flow struct {
-	Inspection      *FlowInspection `json:"inspection,omitempty"`
-	ID              int64           `json:"id"`
-	Revision        int64           `json:"revision"`
-	StartedMs       int64           `json:"started_ms"`
-	Network         string          `json:"network"`
-	Source          string          `json:"source"`
-	Destination     string          `json:"destination"`
-	Process         string          `json:"process,omitempty"`
-	ProcessID       uint32          `json:"process_id,omitempty"`
-	ProcessName     string          `json:"process_name,omitempty"`
-	Packages        []string        `json:"packages,omitempty"`
-	Outbound        string          `json:"outbound,omitempty"`
-	Rule            string          `json:"rule,omitempty"`
-	NodeIDs         []string        `json:"node_ids,omitempty"`
-	State           string          `json:"state"`
-	Reason          string          `json:"reason,omitempty"`
-	Closed          bool            `json:"closed"`
-	UploadBytes     int64           `json:"upload_bytes"`
-	DownloadBytes   int64           `json:"download_bytes"`
-	SourceIP        string          `json:"source_ip,omitempty"`
-	SourcePort      uint16          `json:"source_port,omitempty"`
-	DestinationIP   string          `json:"destination_ip,omitempty"`
-	DestinationPort uint16          `json:"destination_port,omitempty"`
-	Domain          string          `json:"domain,omitempty"`
-	Protocol        string          `json:"protocol,omitempty"`
-	GeoCountry      string          `json:"geo_country,omitempty"`
-	UpdatedMs       int64           `json:"updated_ms"`
-	ClosedMs        int64           `json:"closed_ms,omitempty"`
-	ErrorStage      string          `json:"error_stage,omitempty"`
-	ErrorReason     string          `json:"error_reason,omitempty"`
-	CloseReason     string          `json:"close_reason,omitempty"`
+	PhysicalNetwork *adapter.LerNETPhysical `json:"physical_network,omitempty"`
+	Inspection      *FlowInspection         `json:"inspection,omitempty"`
+	ID              int64                   `json:"id"`
+	Revision        int64                   `json:"revision"`
+	StartedMs       int64                   `json:"started_ms"`
+	Network         string                  `json:"network"`
+	Source          string                  `json:"source"`
+	Destination     string                  `json:"destination"`
+	Process         string                  `json:"process,omitempty"`
+	ProcessID       uint32                  `json:"process_id,omitempty"`
+	ProcessName     string                  `json:"process_name,omitempty"`
+	Packages        []string                `json:"packages,omitempty"`
+	Outbound        string                  `json:"outbound,omitempty"`
+	Rule            string                  `json:"rule,omitempty"`
+	NodeIDs         []string                `json:"node_ids,omitempty"`
+	State           string                  `json:"state"`
+	Reason          string                  `json:"reason,omitempty"`
+	Closed          bool                    `json:"closed"`
+	UploadBytes     int64                   `json:"upload_bytes"`
+	DownloadBytes   int64                   `json:"download_bytes"`
+	SourceIP        string                  `json:"source_ip,omitempty"`
+	SourcePort      uint16                  `json:"source_port,omitempty"`
+	DestinationIP   string                  `json:"destination_ip,omitempty"`
+	DestinationPort uint16                  `json:"destination_port,omitempty"`
+	Domain          string                  `json:"domain,omitempty"`
+	Protocol        string                  `json:"protocol,omitempty"`
+	GeoCountry      string                  `json:"geo_country,omitempty"`
+	UpdatedMs       int64                   `json:"updated_ms"`
+	ClosedMs        int64                   `json:"closed_ms,omitempty"`
+	ErrorStage      string                  `json:"error_stage,omitempty"`
+	ErrorReason     string                  `json:"error_reason,omitempty"`
+	CloseReason     string                  `json:"close_reason,omitempty"`
 }
 
 type liveFlow struct {
@@ -96,6 +97,10 @@ func (h *flowHistory) addRecord(revision int64, m adapter.InboundContext, out ad
 	defer h.mu.Unlock()
 	h.nextID++
 	f := &Flow{ID: h.nextID, Revision: revision, StartedMs: h.clock().UnixMilli(), Network: m.Network, Source: m.Source.String(), Destination: m.Destination.String(), Rule: m.RouteRule, NodeIDs: append([]string(nil), m.LerNETNodeIDs...), State: "connecting"}
+	if m.LerNETPhysical != nil {
+		sample := *m.LerNETPhysical
+		f.PhysicalNetwork = &sample
+	}
 	f.UpdatedMs = f.StartedMs
 	f.State, f.Reason, f.Closed = state, reason, closed
 	if closed {
@@ -225,6 +230,10 @@ func (h *flowHistory) snapshotStatus() ([]Flow, int64) {
 	result := make([]Flow, len(h.entries))
 	for i, f := range h.entries {
 		result[i] = *f
+		if f.PhysicalNetwork != nil {
+			sample := *f.PhysicalNetwork
+			result[i].PhysicalNetwork = &sample
+		}
 		result[i].Packages = append([]string(nil), f.Packages...)
 		result[i].NodeIDs = append([]string(nil), f.NodeIDs...)
 		if f.Inspection != nil {

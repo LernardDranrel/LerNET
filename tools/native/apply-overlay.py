@@ -112,7 +112,29 @@ replace("protocol/tun/inbound.go", "func (t *Inbound) JudgeFlow(network uint8", 
 replace("protocol/tun/inbound.go", "func (t *Inbound) LerNETInterfaceIdentity() string {", "func(t *Inbound)LerNETPendingPacketLimits()(int,int){if limits,ok:=t.router.(interface{LerNETPendingPacketLimits()(int,int)});ok{return limits.LerNETPendingPacketLimits()};return 0,0}\n\nfunc (t *Inbound) LerNETInterfaceIdentity() string {")
 replace("protocol/tun/inbound.go", "func (t *Inbound) LerNETInterfaceIdentity() string {", "func(t *Inbound)LerNETUpdateCaptureRoutes(prefixes []netip.Prefix)error{\n\tif t.tunIf==nil{return E.New(\"owned TUN unavailable\")}\n\toptions:=t.tunOptions;options.Inet4RouteAddress=nil;options.Inet6RouteAddress=nil\n\tfor _,prefix:=range prefixes{if prefix.Addr().Is4(){options.Inet4RouteAddress=append(options.Inet4RouteAddress,prefix)}else{options.Inet6RouteAddress=append(options.Inet6RouteAddress,prefix)}}\n\tvar err error;if updater,ok:=t.tunIf.(interface{LerNETUpdateCaptureRouteOptions(tun.Options)error});ok{err=updater.LerNETUpdateCaptureRouteOptions(options)}else{err=t.tunIf.UpdateRouteOptions(options)};if err!=nil{return err};t.tunOptions=options;return nil\n}\n\nfunc (t *Inbound) LerNETInterfaceIdentity() string {")
 replace("protocol/tun/inbound.go", "t.tunOptions.Name = tunOptions.Name", "t.lernetRetainOpenedIdentity(tunOptions)")
-replace("cmd/sing-box/main.go", "func main() {", "func main() {\n\t// Only the elevated Expert TUN service can use this WFP-trusted binary.\n\tfor _,command:=range mainCommand.Commands(){if command.Name()!=\"expert\"{mainCommand.RemoveCommand(command)}}")
+replace("cmd/sing-box/main.go", "func main() {", "func main() {\n\tconfigureLerNETCommands()")
+replace("adapter/inbound.go", "type InboundContext struct {", "type InboundContext struct {\n\tLerNETPhysical *LerNETPhysical")
+for relative in ("option/rule.go", "option/rule_dns.go"):
+    replace(relative, "\tNetworkIsExpensive       bool", '\tLerNETNetwork *LerNETNetworkCondition `json:"lernet_network,omitempty"`\n\tNetworkIsExpensive       bool')
+for relative, declaration in (
+    ("option/rule.go", "func (r *DefaultRule) UnmarshalJSON(data []byte) error {"),
+    ("option/rule_dns.go", "func (r *DefaultDNSRule) UnmarshalJSONContext(ctx context.Context, data []byte) error {"),
+):
+    replace(relative, declaration, declaration + "\n\tif err := validateLerNETNetworkField(data); err != nil { return err }")
+for relative, name in (("option/rule.go", "Rule"), ("option/rule_dns.go", "DNSRule")):
+    declaration = f"func (r *{name}) UnmarshalJSONContext(ctx context.Context, bytes []byte) error {{"
+    replace(relative, declaration, declaration + "\n\tif err := validateLerNETNetworkField(bytes); err != nil { return err }")
+for relative in ("route/rule/rule_default.go", "route/rule/rule_dns.go"):
+    replace(relative, "\tif len(options.NetworkType) > 0 {", """	if options.LerNETNetwork != nil {
+		item, err := newLerNETNetworkItem(ctx, networkManager, *options.LerNETNetwork)
+		if err != nil { return nil, err }
+		rule.items = append(rule.items, item)
+		rule.allItems = append(rule.allItems, item)
+	}
+	if len(options.NetworkType) > 0 {""")
+# Each query gets a new observation, including later queries on one DNS stream.
+replace("dns/router.go", "metadata.QueryType = message.Question[0].Qtype", "metadata.LerNETPhysical = nil\n\tmetadata.QueryType = message.Question[0].Qtype")
+replace("dns/router.go", "metadata.Domain = FqdnToDomain(domain)", "metadata.LerNETPhysical = nil\n\tmetadata.Domain = FqdnToDomain(domain)")
 replace("option/direct.go", "type _DirectOutboundOptions struct {", "type LerNETInterfaceOptions struct {\n\tGUID string `json:\"guid\"`\n\tName string `json:\"name\"`\n\tIndex int `json:\"index\"`\n}\n\ntype _DirectOutboundOptions struct {\n\tLerNETInterface *LerNETInterfaceOptions `json:\"lernet_interface,omitempty\"`")
 replace("option/direct.go", "LerNETInterface *LerNETInterfaceOptions", "LerNETSystemRoute bool `json:\"lernet_system_route,omitempty\"`\n\tLerNETInterface *LerNETInterfaceOptions")
 replace("protocol/direct/outbound.go", "options.UDPFragmentDefault = true", "if options.LerNETInterface!=nil {\n\t\tif options.BindInterface!=\"\"&&options.BindInterface!=options.LerNETInterface.Name || options.Inet4BindAddress!=nil || options.Inet6BindAddress!=nil || options.NetworkStrategy!=nil || len(options.NetworkType)>0 || len(options.FallbackNetworkType)>0 || options.NetNs!=\"\" {return nil,E.New(\"interface_binding_conflict\")}\n\t\tvar err error\n\t\tctx,err=dialer.LerNETInterfaceContext(ctx,*options.LerNETInterface);if err!=nil{return nil,err}\n\t\toptions.BindInterface=\"\"\n\t}\n\toptions.UDPFragmentDefault = true")

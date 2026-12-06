@@ -1,7 +1,6 @@
 package app.lernet.ui.expert
 
 import android.app.Application
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -19,6 +18,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -51,9 +52,9 @@ class ExpertChromeTest {
     private val bundle = TransferBundle(scope = "all", groups = emptyList(), profiles = emptyList(), rules = emptyList())
 
     @Test
-    fun bottomMenuHasTheFiveExpertSectionsInOrder() {
+    fun bottomMenuOffersTheThreePrimaryExpertSectionsInOrder() {
         assertThat(ExpertBottomSections.map { rule.activity.getString(it.label) })
-            .containsExactly("Пульт", "Маршруты", "Выходы", "Проверка пути", "События").inOrder()
+            .containsExactly("Пульт", "Схема", "Диагностика").inOrder()
     }
 
     @Test
@@ -86,28 +87,28 @@ class ExpertChromeTest {
         rule.onNodeWithTag("expert_frame").assertExists()
         rule.onNodeWithTag("expert_bottom_menu").assertIsDisplayed()
         rule.onNodeWithTag("expert_tab_overview").assertIsSelected()
-        rule.onNodeWithTag("expert_uptime").assertExists()
+        rule.onNodeWithTag("session_elapsed").assertExists()
         rule.onNodeWithText("14 дн 06 ч").assertExists()
         capture("android-expert-v2-pult.png")
         rule.onNodeWithTag("expert_tab_schema").performClick()
         rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.SCHEMA) }
         capture("android-expert-v2-schema.png")
-        rule.onNodeWithTag("expert_tab_exits").performClick()
-        rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.EXITS) }
-        capture("android-expert-v2-configs.png")
         rule.onNodeWithTag("expert_tab_simulation").performClick()
         rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.SIMULATION) }
         capture("android-expert-v2-rules.png")
-        // N3: «События» is the fifth section of the bottom menu, no ⓘ in the top bar.
+        rule.onNodeWithTag("expert_tab_overview").performClick()
+        rule.onNodeWithTag("expert_tile_exits").performClick()
+        rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.EXITS) }
+        capture("android-expert-v2-configs.png")
         rule.onNodeWithTag("expert_tab_journal").performClick()
         rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.JOURNAL) }
         capture("android-expert-v2-events.png")
         // Journal + ⚙ always in Expert top bar (same as VPN); settings are not ⋮-only.
-        rule.onNodeWithTag("expert_diag").assertIsDisplayed()
         rule.onNodeWithTag("expert_settings").assertIsDisplayed()
         rule.onNodeWithTag("expert_settings").performClick()
         rule.runOnIdle { assertThat(settings).isEqualTo(1) }
         rule.onNodeWithTag("expert_more").performClick()
+        rule.onNodeWithTag("expert_diag").assertIsDisplayed()
         rule.onNodeWithTag("expert_menu_safety").assertIsDisplayed()
     }
 
@@ -125,6 +126,7 @@ class ExpertChromeTest {
                 )
             }
         }
+        rule.onNodeWithTag("expert_more").performClick()
         rule.onNodeWithTag("expert_diag").performClick()
         rule.onNodeWithTag("expert_settings").performClick()
         rule.runOnIdle {
@@ -150,7 +152,7 @@ class ExpertChromeTest {
                     HomeScreen(
                         state = HomeUiState(loading = false, engineAvailable = true),
                         onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                        onOpenRoutes = {}, onRefreshHop = {}, onOpenExpert = { expert = true },
+                        onRefreshHop = {}, onOpenExpert = { expert = true },
                     )
                 }
             }
@@ -208,26 +210,29 @@ class ExpertChromeTest {
     }
 
     @Test
-    fun splashShowsOnlyOnFirstEntry() {
-        val context: Context = rule.activity.applicationContext
-        context.getSharedPreferences("lernet_ui", Context.MODE_PRIVATE).edit().clear().commit()
+    fun frameLightingLetsTheFirstTapThroughAtBothMotionSettings() {
         rule.mainClock.autoAdvance = false
-        var first: ExpertSplashState? = null
+        var reduced by mutableStateOf(false)
+        var section by mutableStateOf(ExpertSection.OVERVIEW)
         rule.setContent {
             LerNetTheme {
-                val s = rememberExpertSplash(context)
-                first = s
-                if (s.visible) ExpertSplash()
+                app.lernet.ui.controls.InstrumentAppearance(100, reduced) {
+                    ExpertScreen(ExpertUiState(runtime = ExpertRuntimeState(saved = NetworkPolicy()), inventory = bundle),
+                        remember { SnackbarHostState() }, {}, {}, {}, {}, {}, false,
+                        selectedSection = section, onSectionChange = { section = it }, frameAnimateIn = true)
+                }
             }
         }
-        rule.mainClock.advanceTimeBy(950)
-        rule.onNodeWithTag("expert_splash").assertExists()
-        rule.onNodeWithText("Эксперт").assertExists()
-        capture("android-expert-v2-splash.png")
-        assertThat(first!!.firstEntry).isTrue()
-        rule.mainClock.advanceTimeBy(EXPERT_SPLASH_MS + 100)
-        rule.onNodeWithTag("expert_splash").assertDoesNotExist()
-        assertThat(ExpertSplashMemory.seen(context)).isTrue()
+        for (reduce in listOf(false, true)) {
+            rule.runOnIdle { reduced = reduce; section = ExpertSection.OVERVIEW }
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithTag("expert_splash").assertDoesNotExist()
+            rule.onNodeWithTag("expert_tab_overview").assertIsSelected()
+            capture(if (reduce) "android-expert-reduced-frame.png" else "android-expert-live-frame.png")
+            rule.onNodeWithTag("expert_tab_schema").assertIsDisplayed().performTouchInput { click(center) }
+            rule.mainClock.advanceTimeByFrame()
+            rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.SCHEMA) }
+        }
     }
 
     private fun capture(name: String, dialog: Boolean = false) {

@@ -91,7 +91,7 @@ object PolicyConfigAssembler {
     const val DIRECT_DNS_TAG = "dns-direct"
     const val IPV6_TUN_ADDRESS = "fdfe:dcba:9876::1/126"
     private val json = Json
-    private val DNS_ACTION_FIELDS = setOf(
+    internal val DNS_ACTION_FIELDS = setOf(
         "action", "server", "strategy", "disable_cache", "disable_optimistic_cache", "rewrite_ttl", "timeout",
         "client_subnet", "remove_client_subnet", "method", "no_drop", "rcode", "answer", "ns", "extra",
         "race", "speculative", "tag",
@@ -284,7 +284,9 @@ object PolicyConfigAssembler {
                 put("final", DIRECT_DNS_TAG)
                 // Windows can select different upstreams for the same name (NRPT/multiple adapters).
                 // The OS keeps its own cache; never mix those answers in a generation-wide cache.
-                if (platform == EnginePlatform.WINDOWS) put("disable_cache", true)
+                if (platform == EnginePlatform.WINDOWS || program.rules.any {
+                        containsField(it.condition, setOf(app.lernet.routing.ConnectionNetworkSelector.FIELD))
+                    }) put("disable_cache", true)
                 put("timeout", "30s")
                 put("reverse_mapping", true)
             }
@@ -687,7 +689,9 @@ object PolicyConfigAssembler {
                     } else if (protected && type !in setOf("local", "dhcp", "fakeip")) {
                         put("detour", JsonPrimitive(tag))
                         put("domain_resolver", JsonPrimitive(BOOTSTRAP_DNS_TAG))
-                    } else if (detour != null && resolution.folder) {
+                    } else if (detour != null && (resolution.folder || profileDns == DnsPolicy.TUNNEL)) {
+                        // The tunnel DNS servers are generated for this physical exit. Only PROFILE refers
+                        // to outbound tags from the user's JSON, which may have any name.
                         put("detour", JsonPrimitive(tag))
                     } else if (detour != null) {
                         val mapped = outboundTagsByExit[tag]?.get(detour) ?: throw AssemblyProblem("DNS: выход DNS конфига отсутствует")

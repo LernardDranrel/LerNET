@@ -1,6 +1,8 @@
 package app.lernet.routing.policy
 
 import app.lernet.routing.GeoRuleSets
+import app.lernet.routing.ConnectionNetworkFacts
+import app.lernet.routing.ConnectionNetworkSelector
 import java.util.Locale
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -22,6 +24,8 @@ data class PolicySimulationInput(
     val sourcePort: Int? = null,
     val geoCountry: String? = null,
     val ruleSetMatches: Map<String, Boolean> = emptyMap(),
+    val connection: ConnectionNetworkFacts = ConnectionNetworkFacts(),
+    val connectionObserved: Boolean = true,
 )
 
 enum class PolicyMatchResult { MATCH, NO_MATCH, UNKNOWN }
@@ -125,6 +129,12 @@ object PolicyFlowMatcher {
     }
 
     private fun field(key: String, value: JsonElement, input: PolicySimulationInput): PolicyConditionMatch {
+        if (key == ConnectionNetworkSelector.FIELD) {
+            if (!input.connectionObserved) return unknown("Сеть подключения не записана для этого соединения")
+            val selector = (value as? JsonObject)?.let(ConnectionNetworkSelector::fromRuntime)
+                ?: return unknown("Некорректное условие сети подключения")
+            return booleanMatch(selector.matches(input.connection))
+        }
         val values = strings(value) ?: return unknown("Формат поля $key")
         return when (key) {
             "domain" -> known(input.domain, "Домен") { domain -> values.any { it == normalizeDomain(domain) } }

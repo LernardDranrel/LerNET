@@ -55,7 +55,11 @@ class QuickPanelActivityTest {
             profiles = listOf(profile("a", "Основной"), profile("b", "Резерв")), rules = emptyList(), selectedProfileId = "a"))
         org.robolectric.Shadows.shadowOf(activity.contentResolver).registerInputStream(uri, archive.byteInputStream())
         rule.runOnIdle { home.importTransfer(uri) }
-        awaitState { home.state.value.profiles.size == 2 }
+        awaitState {
+            val stored = home.state.value
+            stored.profiles.size == 2 && stored.profiles.all { it.selectedOutbound() != null } &&
+                stored.settings.activeProfileId == stored.profiles.firstOrNull { it.name == "Основной" }?.id
+        }
     }
 
     @Test fun consentDenialStopLateGrantAndVerifiedReplacementUseTheOriginalClick() {
@@ -99,6 +103,7 @@ class QuickPanelActivityTest {
             rule.runOnUiThread { activity.setContent { activity.Panel(home) } }
             rule.waitForIdle()
             seed(home)
+            awaitState { signals.subscriptionCount.value > 0 }
             val primary = home.state.value.profiles.single { it.name == "Основной" }
             val reserve = home.state.value.profiles.single { it.name == "Резерв" }
             fun connectPrimary() {
@@ -106,7 +111,7 @@ class QuickPanelActivityTest {
                     val (owner, _) = repo.routingOwnerForProfile(primary.id)
                     controller.connect(primary, repo.ensureDefaultElse(owner), RunMode.PROXY)
                 }
-                try { awaitState { home.state.value.snapshot.vpnStatus == VpnStatus.CHECKING } } catch (failure: AssertionError) {
+                try { awaitState { home.state.value.snapshot.vpnStatus == VpnStatus.CHECKING } } catch (failure: ComposeTimeoutException) {
                     throw AssertionError("Expected controlled primary, UI=${home.state.value.snapshot.vpnStatus}, " +
                         "engine=${controller.snapshot.value.vpnStatus}, cause=${controller.snapshot.value.cause?.labelRu()}, starts=${started.size}", failure)
                 }

@@ -14,13 +14,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
-/** Reuses the source itself as the target for renaming, its location for moving, and the meter for probing. */
+/** The shelf opens a single service panel; each operation has its own visible control. */
 @Composable
 fun CassetteBench(name: String, protocol: String, location: String, measurement: String,
     probing: Boolean, close: () -> Unit, probe: () -> Unit, copy: () -> Unit,
     edit: (() -> Unit)?, rules: (() -> Unit)?, rename: ((String) -> Unit)?,
     move: (() -> Unit)?, remove: (() -> Unit)?, select: (() -> Unit)? = null,
-    earlier: (() -> Unit)? = null, later: (() -> Unit)? = null) {
+    earlier: (() -> Unit)? = null, later: (() -> Unit)? = null, measurementDetail: String? = null) {
     var naming by remember(name) { mutableStateOf(false) }
     if (naming && rename != null) {
         NameplateDialog("Имя конфига", name, "Сохранить", { naming = false }) {
@@ -29,32 +29,38 @@ fun CassetteBench(name: String, protocol: String, location: String, measurement:
         }
         return
     }
-    InstrumentDialog(onDismissRequest = close, title = { Text("Действия с конфигом") }, text = {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Column(Modifier.fillMaxWidth().instrumentPlate(true).padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                val nameplate = if (rename == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Переименовать") { naming = true }
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CassetteFace("Конфиг", name, protocol, modifier = Modifier.widthIn(max = 340.dp), choose = nameplate)
-                }
-                InstrumentJackRow("Папка", "", location, move ?: {}, enabled = move != null)
-                Row(Modifier.fillMaxWidth().background(LightGuide.well, InstrumentShapes.small)
-                    .border(1.dp, LightGuide.rim, InstrumentShapes.small).clickable(enabled = !probing, role = Role.Button,
-                        onClickLabel = "Проверить связь", onClick = probe).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("ДО СЕРВЕРА", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
-                        Text(if (probing) "Измерение…" else measurement, color = LightGuide.phosphor)
+    InstrumentDialog(onDismissRequest = close, title = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            LibraryMediaGlyph(false)
+            Column(Modifier.weight(1f)) {
+                Text(name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (protocol.isNotBlank()) Text(protocol, style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+            }
+        }
+    }, text = {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            InstrumentJackRow("Папка", "", location, move ?: {}, enabled = move != null)
+            Row(Modifier.fillMaxWidth().background(LightGuide.well, InstrumentShapes.small)
+                .border(1.dp, LightGuide.rim, InstrumentShapes.small).clickable(enabled = !probing, role = Role.Button,
+                    onClickLabel = "Проверить связь", onClick = probe).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("ПРОВЕРКА СВЯЗИ", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+                    Text(if (probing) "Измерение…" else measurement, color = LightGuide.phosphor)
+                    if (!probing && !measurementDetail.isNullOrBlank() && measurementDetail != measurement) {
+                        Text(measurementDetail, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
                     }
-                    Text("Проверить связь", style = MaterialTheme.typography.labelMedium, color = LightGuide.accent)
                 }
+                Text("Проверить связь", style = MaterialTheme.typography.labelMedium, color = LightGuide.accent)
             }
             GroupLegend("Настройка")
             edit?.let { InstrumentJackRow("Изменить конфиг", "Сервер и транспорт", "", it) }
             rules?.let { InstrumentJackRow("Правила", "Порядок и выходы", "", it) }
             GroupLegend("Библиотека")
+            if (rename != null) InstrumentJackRow("Переименовать", "", "", { naming = true })
             InstrumentJackRow(if (edit == null) "Скопировать себе" else "Создать копию", "", "", copy)
-            if (earlier != null && later != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                InstrumentAuxKey(earlier, Modifier.weight(1f)) { Text("↑ Выше") }
-                InstrumentAuxKey(later, Modifier.weight(1f)) { Text("↓ Ниже") }
+            if (earlier != null || later != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                InstrumentAuxKey({ earlier?.invoke() }, Modifier.weight(1f), enabled = earlier != null) { Text("↑ Выше") }
+                InstrumentAuxKey({ later?.invoke() }, Modifier.weight(1f), enabled = later != null) { Text("↓ Ниже") }
             }
             remove?.let { InstrumentAuxKey(it) { Text("Удалить конфиг", color = LightGuide.problem) } }
         }

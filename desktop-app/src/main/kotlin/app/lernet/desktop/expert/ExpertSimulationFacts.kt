@@ -14,6 +14,8 @@ internal fun ExpertConnection.simulationInput(): PolicySimulationInput = PolicyS
     destinationPort = destinationPort,
     sourcePort = sourcePort,
     geoCountry = geoCountry,
+    connection = physicalNetwork ?: app.lernet.routing.ConnectionNetworkFacts(),
+    connectionObserved = physicalNetwork != null,
 )
 
 /** Draft revisions can equal a saved revision while their contents differ. */

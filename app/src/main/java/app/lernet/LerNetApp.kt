@@ -33,7 +33,7 @@ class LerNetApp : Application() {
             appContext = applicationContext,
         )
         logStore.install()
-        app.lernet.vpn.DefaultNetworkMonitor.attach(getSystemService(android.net.ConnectivityManager::class.java))
+        app.lernet.vpn.DefaultNetworkMonitor.attach(this)
         CrashGuard.install(logStore)
         LerNetLog.i(TAG, "app start sdk=${Build.VERSION.SDK_INT} debugger=${Debug.isDebuggerConnected()}")
         CrashTrail.mark(

@@ -1,6 +1,7 @@
 package app.lernet.ui.controls
 
 import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.content.res.AssetManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -12,6 +13,19 @@ import app.lernet.engine.net.LocalGeoIp
 
 private val plates = WeakHashMap<AssetManager, MutableMap<String, ImageBitmap>>()
 private val locationIndexes = WeakHashMap<AssetManager, LocalGeoIp>()
+private val mechanismMeshes = WeakHashMap<AssetManager, CassetteMesh>()
+
+internal fun mechanismFrame(pixels: IntArray, width: Int, height: Int): ImageBitmap =
+    Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+
+@Composable internal fun instrumentMechanism(): CassetteMesh {
+    val assets = LocalContext.current.assets
+    return remember(assets) {
+        synchronized(mechanismMeshes) {
+            mechanismMeshes.getOrPut(assets) { CassetteMesh.read(assets.open("instrument/svetovod-mechanism.mesh.gz")) }
+        }
+    }
+}
 @Composable internal fun localInstrumentGeoIp(): LocalGeoIp {
     val assets = LocalContext.current.assets
     return remember(assets) { synchronized(locationIndexes) { locationIndexes.getOrPut(assets) { LocalGeoIp { assets.open("hop-geoip.idx") } } } }

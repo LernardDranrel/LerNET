@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,11 +32,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -42,7 +50,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +92,7 @@ internal fun DesktopModeTabs(
     val actions = LocalDesktopHeaderActions.current
     Column(Modifier.fillMaxWidth().instrumentRail().testTag("workspace_header")) {
       BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 13.dp, vertical = 4.dp), contentAlignment = Alignment.Center,
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 13.dp, vertical = 4.dp), contentAlignment = Alignment.Center,
       ) {
         val rightKeys = listOfNotNull(actions.inspector, actions.settings).size
         val keysWidth = (rightKeys * 40).dp
@@ -100,25 +113,7 @@ internal fun DesktopModeTabs(
             verticalAlignment = Alignment.CenterVertically) {
         val statusWidth = sideWidth - keysWidth
         if (status != null && status.text.isNotBlank() && statusWidth >= 32.dp) {
-            val color = when (status.tone) {
-                StatusTone.OK -> LightGuide.success
-                StatusTone.PROGRESS -> LightGuide.accent
-                StatusTone.PROBLEM -> LightGuide.problem
-                StatusTone.HOLD -> LightGuide.hold
-                StatusTone.NEUTRAL -> LightGuide.muted
-            }
-            Row(
-                Modifier.widthIn(max = minOf(145.dp, statusWidth)).background(LightGuide.well, InstrumentShapes.small)
-                    .border(1.dp, LightGuide.rim, InstrumentShapes.small).semantics { contentDescription = status.text }
-                    .then(if (onStatusClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onStatusClick) else Modifier)
-                    .padding(horizontal = 7.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Box(Modifier.size(7.dp).background(color, CircleShape))
-                if (statusWidth >= 78.dp) Text(status.text, color = LightGuide.ink, fontSize = 11.sp,
-                    lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            WorkspaceStatusLamp(status, minOf(145.dp, statusWidth), onStatusClick)
         }
         actions.inspector?.let { PanelToggle(false, actions.inspectorDocked, it) }
         actions.settings?.let { open -> InstrumentIconKey(open, Modifier.size(36.dp).testTag("top_settings")
@@ -126,6 +121,51 @@ internal fun DesktopModeTabs(
         }
       }
       HorizontalDivider(color = LightGuide.rim)
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun WorkspaceStatusLamp(status: WorkspaceStatus, available: Dp, open: (() -> Unit)?) {
+    val density = LocalDensity.current
+    val style = LocalTextStyle.current.merge(TextStyle(fontSize = 11.sp, lineHeight = 14.sp))
+    val textWidth = rememberTextMeasurer().measure(status.text, style, maxLines = 1, softWrap = false).size.width
+    val showText = with(density) {
+        // Two side insets, the lamp and the gap each use seven dp.
+        textWidth <= available.roundToPx() - 4 * 7.dp.roundToPx()
+    }
+    val color = when (status.tone) {
+        StatusTone.OK -> LightGuide.success
+        StatusTone.PROGRESS -> LightGuide.accent
+        StatusTone.PROBLEM -> LightGuide.problem
+        StatusTone.HOLD -> LightGuide.hold
+        StatusTone.NEUTRAL -> LightGuide.muted
+    }
+    var focused by remember { mutableStateOf(false) }
+    TooltipArea(tooltip = { if (!showText && !focused) HoverHint(status.text) }) {
+        Box {
+            Row(
+                (if (showText) Modifier.widthIn(max = available) else Modifier.size(32.dp)).heightIn(min = 32.dp)
+                    .testTag("workspace_status").onFocusChanged { focused = it.isFocused }
+                    .clip(InstrumentShapes.small).background(LightGuide.well)
+                    .border(1.dp, if (focused) LightGuide.accent else LightGuide.rim, InstrumentShapes.small)
+                    .semantics { contentDescription = status.text }
+                    .then(if (open == null) Modifier.focusable() else Modifier.clickable(role = Role.Button, onClick = open))
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+            ) {
+                Box(Modifier.size(7.dp).background(color, CircleShape))
+                if (showText) Text(status.text, style = style, color = LightGuide.ink, maxLines = 1, softWrap = false)
+            }
+            if (!showText && focused) {
+                Box(Modifier.align(Alignment.BottomEnd)) {
+                    Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, with(density) { 3.dp.roundToPx() })) {
+                        HoverHint(status.text)
+                    }
+                }
+            }
+        }
     }
 }
 

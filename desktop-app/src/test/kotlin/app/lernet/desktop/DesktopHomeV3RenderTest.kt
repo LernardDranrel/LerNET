@@ -1,6 +1,7 @@
 package app.lernet.desktop
 
 import app.lernet.engine.text.SettingsWords
+import app.lernet.ui.controls.EndpointObservation
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +31,30 @@ import org.junit.Test
 /** Mockup 03 / 10 on Windows: permanent config column, round button in the centre, cards with real data only. */
 @OptIn(ExperimentalComposeUiApi::class)
 class DesktopHomeV3RenderTest {
+    @Test
+    fun `path inspector uses only the source and stage that were measured`() {
+        val saved = StoredState(selectedProfileId = "office")
+        val state = DesktopUiState(saved = saved, probes = mapOf(
+            "office" to ProbeResult(message = "Соединение отклонено"),
+            "reserve" to ProbeResult(latencyMs = 37),
+        ))
+        assertThat(state.inspectorEndpoint(null)).isEqualTo(EndpointObservation.NoAnswer("Соединение отклонено"))
+        assertThat(state.inspectorEndpoint("reserve")).isEqualTo(EndpointObservation.Answer(37))
+        assertThat(state.inspectorEndpoint("unknown")).isNull()
+        val swapped = state.copy(saved = saved.copy(selectedProfileId = "reserve"))
+        assertThat(swapped.inspectorEndpoint(null)).isEqualTo(EndpointObservation.Answer(37))
+
+        fun observation(probe: ProbeResult) = state.copy(probes = mapOf("office" to probe)).inspectorEndpoint(null)
+        assertThat(observation(ProbeResult())).isNull()
+        assertThat(observation(ProbeResult(checking = true))).isEqualTo(EndpointObservation.Checking)
+        assertThat(observation(ProbeResult(budgetWaitMs = 500))).isEqualTo(EndpointObservation.Checking)
+        assertThat(observation(ProbeResult(latencyMs = 126, latencyIsEndToEnd = true))).isNull()
+        assertThat(observation(ProbeResult(checking = true, latencyIsEndToEnd = true))).isNull()
+        val udp = ProbeResult(message = "UDP-конфиг заранее не проверить", directCheckUnavailable = true)
+        assertThat(observation(udp)).isNull()
+        assertThat(configCheckLine(udp)?.tone).isEqualTo(app.lernet.engine.text.ConfigCheckWords.Tone.NEUTRAL)
+    }
+
     private fun sample(): StoredState {
         fun profile(id: String, name: String, group: String?) = StoredProfile(id, name, "VLESS",
             listOf(StoredOutbound("o-$id", "proxy", "vless",
@@ -67,8 +92,8 @@ class DesktopHomeV3RenderTest {
         try {
             shot(scene, "windows-v3-home")
             val all = texts(scene)
-            listOf("Конфиги · 4", "Работа", "Дом", "Отключено", "Правила", "Журнал",
-                "Пропущенные условия", "Сеть").forEach { assertThat(all).contains(it) }
+            listOf("Конфиги · 4", "Работа", "Дом", "Отключено", "Правила", "Диагностика",
+                "Разрез гнезда", "Схема", "Сеть", "Пропущенные условия").forEach { assertThat(all).contains(it) }
             assertThat(all).doesNotContain("Последние запросы")
             assertThat(all).doesNotContain("Режим подключения")
             assertThat(all.any { "Telegram с телефона" in it && "не работает" in it }).isTrue()
@@ -91,7 +116,7 @@ class DesktopHomeV3RenderTest {
             Row(Modifier.fillMaxSize().padding(22.dp)) {
                 ProfileHome(controller.state.value.saved, TunnelSnapshot(TunnelStatus.RUNNING), app.lernet.engine.policy.VpnStatus.NO_CONFIG, emptyMap(), null, TraceSnapshot(),
                     controller, {}, localProxy = null, tried = report, diagnostics = CoreDiagnostics(connections = history),
-                    onOpenRules = {}, onOpenJournal = {})
+                    onOpenRules = {})
             }
         })
         try {

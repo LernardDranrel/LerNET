@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lernet.desktop.RouteEditorCanvas
+import app.lernet.desktop.inspectorOrigin
 import app.lernet.desktop.RouteEditorPositioned
 import app.lernet.desktop.RouteMapOverview
 import app.lernet.desktop.routeEditorDrag
@@ -228,7 +229,7 @@ private fun BranchCard(
     val tone = if (inactive) ExpertColors.muted else kind.signal
     Box(Modifier.size(cardWidth.dp, cardHeight.dp).chipHousing(selected, kind), contentAlignment = Alignment.CenterStart) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).fillMaxHeight().then(drag).selectable(selected, role = Role.Button, onClick = select)
+            Row(Modifier.weight(1f).fillMaxHeight().then(drag).inspectorOrigin().selectable(selected, role = Role.Button, onClick = select)
                 .padding(start = 8.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BranchIcon(kind, tone)

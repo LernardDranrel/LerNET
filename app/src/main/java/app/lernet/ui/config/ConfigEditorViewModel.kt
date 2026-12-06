@@ -332,7 +332,7 @@ class ConfigEditorViewModel @Inject constructor(
 
     private fun save() {
         val current = _state.value
-        if (current.saving || locked()) return
+        if (!current.dirty || current.saving || locked()) return
         val error = validate(current)
         if (error != null) {
             _state.update { it.copy(fieldError = error) }

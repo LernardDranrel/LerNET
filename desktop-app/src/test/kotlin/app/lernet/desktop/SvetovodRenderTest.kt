@@ -1,0 +1,98 @@
+package app.lernet.desktop
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import app.lernet.ui.controls.CassetteMechanismButton
+import app.lernet.ui.controls.CassetteMesh
+import app.lernet.ui.controls.RouteMapCamera
+import app.lernet.ui.controls.mappedLegs
+import app.lernet.ui.routes.RouteMapHop
+import java.io.File
+import org.jetbrains.skia.EncodedImageFormat
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(ExperimentalComposeUiApi::class)
+class SvetovodRenderTest {
+    private val hops = listOf(
+        RouteMapHop(1, "84.200.69.80", "DE", 24),
+        RouteMapHop(2, null, null, null),
+        RouteMapHop(3, "8.8.8.8", "US", 61),
+        RouteMapHop(4, "1.1.1.1", "AU", 92),
+    )
+
+    @Test
+    fun missingHopBreaksTheLineAndZoomAnchorsTheActualCountry() {
+        val legs = mappedLegs(hops)
+        assertTrue(legs.take(3).all { it.isEmpty() })
+        assertEquals(2, legs.last().size)
+        val point = requireNotNull(hops[2].position)
+        val small = Size(318f, 226f)
+        val camera = RouteMapCamera.fit(hops).zoomBy(1.7f)
+        val p = camera.project(small).pixel(point)
+        assertTrue(p.x.isFinite() && p.y.isFinite())
+        val moved = camera.pan(androidx.compose.ui.geometry.Offset(20f, 0f), camera.project(small).world)
+        assertTrue(moved.project(small).pixel(point).x >= p.x)
+    }
+
+    @Test
+    fun realBlenderMeshRespondsToRotationAndOpensTheExplodedView() {
+        val resource = requireNotNull(javaClass.getResourceAsStream("/instrument/svetovod-mechanism.mesh.gz"))
+        val geometry = CassetteMesh.read(resource)
+        val area = Size(392f, 255f)
+        val closed = geometry.view(-.15f, -.55f, 0f, area)
+        val open = geometry.view(-.15f, -.55f, 1f, area)
+        val rotated = geometry.view(.55f, -.21f, 1f, area)
+        assertTrue(closed.size > 2000)
+        assertNotEquals(closed, open)
+        assertNotEquals(open, rotated)
+        assertTrue(rotated.zipWithNext().all { (a, b) -> a.depth <= b.depth })
+        val scene = ImageComposeScene(740, 670, Density(1f)) {
+            MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                Surface { Box(Modifier.fillMaxSize()) { CassetteMechanismButton() } }
+            }
+        }
+        try {
+            scene.render(0).close()
+            click(scene, "cassette_cutaway")
+            capture(scene, "windows-cassette-assembled", 70)
+            click(scene, "cassette_explode_true")
+            scene.render(180_000_000L).close()
+            capture(scene, "windows-cassette-cutaway", 550)
+            assertTrue(node(scene, "cassette_explode_true").config[SemanticsProperties.Selected])
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun node(scene: ImageComposeScene, tag: String): SemanticsNode {
+        fun flatten(it: SemanticsNode): List<SemanticsNode> = listOf(it) + it.children.flatMap(::flatten)
+        return scene.semanticsOwners.flatMap { flatten(it.unmergedRootSemanticsNode) }
+            .first { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+    }
+
+    private fun click(scene: ImageComposeScene, tag: String) {
+        assertTrue(node(scene, tag).config[SemanticsActions.OnClick].action!!.invoke())
+    }
+
+    private fun capture(scene: ImageComposeScene, name: String, timeMs: Long) {
+        scene.render(timeMs * 1_000_000L).use { image ->
+            requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { data ->
+                val file = File("build/reports/ui/svetovod/$name.png")
+                file.parentFile?.mkdirs()
+                file.writeBytes(data.bytes)
+            }
+        }
+    }
+}

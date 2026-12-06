@@ -716,6 +716,7 @@ class ExpertAndroidEngine @Inject constructor(
                         sniffedProtocol = ExpertNativeJson.string(flow, "protocol"),
                         inspection = FlowInspection.fromNative(flow),
                         geoCountry = ExpertNativeJson.string(flow, "geo_country"),
+                        physicalNetwork = app.lernet.routing.ConnectionNetworkFacts.fromNative(flow["physical_network"]),
                         observedAtMs = observedAtMs,
                         lastUpdateAtMs = ExpertNativeJson.long(flow, "updated_ms")?.takeIf { it > 0 },
                         closedAtMs = ExpertNativeJson.long(flow, "closed_ms")?.takeIf { it > 0 },

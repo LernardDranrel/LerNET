@@ -103,7 +103,6 @@ fun HomeScreen(
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiag: () -> Unit,
-    onOpenRoutes: (String) -> Unit,
     onRefreshHop: () -> Unit,
     onOpenExpert: (() -> Unit)? = null,
     expertActive: Boolean = false,
@@ -112,6 +111,10 @@ fun HomeScreen(
     onAddConfig: () -> Unit = onOpenDrawer,
     onFirstImport: (String) -> Unit = { onAddConfig() },
     onRestore: () -> Unit = onOpenDrawer,
+    onChooseSource: () -> Unit = onOpenDrawer,
+    onOpenTrace: (() -> Unit)? = null,
+    onOpenRoutes: ((String) -> Unit)? = null,
+    onOpenNetwork: (() -> Unit)? = null,
 ) {
     val snapshot = state.snapshot
     var confirmExit by remember { mutableStateOf(false) }
@@ -133,7 +136,8 @@ fun HomeScreen(
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical),
         topBar = {
             Column {
-                app.lernet.ui.nav.WorkspaceToolbar(false, onOpenDrawer, onOpenDiag, onOpenSettings, {}, onOpenExpert)
+                app.lernet.ui.nav.WorkspaceToolbar(false, onOpenDrawer, onOpenDiag.takeIf { state.profiles.isEmpty() },
+                    onOpenSettings, {}, onOpenExpert)
                 if (expertActive && onOpenExpert != null) InstrumentAuxKey(onClick = onOpenExpert, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.expert_active_on_simple))
                 }
@@ -143,9 +147,11 @@ fun HomeScreen(
         HomeBody(
             state = state,
             onIntent = onIntent,
-            onOpenDrawer = onOpenDrawer,
-            onOpenRoutes = onOpenRoutes,
+            onOpenDrawer = onChooseSource,
             onRefreshHop = onRefreshHop,
+            onOpenTrace = onOpenTrace,
+            onOpenRoutes = onOpenRoutes,
+            onOpenNetwork = onOpenNetwork,
             onOpenDiag = onOpenDiag,
             showCrashBanner = showCrashBanner,
             modifier = Modifier.padding(padding),
@@ -160,8 +166,10 @@ private fun HomeBody(
     state: HomeUiState,
     onIntent: (HomeIntent) -> Unit,
     onOpenDrawer: () -> Unit,
-    onOpenRoutes: (String) -> Unit,
     onRefreshHop: () -> Unit,
+    onOpenTrace: (() -> Unit)?,
+    onOpenRoutes: ((String) -> Unit)?,
+    onOpenNetwork: (() -> Unit)?,
     onOpenDiag: () -> Unit,
     showCrashBanner: Boolean,
     modifier: Modifier = Modifier,
@@ -174,6 +182,7 @@ private fun HomeBody(
     val vpn = snapshot.vpnStatus
     val stop = app.lernet.ui.controls.confirmedSessionStop(vpn, snapshot.activeProfileId) { onIntent(HomeIntent.Disconnect) }
     val selectedFolder = state.groups.firstOrNull { it.id == state.settings.selectedFolderId }
+    val path = state.selectedPathEvidence()
     val emptyFolder = selectedFolder?.takeIf { folder -> folder.subscriptionUrl == null && state.profiles.none { it.id in folder.profileIds } }
     if ((state.profiles.isEmpty() || emptyFolder != null) && vpn.action == VpnAction.CONNECT) {
         FirstProfilePanel(onFirstImport, { onIntent(HomeIntent.CreateGroup(it)) }, onRestore,
@@ -203,7 +212,7 @@ private fun HomeBody(
             .padding(horizontal = metrics.gutter, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
-        InstrumentHeading("Подключение")
+        InstrumentHeading(stringResource(R.string.svetovod_console), action = { app.lernet.ui.controls.CassetteMechanismButton() })
         ConnectionHero(
             vpn = vpn,
             status = when (vpn) {
@@ -219,13 +228,13 @@ private fun HomeBody(
             onToggle = { if (vpn.action == VpnAction.DISCONNECT) stop() else onIntent(HomeIntent.ToggleConnect) },
             // Holding: «Выключить VPN» is right below; failed: the error card has «Повторить».
             showAction = snapshot.tried == null && vpn != VpnStatus.FAILED && vpn != VpnStatus.STOPPING,
+            runningSinceEpochMs = snapshot.runningSinceEpochMs.takeIf { snapshot.state == ConnectionState.CONNECTED },
         ) {
             ProfileLine(
             name = selectedFolder?.name ?: state.activeProfile?.name,
             group = state.groups.firstOrNull { state.activeProfile?.id in it.profileIds },
             empty = state.profiles.isEmpty(),
             onChange = onOpenDrawer,
-            onRules = homeRouteOwnerId(state)?.let { ownerId -> { onOpenRoutes(ownerId) } },
             proxyMode = state.effectiveMode == RunMode.PROXY,
             sourceId = selectedFolder?.let { "folder/${it.id}" } ?: "profile/${state.activeProfile?.id.orEmpty()}",
             folderSource = selectedFolder != null,
@@ -233,10 +242,26 @@ private fun HomeBody(
                 state.groups.firstOrNull { profile.id in it.profileIds }?.connection?.countries?.get(profile.id)
             },
             outboundJson = state.activeProfile?.selectedOutbound()?.singBoxJson,
-            latencyMs = snapshot.serverTcpMs?.takeIf { snapshot.activeProfileId == state.activeProfile?.id && isSessionActive(snapshot.state) }
-                ?: state.probes[state.activeProfile?.id]?.tcpMs,
-            verified = vpn == VpnStatus.ONLINE && snapshot.activeProfileId == state.activeProfile?.id,
-            activeExit = state.profiles.firstOrNull { it.id == snapshot.activeProfileId && isSessionActive(snapshot.state) }?.name,
+            latencyMs = path.serverMs,
+            verified = path.session?.vpnStatus == VpnStatus.ONLINE,
+            activeExit = path.session?.activeProfileId?.let { id -> state.profiles.firstOrNull { it.id == id }?.name },
+            )
+        }
+        val owner = homeRouteOwnerId(state)
+        val inspectExit = app.lernet.ui.nav.LocalOpenInspector.current
+        if (owner != null && onOpenRoutes != null && onOpenNetwork != null) {
+            app.lernet.ui.controls.ConnectionPathStrip(
+                network = if (snapshot.waitingForNetwork) "Нет связи" else "Исходная сеть",
+                scheme = selectedFolder?.name ?: "Правила профиля",
+                exit = when {
+                    vpn == VpnStatus.OFF -> "Отключён"
+                    liveMode == RunMode.PROXY -> "Через прокси"
+                    vpn == VpnStatus.ONLINE -> "Через VPN"
+                    else -> "Состояние сеанса"
+                },
+                openNetwork = onOpenNetwork,
+                openScheme = { onOpenRoutes(owner) },
+                openExit = inspectExit,
             )
         }
         // Audit H7: one zone, most important first; the rest fold behind «Ещё N».
@@ -302,7 +327,7 @@ private fun HomeBody(
             ProfileDnsPanel(profile.dnsJson, profile.selectedOutbound()?.tag ?: "proxy",
                 profile.dnsPolicy, state.settings.engineDefaults.directDnsServer)
         }
-        if (!holding && !noConfigs) LinkCard(state, onIntent, hopSnapshot, onRefreshHop)
+        if (!holding && !noConfigs) LinkCard(state, path, onIntent, hopSnapshot, onRefreshHop, onOpenTrace)
         JournalRow(onOpenDiag)
         if (!state.engineAvailable) {
             Text(

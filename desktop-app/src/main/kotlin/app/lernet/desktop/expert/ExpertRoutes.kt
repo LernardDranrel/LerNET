@@ -181,9 +181,9 @@ internal fun ExpertRoutes(
         },
         openChannel = { id -> editingChannel = state.draft.channels.firstOrNull { it.id == id } },
         highlighted = highlightedNodeIds,
-        inspector = { panelModifier, close, actualFocus, changeFocus ->
+        inspector = { panelModifier, dismissal, actualFocus, changeFocus ->
             val node = selected
-            BranchRuleInspector(node, branches, panelModifier, close, actualFocus, changeFocus,
+            BranchRuleInspector(node, branches, panelModifier, dismissal, actualFocus, changeFocus,
                 status = node?.let { ExpertPolicyEditing.inactiveReason(it, tree, state) },
                 destination = ExpertPolicyEditing.targetName(node?.target ?: rootOtherwise.target, state),
                 onEdit = { editing = node ?: rootOtherwise },
@@ -201,7 +201,7 @@ internal fun ExpertRoutes(
                         MapButton("Действия ▾", { more = true })
                         InstrumentMenu(more, { more = false }) {
                             if (canAddMissingOtherwise(tree, node)) InstrumentMenuItem(text = { Text("Добавить ИНАЧЕ") },
-                                onClick = { more = false; newOtherwise(node); close?.invoke() })
+                                onClick = { more = false; newOtherwise(node); dismissal.drawer?.invoke() })
                             if (!PolicyOtherwise.isOtherwise(node)) {
                                 listOf(-1 to "Выше", 1 to "Ниже").forEach { (delta, label) ->
                                     InstrumentMenuItem(text = { Text(label) }, enabled = canMovePolicyNode(tree, node, delta),
@@ -210,7 +210,7 @@ internal fun ExpertRoutes(
                                 InstrumentMenuItem(text = { Text(if (node.enabled) "Выключить ветку" else "Включить ветку") },
                                     onClick = { more = false; editPolicy(ExpertPolicyEditing.putNode(state.draft, tree.scope, node.copy(enabled = !node.enabled))) })
                                 InstrumentMenuItem(text = { Text("Удалить", color = ExpertColors.red) },
-                                    onClick = { more = false; deleting = node; close?.invoke() })
+                                    onClick = { more = false; deleting = node; dismissal.drawer?.invoke() })
                             }
                         }
                     }
