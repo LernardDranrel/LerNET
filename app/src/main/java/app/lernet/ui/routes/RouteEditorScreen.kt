@@ -476,7 +476,7 @@ private fun RouteTopBar(
                 Icon(LerNetSymbols.help(), contentDescription = stringResource(R.string.canvas_help))
             }
         },
-
+        minimumTitleWidth = 88.dp,
     )
 }
 

@@ -45,7 +45,7 @@ internal data class RouteMapOverview(
     fun fit(bounds: Rect, viewport: IntSize, density: Float, readable: Boolean): RouteCanvasTransform {
         val width = (viewport.width / density - 32f).coerceAtLeast(1f)
         val hasMiniature = viewport.width > 440 * density && viewport.height > 230 * density
-        val height = (viewport.height / density - if (hasMiniature) 68f else 25f).coerceAtLeast(1f)
+        val height = (viewport.height / density - if (hasMiniature) 100f else 25f).coerceAtLeast(1f)
         val whole = minOf(1.25f, width / bounds.width.coerceAtLeast(1f), height / bounds.height.coerceAtLeast(1f))
         val zoom = if (readable) maxOf(.90f, whole) else whole
         val anchor = cards[selected] ?: cards.getValue(origin)
@@ -54,7 +54,7 @@ internal data class RouteMapOverview(
             return if (high - low <= 2 * half) (high + low) / 2 else target.coerceIn(low + half, high - half)
         }
         val point = Offset(center(bounds.left, bounds.right, width, anchor.center.x), center(bounds.top, bounds.bottom, height, anchor.center.y))
-        val reserve = if (hasMiniature) 20f * density else 4f * density
+        val reserve = if (hasMiniature) 38f * density else 4f * density
         return RouteCanvasTransform(zoom, Offset(viewport.width / 2f, viewport.height / 2f - reserve) - point * (zoom * density))
     }
 }
