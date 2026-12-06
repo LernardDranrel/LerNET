@@ -46,18 +46,20 @@ fun TraceSurface(onBack: () -> Unit, onJournal: () -> Unit, content: @Composable
 @Composable
 private fun ServerTrace(hops: List<RouteMapHop>, revision: Int, onJournal: () -> Unit, loaded: (List<RouteMapHop>) -> Unit) {
     var importing by remember { mutableStateOf(false) }
-    InstrumentPlate(fasteners = hops.isEmpty(), modifier = Modifier.testTag("trace_exit_observations")) {
-        Text("После выхода VPN", style = MaterialTheme.typography.titleMedium)
-        Text(if (hops.isEmpty()) "Вставьте результат traceroute или tracert, выполненного на VPN-сервере."
-            else "На каждом переходе показан первый полученный ответ.",
-            style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted)
-        InstrumentActions(listOf(
-            InstrumentAction(if (hops.isEmpty()) "Вставить трассу" else "Заменить трассу", { importing = true }, tag = "trace_import"),
-            InstrumentAction("Журнал трафика", onJournal, tag = "trace_exit_journal"),
-        ))
-    }
-    if (hops.isNotEmpty()) key(revision) {
-        RouteWorldMap(hops, target = "Трасса с сервера", origin = "Измерение на выходе VPN")
+    val commands = listOf(
+        InstrumentAction(if (hops.isEmpty()) "Вставить трассу" else "Заменить трассу", { importing = true }, tag = "trace_import"),
+        InstrumentAction("Журнал трафика", onJournal, tag = "trace_exit_journal"),
+    )
+    if (hops.isEmpty()) {
+        InstrumentPlate(fasteners = true, modifier = Modifier.testTag("trace_exit_observations")) {
+            Text("Импорт трассы", style = MaterialTheme.typography.titleMedium, color = LightGuide.ink)
+            Text("Вставьте результат traceroute или tracert, выполненного на VPN-сервере.",
+                style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted)
+            InstrumentActions(commands)
+        }
+    } else {
+        key(revision) { RouteWorldMap(hops, target = "Трасса с сервера", origin = "Измерение на выходе VPN") }
+        InstrumentActions(commands)
     }
     if (importing) {
         var text by remember { mutableStateOf("") }

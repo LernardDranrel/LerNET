@@ -115,6 +115,7 @@ class HopMapInteractionTest {
         ui.onNodeWithTag("trace_import_text").performTextReplacement("1  10.1.0.1  1.51 ms\n2  * * *\n3  8.8.8.8  51 ms")
         ui.onNodeWithTag("trace_import_confirm").performClick()
         ui.onNodeWithText("Измерение на выходе VPN").assertIsDisplayed()
+        ui.onNodeWithTag("trace_play").assertIsDisplayed()
         ui.onNodeWithTag("route_hop_2").performClick()
         ui.onNodeWithText("Узел 2 · Без ответа").performScrollTo().assertIsDisplayed()
     }
