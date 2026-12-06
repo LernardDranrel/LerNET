@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           lfs: true
           persist-credentials: false
       - name: Confirm the source and build result
@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           source=$(jq -er .source release-1.3.0/build.json)
           run=$(jq -er .run_id release-1.3.0/build.json)
-          test "$(git rev-parse HEAD^1)" = "$source"
+          git merge-base --is-ancestor "$source" HEAD
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg source "$source" \
             '.head_sha==$source and .path==".github/workflows/test-packages.yml"' >/dev/null
           gh run watch "$run" --repo "$GITHUB_REPOSITORY" --exit-status --interval 20

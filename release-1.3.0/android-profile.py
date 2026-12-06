@@ -74,9 +74,7 @@ elif sys.argv[1] == "check":
          "the persisted selected profile")
 elif sys.argv[1] == "network":
     tap(find(named("Диагностика"), "Diagnostics on the upgraded console"))
-    tap(find(named("Сеть устройства"), "Device network report"))
-    find(lambda rows: next((r for r in rows if any(word in r.get("text", "").lower() for word in
-        ("снимок", "снимка", "сеть устройства", "анализ сети", "интерфейс"))), None),
-        "network report in the signed app")
+    tap(find(named("Анализ сети"), "Device network report"))
+    find(named("Оглавление"), "network report contents in the signed app")
 else:
     raise ValueError("Expected import, check or network")
