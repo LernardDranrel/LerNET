@@ -260,6 +260,7 @@ fun RoutePcbTerminal(
 ) {
     val light = socket?.light ?: PcbSocket.VPN.light
     val overview = zoom < .67f
+    val far = zoom < .46f
     BoxWithConstraints(modifier.semantics { contentDescription = title }) {
       Row(Modifier.fillMaxSize()
         .background(Brush.linearGradient(listOf(Color(0xFF4B624B), Color(0xFF273E32), Color(0xFF1D3028))), boardEdge)
@@ -276,10 +277,14 @@ fun RoutePcbTerminal(
                 drawCircle(light.copy(alpha = if (matched) .96f else if (enabled) .50f else .17f), radius)
             }
         }
-        if (!overview) Text(title, color = paper, fontSize = 14.sp, lineHeight = 16.sp,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+        if (far) {
+            LcdText(socket?.mark ?: "ВХОД", light, if (socket == null) 23f else 20f)
+        } else if (!overview) {
+            Text(title, color = paper, fontSize = 14.sp, lineHeight = 16.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+        }
       }
-      if (overview) RoutePcbCaption(title, selected, zoom,
+      if (overview && !far) RoutePcbCaption(title, selected, zoom,
           Modifier.align(Alignment.TopCenter).offset(y = maxHeight + 1.dp).width(maxWidth * .97f))
     }
 }

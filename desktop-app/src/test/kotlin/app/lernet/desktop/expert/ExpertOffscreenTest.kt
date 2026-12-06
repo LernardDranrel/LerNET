@@ -197,7 +197,8 @@ class ExpertOffscreenTest {
                     val fit = nodes(scene).firstOrNull { "Вписать" in texts(it) }
                     fit?.config?.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
                     repeat(4) { scene.render(0).close() }
-                    assertThat(nodes(scene).any { "Общий выход" in texts(it) }).isTrue()
+                    assertThat(nodes(scene).any { "Общий выход" in texts(it) ||
+                        "Общий выход" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }).isTrue()
                 }
             }
             assertThat(intents).isEmpty()
