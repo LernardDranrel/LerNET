@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,6 +17,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import app.lernet.ui.controls.CassetteMechanismButton
 import app.lernet.ui.controls.CassetteMesh
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.ProfileSelector
 import app.lernet.ui.controls.RouteMapCamera
 import app.lernet.ui.controls.mappedLegs
@@ -66,6 +70,30 @@ class SvetovodRenderTest {
             } finally {
                 scene.close()
             }
+        }
+    }
+
+    @Test
+    fun dialogKeysShareTheTallestLabelAtLargeType() {
+        val scene = ImageComposeScene(320, 570, Density(1f, 1.5f)) {
+            MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                InstrumentDialog({}, title = { Text("Журнал") },
+                    dismissButton = { InstrumentAuxKey({}, Modifier.testTag("dialog_close")) { Text("Закрыть") } },
+                    confirmButton = {
+                        InstrumentAuxKey({}, Modifier.testTag("dialog_save")) { Text("Сохранить последний журнал") }
+                    })
+            }
+        }
+        try {
+            capture(scene, "dialog-at-large-type", 60)
+            val close = node(scene, "dialog_close").boundsInRoot
+            val save = node(scene, "dialog_save").boundsInRoot
+            assertEquals(close.height, save.height, 1f)
+            assertEquals(close.width, save.width, 1f)
+            assertEquals(close.top, save.top, 1f)
+            assertTrue(save.height >= 48f)
+        } finally {
+            scene.close()
         }
     }
 

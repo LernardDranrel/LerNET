@@ -33,11 +33,12 @@ fun InstrumentDialog(onDismissRequest: () -> Unit, confirmButton: @Composable ()
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (dismissButton != null) Box(Modifier.weight(1f), propagateMinConstraints = true) { dismissButton() }
-                    Box(if (dismissButton != null) Modifier.weight(1f) else Modifier.fillMaxWidth(), propagateMinConstraints = true) {
-                        confirmButton()
+                if (dismissButton == null) {
+                    Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) { confirmButton() }
+                } else {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(Modifier.weight(1f).fillMaxHeight(), propagateMinConstraints = true) { dismissButton() }
+                        Box(Modifier.weight(1f).fillMaxHeight(), propagateMinConstraints = true) { confirmButton() }
                     }
                 }
             }
