@@ -22,7 +22,7 @@ internal fun mechanismFrame(pixels: IntArray, width: Int, height: Int): ImageBit
     val assets = LocalContext.current.assets
     return remember(assets) {
         synchronized(mechanismMeshes) {
-            mechanismMeshes.getOrPut(assets) { CassetteMesh.read(assets.open("instrument/svetovod-mechanism.mesh.gz")) }
+            mechanismMeshes.getOrPut(assets) { CassetteMesh.read(assets.open(CassetteMesh.ASSET_PATH)) }
         }
     }
 }

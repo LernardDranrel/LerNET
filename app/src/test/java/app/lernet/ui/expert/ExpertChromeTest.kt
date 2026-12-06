@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -232,6 +233,40 @@ class ExpertChromeTest {
             rule.onNodeWithTag("expert_tab_schema").assertIsDisplayed().performTouchInput { click(center) }
             rule.mainClock.advanceTimeByFrame()
             rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.SCHEMA) }
+        }
+    }
+
+    @Test
+    fun atlasSessionStates() {
+        val saved = NetworkPolicy()
+        val on = ExpertRuntimeState(saved = saved, phase = ExpertSessionPhase.RUNNING, desiredEnabled = true,
+            appliedPolicy = saved, appliedRevision = saved.revision, tun = TunIdentity("fixture"))
+        val cases = mapOf(
+            "ready" to on,
+            "starting" to on.copy(phase = ExpertSessionPhase.STARTING),
+            "checking" to on.copy(appliedRevision = null),
+            "timeout" to on.copy(networkReason = "Проверка пути не получила ответа"),
+            "offline" to on.copy(networkReason = "Исходная сеть недоступна"),
+            "stopping" to on.copy(phase = ExpertSessionPhase.STOPPING, desiredEnabled = false),
+            "stopFailed" to on.copy(phase = ExpertSessionPhase.FAILED, desiredEnabled = false,
+                networkReason = "Остановка туннеля не подтверждена"),
+        )
+        var state by mutableStateOf(on)
+        rule.setContent {
+            LerNetTheme {
+                app.lernet.ui.controls.InstrumentAppearance(100, true) {
+                    ExpertScreen(ExpertUiState(runtime = state, inventory = bundle),
+                        remember { SnackbarHostState() }, {}, {}, {}, {}, {}, false, selectedSection = ExpertSection.OVERVIEW)
+                }
+            }
+        }
+        for ((key, runtime) in cases) {
+            rule.runOnIdle { state = runtime }
+            val status = app.lernet.engine.policy.ExpertPult.status(runtime)
+            val headline = if (key == "stopFailed") "Остановка туннеля не подтверждена"
+                else app.lernet.engine.policy.ExpertPult.headline(status)
+            rule.onAllNodesWithText(headline)[0].assertIsDisplayed()
+            capture("android-expert-visual-$key.png")
         }
     }
 

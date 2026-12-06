@@ -116,6 +116,9 @@ internal class CassetteMesh private constructor(private val parts: List<List<Mes
     }
 
     companion object {
+        // AAPT expands assets ending in .gz and renames the entry. Keep the payload and path identical on both clients.
+        const val ASSET_PATH = "instrument/svetovod-mechanism.meshbin"
+
         fun read(source: InputStream): CassetteMesh = DataInputStream(GZIPInputStream(source).buffered()).use { input ->
             require(input.readInt() == 0x4c4e4d31) { "Invalid cassette mesh" }
             fun vertex() = Vertex3(input.readShort() / 4096f, input.readShort() / 4096f, input.readShort() / 4096f)

@@ -20,6 +20,6 @@ fun WorkspaceModeSwitch(
     reducedMotion: Boolean = false,
 ) {
     InstrumentTabs(listOf(false, true), expert, { if (it) expertLabel else vpnLabel }, onSelect,
-        modifier.semantics { contentDescription = description }, minKeyHeight = minSegmentHeight,
+        modifier.semantics { contentDescription = description }, minKeyHeight = minSegmentHeight, minKeyWidth = 79.dp,
         reducedMotion = reducedMotion || LocalInstrumentMotionReduced.current)
 }

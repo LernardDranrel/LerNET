@@ -106,10 +106,17 @@ class WorkspaceGeometryTest {
                         assertTrue(header.bottom - settings.bottom >= 4f)
                         val socket = requireNotNull(bounds("console_socket"))
                         val console = requireNotNull(bounds("home_center"))
-                        val expectedDiameter = if (console.width >= 566 * scale) (console.width * .25f).coerceIn(145f, 211f)
+                        val expectedDiameter = if (console.width >= 566 * scale) (console.width * .25f).coerceIn(145f, 190f)
                             else (console.width * .31f).coerceIn(91f, 128f)
                         assertEquals("power fits the faceplate at $width / $scale", expectedDiameter, socket.height, 1f)
                         assertEquals("the button is round at $width / $scale", socket.height, socket.width, 1f)
+                        val footer = requireNotNull(bounds("workspace_footer"))
+                        val keys = listOf("top_profiles", "top_routes", "top_diagnostics").map { requireNotNull(bounds(it)) }
+                        keys.forEach { key ->
+                            assertTrue("navigation hit area at $width / $scale: $key", key.height >= 48f)
+                            assertTrue(key.top >= footer.top && key.bottom <= footer.bottom)
+                            assertEquals(keys.first().width, key.width, 1f)
+                        }
                         if (width == 1280) {
                             val frame = scene.render(1_300_000_000L).use { image ->
                                 image.encodeToData(EncodedImageFormat.PNG)!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }

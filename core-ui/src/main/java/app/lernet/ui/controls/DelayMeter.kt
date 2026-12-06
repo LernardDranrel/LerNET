@@ -9,48 +9,78 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
-/** The face and needle share an orthographic Blender camera; only the TCP sample drives the moving part. */
+/** Fixed cabinet from the atlas, engraved scale and needle driven only by the measured sample. */
 @Composable
 internal fun DelayMeter(millis: Long?, inspect: (() -> Unit)?) {
-    val face = instrumentPlate("meter-face")
-    val scale = 10.0.pow(ceil(log10(maxOf(100.0, millis?.toDouble() ?: 0.0))))
-    val angle = androidx.compose.animation.core.animateFloatAsState(
-        if (millis == null || millis < 0) -55f else -53f + (millis / scale).toFloat().coerceIn(0f, 1f) * 106f,
+    val face = instrumentPlate("signal-face")
+    val sample = millis?.takeIf { it >= 0L }
+    val scale = 10.0.pow(ceil(log10(maxOf(100.0, sample?.toDouble() ?: 0.0))))
+    val fraction = androidx.compose.animation.core.animateFloatAsState(
+        ((sample ?: 0L) / scale).toFloat().coerceIn(0f, 1f),
         androidx.compose.animation.core.tween(if (LocalInstrumentMotionReduced.current) 0 else 240), label = "meter needle")
+    val textMeasurer = rememberTextMeasurer()
     val action = if (inspect == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Подробнее о замере", onClick = inspect)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 180.dp).fillMaxWidth().then(action).semantics(mergeDescendants = true) {
-            contentDescription = if (millis == null) "Задержка до сервера. Нет измерения" else "Задержка до сервера. $millis мс"
+        Column(Modifier.widthIn(max = 248.dp).fillMaxWidth().then(action).semantics(mergeDescendants = true) {
+            contentDescription = if (sample == null) "Задержка до сервера. Нет измерения" else "Задержка до сервера. $sample мс"
         }) {
             Canvas(Modifier.fillMaxWidth().aspectRatio(face.width.toFloat() / face.height)) {
-                val dest = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                drawImage(face, dstSize = dest)
-                // Pivot and scale are measured on the photographed instrument, inside its bezel.
-                val pivot = Offset(size.width * .515f, size.height * .755f)
-                val tip = pivot - Offset(0f, size.height * .572f)
-                rotate(angle.value, pivot) {
-                    val shadow = Offset(1.dp.toPx(), 1.dp.toPx())
-                    drawLine(androidx.compose.ui.graphics.Color(0x51502f20), pivot + shadow, tip + shadow, 2.dp.toPx())
-                    drawLine(androidx.compose.ui.graphics.Color(0xffa4422e), pivot, tip, 1.4.dp.toPx())
+                drawImage(face, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+                val unit = size.width / 720f
+                val pivot = Offset(360f, 329f) * unit
+                fun direction(progress: Float): Offset {
+                    val angle = Math.PI * (1.165 + .67 * progress)
+                    return Offset(cos(angle).toFloat(), sin(angle).toFloat())
                 }
-                drawCircle(androidx.compose.ui.graphics.Color(0xff424a46), size.height * .042f, pivot)
+                val type = TextStyle(color = Color(0xffe6e3d3), fontFamily = FontFamily.Monospace,
+                    fontSize = (size.width.toSp().value * .034f).sp)
+                for (i in 0..20) {
+                    val spoke = direction(i / 20f) * unit
+                    val major = i % 5 == 0
+                    drawLine(if (major) Color(0xffe1d3ac) else Color(0xffa1aaa5),
+                        pivot + spoke * (if (major) 197f else 211f), pivot + spoke * 224f,
+                        (if (major) 3f else 1.55f) * unit)
+                    if (major) {
+                        val mark = textMeasurer.measure((i / 20.0 * scale).toLong().toString(), type)
+                        val center = pivot + spoke * 168f
+                        drawText(mark, topLeft = center - Offset(mark.size.width / 2f, mark.size.height / 2f))
+                    }
+                }
+                val mark = textMeasurer.measure("ms", type.copy(color = LightGuide.muted))
+                drawText(mark, topLeft = Offset(pivot.x - mark.size.width / 2f, 250f * unit))
+                val tip = pivot + direction(fraction.value) * (224f * unit)
+                val shadow = Offset(4f, 5f) * unit
+                drawLine(Color(0xa0142222), pivot + shadow, tip + shadow, 8f * unit, StrokeCap.Round)
+                drawLine(if (sample == null) Color(0xff98a6a0) else Color(0xffeec786), pivot, tip, 5f * unit, StrokeCap.Round)
+                drawCircle(Color(0xffb49e79), 12f * unit, pivot)
+                drawCircle(Color(0xff566c61), 7f * unit, pivot)
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("0", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
-                Text("${scale.toLong()} мс", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(sample?.toString() ?: "—", style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Monospace, color = if (sample == null) LightGuide.muted else LightGuide.phosphor)
+                Text("мс до сервера", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
             }
-            if (inspect != null) Text("Подробнее о замере ›", Modifier.align(Alignment.CenterHorizontally).padding(vertical = 3.dp),
+            if (inspect != null) Text("Подробнее о замере ›", Modifier.padding(start = 6.dp, bottom = 5.dp),
                 style = MaterialTheme.typography.labelMedium, color = LightGuide.accent)
         }
     }

@@ -19,7 +19,7 @@ private val locationIndex = LocalGeoIp { requireNotNull(InstrumentResources::cla
 private object InstrumentResources {
     val plates = ConcurrentHashMap<String, ImageBitmap>()
     val mechanism by lazy {
-        CassetteMesh.read(requireNotNull(javaClass.getResourceAsStream("/instrument/svetovod-mechanism.mesh.gz")))
+        CassetteMesh.read(requireNotNull(javaClass.getResourceAsStream("/${CassetteMesh.ASSET_PATH}")))
     }
 }
 

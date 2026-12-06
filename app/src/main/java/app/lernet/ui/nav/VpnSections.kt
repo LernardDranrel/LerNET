@@ -3,21 +3,18 @@ package app.lernet.ui.nav
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentDialog
 
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import app.lernet.R
-import app.lernet.ui.controls.InstrumentTabs
-import app.lernet.ui.controls.instrumentRail
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.WorkspaceSectionKeys
 import app.lernet.ui.home.HomeUiState
 import app.lernet.ui.home.homeRouteOwnerId
 import app.lernet.ui.routes.RouteEditorViewModel
@@ -61,8 +58,9 @@ internal fun VpnSectionBar(selected: Dest?, canOpenRules: Boolean, reactivate: B
         Dest.Diag -> "Диагностика"
         else -> "Сеть"
     } }
-    InstrumentTabs<Dest?>(visible, selected, title, { it?.let(onSelect) },
-        Modifier.fillMaxWidth().instrumentRail().navigationBarsPadding().padding(vertical = 3.dp),
-        tag = { "vpn_section_${it?.route?.substringBefore('/')}" }, accessibilityTitle = title,
+    WorkspaceSectionKeys<Dest?>(visible, selected, title, { it?.let(onSelect) },
+        glyph = { when (it) { Dest.Home -> KeyGlyph.Deck; Dest.Routes -> KeyGlyph.Branch; else -> KeyGlyph.Pulse } },
+        modifier = Modifier.navigationBarsPadding(), compact = true,
+        tag = { "vpn_section_${it?.route?.substringBefore('/')}" },
         reactivateSelected = reactivate)
 }

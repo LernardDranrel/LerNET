@@ -37,7 +37,7 @@ fun ConnectionPathStrip(
 private fun PathContact(
     legend: String, value: String, icon: KeyGlyph, tag: String, compact: Boolean, action: (() -> Unit)?, modifier: Modifier,
 ) {
-    val cell = modifier.heightIn(min = if (compact) 52.dp else 55.dp).clip(InstrumentShapes.small).testTag(tag)
+    val cell = modifier.heightIn(min = if (compact) 64.dp else 58.dp).clip(InstrumentShapes.small).testTag(tag)
         .then(if (action == null) Modifier else Modifier.clickable(role = Role.Button, onClick = action))
         .padding(4.dp)
     if (compact) {

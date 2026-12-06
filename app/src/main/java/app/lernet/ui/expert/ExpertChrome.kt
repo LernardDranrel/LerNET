@@ -1,18 +1,15 @@
 package app.lernet.ui.expert
 
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import app.lernet.R
-import app.lernet.ui.controls.InstrumentTabs
-import app.lernet.ui.controls.instrumentRail
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.WorkspaceSectionKeys
 
 internal val ExpertBottomSections = listOf(
     ExpertSection.OVERVIEW,
@@ -29,9 +26,14 @@ internal fun ExpertBottomMenu(section: ExpertSection, onSection: (ExpertSection)
         ExpertSection.SIMULATION -> ExpertSection.SCHEMA
         else -> section
     }
-    InstrumentTabs(ExpertBottomSections, selected, titles::getValue, onSection,
-        Modifier.fillMaxWidth().instrumentRail().navigationBarsPadding().padding(vertical = 3.dp)
+    WorkspaceSectionKeys(ExpertBottomSections, selected, titles::getValue, onSection,
+        glyph = { when (it) {
+            ExpertSection.OVERVIEW -> KeyGlyph.Deck
+            ExpertSection.SCHEMA -> KeyGlyph.Branch
+            else -> KeyGlyph.Pulse
+        } }, compact = true,
+        modifier = Modifier.navigationBarsPadding()
             .testTag("expert_bottom_menu").semantics { contentDescription = description },
-        tag = { "expert_tab_" + it.name.lowercase() }, accessibilityTitle = titles::getValue,
+        tag = { "expert_tab_" + it.name.lowercase() },
         reactivateSelected = selected != section)
 }
