@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Density
 import app.lernet.desktop.DesktopModeTabs
 import app.lernet.desktop.desktopColors
 import app.lernet.desktop.desktopTypography
+import app.lernet.engine.policy.ExpertTunnelHealth
 import app.lernet.routing.policy.NetworkPolicy
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -20,6 +21,38 @@ import org.junit.Test
 /** Production chrome rendered without any controller, native library, process or network. */
 @OptIn(ExperimentalComposeUiApi::class)
 class ExpertWorkspaceRenderTest {
+    @Test
+    fun atlasSessionStates() {
+        val saved = NetworkPolicy()
+        val on = ExpertUiState(saved, administrator = true, desiredEnabled = true, reducedMotion = true,
+            phase = ExpertPhase.RUNNING, tunnelHealth = ExpertTunnelHealth.HEALTHY, appliedRevision = saved.revision)
+        val cases = mapOf(
+            "ready" to on,
+            "starting" to on.copy(phase = ExpertPhase.STARTING),
+            "checking" to on.copy(tunnelHealth = ExpertTunnelHealth.PENDING),
+            "timeout" to on.copy(tunnelHealth = ExpertTunnelHealth.ERROR, networkReason = "Проверка пути не получила ответа"),
+            "offline" to on.copy(tunnelHealth = ExpertTunnelHealth.ERROR, networkReason = "Исходная сеть недоступна"),
+            "stopping" to on.copy(phase = ExpertPhase.STOPPING, desiredEnabled = false),
+            "stopFailed" to on.copy(phase = ExpertPhase.FAILED, desiredEnabled = false,
+                networkReason = "Остановка туннеля не подтверждена"),
+        )
+        for ((key, state) in cases) {
+            val scene = ImageComposeScene(1440, 900, Density(1f)) {
+                MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                    DesktopExpert(state, {})
+                }
+            }
+            try {
+                screenshot(scene, "atlas-expert-$key")
+                val headline = if (key == "stopFailed") "Остановка туннеля не подтверждена"
+                    else app.lernet.engine.policy.ExpertPult.headline(state.pultStatus)
+                assertThat(nodes(scene).flatMap(::texts)).contains(headline)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test
     fun `workspace navigation stays inside the window and never starts networking`() {
         listOf(1040 to 760, 1440 to 900).forEach { (width, height) ->

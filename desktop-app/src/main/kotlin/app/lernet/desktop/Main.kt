@@ -16,6 +16,7 @@ import app.lernet.ui.controls.InstrumentAppearance
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentShapes
 import app.lernet.ui.controls.InstrumentTabs
+import app.lernet.ui.controls.WorkspaceSectionKeys
 import app.lernet.ui.controls.ProfileDnsPanel
 import app.lernet.ui.controls.SettingPanel
 import app.lernet.ui.controls.SettingsDirectory
@@ -895,7 +896,12 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
             }
             val primary = listOf(Tab.PROFILES, Tab.ROUTES, Tab.DIAGNOSTICS)
             val active = if (tab in setOf(Tab.NETWORK, Tab.TRACE)) Tab.DIAGNOSTICS else tab
-            InstrumentTabs(primary, active, { it.label }, { next -> navigate { tab = next } },
+            WorkspaceSectionKeys(primary, active, { it.label }, { next -> navigate { tab = next } },
+                glyph = { when (it) {
+                    Tab.PROFILES -> KeyGlyph.Deck
+                    Tab.ROUTES -> KeyGlyph.Branch
+                    else -> KeyGlyph.Pulse
+                } },
                 tag = { "top_${it.name.lowercase()}" }, reactivateSelected = tab != active)
         }
         if (showInspector) {
@@ -1183,15 +1189,16 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                             target = hoveredGroup == group.id,
                         ) {
                             val subscription = SubscriptionFolders.owned(group.subscriptionUrl)
+                            val members = grouped[group.id].orEmpty()
                             Row(Modifier.fillMaxWidth().padding(start = 1.dp, end = 5.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 app.lernet.ui.controls.FolderDisclosure(group.id in expanded || search.isNotBlank(), { toggleFolder(group.id) },
                                     "library_expand_" + group.id, enabled = search.isBlank())
                                 if (subscription) SubscriptionGlobe() else FolderGlyph()
-                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.width(7.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(group.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(configCount(saved.profiles.count { it.groupId == group.id }),
+                                        Text(configCount(members.size),
                                             color = muted, fontSize = 12.sp, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
                                         if (group.autoSwap) {
                                             Spacer(Modifier.width(4.dp))
@@ -1203,18 +1210,19 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                                     .semantics { contentDescription = app.lernet.engine.text.ConfigListWords.AUTO_DESCRIPTION })
                                         }
                                     }
-                                    val groupResults = saved.profiles.filter { it.groupId == group.id }.mapNotNull { probes[it.id] }
-                                    val groupTotal = saved.profiles.count { it.groupId == group.id }
-                                    if (groupResults.any { it.checking }) {
-                                        Text(app.lernet.engine.text.ConfigListWords.folderChecking(groupResults.count { it.checking }, groupTotal),
-                                            color = muted, fontSize = 12.sp, maxLines = 2)
+                                    val groupResults = members.mapNotNull { probes[it.id] }
+                                    val checking = groupResults.count { it.checking }
+                                    if (checking > 0) {
+                                        CompactLabel(app.lernet.engine.text.ConfigListWords.folderChecking(checking, members.size),
+                                            "Замер $checking/${members.size}", color = muted, style = MaterialTheme.typography.labelSmall)
                                     } else if (groupResults.isNotEmpty()) {
-                                        Text(app.lernet.engine.text.ConfigListWords.folderAnswer(groupResults.count { it.latencyMs != null }, groupTotal),
-                                            color = blue, fontSize = 12.sp, maxLines = 2)
+                                        val answers = groupResults.count { it.latencyMs != null }
+                                        CompactLabel(app.lernet.engine.text.ConfigListWords.folderAnswer(answers, members.size),
+                                            "Ответы $answers/${members.size}", color = blue, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                                 GroupActionButton("Проверить серверы папки",
-                                    onClick = { controller.probe(saved.profiles.filter { it.groupId == group.id }.map { it.id }) }) { color ->
+                                    onClick = { controller.probe(members.map { it.id }) }) { color ->
                                     PingGlyph(color)
                                 }
                                 Spacer(Modifier.width(2.dp))
@@ -1845,7 +1853,7 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
         "Конфиг будет удалён из библиотеки.", { pendingDelete = false }, { pendingDelete = false; onDelete() })
     val focus = remember { FocusRequester() }
     val owned = SubscriptionFolders.owned(profile.subscriptionUrl)
-    val rowModifier = Modifier.fillMaxWidth().padding(start = if (indent) 44.dp else 0.dp).testTag("library_profile_" + profile.id)
+    val rowModifier = Modifier.fillMaxWidth().padding(start = if (indent) 28.dp else 0.dp).testTag("library_profile_" + profile.id)
         .onGloballyPositioned { onBounds(it.boundsInWindow()) }
     LibraryRow(
         modifier = rowModifier.insertionEdge(insertionAfter)
@@ -1866,7 +1874,7 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                 ProfileGlyph()
                 Spacer(Modifier.width(9.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(profile.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                     LibraryProfileDetails(profile.name, assignedCountry, profile.selectedOutbound?.singBoxJson) {
                         if (!compact) return@LibraryProfileDetails
@@ -2200,7 +2208,7 @@ internal fun HopJourney(trace: TraceSnapshot, server: String, onCancel: (() -> U
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Сервер назначения", fontWeight = FontWeight.SemiBold)
+                Text("Сервер назначения", color = LightGuide.ink, fontWeight = FontWeight.SemiBold)
                 Text(server.ifBlank { "Адрес появится после выбора конфига" }, color = muted, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

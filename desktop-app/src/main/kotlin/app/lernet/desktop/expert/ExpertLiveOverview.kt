@@ -175,7 +175,8 @@ private fun TunControl(
         is PolicyTarget.Channel -> state.exits.filter { it.channelId == target.id }.singleOrNull()
         else -> null
     }
-    val hint = state.networkReason ?: if (pult == PultStatus.OFF && state.protection.systemGuardEnforced) {
+    val headline = state.networkReason?.takeIf { pult == PultStatus.PROBLEM } ?: ExpertPult.headline(pult)
+    val hint = state.networkReason?.takeUnless { it == headline } ?: if (pult == PultStatus.OFF && state.protection.systemGuardEnforced) {
         "Защита Windows блокирует обычный выход"
     } else label
     ExpertConnectionConsole(pult, state.tunnelHealth, state.desiredEnabled, !state.busy && !changing,
@@ -183,7 +184,7 @@ private fun TunControl(
         runningSinceEpochMs = state.runningSinceEpochMs,
         source = ExpertConsoleSource(target, sourceName, phase = exit?.phase, latencyMs = exit?.latencyMs),
         onOpenExits = openExits,
-        reducedMotion = state.reducedMotion, statusHint = hint)
+        reducedMotion = state.reducedMotion, statusText = headline, statusHint = hint)
     val directFacts = state.directNetwork?.takeIf { running }
     if (directFacts != null) {
         val words = app.lernet.engine.text.ExpertWords

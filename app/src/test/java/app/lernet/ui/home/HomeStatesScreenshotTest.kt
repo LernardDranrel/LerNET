@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -139,6 +140,31 @@ class HomeStatesScreenshotTest {
     @Test
     fun connecting() = render("phone-connecting",
         base(ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTING, activeProfileId = "nl")))
+
+    @Test fun checkingAtAtlasViewport() = renderAtlasTransition("checking", app.lernet.engine.policy.VpnStatus.CHECKING)
+
+    @Test fun timeoutAtAtlasViewport() = renderAtlasTransition("timeout", app.lernet.engine.policy.VpnStatus.NO_REPLY) {
+        it.copy(reachability = TunnelReachability.NO_REPLY)
+    }
+
+    @Test fun offlineAtAtlasViewport() = renderAtlasTransition("offline", app.lernet.engine.policy.VpnStatus.WAITING_NETWORK) {
+        it.copy(waitingForNetwork = true)
+    }
+
+    @Test fun stoppingAtAtlasViewport() = renderAtlasTransition("stopping", app.lernet.engine.policy.VpnStatus.STOPPING) {
+        it.copy(cleanup = app.lernet.engine.EngineCleanup.STOPPING)
+    }
+
+    @Test fun failedStopAtAtlasViewport() = renderAtlasTransition("stopFailed", app.lernet.engine.policy.VpnStatus.STOP_FAILED) {
+        it.copy(cleanup = app.lernet.engine.EngineCleanup.UNCONFIRMED)
+    }
+
+    private fun renderAtlasTransition(key: String, expected: app.lernet.engine.policy.VpnStatus,
+        change: (ConnectionSnapshot) -> ConnectionSnapshot = { it }) {
+        val running = ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl")
+        render("atlas-profile-$key", base(change(running), good))
+        rule.onAllNodesWithText(expected.text, substring = true)[0].assertIsDisplayed()
+    }
 
     @Test
     fun connected() = render("phone-connected", base(

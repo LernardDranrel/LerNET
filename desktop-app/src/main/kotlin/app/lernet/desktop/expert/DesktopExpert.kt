@@ -9,7 +9,7 @@ import app.lernet.ui.controls.KeyIcon
 
 import app.lernet.ui.controls.InspectorReading
 import app.lernet.ui.controls.InstrumentIconKey
-import app.lernet.ui.controls.InstrumentTabs
+import app.lernet.ui.controls.WorkspaceSectionKeys
 import androidx.compose.ui.platform.testTag
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
@@ -262,7 +262,12 @@ fun DesktopExpert(
                 ExpertPage.PREVIEW -> ExpertPage.ROUTES
                 else -> page
             }
-            InstrumentTabs(ExpertNavPages, selected, { it.title }, openPage, reactivateSelected = selected != page)
+            WorkspaceSectionKeys(ExpertNavPages, selected, { it.title }, openPage,
+                glyph = { when (it) {
+                    ExpertPage.OVERVIEW -> KeyGlyph.Deck
+                    ExpertPage.ROUTES -> KeyGlyph.Branch
+                    else -> KeyGlyph.Pulse
+                } }, reactivateSelected = selected != page)
         }
         if (docked) app.lernet.desktop.PaneGrip(false, panes)
         app.lernet.desktop.DesktopInspector("Эксперт · " + page.title, listOf(

@@ -240,6 +240,26 @@ class DesktopStatesRenderTest {
     @Test fun timeoutPowerIsRed() = render("win-no-reply", 1024, 720, preview =
         DesktopScreenPreview(TunnelSnapshot(TunnelStatus.RUNNING), { it.copy(reachability = TunnelReachability.NO_REPLY) }),
         expectedPower = VpnStatus.NO_REPLY)
+
+    @Test fun atlasTransitionsAtTheSameViewport() {
+        val running = TunnelSnapshot(TunnelStatus.RUNNING)
+        val cases = listOf(
+            Triple("checking", VpnStatus.CHECKING, DesktopScreenPreview(running)),
+            Triple("timeout", VpnStatus.NO_REPLY, DesktopScreenPreview(running, { it.copy(reachability = TunnelReachability.NO_REPLY) })),
+            Triple("offline", VpnStatus.WAITING_NETWORK, DesktopScreenPreview(running, { it.copy(waitingForNetwork = true) })),
+            Triple("stopping", VpnStatus.STOPPING, DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPING))),
+            Triple("stopFailed", VpnStatus.STOP_FAILED, DesktopScreenPreview(TunnelSnapshot(
+                TunnelStatus.FAILED, failure = TunnelFailure.STOP_UNCONFIRMED))),
+        )
+        for ((key, expected, state) in cases) {
+            render("atlas-profile-$key", 1440, 900, preview = state, expectedPower = expected)
+        }
+        render("atlas-profile-folderSource", 1440, 900, state = sample().copy(selectedFolderId = "work"), preview = off)
+        val permission = "Windows не разрешила открыть сетевой адаптер VPN."
+        render("atlas-permission", 1440, 900, preview = DesktopScreenPreview(
+            TunnelSnapshot(TunnelStatus.FAILED, permission, failure = TunnelFailure.TUN_PERMISSION),
+            { it.copy(connectionError = ConnectionError(permission, "nl")) }))
+    }
     @Test fun connectedNarrow() = render("win-connected-1024", 1024, 720, preview = connected)
     // As the phone's holding fixture: one branch this platform skips («Ещё 1» under the report).
     private fun withSkipped() = sample().let { it.copy(rules = it.rules +

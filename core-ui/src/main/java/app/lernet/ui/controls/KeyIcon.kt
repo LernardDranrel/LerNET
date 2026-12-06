@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-enum class KeyGlyph { Add, Remove, MoreHorizontal, MoreVertical, FitView, Menu, Eject, Branch, Next, Search, Signal }
+enum class KeyGlyph { Add, Remove, MoreHorizontal, MoreVertical, FitView, Menu, Eject, Branch, Next, Search, Signal, Deck, Pulse }
 
 /** Marks are centred on the moving cap, independently of the surrounding font and its baseline. */
 @Composable
@@ -21,6 +21,24 @@ fun KeyIcon(glyph: KeyGlyph, modifier: Modifier = Modifier, description: String?
     Canvas(modifier.size(18.dp).then(accessible)) {
         val unit = size.minDimension / 18f
         when (glyph) {
+            KeyGlyph.Deck -> {
+                drawRoundRect(tint, center - Offset(7f, 5f) * unit, androidx.compose.ui.geometry.Size(14f * unit, 10f * unit),
+                    androidx.compose.ui.geometry.CornerRadius(1.7f * unit),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(1.4f * unit))
+                for (offset in listOf(-3f, 3f)) drawCircle(tint, 1.35f * unit, center + Offset(offset * unit, -.7f * unit))
+                drawLine(tint, center + Offset(-3.5f, 2.4f) * unit, center + Offset(3.5f, 2.4f) * unit, 1.2f * unit, StrokeCap.Round)
+            }
+            KeyGlyph.Pulse -> {
+                val pulse = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(center.x - 7f * unit, center.y)
+                    lineTo(center.x - 3.5f * unit, center.y)
+                    lineTo(center.x - 1f * unit, center.y - 5f * unit)
+                    lineTo(center.x + unit, center.y + 4f * unit)
+                    lineTo(center.x + 3.2f * unit, center.y)
+                    lineTo(center.x + 7f * unit, center.y)
+                }
+                drawPath(pulse, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f * unit, cap = StrokeCap.Round))
+            }
             KeyGlyph.Signal -> {
                 for (radius in listOf(3.5f, 6f, 8.5f)) {
                     val pivot = center + Offset(0f, 4f * unit)

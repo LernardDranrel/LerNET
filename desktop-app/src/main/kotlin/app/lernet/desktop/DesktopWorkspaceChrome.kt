@@ -92,12 +92,12 @@ internal fun DesktopModeTabs(
     val actions = LocalDesktopHeaderActions.current
     Column(Modifier.fillMaxWidth().instrumentRail().testTag("workspace_header")) {
       BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 13.dp, vertical = 4.dp), contentAlignment = Alignment.Center,
+        Modifier.fillMaxWidth().heightIn(min = 71.dp).padding(horizontal = 13.dp, vertical = 4.dp), contentAlignment = Alignment.Center,
       ) {
         val rightKeys = listOfNotNull(actions.inspector, actions.settings).size
         val keysWidth = (rightKeys * 40).dp
         val labelScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val switchWidth = (maxWidth - (keysWidth + 6.dp) * 2).coerceIn(88.dp, 162.dp * labelScale)
+        val switchWidth = (maxWidth - (keysWidth + 6.dp) * 2).coerceIn(88.dp, 178.dp * labelScale)
         val sideWidth = ((maxWidth - switchWidth) / 2 - 6.dp).coerceAtLeast(0.dp)
         Row(Modifier.align(Alignment.CenterStart).widthIn(max = sideWidth), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {

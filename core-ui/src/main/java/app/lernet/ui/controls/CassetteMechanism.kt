@@ -47,7 +47,7 @@ private fun CassetteMechanism(onClose: () -> Unit) {
     InstrumentDialog(onDismissRequest = onClose, title = { Text("Разрез механизма") }, text = {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-            Canvas(Modifier.fillMaxWidth().height((maxWidth / 1.43f).coerceIn(142.dp, 310.dp))
+            Canvas(Modifier.fillMaxWidth().height((maxWidth / 1.78f).coerceIn(142.dp, 310.dp))
                 .phosphorDisplay().testTag("cassette_mesh").semantics {
                     contentDescription = "Кассетное гнездо. Поверните перетаскиванием или клавишами со стрелками."
                 }.onKeyEvent { event ->
@@ -68,7 +68,7 @@ private fun CassetteMechanism(onClose: () -> Unit) {
                     }
                 }) {
                 if (size.width < 1f || size.height < 1f) return@Canvas
-                val factor = (520f / size.width).coerceAtMost(1f)
+                val factor = minOf(1.5f, 780f / size.width)
                 val width = (size.width * factor).roundToInt().coerceAtLeast(1)
                 val height = (size.height * factor).roundToInt().coerceAtLeast(1)
                 val pixels = mesh.pixels(yaw, pitch, spread, width, height)

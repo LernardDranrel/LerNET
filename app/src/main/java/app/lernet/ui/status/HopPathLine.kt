@@ -6,6 +6,7 @@ import app.lernet.ui.routes.RouteMapHop
 import app.lernet.ui.components.InstrumentSheet
 
 import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.LightGuide
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,11 +61,11 @@ fun HopPathLine(
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(stringResource(R.string.home_hop_title), style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.home_hop_title), color = LightGuide.ink, style = MaterialTheme.typography.titleSmall)
                     if (snapshot.hopHost.isNotBlank()) {
                         Text(
                             snapshot.hopHost, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = LightGuide.muted,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -85,12 +86,12 @@ fun HopPathLine(
                 HopSilence.PARTIAL -> Text(
                     stringResource(R.string.hop_channel_ok_partial),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LightGuide.muted,
                 )
                 HopSilence.ALL -> Text(
                     stringResource(R.string.hop_channel_ok_silent),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LightGuide.muted,
                 )
                 null -> Unit
             }
@@ -98,7 +99,7 @@ fun HopPathLine(
                 Text(
                     stringResource(R.string.hop_tcp_path_partial),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LightGuide.muted,
                 )
             }
             if (snapshot.hops.isNotEmpty() && !probing) {

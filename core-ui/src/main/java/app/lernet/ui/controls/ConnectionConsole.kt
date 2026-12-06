@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -72,16 +74,21 @@ fun ConnectionConsole(
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val twoBays = source != null && maxWidth >= 566.dp * fontScale
         val horizontalPower = !twoBays && maxWidth >= 288.dp * fontScale
-        val diameter = if (twoBays) (maxWidth * .25f).coerceIn(145.dp, 211.dp)
+        val diameter = if (twoBays) (maxWidth * .25f).coerceIn(145.dp, 190.dp)
             else (maxWidth * .31f).coerceIn(91.dp, 128.dp)
         Column(Modifier.fillMaxWidth().padding(if (twoBays) 24.dp else 13.dp),
             verticalArrangement = Arrangement.spacedBy(if (twoBays) 21.dp else 9.dp)) {
             SessionDisplay(status, hint, signal, elapsed, statusTag, twoBays)
             if (twoBays) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(19.dp)) {
-                    PowerBay(diameter, controlLabel, actionLabel, Modifier.weight(.72f), wide = true, power = power)
-                    VerticalDivider(Modifier.padding(top = 17.dp).height(diameter + 62.dp), color = LightGuide.outlineMuted)
-                    CassetteSourceBay(Modifier.weight(1.75f), sourceLabel, sourceCaption, source)
+                val powerWidth = diameter + 20.dp
+                Row(Modifier.fillMaxWidth().drawBehind {
+                    val x = (powerWidth + 12.dp).toPx() + .5.dp.toPx()
+                    drawLine(LightGuide.outlineMuted, Offset(x, 17.dp.toPx()),
+                        Offset(x, size.height - 4.dp.toPx()), 1.dp.toPx())
+                }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PowerBay(diameter, controlLabel, actionLabel, Modifier.width(powerWidth), wide = true, power = power)
+                    Spacer(Modifier.width(1.dp))
+                    CassetteSourceBay(Modifier.weight(1f), sourceLabel, sourceCaption, source)
                 }
             } else {
                 if (horizontalPower) {
@@ -137,7 +144,7 @@ private fun PowerBay(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Engraving(controlLabel)
         Box(Modifier.testTag("console_socket")) { power(diameter) }
-        PowerCaption(actionLabel)
+        if (actionLabel != null) PowerCaption(actionLabel)
         if (wide) {
             Canvas(Modifier.padding(top = 11.dp).size(73.dp, 20.dp)) {
                 repeat(9) {

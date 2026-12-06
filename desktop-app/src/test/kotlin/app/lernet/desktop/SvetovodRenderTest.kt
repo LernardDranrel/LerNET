@@ -99,7 +99,7 @@ class SvetovodRenderTest {
 
     @Test
     fun realBlenderMeshRespondsToRotationAndOpensTheExplodedView() {
-        val resource = requireNotNull(javaClass.getResourceAsStream("/instrument/svetovod-mechanism.mesh.gz"))
+        val resource = requireNotNull(javaClass.getResourceAsStream("/${CassetteMesh.ASSET_PATH}"))
         val geometry = CassetteMesh.read(resource)
         val area = Size(392f, 255f)
         val closed = geometry.view(-.15f, -.55f, 0f, area)
