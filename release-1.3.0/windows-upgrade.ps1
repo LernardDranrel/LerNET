@@ -1,11 +1,11 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') { throw 'This check requires a disposable Windows runner' }
 $repo = 'LernardDranrel/LerNET'
-$release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/tags/v1.2.3"
-$old = $release.assets | Where-Object name -eq 'LerNET-1.2.3-install.exe'
+$spec = Get-Content -Raw (Join-Path $PSScriptRoot 'build.json') | ConvertFrom-Json
+$old = $spec.previous_assets.'LerNET-1.3.0-install.exe'
 if ($old.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing published installer digest' }
-$previous = Join-Path $env:RUNNER_TEMP 'previous-1.2.3.exe'
-Invoke-WebRequest $old.browser_download_url -OutFile $previous
+$previous = Join-Path $env:RUNNER_TEMP 'previous-1.3.0.exe'
+Invoke-WebRequest "https://github.com/$repo/releases/download/v1.3.0/LerNET-1.3.0-install.exe?previous=006b9f8e" -OutFile $previous
 if ('sha256:' + (Get-FileHash $previous).Hash.ToLowerInvariant() -ne $old.digest) { throw 'Previous installer checksum differs' }
 $install = Join-Path $env:RUNNER_TEMP 'installed-LerNET'
 $fixture = Join-Path $env:APPDATA 'LerNET'
@@ -48,4 +48,4 @@ foreach ($build in @($previous,$current)) {
 }
 $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{F503F0CF-7CE2-4ECB-96F5-841508E0992B}_is1'
 if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne '1.3.0') { throw 'Unexpected installed version' }
-'The Windows installer upgraded 1.2.3 in place. Both installed clients read the same selected profile and automatic folder.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
+'The Windows installer replaced the published 1.3.0 in place. Both installed clients read the same selected profile and automatic folder.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY

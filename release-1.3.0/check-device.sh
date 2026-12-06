@@ -62,6 +62,7 @@ if [[ "$exercise" == ui ]]; then
     python3 release-1.3.0/android-profile.py check "$package"
     mkdir -p "$RUNNER_TEMP/installed-screens"
     adb exec-out screencap -p > "$RUNNER_TEMP/installed-screens/android-after-upgrade.png"
+    python3 release-1.3.0/android-profile.py mechanism "$package"
     python3 release-1.3.0/android-profile.py network "$package"
     adb exec-out screencap -p > "$RUNNER_TEMP/installed-screens/android-network.png"
     echo "$package opened both versions and retained its selected fixture profile." | tee -a "$GITHUB_STEP_SUMMARY"

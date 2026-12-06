@@ -1,0 +1,23 @@
+"""Check the exact instrument resources in the two production archives."""
+
+import gzip
+from io import BytesIO
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+root = Path(__file__).resolve().parents[1]
+source = root / 'core-ui/src/main/assets'
+mesh = 'instrument/svetovod-mechanism.meshbin'
+signal = 'instrument/signal-face.png'
+
+with ZipFile(sys.argv[1]) as apk, ZipFile(sys.argv[2]) as portable:
+    jar_path, = (name for name in portable.namelist() if name.startswith('LerNET/app/desktop-app-') and name.endswith('.jar'))
+    with ZipFile(BytesIO(portable.read(jar_path))) as jar:
+        for resource in (mesh, signal):
+            expected = (source / resource).read_bytes()
+            assert apk.read('assets/' + resource) == expected, resource
+            assert jar.read(resource) == expected, resource
+    assert gzip.decompress(apk.read('assets/' + mesh)).startswith(b'LNM1')
+    assert not {'assets/instrument/svetovod-mechanism.mesh', 'assets/instrument/svetovod-mechanism.mesh.gz'} & set(apk.namelist())
+print('Production Windows and Android packages contain the same readable 3D assembly and signal face.')

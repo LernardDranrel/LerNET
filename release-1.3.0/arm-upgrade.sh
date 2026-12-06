@@ -4,7 +4,7 @@ test "$(uname -m)" = aarch64
 unavailable() {
     echo "Native ARM Android environment unavailable: $1." | tee -a "$GITHUB_STEP_SUMMARY"
     echo "ARM64 guest could not be prepared."
-    exit 0
+    exit 1
 }
 sudo apt-get -qq update || unavailable 'runner package index'
 sudo apt-get -qq install -y adb || unavailable 'runner Android tools'
@@ -30,7 +30,8 @@ export ANDROID_SERIAL=127.0.0.1:5555
 adb shell getprop ro.product.cpu.abi | grep -q arm64-v8a
 adb shell cmd connectivity airplane-mode enable
 old="$RUNNER_TEMP/previous.apk"
-curl -fsSL --retry 3 "https://github.com/LernardDranrel/LerNET/releases/download/v1.2.3/LerNET-1.2.3-android.apk" -o "$old"
-echo "d1401926a51cdd46604d57121808f56e1c492eb995842f1b0544eb8fc1b35eb8  $old" | sha256sum --check -
+curl -fsSL --retry 3 "https://github.com/LernardDranrel/LerNET/releases/download/v1.3.0/LerNET-1.3.0-android.apk?previous=006b9f8e" -o "$old"
+digest=$(jq -er '.previous_assets["LerNET-1.3.0-android.apk"].digest | sub("^sha256:"; "")' release-1.3.0/build.json)
+printf '%s  %s\n' "$digest" "$old" | sha256sum --strict --check -
 bash release-1.3.0/check-device.sh app.lernet "$old" packages/LerNET-1.3.0-android.apk ui
 echo "The published-certificate APK ran on ARM64 after an in-place upgrade."

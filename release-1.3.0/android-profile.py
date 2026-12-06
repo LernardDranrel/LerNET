@@ -1,4 +1,6 @@
 """Import a harmless local fixture via the installed release's UI or confirm it is still selected."""
+import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -12,8 +14,12 @@ def adb(*args):
 def find(select, description, scroll=False):
     last = []
     for attempt in range(12):
-        adb("shell","uiautomator","dump","/sdcard/lernet-ui.xml")
-        tree = ElementTree.fromstring(adb("exec-out","cat","/sdcard/lernet-ui.xml"))
+        try:
+            adb("shell","uiautomator","dump","/sdcard/lernet-ui.xml")
+            tree = ElementTree.fromstring(adb("exec-out","cat","/sdcard/lernet-ui.xml"))
+        except (subprocess.SubprocessError, ElementTree.ParseError):
+            time.sleep(.4)
+            continue
         nodes = [row.attrib for row in tree.iter("node") if row.get("package") == sys.argv[2]]
         last = [row.get("text") or row.get("content-desc") for row in nodes]
         if any(label and label.startswith("Доступен LerNET ") for label in last):
@@ -43,6 +49,20 @@ def tap(row):
     x1,y1,x2,y2 = map(int,re.findall(r"\d+",row["bounds"]))
     adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2))
 
+def selected_key(name):
+    def find_key(nodes):
+        label = named(name)(nodes)
+        if label is None:
+            return None
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", label["bounds"]))
+        for node in nodes:
+            if node.get("selected") == "true":
+                left, top, right, bottom = map(int, re.findall(r"\d+", node["bounds"]))
+                if left <= x1 <= x2 <= right and top <= y1 <= y2 <= bottom:
+                    return node
+        return None
+    return find_key
+
 def field(index):
     def pick(nodes):
         fields = [r for r in nodes if r.get("class") == "android.widget.EditText"]
@@ -55,7 +75,7 @@ def hide_keyboard():
         adb("shell","input","keyevent","KEYCODE_BACK")
 
 if sys.argv[1] == "import":
-    # Seed the released 1.2.2 using its first-run link slot and import preview.
+    # Seed the installed public client through its first-run link slot and import preview.
     find(named("Первый конфиг"), "First profile")
     tap(field(0))
     adb("shell","input","text","vless://11111111-1111-4111-8111-111111111111@192.0.2.42:443")
@@ -76,5 +96,20 @@ elif sys.argv[1] == "network":
     tap(find(named("Диагностика"), "Diagnostics on the upgraded console"))
     tap(find(named("Анализ сети"), "Device network report"))
     find(named("Оглавление"), "network report contents in the signed app")
+elif sys.argv[1] == "mechanism":
+    output = Path(os.environ["RUNNER_TEMP"]) / "installed-screens"
+    tap(find(named("Разрез гнезда"), "cassette mechanism entry point"))
+    find(named("Разрез механизма"), "mechanism dialog in the signed app")
+    find(named("В сборе"), "assembled view")
+    assembled = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=20)
+    (output / "android-mechanism-assembled.png").write_bytes(assembled)
+    tap(find(named("Разрез"), "explode the cassette mechanism"))
+    time.sleep(.65)
+    find(selected_key("Разрез"), "latched cutaway control")
+    exploded = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=20)
+    assert assembled.startswith(b"\x89PNG") and exploded.startswith(b"\x89PNG") and assembled != exploded
+    (output / "android-mechanism-cutaway.png").write_bytes(exploded)
+    tap(find(named("Закрыть"), "return from the mechanism"))
+    find(named("Разрез гнезда"), "console after closing the mechanism")
 else:
-    raise ValueError("Expected import, check or network")
+    raise ValueError("Expected import, check, mechanism or network")

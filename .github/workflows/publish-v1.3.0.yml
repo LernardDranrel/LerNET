@@ -25,6 +25,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          for script in release-1.3.0/*.sh; do bash -n "$script"; done
           source=$(jq -er .source release-1.3.0/build.json)
           run=$(jq -er .run_id release-1.3.0/build.json)
           git merge-base --is-ancestor "$source" HEAD
@@ -56,6 +57,7 @@ jobs:
           grep -Eq "^native-code: 'arm64-v8a'[[:space:]]*$" "$RUNNER_TEMP/package-identity.txt"
           unzip -tq LerNET-1.3.0-windows-portable.zip
           test -s LerNET-1.3.0-install.exe
+          python3 ../release-1.3.0/verify-instrument.py "$apk" LerNET-1.3.0-windows-portable.zip
           sha256sum "$apk" LerNET-1.3.0-install.exe LerNET-1.3.0-windows-portable.zip > SHA256SUMS-1.3.0.txt
           cat SHA256SUMS-1.3.0.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -130,12 +132,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: release-candidate-1.3.0
           path: packages
-      - name: Publish the verified assets and download them back
+      - name: Replace the verified assets and download them back
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash release-1.3.0/publish.sh
