@@ -252,7 +252,7 @@ private fun HomeBody(
         if (owner != null && onOpenRoutes != null && onOpenNetwork != null) {
             app.lernet.ui.controls.ConnectionPathStrip(
                 network = if (snapshot.waitingForNetwork) "Нет связи" else "Исходная сеть",
-                scheme = selectedFolder?.name ?: "Правила профиля",
+                scheme = selectedFolder?.name ?: "Профиля",
                 exit = when {
                     vpn == VpnStatus.OFF -> "Отключён"
                     liveMode == RunMode.PROXY -> "Через прокси"

@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import app.lernet.ui.controls.CassetteMechanismButton
 import app.lernet.ui.controls.CassetteMesh
+import app.lernet.ui.controls.ProfileSelector
 import app.lernet.ui.controls.RouteMapCamera
 import app.lernet.ui.controls.mappedLegs
 import app.lernet.ui.routes.RouteMapHop
@@ -47,6 +48,28 @@ class SvetovodRenderTest {
     }
 
     @Test
+    fun sourceCaptionIsReadableAtPhoneWidthAndLargeType() {
+        for (fontScale in listOf(1f, 1.5f)) {
+            val scene = ImageComposeScene(300, 360, Density(1f, fontScale)) {
+                MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                    Surface {
+                        ProfileSelector("Studio A", "Папка «Студия»", "Выбрать", {}, reducedMotion = true)
+                    }
+                }
+            }
+            try {
+                capture(scene, "cassette-label-${(fontScale * 100).toInt()}", 60)
+                val detail = nodes(scene).single {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> "Папка «Студия»" in text.text } == true
+                }
+                assertTrue("Caption height at scale $fontScale: ${detail.boundsInRoot.height}", detail.boundsInRoot.height >= 8f)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
     fun realBlenderMeshRespondsToRotationAndOpensTheExplodedView() {
         val resource = requireNotNull(javaClass.getResourceAsStream("/instrument/svetovod-mechanism.mesh.gz"))
         val geometry = CassetteMesh.read(resource)
@@ -76,11 +99,13 @@ class SvetovodRenderTest {
         }
     }
 
-    private fun node(scene: ImageComposeScene, tag: String): SemanticsNode {
+    private fun nodes(scene: ImageComposeScene): List<SemanticsNode> {
         fun flatten(it: SemanticsNode): List<SemanticsNode> = listOf(it) + it.children.flatMap(::flatten)
         return scene.semanticsOwners.flatMap { flatten(it.unmergedRootSemanticsNode) }
-            .first { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
     }
+
+    private fun node(scene: ImageComposeScene, tag: String): SemanticsNode =
+        nodes(scene).first { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
 
     private fun click(scene: ImageComposeScene, tag: String) {
         assertTrue(node(scene, tag).config[SemanticsActions.OnClick].action!!.invoke())

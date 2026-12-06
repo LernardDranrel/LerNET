@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -121,7 +121,7 @@ private fun SessionDisplay(
             }
         }
         VerticalDivider(Modifier.height(32.dp), color = LightGuide.rim)
-        Column(Modifier.widthIn(min = 52.dp, max = if (wide) 152.dp else 81.dp).testTag("session_elapsed")) {
+        Column(Modifier.width(if (wide) 132.dp else 68.dp).testTag("session_elapsed")) {
             Engraving("СЕАНС", align = TextAlign.Start)
             Text(elapsed ?: "—", color = LightGuide.phosphor,
                 style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,

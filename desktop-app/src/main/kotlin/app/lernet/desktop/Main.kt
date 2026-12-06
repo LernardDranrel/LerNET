@@ -1392,7 +1392,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
             })
             app.lernet.ui.controls.ConnectionPathStrip(
                 network = if (vpn == VpnStatus.WAITING_NETWORK) "Нет связи" else "Исходная сеть",
-                scheme = group?.name ?: "Правила профиля",
+                scheme = group?.name ?: "Профиля",
                 exit = when {
                     vpn == VpnStatus.OFF -> "Отключён"
                     proxyMode -> "Через прокси"

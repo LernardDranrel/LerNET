@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Dp
 
 private const val CassetteAspect = 880f / 444f
 private const val FullLabelMinimum = 250f
@@ -97,7 +98,8 @@ fun ProfileSelector(
         .hoverable(interaction)
         .clickable(interaction, indication = null, role = Role.Button, onClickLabel = changeLabel, onClick = onChoose)
         .testTag("home_profile_change")
-    Box(modifier.widthIn(max = 530.dp).fillMaxWidth().testTag("home_profile_line")) {
+    BoxWithConstraints(modifier.widthIn(max = 530.dp).fillMaxWidth().testTag("home_profile_line")) {
+      val largeType = !printedDetailFits(maxWidth)
       Column(Modifier.fillMaxWidth().then(choose)
         .then(if (dropTarget || focused) Modifier.border(2.dp, LightGuide.phosphor, InstrumentShapes.medium) else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -111,8 +113,7 @@ fun ProfileSelector(
                 }, verified = verified && !exchanging, reducedMotion = reducedMotion, nameTag = "home_profile_name")
             BayLatches(w, h) { (travel.value / .27f).coerceIn(0f, 1f) }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth(.99f).padding(top = 2.dp)) {
-            val largeType = maxWidth.value / LocalDensity.current.fontScale < FullLabelMinimum
+        Box(Modifier.fillMaxWidth(.99f).padding(top = 2.dp)) {
             Column {
                 if (largeType) Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -152,7 +153,10 @@ internal fun CassetteFace(kind: String, name: String, detail: String, mark: Coun
     BoxWithConstraints(modifier.fillMaxWidth().aspectRatio(CassetteAspect)) {
         val w = maxWidth
         val h = maxHeight
-        val expandedText = w.value / LocalDensity.current.fontScale < FullLabelMinimum
+        val expandedText = !printedDetailFits(w)
+        val kindSize = (w.value * .025f).coerceIn(8f, 13f)
+        val nameSize = (w.value * .05f).coerceIn(12f, 32f)
+        val detailSize = (w.value * .028f).coerceIn(9f, 14f)
         PrintedPart("carrier", Modifier.matchParentSize())
         // These bounds are in the native coordinate system of the Blender plate.
         Column(Modifier.offset(w * .167f, h * .287f).size(w * .385f, h * .361f)
@@ -161,17 +165,17 @@ internal fun CassetteFace(kind: String, name: String, detail: String, mark: Coun
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     mark?.let { FlagStamp(it, Modifier.size(13.dp, 9.dp)) }
                     Text(kind.uppercase(), color = LightGuide.paperInk, fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace, fontSize = (w.value * .025f).coerceIn(8f, 13f).sp, maxLines = 1)
+                        fontFamily = FontFamily.Monospace, fontSize = kindSize.sp, lineHeight = (kindSize + 2f).sp, maxLines = 1)
                 }
             }
             Text(name, Modifier.fillMaxWidth().then(if (nameTag == null) Modifier else Modifier.testTag(nameTag)),
                 fontFamily = FontFamily.Serif,
                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontWeight = FontWeight.Bold,
-                color = Color(0xff232723), fontSize = (w.value * .055f).coerceIn(13f, 34f).sp,
+                color = Color(0xff232723), fontSize = nameSize.sp, lineHeight = (nameSize + 3f).sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!expandedText && detail.isNotBlank()) {
                 Spacer(Modifier.fillMaxWidth().padding(vertical = h * .018f).height(1.dp).background(Color(0x66493619)))
-                Text(detail, color = LightGuide.paperInk, fontSize = (w.value * .028f).coerceIn(9f, 14f).sp,
+                Text(detail, color = LightGuide.paperInk, fontSize = detailSize.sp, lineHeight = (detailSize + 2f).sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -179,6 +183,12 @@ internal fun CassetteFace(kind: String, name: String, detail: String, mark: Coun
         CassetteReel(verified, reducedMotion, 0f, Modifier.offset(w * .669f - reel / 2, h * .46f - reel / 2).size(reel))
         CassetteReel(verified, reducedMotion, 60f, Modifier.offset(w * .7795f - reel / 2, h * .46f - reel / 2).size(reel))
     }
+}
+
+@Composable
+private fun printedDetailFits(width: Dp): Boolean {
+    val fontScale = LocalDensity.current.fontScale
+    return fontScale <= 1.2f && width.value / fontScale >= FullLabelMinimum
 }
 
 @Composable
