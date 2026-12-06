@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.ui.routes.MapPosition
 import app.lernet.ui.routes.RouteMapHop
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val chartSea = Color(0xff102421)
@@ -178,10 +179,13 @@ private fun TraceChart(
     BoxWithConstraints(Modifier.fillMaxWidth().clip(InstrumentShapes.medium)
         .background(chartSea).border(1.dp, LightGuide.rim, InstrumentShapes.medium)) {
         val height = (maxWidth * .66f).coerceIn(156.dp, 385.dp)
+        val narrow = maxWidth < 480.dp
         Canvas(Modifier.fillMaxWidth().height(height).testTag("route_world_glass")
             .onSizeChanged { chartSize = Size(it.width.toFloat(), it.height.toFloat()) }
             .semantics { contentDescription = "Карта маршрута. Стран с известным положением: ${markers.size}" }
-            .transformable(drag, canPan = { latestCamera.zoom > 1f }, lockRotationOnZoomPan = true)
+            .transformable(drag, canPan = { pan ->
+                latestCamera.zoom > 1f && (!narrow || abs(pan.x) >= abs(pan.y))
+            }, lockRotationOnZoomPan = true)
             .pointerInput(target) {
                 detectTapGestures { point ->
                     val projection = latestCamera.project(Size(size.width.toFloat(), size.height.toFloat()))

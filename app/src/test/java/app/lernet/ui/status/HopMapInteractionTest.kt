@@ -4,15 +4,21 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import app.lernet.engine.net.HopStop
+import app.lernet.ui.controls.RouteWorldMap
+import app.lernet.ui.routes.RouteMapHop
 import app.lernet.ui.theme.LerNetTheme
 import java.io.File
 import org.junit.Assert.*
@@ -111,5 +117,24 @@ class HopMapInteractionTest {
         ui.onNodeWithText("Измерение на выходе VPN").assertIsDisplayed()
         ui.onNodeWithTag("route_hop_2").performClick()
         ui.onNodeWithText("Узел 2 · Без ответа").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun verticalGestureOverTheFittedMapScrollsToTheTraceControls() {
+        val page = ScrollState(0)
+        val hops = listOf(RouteMapHop(1, "192.0.2.1", "DE", 14), RouteMapHop(2, "192.0.2.2", "FR", 26))
+        ui.setContent {
+            LerNetTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(page)) {
+                    Spacer(Modifier.height(530.dp))
+                    RouteWorldMap(hops)
+                    Spacer(Modifier.height(500.dp))
+                }
+            }
+        }
+        ui.onNodeWithTag("trace_play").assertIsNotDisplayed()
+        ui.onNodeWithTag("route_world_glass").performTouchInput { swipeUp() }
+        ui.runOnIdle { assertTrue("The map consumed the page scroll", page.value > 0) }
+        ui.onNodeWithTag("trace_play").assertIsDisplayed()
     }
 }
