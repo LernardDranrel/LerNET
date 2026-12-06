@@ -8,6 +8,7 @@ import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentIconKey
 
 import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.drawRoutePcb
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -145,7 +146,9 @@ internal fun RouteEditorCanvas(
     content: @Composable BoxScope.(RouteCanvasTransform) -> Unit,
 ) = BoxWithConstraints(modifier) {
     val density = LocalDensity.current.density
-    val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
+    val toolbar = if (overview == null) 0.dp else 44.dp
+    val toolbarPx = with(LocalDensity.current) { toolbar.roundToPx() }
+    val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - toolbarPx).coerceAtLeast(0))
     fun fit(readable: Boolean = false) = overview?.fit(bounds, viewport, density, readable)
         ?: RouteCanvasTransform.fit(bounds, viewport, density)
     val transformSaver = remember {
@@ -154,7 +157,7 @@ internal fun RouteEditorCanvas(
             restore = { RouteCanvasTransform(it[0], Offset(it[1], it[2])) },
         )
     }
-    var transform by rememberSaveable(owner, stateSaver = transformSaver) { mutableStateOf(fit(readable = true)) }
+    var transform by rememberSaveable(owner, stateSaver = transformSaver) { mutableStateOf(fit()) }
     var fitted by rememberSaveable(owner) { mutableStateOf(false) }
     val focus = remember(owner) { FocusRequester() }
     LaunchedEffect(owner) { focus.requestFocus() }
@@ -166,7 +169,7 @@ internal fun RouteEditorCanvas(
             fitted = true
             onRevealed()
         } else if (!fitted) {
-            transform = fit(readable = true)
+            transform = fit()
             if (overview == null) fitted = true
         }
     }
@@ -181,7 +184,7 @@ internal fun RouteEditorCanvas(
     }
     val wheelZoom by rememberUpdatedState<(Float, Offset) -> Unit> { delta, at -> zoom(transform.zoom - delta * .08f, at) }
     Box(
-        Modifier.fillMaxSize().clipToBounds().background(if (overview == null) LightGuide.background else LightGuide.surface)
+        Modifier.fillMaxSize().padding(top = toolbar).clipToBounds().background(if (overview == null) LightGuide.background else LightGuide.surface)
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) {
@@ -238,17 +241,8 @@ internal fun RouteEditorCanvas(
         ) {
             val grid = 28.dp.toPx() * transform.zoom
             if (overview != null) {
-                val step = 20.dp.toPx()
-                val startY = transform.pan.y % step
-                var x = transform.pan.x % step
-                while (x < size.width) {
-                    var y = startY
-                    while (y < size.height) {
-                        drawCircle(LightGuide.outlineMuted, .9.dp.toPx(), Offset(x, y))
-                        y += step
-                    }
-                    x += step
-                }
+                drawRoutePcb(Rect(transform.project(bounds.topLeft, density), transform.project(bounds.bottomRight, density)),
+                    transform.zoom * density)
             } else if (grid > 12f) {
                 var x = transform.pan.x % grid
                 while (x < size.width) {
@@ -265,7 +259,7 @@ internal fun RouteEditorCanvas(
         }
         content(transform)
         if (overview != null) {
-            RouteMapControls(overview, bounds, viewport, transform, onZoom = { zoom(transform.zoom * it) }, onFit = ::fitAll) { point ->
+            RouteMapMiniature(overview, bounds, viewport, transform) { point ->
                 val center = Offset(viewport.width / 2f, viewport.height / 2f)
                 transform = transform.copy(pan = center - point * (density * transform.zoom))
                 fitted = true
@@ -289,6 +283,9 @@ internal fun RouteEditorCanvas(
                 }
             }
         }
+    }
+    if (overview != null) {
+        RouteMapToolbar(transform.zoom, onZoom = { zoom(transform.zoom * it) }, onFit = ::fitAll, onArrange)
     }
 }
 

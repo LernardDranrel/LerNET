@@ -13,14 +13,22 @@ import androidx.compose.ui.unit.dp
 import app.lernet.engine.compile.OutboundPatch
 import app.lernet.ui.controls.TraceSurface
 
+internal fun StoredState.traceHost(runningId: String?): String =
+    (profiles.firstOrNull { it.id == runningId } ?: profiles.firstOrNull { it.id == selectedProfileId })
+        ?.selectedOutbound?.singBoxJson?.let(OutboundPatch::read)?.server.orEmpty()
+
+internal fun TraceSnapshot.forHost(host: String): TraceSnapshot =
+    takeIf { host.isNotBlank() && target.equals(host, ignoreCase = true) } ?: TraceSnapshot()
+
 @Composable
-internal fun DesktopTracePage(saved: StoredState, trace: TraceSnapshot, controller: DesktopController, onBack: () -> Unit, onJournal: () -> Unit) {
-    val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
-    val target = selected?.selectedOutbound?.singBoxJson?.let(OutboundPatch::read)?.server.orEmpty()
-    val current = trace.takeIf { it.target.equals(target, ignoreCase = true) } ?: TraceSnapshot()
+internal fun DesktopTracePage(
+    target: String, trace: TraceSnapshot, controller: DesktopController, onBack: () -> Unit, onJournal: () -> Unit,
+) {
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.widthIn(max = 826.dp).fillMaxWidth()) {
-            TraceSurface(onBack, onJournal) { HopJourney(current, target, controller.tracer::cancel, controller::traceSelected) }
+            TraceSurface(onBack, onJournal) {
+                HopJourney(trace.forHost(target), target, controller.tracer::cancel) { controller.traceServer(target) }
+            }
         }
     }
 }

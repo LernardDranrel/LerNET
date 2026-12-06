@@ -71,6 +71,7 @@ internal fun ChannelPortalMark(count: Int, modifier: Modifier = Modifier) {
 internal fun ChannelDetailsDialog(
     name: String,
     nodes: List<RuleNodeRecord>,
+    onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sources = channelSources(nodes, name)
@@ -97,5 +98,8 @@ internal fun ChannelDetailsDialog(
             }
         },
         confirmButton = { InstrumentAuxKey(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+        dismissButton = onDelete?.let { remove ->
+            { InstrumentAuxKey(onClick = remove) { Text(stringResource(R.string.route_pipe_delete)) } }
+        },
     )
 }

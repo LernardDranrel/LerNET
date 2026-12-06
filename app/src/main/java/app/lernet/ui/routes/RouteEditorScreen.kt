@@ -41,6 +41,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import app.lernet.engine.toRuleNode
+import app.lernet.ui.controls.boardNetworks
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -180,6 +182,10 @@ fun RouteEditorScreen(
                             confirmLeave || helpOpen || openChannel != null || state.orphansOpen,
                         modifier = Modifier.fillMaxSize(),
                         onReorder = { node, delta -> onIntent(RouteEditorIntent.Move(node.id, delta)) },
+                        compilePacket = { app.lernet.routing.policy.BoardPacketPreview.vpn(
+                            state.nodes.map { it.toRuleNode() }, tree.scope, app.lernet.routing.RoutePlatform.ANDROID,
+                        ) },
+                        packetNetworks = remember(tree) { tree.boardNetworks() },
                         header = { search ->
                             header(search)
                             ElseRepairNotice(state.fieldErrors, onIntent, Modifier.padding(horizontal = 16.dp))
@@ -208,13 +214,14 @@ fun RouteEditorScreen(
                                 }
                             }
                         },
-                        board = {
+                        board = { packet ->
                             RouteCanvas(state, capture, { intent ->
                                 if (intent is RouteEditorIntent.SelectCanvas && intent.id != null) {
                                     navigation.selectedId = intent.id.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey)
                                 }
                                 onIntent(intent)
-                            }, Modifier.fillMaxSize(), focusBranch = navigation.parentId, initialSelection = navigation.selectedId)
+                            }, Modifier.fillMaxSize(), focusBranch = navigation.parentId,
+                                initialSelection = navigation.selectedId, packet = packet)
                         },
                     )
                 }

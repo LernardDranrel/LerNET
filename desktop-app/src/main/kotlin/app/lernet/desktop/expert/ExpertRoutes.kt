@@ -181,6 +181,9 @@ internal fun ExpertRoutes(
         },
         openChannel = { id -> editingChannel = state.draft.channels.firstOrNull { it.id == id } },
         highlighted = highlightedNodeIds,
+        compilePacket = { app.lernet.routing.policy.BoardPacketPreview.expert(
+            state.draft, tree.scope, state.inventory, app.lernet.routing.RoutePlatform.WINDOWS,
+        ) },
         inspector = { panelModifier, dismissal, actualFocus, changeFocus ->
             val node = selected
             BranchRuleInspector(node, branches, panelModifier, dismissal, actualFocus, changeFocus,

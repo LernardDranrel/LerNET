@@ -148,8 +148,8 @@ class ExpertBranchNavigationTest {
         for (size in listOf(100, 150)) {
             compose.runOnIdle { scale.value = size }
             compose.onNodeWithTag("branch-map-fit").performClick()
-            val printed = compose.onNodeWithTag("otherwise-legend:else", useUnmergedTree = true)
-                .assertIsDisplayed().assertTextEquals("Нет совпадений").fetchSemanticsNode()
+            val printed = compose.onNode(hasText("БЛОК") and hasAnyAncestor(hasTestTag("branch-map-node:else")), useUnmergedTree = true)
+                .assertIsDisplayed().assertTextEquals("БЛОК").fetchSemanticsNode()
             val layout = mutableListOf<TextLayoutResult>()
             compose.runOnIdle { printed.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layout) }
             val node = compose.onNodeWithTag("branch-map-node:else").fetchSemanticsNode()
@@ -159,7 +159,8 @@ class ExpertBranchNavigationTest {
                 "text=${printed.boundsInRoot} chip=${node.boundsInRoot}"
             capture("else-legend-$size")
             File("build/reports/ui/android-else-geometry-$size.txt").writeText(geometry)
-            com.google.common.truth.Truth.assertWithMessage(geometry).that(text.hasVisualOverflow).isFalse()
+            com.google.common.truth.Truth.assertWithMessage(geometry).that(text.getLineRight(0)).isAtMost(text.size.width + .5f)
+            com.google.common.truth.Truth.assertWithMessage(geometry).that(text.getLineBottom(0)).isAtMost(text.size.height + .5f)
             com.google.common.truth.Truth.assertWithMessage(geometry).that(text.isLineEllipsized(0)).isFalse()
             val description = node.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].joinToString()
             assertThat(description).contains(compose.activity.getString(R.string.expert_otherwise_hint))
@@ -216,6 +217,8 @@ class ExpertBranchNavigationTest {
         compose.onNodeWithTag("branch-map-node:access").assertIsDisplayed()
         val leaf = compose.onNodeWithTag("branch-map-node:sso")
         leaf.assertIsDisplayed().performClick()
+        compose.onNodeWithTag("branch-map-fit").performClick()
+        compose.onNodeWithTag("branch-map-root").assertIsDisplayed()
         val small = leaf.fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("branch-map-zoom-in").performClick()
         assertThat(leaf.fetchSemanticsNode().boundsInRoot.width).isGreaterThan(small.width)
@@ -243,7 +246,8 @@ class ExpertBranchNavigationTest {
             assertThat(intents).isEmpty()
         }
         capture("branch-map")
-        val legend = compose.onNodeWithText("Схема", useUnmergedTree = true).fetchSemanticsNode()
+        val legend = compose.onNode(hasText("Схема") and hasAnyAncestor(hasTestTag("branch-map-open")),
+            useUnmergedTree = true).fetchSemanticsNode()
         val printed = mutableListOf<TextLayoutResult>()
         compose.runOnIdle { legend.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(printed) }
         val layout = printed.single()

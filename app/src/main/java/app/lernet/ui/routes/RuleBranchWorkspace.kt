@@ -36,7 +36,13 @@ import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.routing.policy.PolicyCanvasKeys
 import app.lernet.routing.policy.PolicyNode
+import app.lernet.routing.policy.PolicyProgram
 import app.lernet.ui.icons.LerNetSymbols
+import app.lernet.ui.controls.PcbPacketDialog
+import app.lernet.ui.controls.PcbProbeReadout
+import app.lernet.ui.controls.PcbProbeResult
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.routing.ConnectionNetworkSelector
 
 internal typealias BranchView = RoutePresentation
 
@@ -96,11 +102,16 @@ internal fun RuleBranchWorkspace(
     overlayOpen: Boolean,
     modifier: Modifier = Modifier,
     onReorder: ((PolicyNode, Int) -> Unit)? = null,
+    compilePacket: () -> PolicyProgram,
+    packetNetworks: List<ConnectionNetworkSelector>,
     header: @Composable (showSearch: () -> Unit) -> Unit,
-    board: @Composable () -> Unit,
+    board: @Composable (PcbProbeResult?) -> Unit,
 ) {
     var path by rememberSaveable(owner) { mutableStateOf(false) }
     var search by rememberSaveable(owner) { mutableStateOf(false) }
+    var probing by rememberSaveable(owner) { mutableStateOf(false) }
+    var packet by androidx.compose.runtime.remember(owner, index) { mutableStateOf<PcbProbeResult?>(null) }
+    var packetRun by androidx.compose.runtime.remember(owner) { androidx.compose.runtime.mutableIntStateOf(0) }
     val parent = index.byId[navigation.parentId]
     LaunchedEffect(index) {
         if (parent == null) navigation.parentId = null
@@ -114,7 +125,7 @@ internal fun RuleBranchWorkspace(
             onEdit(node)
         }
     }
-    BackHandler(enabled = !overlayOpen && !path && !search && parent != null) {
+    BackHandler(enabled = !overlayOpen && !path && !search && !probing && parent != null) {
         navigation.back(index)
     }
     val listStates = key(owner) { rememberSaveableStateHolder() }
@@ -130,15 +141,19 @@ internal fun RuleBranchWorkspace(
                 }
             }
             Text(
-                parent?.let { branchRuleTitle(it) } ?: stringResource(R.string.expert_branch_root_title),
+                parent?.let { branchRuleTitle(it) } ?: if (navigation.view == BranchView.MAP) "Плата маршрутов"
+                    else stringResource(R.string.expert_branch_root_title),
                 Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis
             )
-            InstrumentAuxKey({ path = true }, Modifier.testTag("branch-path")) {
-                Text(stringResource(R.string.expert_branch_path, index.path(parent?.id).size + 1))
+            if (parent != null || navigation.view == BranchView.LIST) InstrumentAuxKey({ path = true }, Modifier.testTag("branch-path")) {
+                Text(stringResource(R.string.expert_branch_path, index.path(parent?.id).size + 1), maxLines = 1)
             }
-            RouteViewSelector(navigation.view, { navigation.view = it }, modifier = Modifier.padding(start = 4.dp))
+            if (navigation.view == BranchView.MAP && parent == null) {
+                InstrumentCommand({ probing = true }, Modifier.testTag("pcb-probe-open")) { Text("Тест пути") }
+            }
         }
+        RouteViewSelector(navigation.view, { navigation.view = it }, modifier = Modifier.padding(vertical = 2.dp))
         HorizontalDivider()
         when (navigation.view) {
             BranchView.LIST -> listStates.SaveableStateProvider(parent?.id?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT) {
@@ -149,7 +164,10 @@ internal fun RuleBranchWorkspace(
                 )
             }
             BranchView.MAP -> {
-                Box(Modifier.weight(1f).fillMaxWidth()) { board() }
+                listStates.SaveableStateProvider("route-board") {
+                    Box(Modifier.weight(1f).fillMaxWidth()) { board(packet) }
+                }
+                PcbProbeReadout(packet, Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                 val selected = index.byId[navigation.selectedId]
                 BranchSelection(selected?.let { branchRuleTitle(it) } ?: ownerTitle,
                     selected?.let { branchRuleCondition(it) } ?: app.lernet.engine.text.SchemaWords.ROOT_SUBTITLE,
@@ -158,6 +176,10 @@ internal fun RuleBranchWorkspace(
             }
         }
     }
+    if (probing) PcbPacketDialog(packetNetworks, compilePacket, onResult = { result ->
+        probing = false
+        packet = PcbProbeResult(result, ++packetRun)
+    }, onDismiss = { probing = false })
     if (path) {
         RuleBranchPath(index, parent?.id, ownerTitle, onPick = { id ->
             if (id != parent?.id) navigation.level(id, index)

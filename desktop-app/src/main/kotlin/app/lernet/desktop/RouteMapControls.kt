@@ -1,5 +1,7 @@
 package app.lernet.desktop
 
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
 
@@ -24,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,9 +43,10 @@ internal data class RouteMapOverview(
     val dragging: Boolean,
 ) {
     fun fit(bounds: Rect, viewport: IntSize, density: Float, readable: Boolean): RouteCanvasTransform {
-        val width = (viewport.width / density - 44f).coerceAtLeast(1f)
-        val height = (viewport.height / density - 78f).coerceAtLeast(1f)
-        val whole = minOf(1.14f, width / bounds.width.coerceAtLeast(1f), height / bounds.height.coerceAtLeast(1f))
+        val width = (viewport.width / density - 32f).coerceAtLeast(1f)
+        val hasMiniature = viewport.width > 440 * density && viewport.height > 230 * density
+        val height = (viewport.height / density - if (hasMiniature) 68f else 25f).coerceAtLeast(1f)
+        val whole = minOf(1.25f, width / bounds.width.coerceAtLeast(1f), height / bounds.height.coerceAtLeast(1f))
         val zoom = if (readable) maxOf(.90f, whole) else whole
         val anchor = cards[selected] ?: cards.getValue(origin)
         fun center(low: Float, high: Float, extent: Float, target: Float): Float {
@@ -50,26 +54,25 @@ internal data class RouteMapOverview(
             return if (high - low <= 2 * half) (high + low) / 2 else target.coerceIn(low + half, high - half)
         }
         val point = Offset(center(bounds.left, bounds.right, width, anchor.center.x), center(bounds.top, bounds.bottom, height, anchor.center.y))
-        return RouteCanvasTransform(zoom, Offset(viewport.width / 2f, viewport.height / 2f - 20f * density) - point * (zoom * density))
+        val reserve = if (hasMiniature) 20f * density else 4f * density
+        return RouteCanvasTransform(zoom, Offset(viewport.width / 2f, viewport.height / 2f - reserve) - point * (zoom * density))
     }
 }
 
 @Composable
-internal fun BoxScope.RouteMapControls(
+internal fun BoxScope.RouteMapMiniature(
     overview: RouteMapOverview,
     bounds: Rect,
     viewport: IntSize,
     transform: RouteCanvasTransform,
-    onZoom: (Float) -> Unit,
-    onFit: () -> Unit,
     onNavigate: (Offset) -> Unit,
 ) {
     val density = LocalDensity.current.density
-    val border = Color(0xFF44556B)
+    val border = Color(0xFF658273)
     val shape = RoundedCornerShape(7.dp)
     if (viewport.width > 440 * density && viewport.height > 230 * density) {
-        Canvas(Modifier.align(Alignment.BottomStart).padding(12.dp).size(100.dp, 56.dp)
-            .clip(shape).background(Color(0xFF172231)).border(1.dp, border, shape).padding(5.dp)
+        Canvas(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(126.dp, 77.dp)
+            .clip(shape).background(Color(0xFF172E24)).border(1.dp, border, shape).padding(5.dp)
             .semantics { contentDescription = "Мини-карта схемы" }
             .pointerInput(bounds, viewport, transform.zoom) {
                 detectTapGestures { tap ->
@@ -84,7 +87,7 @@ internal fun BoxScope.RouteMapControls(
                 drawLine(border, project(overview.cards.getValue(parent).center), project(overview.cards.getValue(child).center))
             }
             overview.cards.forEach { (key, card) ->
-                drawRect(if (key == overview.selected) Color(0xFFB3CAFF) else Color(0xFF6D86A3),
+                drawRect(if (key == overview.selected) Color(0xFFEBC786) else Color(0xFF849784),
                     project(card.topLeft), Size(card.width * scale, card.height * scale))
             }
             val factor = transform.zoom * density
@@ -92,28 +95,34 @@ internal fun BoxScope.RouteMapControls(
             val visible = Rect(topLeft, Size(viewport.width / factor * scale, viewport.height / factor * scale))
                 .intersect(Rect(Offset.Zero, size))
             if (!visible.isEmpty) {
-                drawRect(Color(0xFFABC5FF).copy(alpha = .12f), visible.topLeft, visible.size)
-                drawRect(Color(0xFFC4D8FF), visible.topLeft, visible.size, style = Stroke(1.dp.toPx()))
+                drawRect(Color(0xFFB9D2BB).copy(alpha = .12f), visible.topLeft, visible.size)
+                drawRect(Color(0xFFDCE9CF), visible.topLeft, visible.size, style = Stroke(1.dp.toPx()))
             }
-        }
-    }
-    Surface(Modifier.align(Alignment.BottomEnd).padding(12.dp), color = Color(0xFF1C2838),
-        border = BorderStroke(1.dp, border), shape = shape) {
-        Row(Modifier.padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            MapControl("Уменьшить масштаб", { onZoom(1f / 1.2f) }) { KeyIcon(KeyGlyph.Remove) }
-            Text("${(transform.zoom * 100).roundToInt()}%", color = Color(0xFFDEE8FB), fontSize = 12.sp)
-            MapControl("Увеличить масштаб", { onZoom(1.2f) }) { KeyIcon(KeyGlyph.Add) }
-            Spacer(Modifier.width(1.dp).height(16.dp).background(border))
-            MapControl("Вписать видимые правила", onFit) { Text("Вписать", color = Color(0xFFE1EBFF), fontSize = 12.sp) }
         }
     }
 }
 
 @Composable
-private fun MapControl(description: String, action: () -> Unit, content: @Composable () -> Unit) {
-    Box(Modifier.height(30.dp).widthIn(min = 30.dp).clip(RoundedCornerShape(5.dp))
-        .clickable(role = Role.Button, onClick = action).semantics { contentDescription = description }
-        .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-        content()
+internal fun RouteMapToolbar(zoom: Float, onZoom: (Float) -> Unit, onFit: () -> Unit, onArrange: (() -> Unit)?) {
+    val border = Color(0xFF658273)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).background(Color(0xFF25382E)).padding(horizontal = 7.dp)) {
+        val compact = maxWidth < 337.dp
+        val key = Modifier.size(36.dp)
+        Row(Modifier.align(Alignment.CenterStart).clip(RoundedCornerShape(4.dp)).background(Color(0xFF172E24))
+            .border(1.dp, border, RoundedCornerShape(4.dp)), verticalAlignment = Alignment.CenterVertically) {
+            InstrumentIconKey({ onZoom(1f / 1.2f) }, key) { KeyIcon(KeyGlyph.Remove, description = "Уменьшить масштаб") }
+            Text("${(zoom * 100).roundToInt()}%", Modifier.padding(horizontal = 3.dp), color = Color(0xFFDFE5D8), fontSize = 12.sp)
+            InstrumentIconKey({ onZoom(1.2f) }, key) { KeyIcon(KeyGlyph.Add, description = "Увеличить масштаб") }
+        }
+        if (compact) InstrumentIconKey(onFit, Modifier.align(Alignment.Center).size(36.dp).testTag("branch-map-fit")) {
+            KeyIcon(KeyGlyph.FitView, description = "Вписать")
+        } else InstrumentAuxKey(onFit, Modifier.align(Alignment.Center).testTag("branch-map-fit")) {
+            KeyIcon(KeyGlyph.FitView, Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("Вписать")
+        }
+        if (onArrange != null) InstrumentAuxKey(onArrange, Modifier.align(Alignment.CenterEnd).testTag("branch-map-arrange")) {
+            Text("Уложить")
+        }
     }
 }

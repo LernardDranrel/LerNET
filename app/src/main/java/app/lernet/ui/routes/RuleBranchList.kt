@@ -5,12 +5,18 @@ import app.lernet.ui.components.InstrumentSheet
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.PcbRuleFace
+import app.lernet.ui.controls.PcbSocket
+import app.lernet.ui.controls.RoutePcbMini
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -37,6 +43,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
@@ -46,6 +55,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import app.lernet.R
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.ui.controls.ExpertFormDialog
@@ -71,19 +81,33 @@ internal fun RuleBranchList(
     modifier: Modifier = Modifier,
     onReorder: ((PolicyNode, Int) -> Unit)? = null,
 ) {
-    val children = index.children(parent?.id)
-    val state = rememberLazyListState()
-    val reorder = rememberReorderableLazyListState(state) { from, to ->
-        val source = children.firstOrNull { it.id == from.key } ?: return@rememberReorderableLazyListState
-        val destination = children.indexOfFirst { it.id == to.key }
-        if (source.otherwise || destination < 0 || children[destination].otherwise) return@rememberReorderableLazyListState
-        if (source.parentId == children[destination].parentId) {
-            onReorder?.invoke(source, destination - children.indexOf(source))
+    var folded by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val roots = index.children(parent?.id)
+    val rows = remember(index, parent?.id, folded) {
+        buildList {
+            val pending = ArrayDeque<Pair<PolicyNode, Int>>()
+            val seen = mutableSetOf<String>()
+            roots.asReversed().forEach { pending.addLast(it to 0) }
+            while (pending.isNotEmpty()) {
+                val (rule, depth) = pending.removeLast()
+                if (!seen.add(rule.id)) continue
+                add(rule to depth)
+                if (rule.id !in folded) index.children(rule.id).asReversed().forEach { pending.addLast(it to depth + 1) }
+            }
         }
     }
-    LaunchedEffect(revealId, children) {
+    val state = rememberLazyListState()
+    val reorder = rememberReorderableLazyListState(state) { from, to ->
+        val source = index.byId[from.key] ?: return@rememberReorderableLazyListState
+        val target = index.byId[to.key] ?: return@rememberReorderableLazyListState
+        if (!source.otherwise && !target.otherwise && source.parentId == target.parentId) {
+            val peers = index.children(source.parentId)
+            onReorder?.invoke(source, peers.indexOf(target) - peers.indexOf(source))
+        }
+    }
+    LaunchedEffect(revealId, rows) {
         if (revealId != null) {
-            val position = children.indexOfFirst { it.id == revealId }
+            val position = rows.indexOfFirst { it.first.id == revealId }
             if (position >= 0) {
                 val visible = snapshotFlow { state.layoutInfo.visibleItemsInfo }.first { it.isNotEmpty() }
                 if (visible.none { it.index == position + 1 }) state.scrollToItem(position + 1)
@@ -91,7 +115,10 @@ internal fun RuleBranchList(
             }
         }
     }
-    LazyColumn(state = state, modifier = modifier, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+    val container = RoundedCornerShape(5.dp)
+    BoxWithConstraints(modifier.padding(8.dp).background(Color(0xFF1B2B24), container).border(1.dp, Color(0xFF627B68), container)) {
+    val compact = maxWidth < 368.dp
+    LazyColumn(state = state, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
         item {
             if (parent != null) {
                 Text(
@@ -101,7 +128,7 @@ internal fun RuleBranchList(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(R.string.expert_branch_list_title, children.size), Modifier.weight(1f),
+                    stringResource(R.string.expert_branch_list_title, rows.size), Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall
                 )
                 if (canAdd) {
@@ -111,25 +138,39 @@ internal fun RuleBranchList(
             }
             HorizontalDivider()
         }
-        itemsIndexed(children, key = { _, node -> node.id }) { position, node ->
+        items(rows, key = { it.first.id }) { (node, depth) ->
             ReorderableItem(reorder, key = node.id) {
                 val handle = if (onReorder != null && !node.otherwise) Modifier.longPressDraggableHandle() else Modifier
                 val count = index.children(node.id).size
                 val chosen = selectedId == node.id
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val peers = index.children(node.parentId)
+                val position = peers.indexOf(node)
+                val level = (depth.coerceAtMost(4) * if (compact) 9 else 13).dp
+                val edge = Color(0xFF607C6A)
+                Row(Modifier.fillMaxWidth().padding(start = level).drawBehind {
+                    if (chosen) drawRect(Color(0xFF345346))
+                    if (depth > 0) drawLine(edge, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height))
+                }.padding(start = if (depth > 0) 5.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (count > 0) {
+                        val isFolded = node.id in folded
+                        InstrumentIconKey({ folded = if (isFolded) folded - node.id else folded + node.id },
+                            Modifier.testTag("branch-fold:${node.id}")) {
+                            Icon(if (isFolded) LerNetSymbols.chevronRight() else LerNetSymbols.expandMore(),
+                                if (isFolded) "Раскрыть подветки" else "Свернуть подветки")
+                        }
+                    }
                     Row(
                         Modifier.weight(1f).testTag("branch-row:${node.id}").semantics { selected = chosen }
                             .clickable(role = Role.Button) { onOpen(node) }.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            (position + 1).toString().padStart(2, '0'), modifier = handle, style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        RoutePcbMini(PcbRuleFace.forRule(node.conditions, node.otherwise, count > 0),
+                            node.enabled && node.id !in inactive, handle)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 branchRuleTitle(node), style = MaterialTheme.typography.titleSmall,
-                                color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                color = if (chosen) Color(0xFFF5CF90) else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 branchRuleCondition(node), style = MaterialTheme.typography.bodySmall,
@@ -138,19 +179,20 @@ internal fun RuleBranchList(
                             )
                             Text(
                                 if (count > 0) stringResource(R.string.expert_branch_children, count) else targetLabel(node),
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary
+                                style = MaterialTheme.typography.labelMedium, color = PcbSocket.forTarget(node.target).light,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
                             if (!node.enabled) ExpertHint(R.string.expert_rule_disabled)
                             if (node.id in inactive) ExpertHint(R.string.expert_inactive_android)
                             if (node.detached) ExpertHint(R.string.expert_detached)
                             if (node.protected) ExpertHint(R.string.expert_rule_protected)
                         }
-                        Icon(LerNetSymbols.chevronRight(), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!compact) Icon(LerNetSymbols.chevronRight(), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (onReorder != null && !node.otherwise) {
+                    if (!compact && onReorder != null && !node.otherwise) {
                         app.lernet.ui.controls.PriorityArrows(
-                            position > 0 && !children[position - 1].otherwise,
-                            children.getOrNull(position + 1)?.otherwise == false,
+                            position > 0 && !peers[position - 1].otherwise,
+                            peers.getOrNull(position + 1)?.otherwise == false,
                             { onReorder(node, -1) }, { onReorder(node, 1) },
                         )
                     }
@@ -159,6 +201,7 @@ internal fun RuleBranchList(
             }
             HorizontalDivider()
         }
+    }
     }
 }
 

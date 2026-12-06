@@ -27,7 +27,7 @@ import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
 
 /** The miniature and the main camera read the same bounds, including manually moved blocks. */
 @Composable
-internal fun BoardOverview(state: InfiniteCanvasState, cards: List<Rect>, viewport: IntSize) {
+internal fun BoardOverview(state: InfiniteCanvasState, cards: List<Rect>, viewport: IntSize, modifier: Modifier = Modifier) {
     if (cards.isEmpty()) return
     val bounds = remember(cards) { Rect(cards.minOf { it.left },cards.minOf { it.top },cards.maxOf { it.right },cards.maxOf { it.bottom }) }
     val camera = state.viewport
@@ -36,7 +36,8 @@ internal fun BoardOverview(state: InfiniteCanvasState, cards: List<Rect>, viewpo
     val shape = RoundedCornerShape(4.dp)
     fun projection(size: Size) = BranchMapCamera(minOf(size.width/bounds.width.coerceAtLeast(1f),
         size.height/bounds.height.coerceAtLeast(1f))*.87f,bounds.center)
-    Canvas(Modifier.size(51.dp,38.dp).clip(shape).background(LightGuide.well).border(1.dp,LightGuide.rim,shape)
+    Canvas(modifier.size(51.dp,38.dp).clip(shape).background(androidx.compose.ui.graphics.Color(0xFF172E24))
+        .border(1.dp, androidx.compose.ui.graphics.Color(0xFF658273), shape)
         .semantics { contentDescription = label; onClick(fit) { frameBranch(state,viewport,cards,8f) } }
         .pointerInput(bounds, viewport) {
             detectTapGestures { point ->

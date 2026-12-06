@@ -34,7 +34,7 @@ android {
         manifestPlaceholders["lernetAppLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 137
+        versionCode = 138
         versionName = buildLabel
         buildConfigField("String", "GIT_SHA", "\"${gitHeadSha()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -520,6 +520,7 @@ private fun AppNavHost(
                 onOpenSettings = { navController.navigate(Dest.Settings.route) },
                 onOpenDiag = { navController.navigate(Dest.Diag.route) },
                 onRefreshHop = homeViewModel::refreshHop,
+                onCancelHop = homeViewModel::cancelHop,
                 onOpenTrace = { navController.navigate(Dest.Trace.route) { launchSingleTop = true } },
                 onOpenRoutes = { owner -> navController.navigate(Dest.Routes.of(owner)) { launchSingleTop = true } },
                 onOpenNetwork = { navController.navigate(Dest.Network.route) { launchSingleTop = true } },

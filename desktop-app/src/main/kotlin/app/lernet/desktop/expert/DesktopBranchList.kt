@@ -4,8 +4,16 @@ import app.lernet.desktop.inspectorOrigin
 
 import app.lernet.ui.controls.BranchGlyph
 import app.lernet.ui.controls.BranchIcon
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+import app.lernet.ui.controls.PcbRuleFace
+import app.lernet.ui.controls.PcbSocket
+import app.lernet.ui.controls.RoutePcbMini
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -30,11 +39,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -58,17 +69,20 @@ internal fun DesktopBranchList(
     reorder: ((PolicyNode, Int) -> Unit)?,
     extras: LazyListScope.((PolicyNode?) -> Unit) -> Unit,
 ) {
-    val rows = remember(branches) {
+    var folded by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val rows = remember(branches, folded) {
         val rows = mutableListOf<Pair<PolicyNode, Int>>()
         val seen = mutableSetOf<String>()
-        val pending = ArrayDeque<Pair<PolicyNode, Int>>()
+        val pending = ArrayDeque<Triple<PolicyNode, Int, Boolean>>()
         fun walk(root: PolicyNode) {
-            pending.addLast(root to 0)
+            pending.addLast(Triple(root, 0, true))
             while (pending.isNotEmpty()) {
-                val (node, depth) = pending.removeLast()
+                val (node, depth, shown) = pending.removeLast()
                 if (!seen.add(node.id)) continue
-                rows += node to depth
-                branches.children[node.id].orEmpty().asReversed().forEach { pending.addLast(it to depth + 1) }
+                if (shown) rows += node to depth
+                branches.children[node.id].orEmpty().asReversed().forEach {
+                    pending.addLast(Triple(it, depth + 1, shown && node.id !in folded))
+                }
             }
         }
         branches.children[null].orEmpty().forEach(::walk)
@@ -83,7 +97,9 @@ internal fun DesktopBranchList(
             other.id != source.id && !other.otherwise && bounds[other.id]?.contains(pointer) == true
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
+    val case = RoundedCornerShape(6.dp)
+    LazyColumn(Modifier.fillMaxSize().padding(6.dp).background(Color(0xFF1B2B24), case)
+        .border(1.dp, Color(0xFF627B68), case), state = rememberLazyListState(), contentPadding = PaddingValues(vertical = 6.dp)) {
         item(key = PolicyCanvasKeys.ROOT) {
             Text(
                 "Весь трафик", Modifier.fillMaxWidth().selectable(selectedId == null, role = Role.Button) { select(null) }.padding(8.dp),
@@ -99,7 +115,6 @@ internal fun DesktopBranchList(
                 null
             }
             val count = branches.children[node.id].orEmpty().size
-            val kind = BranchGlyph.forNode(node.target, count > 0)
             val drag = if (reorder == null || node.otherwise) {
                 Modifier
             } else {
@@ -123,17 +138,17 @@ internal fun DesktopBranchList(
             }
             DisposableEffect(branches, node.id) { onDispose { bounds.remove(node.id) } }
             val active = node.id == selectedId || node == drop
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(6) * 18).dp).drawBehind {
-                if (active) drawRect(ExpertColors.blue.copy(alpha = .09f))
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(5) * 14).dp).drawBehind {
+                if (active) drawRect(Color(0xFF345346))
                 val rim = 1.dp.toPx()
                 drawLine(ExpertColors.border, Offset(0f, size.height - rim / 2), Offset(size.width, size.height - rim / 2), rim)
-                if (depth > 0 || active) drawLine(if (active) ExpertColors.blue else ExpertColors.border,
+                if (depth > 0 || active) drawLine(if (active) Color(0xFFD9AA70) else Color(0xFF607C6A),
                     Offset(rim, 0f), Offset(rim, size.height), rim * 2)
             }) {
                 val twoColumns = maxWidth >= 500.dp
                 val destination: @Composable (Modifier) -> Unit = { width ->
                     Text(reason ?: if (count > 0) "Вложенные правила · " + count else target(node), width,
-                        color = if (reason == null) ExpertColors.blue else ExpertColors.muted, fontSize = 13.sp,
+                        color = if (reason == null) PcbSocket.forTarget(node.target).light else ExpertColors.muted, fontSize = 13.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Row(
@@ -141,13 +156,14 @@ internal fun DesktopBranchList(
                         .then(drag).inspectorOrigin().selectable(node.id == selectedId, role = Role.Button) { select(node) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val iconColor = when {
-                        reason != null -> ExpertColors.muted
-                        kind == BranchGlyph.BLOCK -> kind.signal
-                        kind == BranchGlyph.EXIT -> ExpertColors.green
-                        else -> ExpertColors.blue
+                    if (count > 0) {
+                        val isFolded = node.id in folded
+                        InstrumentIconKey({ folded = if (isFolded) folded - node.id else folded + node.id }) {
+                            KeyIcon(if (isFolded) KeyGlyph.Add else KeyGlyph.Remove,
+                                description = if (isFolded) "Раскрыть подветки" else "Свернуть подветки")
+                        }
                     }
-                    BranchIcon(kind, iconColor)
+                    RoutePcbMini(PcbRuleFace.forRule(node.conditions, node.otherwise, count > 0), reason == null)
                     Column(Modifier.weight(1f)) {
                         Text(
                             policyNodeTitle(node), color = ExpertColors.text, fontWeight = FontWeight.SemiBold,

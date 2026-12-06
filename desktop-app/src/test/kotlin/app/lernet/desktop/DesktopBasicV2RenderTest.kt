@@ -85,13 +85,16 @@ class DesktopBasicV2RenderTest {
         try {
             screenshot(scene, "vpn-branch-home")
             click(scene, "Правила")
-            assertThat(awaitNode(scene, "Схема по умолчанию") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-list-open" }
-                .config[SemanticsProperties.StateDescription]).isEqualTo("Схема")
-            click(scene, "К списку")
+            assertThat(awaitNode(scene, "Схема по умолчанию") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
+                .config[SemanticsProperties.Selected]).isTrue()
+            click(scene, "Папки и список")
             screenshot(scene, "vpn-branch-list")
-            click(scene, "К схеме")
+            awaitNode(scene, "Клавиша схемы") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
+                .config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "vpn-branch-map")
-            assertThat(nodes(scene).any { "Маршруты" in texts(it) }).isTrue()
+            assertThat(nodes(scene).any { "Плата маршрутов" in texts(it) }).isTrue()
+            val collapse = awaitNode(scene, "Свернуть · Рабочие сервисы") { "Свернуть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            collapse.config[SemanticsActions.OnClick].action!!.invoke()
             val fold = awaitNode(scene, "Раскрыть · Рабочие сервисы") { "Раскрыть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             fold.config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "vpn-branch-expanded")

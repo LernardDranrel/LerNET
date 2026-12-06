@@ -27,10 +27,13 @@ internal fun ConnectionHero(
     // Holding and failure already offer the action next to their explanation.
     showAction: Boolean = true,
     runningSinceEpochMs: Long? = null,
+    connectionWarning: String? = null,
+    connectionHint: String? = null,
     source: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val signal = when (vpn.tone) {
+    val liveWarning = connectionWarning.takeIf { vpn == VpnStatus.ONLINE }
+    val signal = if (liveWarning != null) LightGuide.problem else when (vpn.tone) {
         VpnTone.OFF -> LightGuide.muted
         VpnTone.PROGRESS -> LightGuide.accent
         VpnTone.WARNING -> LightGuide.hold
@@ -43,7 +46,7 @@ internal fun ConnectionHero(
         VpnAction.WAIT -> vpn.text
     }
     var lockedUntil by remember { mutableLongStateOf(0L) }
-    val hint = when {
+    val hint = connectionHint ?: when {
         vpn == VpnStatus.WAITING_NETWORK -> "Ждём восстановления сети"
         vpn == VpnStatus.ONLINE -> "Туннель активен"
         vpn.action == VpnAction.WAIT || !showAction -> null
@@ -51,13 +54,13 @@ internal fun ConnectionHero(
         vpn == VpnStatus.OFF -> "Кассета установлена"
         else -> null
     }
-    ConnectionConsole(status, hint,
+    ConnectionConsole(liveWarning ?: status, hint,
         if (vpn == VpnStatus.OFF) scheme.onSurface else signal, source = source,
         actionLabel = action.takeIf { enabled && showAction && vpn.action != VpnAction.WAIT },
         elapsed = sessionElapsed(runningSinceEpochMs), power = { diameter ->
         ConnectionPowerButton(
             action = action,
-            status = status,
+            status = liveWarning ?: status,
             signal = signal,
             lit = vpn != VpnStatus.OFF,
             pending = vpn.isAwaitingResult,

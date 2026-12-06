@@ -347,11 +347,12 @@ fun DesktopExpert(
 private fun ExpertWorkspaceMenu(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, compact: Boolean, go: (ExpertPage) -> Unit, confirm: (ExpertIntent) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        InstrumentAuxKey(onClick = { menu = true }) {
+        InstrumentAuxKey(onClick = { menu = true }, modifier = Modifier.testTag("expert_tools_open")) {
             if (compact) KeyIcon(KeyGlyph.MoreHorizontal, description = "Инструменты") else Text("Инструменты ▾")
         }
         InstrumentMenu(menu, onDismissRequest = { menu = false }) {
-            InstrumentMenuItem(text = { Text("Защита и DNS") }, onClick = { menu = false; go(ExpertPage.PROTECTION) })
+            InstrumentMenuItem(text = { Text("Защита и DNS") }, onClick = { menu = false; go(ExpertPage.PROTECTION) },
+                modifier = Modifier.testTag("expert_protection_open"))
             InstrumentMenuItem(text = { Text("Анализ сети") }, onClick = { menu = false; onIntent(ExpertIntent.OpenNetworkObservation) })
             androidx.compose.material3.HorizontalDivider()
             if (state.appliedRevision != null && (state.hasDraftChanges || state.hasUnappliedChanges)) {

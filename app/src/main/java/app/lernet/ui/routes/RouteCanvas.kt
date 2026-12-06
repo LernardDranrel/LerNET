@@ -1,67 +1,70 @@
 package app.lernet.ui.routes
 
-import app.lernet.ui.controls.InstrumentIconKey
-
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.R
-import app.lernet.config.repo.RuleNodeRecord
-import app.lernet.ui.icons.LerNetSymbols
-import app.lernet.ui.theme.LerNetAccent
+import app.lernet.engine.text.SchemaWords
+import app.lernet.routing.BoardPart
+import app.lernet.routing.RouteBoardLayout
+import app.lernet.routing.RouteLayoutNode
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+import app.lernet.ui.controls.PcbProbeResult
+import app.lernet.ui.controls.PcbSocket
+import app.lernet.ui.controls.RoutePcbModule
+import app.lernet.ui.controls.RoutePcbTerminal
+import app.lernet.ui.controls.pcbRuleReadout
+import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.theme.LerNetDimens
-import app.lernet.ui.theme.LerNetWarn
-import io.github.xingray.compose.infinitecanvas.AnchorPosition
 import io.github.xingray.compose.infinitecanvas.CanvasMode
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.CanvasNodeState
-import io.github.xingray.compose.infinitecanvas.Connection
-import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
 import kotlin.math.roundToInt
 
 internal class LayoutCapture {
     var latest: Map<String, CanvasPoint> = emptyMap()
 }
 
+private val RouteTone.socket: PcbSocket get() = when (this) {
+    RouteTone.DIRECT -> PcbSocket.DIRECT
+    RouteTone.BLOCK -> PcbSocket.BLOCK
+    RouteTone.VIA -> PcbSocket.VPN
+    RouteTone.NAMED -> PcbSocket.CHANNEL
+}
 
 @Composable
 internal fun RouteCanvas(
@@ -70,470 +73,220 @@ internal fun RouteCanvas(
     onIntent: (RouteEditorIntent) -> Unit,
     modifier: Modifier = Modifier,
     focusBranch: String? = null, initialSelection: String? = null,
+    packet: PcbProbeResult? = null,
 ) {
-    val canvasState = rememberSchemaCanvasState(state.ownerId)
-    var centerRequest by remember { mutableStateOf(0) }
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    val holders = remember { mutableMapOf<String, CanvasNodeState>() }
-    val visible = remember(state.nodes) { RouteFolders.attached(state.nodes) }
-    val pipes = remember(visible, state.extraPipes) { CanvasGraph.pipeNames(visible, state.extraPipes) }
-    val density = LocalDensity.current
-    val column = with(density) { 246.dp.toPx() }
-    val row = with(density) { 300.dp.toPx() }
-    val ruleWidth = with(density) { 210.dp.toPx() }
-    val pipeWidth = with(density) { 180.dp.toPx() }
-    val points = remember(visible, pipes, state.layout, column, row, ruleWidth, pipeWidth, density.density) {
-        CanvasGraph.layout(visible, pipes, state.layout, column, row, ruleWidth, pipeWidth, density.density)
-    }
-    val board = remember { AnchorBoard() }
-    LaunchedEffect(state.ownerId, focusBranch) { initialSelection?.let { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it))) } }
+    val canvas = rememberSchemaCanvasState(state.ownerId)
+    val density = LocalDensity.current.density
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var centerRequest by remember { mutableIntStateOf(0) }
+    var handledCenterRequest by remember { mutableIntStateOf(0) }
+    var centered by rememberSaveable(state.ownerId, focusBranch) { mutableStateOf(false) }
     var openChannel by remember(state.ownerId) { mutableStateOf<String?>(null) }
-    val freePipes = state.extraPipes.filter { name -> state.nodes.none { it.pipeName == name } }.toSet()
-    val nodes = canvasNodes(
-        visible, pipes, freePipes, points, holders, board, state.canvasSelection,
-        state.routesLocked || state.saving, onIntent,
-        onOpenChannel = { name ->
-            onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.pipe(name)))
-            openChannel = name
-        }
-    )
-    SyncCanvasLinks(
-        canvasState,
-        state.nodes,
-        CanvasGraph.isVertical(state.layout),
-        state.linkEpoch,
-        onIntent,
-    )
-    LaunchedEffect(canvasState) {
-        snapshotFlow { canvasState.selectedNodeIds.firstOrNull() }.collect { id ->
-            onIntent(RouteEditorIntent.SelectCanvas(id))
+    val holders = remember(state.ownerId) { mutableMapOf<String, CanvasNodeState>() }
+    val visible = remember(state.nodes) { RouteFolders.attached(state.nodes) }
+    val children = remember(visible) { visible.groupBy { it.parentId } }
+    val inactive = remember(visible) { androidInactiveRuleIds(visible) }
+    val match = packet?.preview
+    val hitRules = match?.nodeIds.orEmpty().toSet()
+    val hitExit = match?.target
+    val pipes = remember(visible, state.extraPipes) { CanvasGraph.pipeNames(visible, state.extraPipes) }
+    val sockets = remember(visible, children) {
+        visible.filter { it.id !in children && routeTone(it.action, it.pipeName) != RouteTone.NAMED }
+            .groupBy { routeTone(it.action, it.pipeName).socket }.toSortedMap()
+    }
+    val socketKeys = sockets.keys.map(::socketKey) + pipes.map(CanvasIds::pipe)
+    val layout = remember(visible, socketKeys.size) {
+        val ordered = visible.sortedWith(compareBy({ it.sortIndex }, { it.id }))
+        RouteBoardLayout.arrange(ordered.map { RouteLayoutNode(it.id, it.parentId) }, null, socketKeys.size, compact = true)
+    }
+    val parts = remember(layout, socketKeys) {
+        buildMap {
+            put(CanvasIds.ROOT, layout.input)
+            layout.rules.forEach { (id, part) -> put(CanvasIds.rule(id), part) }
+            socketKeys.zip(layout.outputs).forEach { (key, part) -> put(key, part) }
         }
     }
-    val knownEdges = remember(visible) { SchemaEdges.edges(visible) }
-    LaunchedEffect(knownEdges, state.selectedEdge) {
-        val selected = state.selectedEdge ?: return@LaunchedEffect
-        if (knownEdges.none { it == selected }) onIntent(RouteEditorIntent.SelectEdge(null))
+    fun storedPosition(key: String, part: BoardPart): Offset = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
+        ?.let { Offset(it.x, it.y) } ?: Offset(part.x, part.y)
+    val positions = parts.mapValues { (id, part) -> storedPosition(id, part) }
+    fun holder(key: String): CanvasNodeState {
+        val point = positions.getValue(key) * density
+        return holders.getOrPut(key) { CanvasNodeState(point.x, point.y, fixed = true) }
     }
-    capture.latest = points
-    LaunchedEffect(points) {
-        points.forEach { (id, point) ->
-            holders[id]?.let { node ->
-                node.x = point.x
-                node.y = point.y
+    fun card(key: String, tag: String, onClick: (() -> Unit)? = null, content: @Composable (Modifier) -> Unit): CanvasNode {
+        val part = parts.getValue(key)
+        val model = holder(key)
+        return CanvasNode(key, state = model, content = {
+            var face = Modifier.size(part.width.dp, part.height.dp).testTag(tag)
+            if (onClick != null) {
+                face = face.boardDrag(key, model, state.routesLocked || state.saving, onIntent).clickable(onClick = onClick)
+            }
+            content(face)
+        })
+    }
+    val nodes = buildList {
+        add(card(CanvasIds.ROOT, "branch-map-root", { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.ROOT)) }) { face ->
+            RoutePcbTerminal(SchemaWords.ROOT_TITLE, null, enabled = true, state.canvasSelection == CanvasIds.ROOT,
+                matched = false, canvas.viewport.scale, face)
+        })
+        visible.forEach { node ->
+            val id = CanvasIds.rule(node.id)
+            if (id !in parts) return@forEach
+            add(card(id, "branch-map-node:" + node.id, { onIntent(RouteEditorIntent.SelectCanvas(id)) }) { face ->
+                val otherwise = node.isElseRule()
+                val branching = node.id in children
+                val conditions = node.shownConditions()
+                val block = conditions.blocks.firstOrNull()
+                val readout = pcbRuleReadout(conditions, otherwise, children[node.id].orEmpty().size, block?.let { blockTitle(it.kind) })
+                RoutePcbModule(ruleHeadline(node), readout.condition, readout.value,
+                    if (branching) "" else routeTone(node.action, node.pipeName).socket.mark, readout.face,
+                    if (otherwise) "↳" else RouteFolders.priorityRank(visible, node).toString(),
+                    node.enabled && node.id !in inactive, state.canvasSelection == id, node.id in hitRules, canvas.viewport.scale, face)
+            })
+        }
+        sockets.keys.forEach { socket ->
+            add(card(socketKey(socket), "board-outlet:" + socket.name) { face ->
+                RoutePcbTerminal(socket.caption, socket, enabled = true, selected = false,
+                    hitExit?.let { it.channelId == null && PcbSocket.forTarget(it.target) == socket } == true, canvas.viewport.scale, face)
+            })
+        }
+        pipes.forEach { name ->
+            val id = CanvasIds.pipe(name)
+            add(card(id, "branch-map-channel:" + name, {
+                onIntent(RouteEditorIntent.SelectCanvas(id))
+                openChannel = name
+            }) { face ->
+                RoutePcbTerminal(name, PcbSocket.CHANNEL, enabled = true, state.canvasSelection == id,
+                    hitExit?.channelId == name, canvas.viewport.scale, face)
+            })
+        }
+    }
+    LaunchedEffect(positions, density) {
+        holders.keys.retainAll(parts.keys)
+        positions.forEach { (id, p) ->
+            holders[id]?.let { node -> node.x = p.x * density; node.y = p.y * density }
+        }
+    }
+    LaunchedEffect(state.ownerId) { initialSelection?.let { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it))) } }
+    androidx.compose.runtime.SideEffect {
+        capture.latest = buildMap {
+            put(CanvasIds.AXIS, CanvasPoint(1f, 0f))
+            put(CanvasIds.SYSTEM, CanvasPoint(40f, 8f))
+            positions.filterKeys { !it.startsWith("socket:") }.forEach { (id, p) ->
+                put(id, CanvasPoint(p.x * density, p.y * density))
             }
         }
     }
+    val cards = parts.mapValues { (id, part) -> part.worldRect(holder(id).let { Offset(it.x / density, it.y / density) }) }
+    val bounds = pcbBounds(cards.values, layout.plate)
+    val edges = remember(visible, sockets) {
+        SchemaEdges.edges(visible).map { PcbBoardEdge(it.fromId, it.toId, it) } + sockets.flatMap { (socket, rules) ->
+            rules.map { PcbBoardEdge(CanvasIds.rule(it.id), socketKey(socket)) }
+        }
+    }
+    val copper = rememberBoardCopper(cards, edges, CanvasIds.ROOT, socketKeys.toSet())
+    val selected = state.canvasSelection
+    val ancestors = remember(selected, edges) {
+        val parent = edges.filter { it.editable?.kind == SchemaEdgeKind.TREE }.associateBy { it.to }
+        generateSequence(selected) { parent[it]?.from }.take(visible.size + 1).toSet()
+    }
+    val selectedTracks = edges.filterTo(mutableSetOf()) { edge ->
+        (edge.editable != null && edge.editable == state.selectedEdge) ||
+            (edge.from in ancestors && edge.to in ancestors) || (edge.from == selected && edge.to in socketKeys)
+    }
+    val result = packet?.preview
+    val packetNodes = result?.nodeIds.orEmpty().map(CanvasIds::rule).filter(cards::containsKey)
+    val packetExit = result?.target?.let { exit ->
+        exit.channelId?.let(CanvasIds::pipe) ?: socketKey(PcbSocket.forTarget(exit.target))
+    }
+    val path = (listOf(CanvasIds.ROOT) + packetNodes + listOfNotNull(packetExit)).zipWithNext()
+    val playback = path.mapNotNull { (from, to) -> edges.firstOrNull { it.from == from && it.to == to && it in copper } }
+    val lit = if (result?.selected != null) playback.toSet() else selectedTracks
+    val reducedMotion = rememberReduceMotion()
+    val progress = remember { Animatable(1f) }
+    LaunchedEffect(packet?.run, reducedMotion, playback.isEmpty()) {
+        if (reducedMotion || playback.isEmpty()) progress.snapTo(1f) else {
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween((playback.size * 410).coerceIn(750, 2400), easing = LinearEasing))
+        }
+    }
+    LaunchedEffect(copper.keys, state.selectedEdge) {
+        if (state.selectedEdge != null && copper.keys.none { it.editable == state.selectedEdge }) {
+            onIntent(RouteEditorIntent.SelectEdge(null))
+        }
+    }
+    LaunchedEffect(viewportSize, state.loading, focusBranch, centerRequest) {
+        if (state.loading || (centered && centerRequest == handledCenterRequest)) return@LaunchedEffect
+        val focus = focusBranch?.let(CanvasIds::rule)?.let(cards::get)
+        val fit = if (focus != null && centerRequest == 0) {
+            val directChildren = children[focusBranch].orEmpty().mapNotNull { cards[CanvasIds.rule(it.id)] }
+            pcbBounds(directChildren + focus)
+        } else bounds
+        val reserve = if (viewportSize.height > 180f * density) 51f * density else 0f
+        centered = frameBranch(canvas, viewportSize, listOf(fit.project(density)), 9f * density, bottom = reserve)
+        handledCenterRequest = centerRequest
+    }
+    val selectedRule = selected?.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey)?.let { id -> visible.firstOrNull { it.id == id } }
+    val screenFactor = canvas.viewport.scale * density
+    val origin = canvas.viewport.offset
+    val screenCards = cards.mapValues { (_, card) -> card.project(screenFactor, origin) }
+    val screenEdges = copper.mapNotNull { (edge, path) -> edge.editable?.let { it to path.map { p -> p * screenFactor + origin } } }.toMap()
+    val wiring = canvas.canvasMode == CanvasMode.Select && !state.routesLocked && !state.saving
     Column(modifier.fillMaxSize()) {
-        SchemaCanvasControls(canvasState, onCenter = { centerRequest++ },
-            overview = { BoardOverview(canvasState, nodes.map { node ->
-                Rect(Offset(node.state.x,node.state.y), Size((if (CanvasIds.isPipe(node.id)) 180f else 210f)*density.density,
-                    (board.sizes[node.id]?.second ?: (104f*density.density))))
-            },canvasSize) },
-            onAlign = if (state.layout.keys.any { it.startsWith("pin:") }) ({ onIntent(RouteEditorIntent.ClearPins); centerRequest++ }) else null,
-            modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding),
-            zoomAnchor = Offset(canvasSize.width / 2f, canvasSize.height / 2f))
-        CanvasNotices(state, onIntent)
-        CanvasBoard(canvasState, nodes, board, points, visible, canvasState.canvasMode == CanvasMode.Pan, state, centerRequest, canvasSize, { canvasSize = it }, onIntent, focusBranch)
+        SchemaCanvasControls(canvas, onCenter = { centerRequest++ },
+            onAlign = if (state.routesLocked || state.saving) null else ({
+                if (state.layout.keys.any { it.startsWith("pin:") }) onIntent(RouteEditorIntent.ClearPins)
+                centerRequest++
+            }), modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding),
+            zoomAnchor = boardZoomAnchor(canvas, viewportSize, selected?.let(cards::get), density), wiring = !state.routesLocked)
+        if (state.cycleRejected) Text(stringResource(R.string.route_cycle), color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding))
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { viewportSize = it }
+            .pcbEdgeInput(screenCards.values.toList(), screenEdges, !wiring, state.selectedEdge) {
+                onIntent(RouteEditorIntent.SelectEdge(it))
+            }) {
+            PcbBoardLayer(canvas, density, bounds, copper, lit, playback) { progress.value }
+            SchemaCanvas(canvas, nodes, Modifier.fillMaxSize().testTag("expert-branch-map"))
+            if (wiring) PcbWirePorts(screenCards, selected, viewportSize) {
+                val applied = CanvasGraph.applyLinks(state.nodes, setOf(it))
+                if (applied.nodes != state.nodes || applied.rejectedCycle || applied.rejectedTerminal) {
+                    onIntent(RouteEditorIntent.ApplyGraph(applied.nodes, applied.rejectedCycle, applied.rejectedTerminal))
+                }
+            }
+            if (viewportSize.height > 180f * density) {
+                BoardOverview(canvas, cards.values.map { it.project(density) }, viewportSize,
+                    Modifier.align(Alignment.BottomEnd).padding(6.dp).size(95.dp, 57.dp))
+            }
+            if (!state.routesLocked) {
+                state.selectedEdge?.let { edge -> screenEdges[edge]?.let { path ->
+                    PcbEdgeBreakButton(edge, path) { onIntent(RouteEditorIntent.RequestBreakEdge(it)) }
+                } }
+                val selectedCard = selected?.let(cards::get)
+                if (!wiring && selectedRule != null && selectedRule.canAdoptChild() && selectedCard != null) {
+                    val below = selectedCard.project(screenFactor, origin).let { Offset(it.center.x, it.bottom) }
+                    val side = 44f * density
+                    if (below.x in side..(viewportSize.width - side) && below.y in 0f..(viewportSize.height - side - 8f * density)) {
+                        InstrumentIconKey({ onIntent(RouteEditorIntent.AddChild(selectedRule.id)) }, Modifier.offset {
+                            IntOffset((below.x - side / 2f).roundToInt(), (below.y + 6f * density).roundToInt())
+                        }) { KeyIcon(KeyGlyph.Add, description = stringResource(R.string.route_add_child)) }
+                    }
+                }
+            }
+        }
     }
     openChannel?.let { name ->
-        ChannelDetailsDialog(name, state.nodes) {
+        ChannelDetailsDialog(name, state.nodes, onDelete = if (name in state.extraPipes && state.nodes.none { it.pipeName == name }) ({
+            onIntent(RouteEditorIntent.RemovePipe(name))
             openChannel = null
-            onIntent(RouteEditorIntent.SelectCanvas(null))
+        }) else null) {
+            openChannel = null
         }
     }
 }
 
-@Composable
-private fun ColumnScope.CanvasBoard(
-    canvasState: InfiniteCanvasState,
-    nodes: List<CanvasNode>,
-    board: AnchorBoard,
-    points: Map<String, CanvasPoint>,
-    visible: List<RuleNodeRecord>,
-    panning: Boolean,
-    state: RouteEditorUiState,
-    centerRequest: Int,
-    canvasSize: IntSize,
-    onSize: (IntSize) -> Unit,
-    onIntent: (RouteEditorIntent) -> Unit, focusBranch: String?,
-) {
-    val vertical = CanvasGraph.isVertical(state.layout)
-    val viewport = canvasState.viewport
-    val scale = viewport.scale
-    val offset = viewport.offset
-    val rects = canvasScreenRects(board, scale, offset.x, offset.y)
-    var handledCenterRequest by remember { mutableStateOf(0) }
-    var centered by remember(state.ownerId, focusBranch) { mutableStateOf(false) }
-    val density = LocalDensity.current
-    LaunchedEffect(canvasSize, state.loading, focusBranch, centerRequest) {
-        if (!state.loading && (!centered || centerRequest != handledCenterRequest)) {
-            val keys = listOf(focusBranch?.let(CanvasIds::rule) ?: CanvasIds.ROOT) +
-                visible.filter { it.parentId == focusBranch }.map { CanvasIds.rule(it.id) }
-            val cards = keys.mapNotNull { key -> points[key]?.let {
-                Rect(Offset(it.x,it.y), Size(210f*density.density, 160f*density.density))
-            } }
-            centered = frameBranch(canvasState, canvasSize, cards, 12f*density.density)
-            handledCenterRequest = centerRequest
-        }
-    }
-    Box(
-        Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .clipToBounds()
-            .onSizeChanged(onSize)
-            .schemaEdgeInput(
-                rects = rects,
-                nodes = visible,
-                vertical = vertical,
-                scale = scale,
-                panning = panning,
-                selected = state.selectedEdge,
-                onSelect = { edge -> onIntent(RouteEditorIntent.SelectEdge(edge)) },
-            ),
-    ) {
-        SchemaCanvas(
-            modifier = Modifier.fillMaxSize().testTag("expert-branch-map"),
-            state = canvasState,
-            nodes = nodes,
-        )
-        SchemaEdgeLayer(
-            rects = rects,
-            nodes = visible,
-            vertical = vertical,
-            scale = scale,
-            selected = state.selectedEdge,
-            selectedChannel = state.canvasSelection?.takeIf(CanvasIds::isPipe),
-            canBreak = !state.routesLocked,
-            onBreak = { edge -> onIntent(RouteEditorIntent.RequestBreakEdge(edge)) },
-        )
-        val selectedNode = visible.firstOrNull { CanvasIds.rule(it.id) == state.canvasSelection }
-        val selectedRect = state.canvasSelection?.let { rects[it] }
-        val buttonSize = with(density) { LerNetDimens.iconButtonSize.toPx() }
-        val buttonGap = with(density) { 12.dp.toPx() }
-        val edgeGap = with(density) { 12.dp.toPx() }
-        LaunchedEffect(state.canvasSelection, selectedRect != null, canvasSize.height) {
-            if (selectedNode != null && selectedRect != null && canvasSize.height > 0) {
-                val overflow = selectedRect.bottom + buttonGap + buttonSize + edgeGap - canvasSize.height
-                if (overflow > 0f) {
-                    viewport.offset = Offset(viewport.offset.x, viewport.offset.y - overflow)
-                }
-            }
-        }
-        if (!state.routesLocked && selectedNode != null && selectedRect != null) {
-            val buttonTop = selectedRect.bottom + buttonGap
-            if (selectedRect.bottom > 0f &&
-                selectedRect.right > 0f &&
-                selectedRect.left < canvasSize.width &&
-                buttonTop + buttonSize <= canvasSize.height
-            ) {
-                InstrumentIconKey(
-                    onClick = { onIntent(RouteEditorIntent.AddChild(selectedNode.id)) },
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                ((selectedRect.left + selectedRect.right - buttonSize) / 2f)
-                                    .coerceIn(0f, (canvasSize.width - buttonSize).coerceAtLeast(0f)).roundToInt(),
-                                buttonTop.roundToInt(),
-                            )
-                        }
-                        .size(LerNetDimens.iconButtonSize)
-                        .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-                ) {
-                    Icon(
-                        LerNetSymbols.add(), contentDescription = stringResource(R.string.route_add_child),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
-        }
-    }
-}
+private fun socketKey(socket: PcbSocket): String = "socket:" + socket.name
 
-private fun canvasScreenRects(
-    board: AnchorBoard,
-    scale: Float,
-    offsetX: Float,
-    offsetY: Float,
-): Map<String, NodeRect> {
-    val world = mutableMapOf<String, NodeRect>()
-    board.sizes.forEach { (id, size) ->
-        val node = board.states[id] ?: return@forEach
-        world[id] = SchemaEdges.worldRect(node.x, node.y, size.first, size.second)
-    }
-    return SchemaEdges.screenRects(world, scale, offsetX, offsetY)
-}
-
-@Composable
-private fun CanvasNotices(state: RouteEditorUiState, onIntent: (RouteEditorIntent) -> Unit) {
-    val pad = Modifier.padding(horizontal = LerNetDimens.screenPadding)
-    ElseRepairNotice(state.fieldErrors, onIntent, pad)
-    if (state.cycleRejected) {
-        Text(stringResource(R.string.route_cycle), color = MaterialTheme.colorScheme.error, modifier = pad)
-    }
-    if (state.terminalRejected || RouteFolders.hasNested(state.nodes)) {
-        Text(stringResource(R.string.route_terminal), color = MaterialTheme.colorScheme.error, modifier = pad)
-    }
-}
-
-@Composable
-private fun canvasNodes(
-    nodes: List<RuleNodeRecord>,
-    pipes: List<String>,
-    freePipes: Set<String>,
-    points: Map<String, CanvasPoint>,
-    holders: MutableMap<String, CanvasNodeState>,
-    board: AnchorBoard,
-    selectedId: String?,
-    locked: Boolean,
-    onIntent: (RouteEditorIntent) -> Unit,
-    onOpenChannel: (String) -> Unit,
-): List<CanvasNode> {
-    val inactive = androidInactiveRuleIds(nodes)
-    val rootState = holder(holders, CanvasIds.ROOT, points, fixed = true)
-    board.bind(CanvasIds.ROOT, rootState)
-    val root = CanvasNode(
-        id = CanvasIds.ROOT,
-        modifier = Modifier
-            .width(210.dp).boardDrag(CanvasIds.ROOT, rootState, locked, onIntent).testTag("branch-map-root")
-            .then(selectionBorder(selectedId == CanvasIds.ROOT))
-            .clickable { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.ROOT)) }
-            .trackNode(board, CanvasIds.ROOT),
-        state = rootState,
-        content = { RootNode() },
-    )
-    val rules = nodes.map { node ->
-        ruleNode(
-            node,
-            node.id in inactive,
-            RouteFolders.priorityRank(nodes, node),
-            nodes.any { it.parentId == node.id },
-            board,
-            holder(holders, CanvasIds.rule(node.id), points, fixed = true),
-            onIntent,
-            selected = selectedId == CanvasIds.rule(node.id),
-            locked = locked,
-        )
-    }
-    val pipeNodes = pipes.map { name ->
-        val sourceCount = channelSources(nodes, name).size
-        val pipeState = holder(holders, CanvasIds.pipe(name), points, fixed = true)
-        board.bind(CanvasIds.pipe(name), pipeState)
-        CanvasNode(
-            id = CanvasIds.pipe(name),
-            modifier = Modifier
-                .width(180.dp).boardDrag(CanvasIds.pipe(name), pipeState, locked, onIntent)
-                .border(2.dp, LerNetWarn, RoundedCornerShape(8.dp))
-                .then(selectionBorder(selectedId == CanvasIds.pipe(name)))
-                .trackNode(board, CanvasIds.pipe(name)),
-            state = pipeState,
-            content = {
-                SchemaNodeSurface(modifier = Modifier.clickable { onOpenChannel(name) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            name.ifBlank { stringResource(R.string.route_pipe_default) },
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (sourceCount > 1) ChannelPortalMark(sourceCount, Modifier.padding(start = 6.dp))
-                        if (name in freePipes) {
-                            InstrumentIconKey(onClick = { onIntent(RouteEditorIntent.RemovePipe(name)) }) {
-                                Icon(
-                                    LerNetSymbols.delete(),
-                                    contentDescription = stringResource(R.string.route_pipe_delete),
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        stringResource(R.string.route_channel_sources, sourceCount),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            },
-        )
-    }
-    return listOf(root) + rules + pipeNodes
-}
-
-@Composable
-private fun RootNode() {
-    // The same face as on Windows. The yellow «переопределено системой» badge and «Служебные правила LerNET»
-    // looked like a warning on every screen; Windows never showed them.
-    val words = app.lernet.engine.text.SchemaWords
-    SchemaNodeSurface {
-        Text(words.ROOT_TITLE, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
-        Text(words.ROOT_SUBTITLE, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        Text(words.VPN_ROOT_TARGET, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-private fun selectionBorder(selected: Boolean): Modifier {
-    if (!selected) return Modifier
-    return Modifier.border(3.dp, LerNetAccent, RoundedCornerShape(8.dp))
-}
-
-@Composable
-private fun ruleNode(
-    node: RuleNodeRecord,
-    unavailable: Boolean,
-    rank: Int,
-    branching: Boolean,
-    board: AnchorBoard,
-    nodeState: CanvasNodeState,
-    onIntent: (RouteEditorIntent) -> Unit,
-    selected: Boolean,
-    locked: Boolean,
-): CanvasNode {
-    board.bind(CanvasIds.rule(node.id), nodeState)
-    return CanvasNode(
-        id = CanvasIds.rule(node.id),
-        modifier = Modifier
-            .width(210.dp).testTag("branch-map-node:" + node.id)
-            .border(
-                2.dp,
-                if (unavailable ||
-                    !node.enabled
-                ) {
-                    MaterialTheme.colorScheme.outline
-                } else if (branching) {
-                    LerNetAccent
-                } else {
-                    routeTone(node.action, node.pipeName).ink()
-                },
-                RoundedCornerShape(8.dp)
-            )
-            .then(selectionBorder(selected))
-            .boardDrag(CanvasIds.rule(node.id), nodeState, locked, onIntent)
-            .clickable { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(node.id))) }
-            .trackNode(board, CanvasIds.rule(node.id)),
-        state = nodeState,
-        content = {
-            RuleNodeContent(node, rank, branching, unavailable)
-        },
-    )
-}
-
-@Composable
-private fun RuleNodeContent(
-    node: RuleNodeRecord,
-    rank: Int,
-    branching: Boolean,
-    unavailable: Boolean = false
-) {
-    SchemaNodeSurface {
-        Row(verticalAlignment = Alignment.Top) {
-            Text(
-                ruleHeadline(node),
-                color = if (unavailable ||
-                    !node.enabled
-                ) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (!node.isElseRule()) {
-                Text(
-                    rank.toString(),
-                    color = if (unavailable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(start = 6.dp),
-                )
-            }
-        }
-        if (node.isElseRule() && node.title.isNotBlank()) {
-            Text(
-                node.title.trim(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        RulePreviewLines(node, MaterialTheme.colorScheme.onSurfaceVariant)
-        if (unavailable) {
-            Text(
-                stringResource(R.string.route_windows_only),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
-            )
-        } else {
-            OutcomeStub(node.action, node.pipeName, branching)
-        }
-
-    }
-}
-
-private fun holder(
-    holders: MutableMap<String, CanvasNodeState>,
-    id: String,
-    points: Map<String, CanvasPoint>,
-    fixed: Boolean,
-): CanvasNodeState {
-    val point = points[id] ?: CanvasPoint(80f, 80f)
-    return holders.getOrPut(id) { CanvasNodeState(point.x, point.y, fixed) }
-}
-
-@Composable
-private fun SyncCanvasLinks(
-    canvasState: InfiniteCanvasState,
-    nodes: List<RuleNodeRecord>,
-    vertical: Boolean,
-    linkEpoch: Int,
-    onIntent: (RouteEditorIntent) -> Unit,
-) {
-    val latest by rememberUpdatedState(nodes)
-    val desired = remember(nodes) { CanvasGraph.links(nodes) }
-    var seeded by remember { mutableStateOf(false) }
-    var seededVertical by remember { mutableStateOf(vertical) }
-    LaunchedEffect(desired, vertical, linkEpoch) {
-        val current = canvasState.connections.map { CanvasLink(it.fromElementId, it.toElementId) }.toSet()
-        if (seeded && current == desired && seededVertical == vertical) return@LaunchedEffect
-        seeded = false
-        canvasState.connections.toList().forEach { canvasState.removeConnection(it.id) }
-        desired.forEach { link ->
-            val toPipe = CanvasIds.isPipe(link.toId)
-            val parentChild = vertical && !toPipe
-            canvasState.addConnection(
-                Connection(
-                    fromElementId = link.fromId,
-                    fromAnchor = if (parentChild) AnchorPosition.Bottom else AnchorPosition.Right,
-                    toElementId = link.toId,
-                    toAnchor = if (parentChild) AnchorPosition.Top else AnchorPosition.Left,
-                ),
-            )
-        }
-        seededVertical = vertical
-        seeded = true
-    }
-    LaunchedEffect(canvasState) {
-        snapshotFlow { canvasState.connections.map { CanvasLink(it.fromElementId, it.toElementId) }.toSet() }
-            .collect { links ->
-                if (!seeded || links.isEmpty()) return@collect
-                val applied = CanvasGraph.applyLinks(latest, links)
-                val rejected = applied.rejectedCycle || applied.rejectedTerminal
-                if (applied.nodes != latest || rejected) {
-                    onIntent(
-                        RouteEditorIntent.ApplyGraph(
-                            applied.nodes,
-                            applied.rejectedCycle,
-                            applied.rejectedTerminal,
-                        ),
-                    )
-                }
-            }
-    }
-}
-
-/** Deliberate node movement edits its position only. The list owns rule priority. */
+/** A deliberate long press moves the part without changing traffic precedence. */
 @Composable
 private fun Modifier.boardDrag(key: String, node: CanvasNodeState, locked: Boolean, onIntent: (RouteEditorIntent) -> Unit): Modifier {
     val send by rememberUpdatedState(onIntent)
@@ -548,8 +301,8 @@ private fun Modifier.boardDrag(key: String, node: CanvasNodeState, locked: Boole
             }
         ) { change, amount ->
             change.consume()
-            node.x = (node.x + amount.x).coerceIn(-100000f*density, 100000f*density)
-            node.y = (node.y + amount.y).coerceIn(-100000f*density, 100000f*density)
+            node.x = (node.x + amount.x).coerceIn(-100000f * density, 100000f * density)
+            node.y = (node.y + amount.y).coerceIn(-100000f * density, 100000f * density)
         }
     }
 }

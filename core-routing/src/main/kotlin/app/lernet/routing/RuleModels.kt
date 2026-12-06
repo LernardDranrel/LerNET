@@ -81,6 +81,7 @@ data class CompiledRoute(
     val finalAction: RouteAction,
     val errors: List<FieldError>,
     val inactiveNodeIds: Set<String> = emptySet(),
+    val finalNodeId: String? = null,
 ) {
     val isValid: Boolean get() = errors.isEmpty()
 }

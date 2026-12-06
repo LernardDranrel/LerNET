@@ -73,7 +73,7 @@ object RouteCompiler {
         val tail = ordered.lastOrNull()?.takeIf { isDefaultTail(it) }
         val finalAction = tail?.action ?: RouteAction.PROXY
         val emitted = if (tail == null) ordered else ordered.dropLast(1)
-        return CompiledRoute(emitted, finalAction, emptyList())
+        return CompiledRoute(emitted, finalAction, emptyList(), finalNodeId = tail?.nodeId)
     }
 
     /** Depth-first, siblings by sortIndex. A node with children is never itself a leaf. */
@@ -144,9 +144,11 @@ object RouteCompiler {
         proxyTag: String,
         pipeTags: Map<String, String> = emptyMap(),
     ): List<JsonObject> = compiled.rules.map { rule ->
-        val body = rule.body ?: rule.conditions?.let(ConditionJson::of) ?: legacyMatch(rule.match)
-        withAction(body, rule, proxyTag, pipeTags)
+        withAction(condition(rule), rule, proxyTag, pipeTags)
     }
+
+    internal fun condition(rule: CompiledRule): JsonObject =
+        rule.body ?: rule.conditions?.let(ConditionJson::of) ?: legacyMatch(rule.match)
 
     private fun legacyMatch(match: RuleMatch): JsonObject = ConditionJson.of(ConditionCodec.fromMatch(match))
 

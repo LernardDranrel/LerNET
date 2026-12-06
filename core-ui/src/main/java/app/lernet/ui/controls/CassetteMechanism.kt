@@ -26,9 +26,11 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 @Composable
-fun CassetteMechanismButton(modifier: Modifier = Modifier) {
+fun CassetteMechanismButton(modifier: Modifier = Modifier, compact: Boolean = false) {
     var open by rememberSaveable { mutableStateOf(false) }
-    InstrumentAuxKey({ open = true }, modifier.testTag("cassette_cutaway")) { Text("Разрез гнезда") }
+    val key = modifier.testTag("cassette_cutaway")
+    if (compact) InstrumentIconKey({ open = true }, key) { KeyIcon(KeyGlyph.Deck, description = "Разрез гнезда") }
+    else InstrumentAuxKey({ open = true }, key) { Text("Разрез гнезда") }
     if (open) CassetteMechanism { open = false }
 }
 

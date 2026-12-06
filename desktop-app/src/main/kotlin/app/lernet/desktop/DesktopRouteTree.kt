@@ -2,6 +2,10 @@ package app.lernet.desktop
 
 import app.lernet.routing.RouteTree
 import app.lernet.routing.ConditionCodec
+import app.lernet.routing.ConditionBlock
+import app.lernet.routing.ConditionKind
+import app.lernet.routing.MatchJoin
+import app.lernet.routing.RuleConditions
 import app.lernet.routing.RuleMatch
 import app.lernet.routing.RuleNode
 import app.lernet.routing.RouteAction
@@ -11,6 +15,32 @@ import java.util.UUID
 
 /** One rule list backs both the tree and the diagram. Coordinates never affect routing order. */
 object DesktopRouteTree {
+    internal fun executableRules(rules: List<StoredRule>, fallbackId: String): List<RuleNode> {
+        val nodes = rules.map { rule ->
+            val match = RuleMatch(rule.apps, rule.domains, rule.domainSuffixes, rule.cidrs, rule.countries, rule.processes)
+            val conditions = when {
+                isElse(rule) -> null
+                rule.blocksJson.isNotBlank() -> ConditionCodec.decode(rule.blocksJson, match)
+                else -> RuleConditions(
+                    join = MatchJoin.entries.firstOrNull { it.name == rule.join } ?: MatchJoin.AND,
+                    blocks = buildList {
+                        if (rule.apps.isNotEmpty()) add(ConditionBlock(ConditionKind.APP, rule.apps))
+                        if (rule.domains.isNotEmpty() || rule.domainSuffixes.isNotEmpty()) {
+                            add(ConditionBlock(ConditionKind.DOMAIN, rule.domains + rule.domainSuffixes.map { "*.$it" }))
+                        }
+                        if (rule.cidrs.isNotEmpty()) add(ConditionBlock(ConditionKind.CIDR, rule.cidrs))
+                        if (rule.countries.isNotEmpty()) add(ConditionBlock(ConditionKind.GEOIP, rule.countries))
+                        if (rule.processes.isNotEmpty()) add(ConditionBlock(ConditionKind.PROCESS, rule.processes))
+                    },
+                )
+            }
+            val action = RouteAction.entries.firstOrNull { it.name.equals(rule.action, ignoreCase = true) } ?: RouteAction.PROXY
+            RuleNode(rule.id, rule.parentId, rule.enabled, rule.sortIndex, match, action, rule.pipeName, conditions)
+        }
+        return if (nodes.any { it.parentId == null && app.lernet.routing.RouteElse.isElse(it) }) nodes
+        else nodes + RuleNode(fallbackId, null, true, Int.MAX_VALUE, RuleMatch(), RouteAction.PROXY)
+    }
+
     fun platformInactiveIds(rules: List<StoredRule>): Set<String> = RoutePlatformRules.inactiveNodeIds(
         rules.map { rule ->
             val match = RuleMatch(rule.apps, rule.domains, rule.domainSuffixes, rule.cidrs, rule.countries, rule.processes)

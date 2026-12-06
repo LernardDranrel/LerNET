@@ -690,9 +690,7 @@ class DesktopController internal constructor(
         }
     }
 
-    fun traceSelected() {
-        val profile = state.value.saved.profiles.firstOrNull { it.id == state.value.saved.selectedProfileId } ?: return
-        val server = profile.selectedOutbound?.singBoxJson?.let { OutboundPatch.read(it).server }.orEmpty()
+    fun traceServer(server: String) {
         if (server.isNotBlank()) tracer.trace(server)
     }
 
@@ -1321,36 +1319,7 @@ class DesktopController internal constructor(
             ?: return AssembledConfig("", "", listOf("Выберите конфиг"))
         val outbound = profile.selectedOutbound
             ?: return AssembledConfig("", "", listOf("В конфиге нет подходящего сервера"))
-        val activeRules = routingRules(saved, profile)
-        val rules = activeRules.map { rule ->
-            val match = ruleMatch(rule)
-            RuleNode(
-                id = rule.id,
-                parentId = rule.parentId,
-                enabled = rule.enabled,
-                sortIndex = rule.sortIndex,
-                match = match,
-                action = RouteAction.entries.firstOrNull { it.name == rule.action.uppercase() } ?: RouteAction.PROXY,
-                pipeName = rule.pipeName,
-                conditions = if (DesktopRouteTree.isElse(rule)) null else if (rule.blocksJson.isNotBlank())
-                    ConditionCodec.decode(rule.blocksJson, match)
-                else RuleConditions(
-                    join = MatchJoin.entries.firstOrNull { it.name == rule.join } ?: MatchJoin.AND,
-                    blocks = buildList {
-                        if (rule.apps.isNotEmpty()) add(ConditionBlock(ConditionKind.APP, rule.apps))
-                        if (rule.domains.isNotEmpty() || rule.domainSuffixes.isNotEmpty()) {
-                            add(ConditionBlock(ConditionKind.DOMAIN, rule.domains + rule.domainSuffixes.map { "*.$it" }))
-                        }
-                        if (rule.cidrs.isNotEmpty()) add(ConditionBlock(ConditionKind.CIDR, rule.cidrs))
-                        if (rule.countries.isNotEmpty()) add(ConditionBlock(ConditionKind.GEOIP, rule.countries))
-                        if (rule.processes.isNotEmpty()) add(ConditionBlock(ConditionKind.PROCESS, rule.processes))
-                    },
-                ),
-            )
-        }.let { nodes ->
-            if (nodes.any { RouteElse.isElse(it) && it.parentId == null }) nodes
-            else nodes + RuleNode("else-${profile.id}", null, true, Int.MAX_VALUE, RuleMatch(), RouteAction.PROXY)
-        }
+        val rules = DesktopRouteTree.executableRules(routingRules(saved, profile), "else-${profile.id}")
         val compiled = RouteCompiler.compile(rules, RoutePlatform.WINDOWS)
         val ruleSetDir = store.workDirectory().resolve("rule-set")
         val assembled = ConfigAssembler.assemble(

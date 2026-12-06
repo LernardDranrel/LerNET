@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,12 +121,12 @@ private fun SessionDisplay(
             drawCircle(Color.White.copy(alpha = .45f), size.minDimension * .13f, center + Offset(-.7.dp.toPx(), -.8.dp.toPx()))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val statusLines = if (wide) 1 else 2
             Text(status, Modifier.testTag(statusTag).semantics { liveRegion = LiveRegionMode.Polite },
                 color = signal, style = if (wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold)
-            if (!hint.isNullOrBlank()) {
-                Text(hint, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
-            }
+                fontWeight = FontWeight.SemiBold, minLines = statusLines, maxLines = statusLines, overflow = TextOverflow.Ellipsis)
+            Text(hint.orEmpty(), color = LightGuide.muted, style = MaterialTheme.typography.bodySmall,
+                minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         VerticalDivider(Modifier.height(32.dp), color = LightGuide.rim)
         Column(Modifier.width(if (wide) 132.dp else 68.dp).testTag("session_elapsed")) {
@@ -144,7 +145,7 @@ private fun PowerBay(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Engraving(controlLabel)
         Box(Modifier.testTag("console_socket")) { power(diameter) }
-        if (actionLabel != null) PowerCaption(actionLabel)
+        PowerCaption(actionLabel)
         if (wide) {
             Canvas(Modifier.padding(top = 11.dp).size(73.dp, 20.dp)) {
                 repeat(9) {

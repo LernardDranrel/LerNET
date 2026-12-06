@@ -65,7 +65,7 @@ class ExpertOffscreenTest {
     }
 
     @Test
-    fun `desktop map starts at readable scale and search opens the correct nested rule`() {
+    fun `desktop PCB fits the branch tree and search opens the correct nested rule`() {
         val domains = RuleConditions(blocks = listOf(ConditionBlock(ConditionKind.DOMAIN, listOf("office.example"))))
         val rules = listOf(
             PolicyNode("work", title = "Работа", conditions = domains),
@@ -83,19 +83,23 @@ class ExpertOffscreenTest {
         try {
             repeat(3) { scene.render(0).close() }
             click(scene, "Схема")
-            val view = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-list-open" }
-            assertThat(view.config[SemanticsProperties.StateDescription]).isEqualTo("Схема")
+            val view = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
+            assertThat(view.config[SemanticsProperties.Selected]).isTrue()
             repeat(3) { scene.render(0).close() }
-            val root = nodes(scene).first { "Начало схемы" in texts(it) }
-            val branch = nodes(scene).first { "Работа" in texts(it) && "Вложенные правила · 1" in texts(it) }
-            val fold = nodes(scene).first { "Раскрыть · Работа" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
-            assertThat(branch.boundsInRoot.left).isGreaterThan(root.boundsInRoot.right)
-            // The branch label and its expand button are separately accessible parts of one card.
-            assertThat(fold.boundsInRoot.right - branch.boundsInRoot.left).isAtLeast(190f)
-            assertThat(nodes(scene).none { "Единый вход" in texts(it) }).isTrue()
+            val nodesBefore = nodes(scene)
+            val root = nodesBefore.first { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-root" }
+            val branch = nodesBefore.first {
+                it.config.getOrNull(SemanticsProperties.TestTag).orEmpty().startsWith("branch-map-node:") &&
+                    it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { label -> label.startsWith("Работа.") }
+            }
+            val fold = nodesBefore.first { "Свернуть · Работа" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            assertThat(branch.boundsInRoot.top).isGreaterThan(root.boundsInRoot.bottom)
+            assertThat(fold.boundsInRoot.right).isAtMost(branch.boundsInRoot.right)
+            assertThat(nodesBefore.any { "Единый вход" in texts(it) }).isTrue()
             fold.config[SemanticsActions.OnClick].action!!.invoke()
-            screenshot(scene, "map-expanded")
-            assertThat(nodes(scene).any { "Единый вход" in texts(it) }).isTrue()
+            screenshot(scene, "map-collapsed")
+            assertThat(nodes(scene).none { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:in" }).isTrue()
+            assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:other" }).isTrue()
             val search = nodes(scene).first {
                 "Найти правило" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
                     it.config.getOrNull(SemanticsActions.SetText) != null
@@ -160,9 +164,10 @@ class ExpertOffscreenTest {
             screenshot(scene, "overview")
             assertThat(nodes(scene).any { texts(it).contains("Общий") }).isTrue()
             listOf("Схема", "Проверка пути", "Пульт", "Выходы", "Диагностика", "Защита и DNS").forEach { title ->
-                if (title == "Защита и DNS") openExpertNavigation(scene)
+                if (title == "Защита и DNS") assertThat(openExpertNavigation(scene)).isTrue()
                 val navigation = nodes(scene).first {
-                    (texts(it).contains(title) || title == "Выходы" && it.config.getOrNull(SemanticsProperties.TestTag) == "expert_exits_open") &&
+                    (texts(it).contains(title) || title == "Выходы" && it.config.getOrNull(SemanticsProperties.TestTag) == "expert_exits_open" ||
+                        title == "Защита и DNS" && it.config.getOrNull(SemanticsProperties.TestTag) == "expert_protection_open") &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
                 navigation.config[SemanticsActions.OnClick].action!!.invoke()
@@ -179,16 +184,16 @@ class ExpertOffscreenTest {
                 )
                 if (title == "Схема") {
                     fun tab(tag: String) = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
-                    fun view(tag: String) = tab(tag).config[SemanticsProperties.StateDescription]
-                    assertThat(view("branch-list-open")).isEqualTo("Схема")
+                    fun selected(tag: String) = tab(tag).config[SemanticsProperties.Selected]
+                    assertThat(selected("branch-map-open")).isTrue()
                     tab("branch-list-open").config[SemanticsActions.OnClick].action!!.invoke()
                     repeat(4) { scene.render(0).close() }
-                    assertThat(view("branch-map-open")).isEqualTo("Список")
+                    assertThat(selected("branch-list-open")).isTrue()
                     assertThat(nodes(scene).none { "Расположение" in texts(it) }).isTrue()
                     tab("branch-map-open").config[SemanticsActions.OnClick].action!!.invoke()
                     screenshot(scene, "routing-board")
-                    assertThat(view("branch-list-open")).isEqualTo("Схема")
-                    assertThat(nodes(scene).none { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }).isTrue()
+                    assertThat(selected("branch-map-open")).isTrue()
+                    assertThat(selected("branch-list-open")).isFalse()
                     val fit = nodes(scene).firstOrNull { "Вписать" in texts(it) }
                     fit?.config?.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
                     repeat(4) { scene.render(0).close() }
@@ -549,13 +554,14 @@ class ExpertOffscreenTest {
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun openExpertNavigation(scene: ImageComposeScene): Boolean {
     fun find(node: SemanticsNode): SemanticsNode? {
-        if ((node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Инструменты ▾" } ||
+        if ((node.config.getOrNull(SemanticsProperties.TestTag) == "expert_tools_open" ||
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Инструменты ▾" } ||
                 "Инструменты" in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()) &&
             node.config.getOrNull(SemanticsActions.OnClick) != null) return node
         return node.children.firstNotNullOfOrNull(::find)
     }
     val menu = scene.semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) } ?: return false
     menu.config[SemanticsActions.OnClick].action!!.invoke()
-    repeat(3) { scene.render(0).close() }
+    repeat(6) { scene.render(it * 75_000_000L).close() }
     return true
 }

@@ -842,6 +842,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 settings = { navigate { tab = Tab.SETTINGS } },
             ), content = topChrome)
             val holding = ui.tried != null && tunnel.status != TunnelStatus.STOPPED
+            val runningId = if (preview == null) controller.runningProfileId() else preview.runningProfileId
             Box(Modifier.weight(1f).fillMaxWidth()) {
               Column(Modifier.fillMaxSize().padding(panes.contentPadding)) {
                 val editing = ui.saved.profiles.firstOrNull { it.id == editorId }
@@ -850,7 +851,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                         embedded = true, onDirty = { editorDirty = it })
                 } else when (tab) {
                     Tab.PROFILES -> ProfileHome(ui.saved, tunnel, ui.vpnStatus(tunnel), ui.probes, ui.tunnelLatencyMs, trace, controller,
-                        runningProfileId = if (preview == null) controller.runningProfileId() else preview.runningProfileId,
+                        runningProfileId = runningId,
                         dockTarget = dockTarget, onDockBounds = { dockBounds = it },
                         cassetteFocus = cassetteFocus,
                         onOpenLibrary = { caller ->
@@ -885,7 +886,8 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                             Box(Modifier.weight(1f).fillMaxWidth()) { Diagnostics(tunnel, diagnostics, connectionHistory, controller) }
                         }
                     }
-                    Tab.TRACE -> DesktopTracePage(ui.saved, trace, controller, onBack = { tab = beforeTrace },
+                    Tab.TRACE -> DesktopTracePage(ui.saved.traceHost(runningId.takeIf { ui.vpnStatus(tunnel).action != VpnAction.CONNECT }),
+                        trace, controller, onBack = { tab = beforeTrace },
                         onJournal = { tab = Tab.DIAGNOSTICS })
                     Tab.SETTINGS -> Settings(ui.saved, controller, onRequestElevation, onOpenNetwork = onOpenNetwork,
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
@@ -1347,10 +1349,8 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
         }
         return
     }
-    val endpoint = remember(selected.selectedOutbound?.singBoxJson) {
-        selected.selectedOutbound?.let { OutboundPatch.read(it.singBoxJson) }
-    }
     val active = vpn.action != VpnAction.CONNECT
+    val traceHost = remember(saved, active, runningProfileId) { saved.traceHost(runningProfileId.takeIf { active }) }
     val stop = app.lernet.ui.controls.confirmedSessionStop(vpn, runningProfileId ?: selected.id, controller::disconnect)
     val holding = tried != null
     val proxyMode = controller.effectiveMode(selected) == RunMode.PROXY
@@ -1367,9 +1367,10 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
         if (proxyMode) add { HomeNote(HomeWords.PROXY_NOTE) }
     }
     var attentionOpen by remember { mutableStateOf(false) }
+    val traceAnchor = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 826.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            InstrumentHeading("Пульт", action = { app.lernet.ui.controls.CassetteMechanismButton() })
+            app.lernet.ui.controls.HomeConsoleHeading("Пульт", traceAnchor.takeIf { traceHost.isNotBlank() })
             val hint = detail?.takeIf { it.isNotBlank() && it != statusTitle && !failed }
                 ?: when (vpn) {
                     VpnStatus.ONLINE -> "Туннель активен"
@@ -1411,6 +1412,11 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 openScheme = { onOpenRules(routeOwner(selected)) },
                 openExit = onInspectPath,
             )
+            if (traceHost.isNotBlank()) app.lernet.ui.controls.HomeTracePanel(onOpenTrace, traceAnchor) {
+                HopJourney(trace.forHost(traceHost), traceHost, controller.tracer::cancel) { controller.traceServer(traceHost) }
+            }
+            ProfileDnsPanel(selected.dnsJson, selected.selectedOutbound?.tag ?: "proxy",
+                app.lernet.config.model.DnsPolicy.fromStorage(selected.dnsPolicy.takeUnless { it == "SYSTEM" } ?: saved.defaultDnsPolicy), saved.directDnsServer)
             if (attention.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().testTag("home_attention"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     attention.first()()
@@ -1423,10 +1429,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 }
             }
             // While LerNET holds the tunnel the report says what was tried; the checks would only repeat it.
-            ProfileDnsPanel(selected.dnsJson, selected.selectedOutbound?.tag ?: "proxy",
-                app.lernet.config.model.DnsPolicy.fromStorage(selected.dnsPolicy.takeUnless { it == "SYSTEM" } ?: saved.defaultDnsPolicy), saved.directDnsServer)
-            if (!holding) HomeLinkPanel(selected, endpoint, tunnel, vpn, probes[selected.id], tunnelLatencyMs,
-                diagnostics, trace, controller, onOpenTrace)
+            if (!holding) HomeLinkPanel(selected, tunnel, vpn, probes[selected.id], tunnelLatencyMs, diagnostics, controller)
         }
     }
 }
@@ -1539,10 +1542,8 @@ private fun HomeNote(text: String) {
 /** Audit H1/H6 (mockup 1): one «Связь» card — internet through the VPN, server, speed, total, and the path as a row. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.compile.OwnedOutbound?, tunnel: TunnelSnapshot, vpn: VpnStatus,
-    probe: ProbeResult?, tunnelLatencyMs: Long?, diagnostics: CoreDiagnostics, trace: TraceSnapshot, controller: DesktopController,
-    onOpenTrace: (() -> Unit)? = null) {
-    var pathOpen by remember { mutableStateOf(false) }
+private fun HomeLinkPanel(selected: StoredProfile, tunnel: TunnelSnapshot, vpn: VpnStatus,
+    probe: ProbeResult?, tunnelLatencyMs: Long?, diagnostics: CoreDiagnostics, controller: DesktopController) {
     var fullConfirm by remember { mutableStateOf(false) }
     val running = tunnel.status == TunnelStatus.RUNNING
     val checking = probe?.checking == true
@@ -1592,32 +1593,6 @@ private fun HomeLinkPanel(selected: StoredProfile, endpoint: app.lernet.engine.c
                 HomeLinkRow(HomeWords.TOTAL, HomeWords.pair(bytesText(diagnostics.uploadTotal), bytesText(diagnostics.downloadTotal)))
             }
         }
-        HorizontalDivider(color = desktopColors.outlineVariant)
-        val sameTarget = trace.target.equals(endpoint?.server, ignoreCase = true)
-        val hops = if (sameTarget) trace.hops else emptyList()
-        val country = hops.lastOrNull { !it.country.isNullOrBlank() }?.country?.uppercase()
-        HomeLinkRow(HomeWords.PATH, when {
-            sameTarget && trace.running -> HomeWords.CHECKING
-            hops.isEmpty() -> HomeWords.PATH_CHECK
-            else -> HomeWords.pathValue(hopsCount(hops.size), country)
-        }, link = true, tag = "home_link_path") { if (onOpenTrace == null) pathOpen = true else onOpenTrace() }
-    }
-    if (pathOpen) {
-        InstrumentDialog(
-            onDismissRequest = { pathOpen = false },
-            title = { Text("Путь до сервера") },
-            text = {
-                Column(Modifier.widthIn(min = 520.dp, max = 720.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HopJourney(
-                        trace = if (trace.target.equals(endpoint?.server, ignoreCase = true)) trace else TraceSnapshot(),
-                        server = endpoint?.server.orEmpty(),
-                        onTrace = controller::traceSelected,
-                    )
-                }
-            },
-            confirmButton = { InstrumentAuxKey(onClick = { pathOpen = false }) { Text("Закрыть") } },
-        )
     }
 }
 

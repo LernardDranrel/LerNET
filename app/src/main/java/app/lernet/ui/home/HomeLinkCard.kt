@@ -1,7 +1,5 @@
 package app.lernet.ui.home
 
-import app.lernet.ui.components.InstrumentSheet
-
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentKey
@@ -9,7 +7,6 @@ import app.lernet.ui.controls.EndpointObservation
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -17,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,14 +25,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.config.model.Group
-import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.TrafficDisplay
 import app.lernet.engine.policy.VpnTone
@@ -44,7 +37,6 @@ import app.lernet.engine.text.HomeWords
 import app.lernet.ui.controls.LightGuideKey
 import app.lernet.ui.controls.ProfileSelector
 import app.lernet.ui.motion.rememberReduceMotion
-import app.lernet.ui.status.HopPathLine
 import app.lernet.ui.theme.LerNetOk
 
 @Composable
@@ -83,14 +75,8 @@ internal fun ProfileLine(
     )
 }
 
-/**
- * Audit H1/H6/X5 (mockup m1): everything about the link in one list card — internet through VPN, server,
- * speed, path to the server. The path opens a bottom sheet with the hop strip instead of a big card.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LinkCard(state: HomeUiState, path: SelectedPathEvidence, onIntent: (HomeIntent) -> Unit,
-    hopSnapshot: ConnectionSnapshot, onRefreshHop: () -> Unit, onOpenTrace: (() -> Unit)? = null) {
+internal fun LinkCard(state: HomeUiState, path: SelectedPathEvidence, onIntent: (HomeIntent) -> Unit) {
     val profileId = path.profileId
     val probe = path.probe
     val snapshot = state.snapshot
@@ -98,7 +84,6 @@ internal fun LinkCard(state: HomeUiState, path: SelectedPathEvidence, onIntent: 
     val running = probe?.running == true
     val tunnelMs = path.tunnelMs
     val tunnel = HomeWords.tunnelReading(path.session?.vpnStatus ?: app.lernet.engine.policy.VpnStatus.OFF, tunnelMs)
-    var pathSheet by rememberSaveable { mutableStateOf(false) }
     androidx.compose.material3.Surface(
         Modifier.fillMaxWidth().testTag("home_link_card"), shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 1.dp,
@@ -162,40 +147,13 @@ internal fun LinkCard(state: HomeUiState, path: SelectedPathEvidence, onIntent: 
                 LinkRow(stringResource(R.string.home_link_total), stringResource(R.string.traffic_rates, traffic.uplinkTotal, traffic.downlinkTotal))
             }
         }
-        HorizontalDivider()
-        val hops = hopSnapshot.hops
-        val country = hops.lastOrNull { !it.country.isNullOrBlank() }?.country?.uppercase()
-        LinkRow(
-            stringResource(R.string.home_link_path),
-            when {
-                hopSnapshot.hopRunning -> stringResource(R.string.home_link_checking)
-                hops.isEmpty() -> stringResource(R.string.home_link_path_check)
-                else -> stringResource(R.string.home_link_path_value,
-                    listOfNotNull(pluralStringResource(R.plurals.hops_count, hops.size, hops.size), country).joinToString(" · "))
-            },
-            tag = "home_link_path",
-            onClick = if (profileId != null) {
-                {
-                    if (onOpenTrace == null) pathSheet = true else onOpenTrace()
-                }
-            } else null,
-        )
     } }
-    if (pathSheet) {
-        InstrumentSheet(onDismissRequest = { pathSheet = false }) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-                HopPathLine(snapshot = hopSnapshot, onRefresh = onRefreshHop, enabled = profileId != null)
-            }
-        }
-    }
 }
 
 @Composable
-private fun LinkRow(label: String, value: String, good: Boolean = false, bad: Boolean = false, tag: String? = null, onClick: (() -> Unit)? = null) {
+private fun LinkRow(label: String, value: String, good: Boolean = false, bad: Boolean = false) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (onClick != null) 48.dp else 34.dp)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+        Modifier.fillMaxWidth().heightIn(min = 34.dp)
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -205,7 +163,6 @@ private fun LinkRow(label: String, value: String, good: Boolean = false, bad: Bo
             color = when {
                 good -> LerNetOk
                 bad -> MaterialTheme.colorScheme.error
-                onClick != null -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
         )

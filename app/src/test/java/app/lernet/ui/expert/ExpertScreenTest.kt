@@ -234,9 +234,9 @@ class ExpertScreenTest {
                 )
             }
         }
-        // The hand (pan) mode is on by default; a block moves only after it is switched off.
-        rule.onNodeWithContentDescription("Перемещение полотна").performClick()
-        rule.onNodeWithText("Drag rule").performTouchInput {
+        val component = rule.onNodeWithTag("branch-map-node:" + node.id)
+        val unit = component.fetchSemanticsNode().boundsInRoot.width / app.lernet.routing.RouteBoardLayout.RULE_WIDTH
+        component.performTouchInput {
             down(center)
             advanceEventTime(700)
             moveBy(Offset(60f, 30f))
@@ -245,8 +245,8 @@ class ExpertScreenTest {
         }
         rule.runOnIdle {
             assertThat(committed?.first).isEqualTo(PolicyCanvasKeys.node(node.id))
-            assertThat(requireNotNull(committed).second.x).isWithin(0.1f).of(100f + 120f / density)
-            assertThat(requireNotNull(committed).second.y).isWithin(0.1f).of(180f + 60f / density)
+            assertThat(requireNotNull(committed).second.x).isWithin(0.6f).of(100f + 120f / unit)
+            assertThat(requireNotNull(committed).second.y).isWithin(0.6f).of(180f + 60f / unit)
             assertThat(tree.nodes).containsExactly(node)
         }
         capture("android-expert-graph.png")

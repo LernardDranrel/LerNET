@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import app.lernet.ui.controls.boardNetworks
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -161,6 +162,10 @@ internal fun ExpertSchema(
             onEdit = { editing = it ?: rootOtherwise }, nodeMenu = nodeMenu,
             overlayOpen = editing != null || deleting != null || channelDetail != null || chooseScope || help || changes,
             modifier = Modifier.weight(1f), onReorder = ::move,
+            compilePacket = { app.lernet.routing.policy.BoardPacketPreview.expert(
+                policy, tree.scope, app.lernet.config.policy.PolicyMigration.inventory(bundle), app.lernet.routing.RoutePlatform.ANDROID,
+            ) },
+            packetNetworks = remember(tree) { tree.boardNetworks() },
             header = { showSearch ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     InstrumentAuxKey({ chooseScope = true }, Modifier.weight(1f)) {
@@ -174,14 +179,19 @@ internal fun ExpertSchema(
                     InstrumentIconKey({ help = true }) { Icon(LerNetSymbols.help(), stringResource(R.string.expert_schema_help)) }
                 }
             },
-            board = {
+            board = { packet ->
                 ExpertGraph(
                     tree, bundle, policy, runtime.inactiveNodeIds,
                     onEdit = { editing = it }, onChannel = { channelDetail = it }, onRoot = { editing = rootOtherwise },
                     onPosition = { canvasKey, point -> onIntent(ExpertIntent.UpdateLayout(tree.scope, mapOf(canvasKey to point))) },
                     onAlign = { onIntent(ExpertIntent.UpdateLayout(tree.scope, clear = true)) },
                     modifier = Modifier.fillMaxSize(),
-                    focusBranch = navigation.parentId, frameEditingBranch = true,
+                    focusBranch = navigation.parentId,
+                    highlightedNodes = packet?.preview?.nodeIds?.toSet().orEmpty(),
+                    highlightedChannels = packet?.preview?.target?.channelPath?.toSet().orEmpty(),
+                    highlightRoot = packet?.preview?.selected != null,
+                    playbackRun = packet?.run,
+                    packetExit = packet?.preview?.target,
                     selectedKey = navigation.selectedId?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT,
                     onSelect = { canvasKey -> navigation.selectedId = index.byId.values.firstOrNull { PolicyCanvasKeys.node(it.id) == canvasKey }?.id },
                 )

@@ -316,6 +316,9 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
             },
             selectedChannel = selectedChannel,
             openChannel = { selectedId = null; selectedChannel = it },
+            compilePacket = { app.lernet.routing.policy.BoardPacketPreview.vpn(
+                DesktopRouteTree.executableRules(rules, "else-$activeOwner"), tree.scope, app.lernet.routing.RoutePlatform.WINDOWS,
+            ) },
             inspector = { panel, dismissal, focus, go ->
                 val channel = selectedChannel
                 val node = branches.byId[selectedId]

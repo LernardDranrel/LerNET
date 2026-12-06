@@ -7,7 +7,6 @@ import app.lernet.ui.controls.FirstProfilePanel
 import app.lernet.ui.controls.InstrumentHeading
 import app.lernet.ui.controls.ProfileDnsPanel
 import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCard
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentKey
@@ -43,8 +42,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -80,8 +79,6 @@ import app.lernet.engine.ConnectionState
 import app.lernet.engine.RunMode
 import app.lernet.engine.live.ChannelHealth
 import app.lernet.engine.live.ChannelWatch
-import app.lernet.engine.live.SilenceReport
-import app.lernet.engine.net.OutboundEndpoint
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.VpnAction
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -90,7 +87,6 @@ import app.lernet.log.LogShare
 import app.lernet.ui.components.PanelCard
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberCompactMetrics
-import app.lernet.ui.status.silenceBanner
 import app.lernet.ui.status.silenceTitle
 import app.lernet.ui.theme.LerNetDimens
 import app.lernet.ui.theme.lernetButton
@@ -115,6 +111,7 @@ fun HomeScreen(
     onOpenTrace: (() -> Unit)? = null,
     onOpenRoutes: ((String) -> Unit)? = null,
     onOpenNetwork: (() -> Unit)? = null,
+    onCancelHop: (() -> Unit)? = null,
 ) {
     val snapshot = state.snapshot
     var confirmExit by remember { mutableStateOf(false) }
@@ -149,6 +146,7 @@ fun HomeScreen(
             onIntent = onIntent,
             onOpenDrawer = onChooseSource,
             onRefreshHop = onRefreshHop,
+            onCancelHop = onCancelHop,
             onOpenTrace = onOpenTrace,
             onOpenRoutes = onOpenRoutes,
             onOpenNetwork = onOpenNetwork,
@@ -167,6 +165,7 @@ private fun HomeBody(
     onIntent: (HomeIntent) -> Unit,
     onOpenDrawer: () -> Unit,
     onRefreshHop: () -> Unit,
+    onCancelHop: (() -> Unit)?,
     onOpenTrace: (() -> Unit)?,
     onOpenRoutes: ((String) -> Unit)?,
     onOpenNetwork: (() -> Unit)?,
@@ -205,6 +204,11 @@ private fun HomeBody(
     }
     val metrics = rememberCompactMetrics()
     val liveMode = if (isSessionActive(snapshot.state)) snapshot.mode else state.effectiveMode
+    val channelWarning = snapshot.takeIf {
+        it.state == ConnectionState.CONNECTED && ChannelWatch.isHonestlyUnhealthy(it.channel)
+    }?.let { channelWarning(it) }
+    val targetTrace = state.traceForConnection()
+    val traceAnchor = remember { BringIntoViewRequester() }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -212,7 +216,7 @@ private fun HomeBody(
             .padding(horizontal = metrics.gutter, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
-        InstrumentHeading(stringResource(R.string.svetovod_console), action = { app.lernet.ui.controls.CassetteMechanismButton() })
+        app.lernet.ui.controls.HomeConsoleHeading(stringResource(R.string.svetovod_console), traceAnchor.takeIf { targetTrace != null })
         ConnectionHero(
             vpn = vpn,
             status = when (vpn) {
@@ -229,6 +233,8 @@ private fun HomeBody(
             // Holding: «Выключить VPN» is right below; failed: the error card has «Повторить».
             showAction = snapshot.tried == null && vpn != VpnStatus.FAILED && vpn != VpnStatus.STOPPING,
             runningSinceEpochMs = snapshot.runningSinceEpochMs.takeIf { snapshot.state == ConnectionState.CONNECTED },
+            connectionWarning = channelWarning,
+            connectionHint = stringResource(R.string.channel_pipe_silent_hint).takeIf { channelWarning != null },
         ) {
             ProfileLine(
             name = selectedFolder?.name ?: state.activeProfile?.name,
@@ -264,6 +270,15 @@ private fun HomeBody(
                 openExit = inspectExit,
             )
         }
+        targetTrace?.let { trace ->
+            app.lernet.ui.controls.HomeTracePanel(onOpenTrace, traceAnchor) {
+                app.lernet.ui.status.HopPathLine(trace, onRefreshHop, onCancel = onCancelHop)
+            }
+        }
+        state.activeProfile?.let { profile ->
+            ProfileDnsPanel(profile.dnsJson, profile.selectedOutbound()?.tag ?: "proxy",
+                profile.dnsPolicy, state.settings.engineDefaults.directDnsServer)
+        }
         // Audit H7: one zone, most important first; the rest fold behind «Ещё N».
         val attention = buildList<@Composable ColumnScope.() -> Unit> {
             if (vpn == VpnStatus.FAILED) add {
@@ -284,9 +299,6 @@ private fun HomeBody(
                     )
                 }
             }
-            if (snapshot.state == ConnectionState.CONNECTED && isTunnelSilence(snapshot.channel)) add { PipeSilentBanner(snapshot) }
-            if (snapshot.state == ConnectionState.CONNECTED && snapshot.channel != ChannelHealth.UNKNOWN &&
-                !isTunnelSilence(snapshot.channel) && snapshot.channel != ChannelHealth.HOP_UP) add { PanelCard { ChannelLine(snapshot) } }
             if (snapshot.banner != null) add { FailoverBannerCard(state, onIntent) }
             if (showCrashBanner && state.offerLastLogs) add {
                 LastLogsBanner(
@@ -318,16 +330,7 @@ private fun HomeBody(
         // While LerNET holds the tunnel the report card says what was tried; no configs: the line above says what to add.
         val holding = snapshot.tried != null
         val noConfigs = state.profiles.isEmpty()
-        val selectedHost = state.activeProfile?.selectedOutbound()?.singBoxJson?.let(OutboundEndpoint::parse)?.host
-        val hopSnapshot = if (snapshot.state == ConnectionState.DISCONNECTED && snapshot.hopHost.isNotBlank() &&
-            selectedHost != null && !snapshot.hopHost.equals(selectedHost, ignoreCase = true)) {
-            snapshot.copy(hops = emptyList(), hopHost = "", hopRunning = false)
-        } else snapshot
-        state.activeProfile?.let { profile ->
-            ProfileDnsPanel(profile.dnsJson, profile.selectedOutbound()?.tag ?: "proxy",
-                profile.dnsPolicy, state.settings.engineDefaults.directDnsServer)
-        }
-        if (!holding && !noConfigs) LinkCard(state, path, onIntent, hopSnapshot, onRefreshHop, onOpenTrace)
+        if (!holding && !noConfigs) LinkCard(state, path, onIntent)
         JournalRow(onOpenDiag)
         if (!state.engineAvailable) {
             Text(
@@ -351,11 +354,9 @@ internal fun homeRouteOwnerId(state: HomeUiState): String? {
 }
 
 @Composable
-private fun ChannelLine(snapshot: ConnectionSnapshot) {
-    val channel = snapshot.channel
-    val label = when (channel) {
-        ChannelHealth.UNKNOWN -> return
-        ChannelHealth.HOP_UP -> stringResource(R.string.channel_up)
+private fun channelWarning(snapshot: ConnectionSnapshot): String? =
+    when (val channel = snapshot.channel) {
+        ChannelHealth.UNKNOWN, ChannelHealth.HOP_UP -> null
         ChannelHealth.HOP_DOWN -> stringResource(R.string.channel_down)
         ChannelHealth.HOP_LOST -> stringResource(R.string.channel_lost)
         ChannelHealth.DATA_STALLED -> stringResource(R.string.channel_stalled)
@@ -363,71 +364,6 @@ private fun ChannelLine(snapshot: ConnectionSnapshot) {
         ChannelHealth.TUNNEL_DEAD,
         -> silenceTitle(channel, snapshot.pipeSilentCount, snapshot.pipeTunnelCount)
     }
-    val color = if (ChannelWatch.isHonestlyUnhealthy(channel)) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = color)
-        if (channel == ChannelHealth.PIPE_SILENT || channel == ChannelHealth.TUNNEL_DEAD) {
-            val report = ChannelWatch.silenceReport(channel, snapshot.pipeSilentCount, snapshot.pipeTunnelCount)
-            val hint = if (report == SilenceReport.ALL) {
-                R.string.channel_tunnel_dead_hint
-            } else {
-                R.string.channel_pipe_silent_hint
-            }
-            Text(
-                stringResource(hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else if (channel == ChannelHealth.DATA_STALLED) {
-            Text(
-                stringResource(R.string.channel_pipe_silent_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else if (channel == ChannelHealth.HOP_UP) {
-            Text(
-                stringResource(R.string.channel_up_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun isTunnelSilence(channel: ChannelHealth): Boolean =
-    channel == ChannelHealth.PIPE_SILENT || channel == ChannelHealth.TUNNEL_DEAD
-
-@Composable
-private fun PipeSilentBanner(snapshot: ConnectionSnapshot) {
-    val text = when (snapshot.channel) {
-        ChannelHealth.TUNNEL_DEAD,
-        ChannelHealth.PIPE_SILENT,
-        -> silenceBanner(snapshot.channel, snapshot.pipeSilentCount, snapshot.pipeTunnelCount)
-        ChannelHealth.UNKNOWN,
-        ChannelHealth.HOP_UP,
-        ChannelHealth.HOP_DOWN,
-        ChannelHealth.HOP_LOST,
-        ChannelHealth.DATA_STALLED,
-        -> return
-    }
-    InstrumentCard(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text,
-            modifier = Modifier.padding(LerNetDimens.contentPadding),
-            color = MaterialTheme.colorScheme.onErrorContainer,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
-}
-
 
 @Composable
 private fun LastLogsBanner(
