@@ -206,7 +206,7 @@ class ExpertChromeTest {
         verifySeparateBanks("home")
         rule.onNodeWithText("Эксперт").performTouchInput { click(center) }
         verifySeparateBanks("expert")
-        val rail = rule.onNodeWithTag("workspace_footer").fetchSemanticsNode().boundsInRoot
+        val rail = rule.onNodeWithTag("expert_bottom_menu").fetchSemanticsNode().boundsInRoot
         val keys = listOf("overview", "schema", "journal").map {
             rule.onNodeWithTag("expert_tab_" + it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
