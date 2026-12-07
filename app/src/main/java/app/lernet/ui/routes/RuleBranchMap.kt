@@ -1,45 +1,54 @@
 package app.lernet.ui.routes
 
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentDialog
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.R
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+import app.lernet.ui.controls.PcbPartControls
+import app.lernet.ui.icons.LerNetSymbols
 
 @Composable
-internal fun BranchSelection(title: String, condition: String, onOpen: (() -> Unit)?, isRule: Boolean, actions: @Composable () -> Unit, onEdit: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    var titleOverflows by remember(title) { mutableStateOf(false) }
-    var conditionOverflows by remember(condition) { mutableStateOf(false) }
+internal fun BranchSelection(
+    bounds: Rect,
+    viewport: IntSize,
+    title: String,
+    condition: String?,
+    onOpenBranch: (() -> Unit)?,
+    onAdd: (() -> Unit)?,
+    onEdit: () -> Unit,
+    menuOpen: Boolean,
+    setMenuOpen: (Boolean) -> Unit,
+    nearby: Collection<Rect> = emptyList(),
+    menuItems: @Composable (close: () -> Unit) -> Unit,
+) {
     var reading by rememberSaveable(title, condition) { mutableStateOf(false) }
-    if (reading) {
+    val close = { setMenuOpen(false) }
+    val editLabel = stringResource(if (condition == null) R.string.branch_map_edit_default else R.string.branch_map_edit)
+    if (reading && condition != null) {
         InstrumentDialog(
             onDismissRequest = { reading = false },
             title = { Text(stringResource(R.string.branch_read_condition)) },
@@ -52,58 +61,28 @@ internal fun BranchSelection(title: String, condition: String, onOpen: (() -> Un
             confirmButton = { InstrumentAuxKey({ reading = false }) { Text(stringResource(R.string.expert_close)) } },
         )
     }
-    Surface(
-        Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = colors.surfaceContainer,
-        border = BorderStroke(1.dp, colors.outline)
-    ) {
-        BoxWithConstraints(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-            val stack = maxWidth < 250.dp || LocalDensity.current.fontScale > 1.45f || onOpen != null
-            val details: @Composable (Modifier) -> Unit = { contentModifier ->
-                val readLabel = stringResource(R.string.branch_read_condition)
-                val read = if (titleOverflows || conditionOverflows) {
-                    Modifier.testTag("branch-full-condition").clickable(role = Role.Button, onClickLabel = readLabel) { reading = true }
-                } else Modifier
-                Column(contentModifier.then(read)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { titleOverflows = it.hasVisualOverflow })
-                    Text(
-                        condition, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, onTextLayout = { conditionOverflows = it.hasVisualOverflow },
-                    )
-                }
+    PcbPartControls(bounds, viewport, if (onAdd == null) 2 else 3, menuOpen,
+        Modifier.testTag("branch-map-selection"), nearby) {
+        InstrumentIconKey(onEdit, Modifier.size(42.dp).testTag("branch-map-edit")) {
+            Icon(LerNetSymbols.edit(), contentDescription = editLabel)
+        }
+        if (onAdd != null) InstrumentIconKey(onAdd, Modifier.size(42.dp).testTag("branch-map-add")) {
+            KeyIcon(KeyGlyph.Add, description = stringResource(R.string.route_add_child))
+        }
+        Box {
+            InstrumentIconKey({ setMenuOpen(true) }, Modifier.size(42.dp).testTag("branch-map-actions")) {
+                KeyIcon(KeyGlyph.MoreHorizontal, description = stringResource(R.string.expert_node_options))
             }
-            val edit: @Composable () -> Unit = {
-                InstrumentCommand(onEdit, Modifier.testTag("branch-map-edit")) {
-                    Text(stringResource(if (isRule) R.string.branch_map_edit else R.string.branch_map_edit_default), maxLines = 1)
-                }
-            }
-            if (stack) {
-                Column(Modifier.fillMaxWidth()) {
-                    details(Modifier.fillMaxWidth())
-                    if (onOpen != null && LocalDensity.current.fontScale > 1.45f) {
-                        InstrumentAuxKey(onOpen) { Text(stringResource(R.string.branch_map_open)) }
-                        edit()
-                        actions()
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (onOpen != null) InstrumentAuxKey(onOpen) { Text(stringResource(R.string.branch_map_open)) }
-                            edit()
-                            actions()
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    details(Modifier.weight(1f))
-                    edit()
-                    actions()
-                }
+            InstrumentMenu(menuOpen, onDismissRequest = close) {
+                if (onOpenBranch != null) InstrumentMenuItem(
+                    { Text(stringResource(R.string.branch_map_open)) }, { close(); onOpenBranch() },
+                    Modifier.testTag("branch-map-branch"),
+                )
+                if (condition != null) InstrumentMenuItem(
+                    { Text(stringResource(R.string.branch_read_condition)) }, { close(); reading = true },
+                    Modifier.testTag("branch-full-condition"),
+                )
+                menuItems(close)
             }
         }
     }

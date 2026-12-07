@@ -41,6 +41,8 @@ private data class CassetteLabel(val id: String, val kind: String, val name: Str
 
 enum class CassetteKind(val legend: String) { PROFILE("Конфиг"), FOLDER("Папка"), CHANNEL("Канал") }
 
+data class CassetteInspection(val status: String, val openRules: (() -> Unit)?, val editProfile: (() -> Unit)?)
+
 @Composable
 fun EmptyCassetteSlot(choose: () -> Unit, error: String? = null) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -68,6 +70,8 @@ fun ProfileSelector(
     modifier: Modifier = Modifier, dropTarget: Boolean = false, assignedCountry: String? = null, outboundJson: String? = null,
     labelKind: CassetteKind = if (folder) CassetteKind.FOLDER else CassetteKind.PROFILE,
     buttonTitle: String = "Сменить",
+    inspection: CassetteInspection? = null,
+    chooseModifier: Modifier = Modifier,
 ) {
     val mark = if (labelKind == CassetteKind.PROFILE) profileCountry(name, assignedCountry, outboundJson) else null
     val target = CassetteLabel(sourceId, labelKind.legend, name, subtitle, mark)
@@ -94,16 +98,22 @@ fun ProfileSelector(
     val label = if (reducedMotion || seated.id == target.id) target else seated
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val choose = if (onChoose == null) Modifier else Modifier.clip(InstrumentShapes.medium)
+    val choose = if (onChoose == null || inspection != null) Modifier else Modifier.clip(InstrumentShapes.medium)
         .hoverable(interaction)
         .clickable(interaction, indication = null, role = Role.Button, onClickLabel = changeLabel, onClick = onChoose)
         .testTag("home_profile_change")
+    var inspectionOpen by remember(sourceId) { mutableStateOf(false) }
+    val openInspection = { inspectionOpen = true }
+    val inspect = if (inspection == null) Modifier else Modifier
+        .pcbContextMenu(openInspection, "Сведения о кассете")
+        .clickable(role = Role.Button, onClickLabel = "Сведения о кассете", onClick = openInspection)
+        .testTag("home_profile_details")
     BoxWithConstraints(modifier.widthIn(max = 530.dp).fillMaxWidth().testTag("home_profile_line")) {
       val largeType = !printedDetailFits(maxWidth)
       Column(Modifier.fillMaxWidth().then(choose)
         .then(if (dropTarget || focused) Modifier.border(2.dp, LightGuide.phosphor, InstrumentShapes.medium) else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(CassetteAspect).clip(InstrumentShapes.medium)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(CassetteAspect).clip(InstrumentShapes.medium).then(inspect)) {
             val w = maxWidth
             val h = maxHeight
             PrintedPart("slot-base", Modifier.matchParentSize())
@@ -112,6 +122,22 @@ fun ProfileSelector(
                     translationY = -size.height * ((travel.value - .27f) / .73f).coerceIn(0f, 1f)
                 }, verified = verified && !exchanging, reducedMotion = reducedMotion, nameTag = "home_profile_name")
             BayLatches(w, h) { (travel.value / .27f).coerceIn(0f, 1f) }
+            if (inspection != null) {
+                InstrumentMenu(inspectionOpen, onDismissRequest = { inspectionOpen = false },
+                    modifier = Modifier.widthIn(max = 280.dp).testTag("cassette_inspection")) {
+                    Column(Modifier.padding(horizontal = 13.dp, vertical = 7.dp)) {
+                        Text(label.name, style = MaterialTheme.typography.titleSmall, color = LightGuide.ink)
+                        Text(inspection.status, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
+                    }
+                    listOf("Плата маршрутов" to inspection.openRules, "Редактор конфига" to inspection.editProfile,
+                        "Сменить кассету" to onChoose).forEach { (title, action) ->
+                        if (action != null) InstrumentMenuItem(text = { Text(title) }, onClick = {
+                            inspectionOpen = false
+                            action()
+                        })
+                    }
+                }
+            }
         }
         Box(Modifier.fillMaxWidth(.99f).padding(top = 2.dp)) {
             Column {
@@ -130,14 +156,25 @@ fun ProfileSelector(
                         Readout("Выход", if (exchanging) "Смена…" else activeExit ?: "—", Modifier.weight(1.15f))
                     }
                 }
+                val eject: @Composable (Modifier) -> Unit = { bounds ->
+                    if (inspection != null && onChoose != null) {
+                        InstrumentAuxKey(onChoose, bounds.then(chooseModifier).heightIn(min = 44.dp)
+                            .testTag("home_profile_change")) {
+                            KeyIcon(KeyGlyph.Eject, Modifier.size(16.dp), description = changeLabel)
+                            Spacer(Modifier.width(5.dp))
+                            Text(buttonTitle)
+                        }
+                    } else if (onChoose != null) {
+                        LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, reducedMotion, bounds, brass = true)
+                    }
+                }
                 if (largeType || onChoose == null) {
                     display(Modifier.fillMaxWidth())
-                    if (onChoose != null) LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, reducedMotion,
-                        Modifier.fillMaxWidth().padding(top = 3.dp), brass = true)
+                    eject(Modifier.fillMaxWidth().padding(top = 3.dp))
                 } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     display(Modifier.weight(1f))
-                    LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, reducedMotion, brass = true)
+                    eject(Modifier)
                 }
             }
         }

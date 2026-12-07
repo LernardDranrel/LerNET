@@ -294,8 +294,12 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
             canAdd = { true }, add = { add(it?.id) },
             move = { key, point -> keep(draft.copy(layout = draft.layout + (key to point))) },
             arrange = { keep(draft.copy(layout = emptyMap())) }, modifier = Modifier.fillMaxSize(),
-            overlayOpen = editing != null || deleting != null || pendingOwner != null,
-            deleteSelected = selected?.let { { deleting = it } },
+            overlayOpen = editing != null || deleting != null || pendingOwner != null || transferOpen,
+            edit = { node ->
+                creatingOtherwise = false
+                if (node == null) editRoot() else editing = byId[node.id]
+            },
+            delete = { node -> deleting = byId[node.id] },
             scopePicker = ownerPicker,
             menuItems = { close ->
                 InstrumentMenuItem(text = { Text("Перенос схемы…") }, onClick = { close(); transferOpen = true })

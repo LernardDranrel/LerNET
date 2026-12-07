@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.lernet.ui.controls.RoutePresentation
-import app.lernet.ui.controls.RouteViewSelector
 import app.lernet.desktop.InspectorDismissal
 import app.lernet.routing.policy.PolicyCanvasPoint
 import app.lernet.routing.policy.PolicyNode
@@ -75,7 +74,9 @@ internal fun DesktopBranchWorkspace(
     modifier: Modifier = Modifier,
     layoutEnabled: Boolean = true,
     overlayOpen: Boolean = false,
-    deleteSelected: (() -> Unit)? = null,
+    edit: (PolicyNode?) -> Unit,
+    delete: ((PolicyNode) -> Unit)? = null,
+    canDelete: (PolicyNode) -> Boolean = { true },
     menuItems: @Composable (close: () -> Unit) -> Unit = {},
     scopePicker: @Composable () -> Unit,
     listExtras: androidx.compose.foundation.lazy.LazyListScope.(select: (PolicyNode?) -> Unit) -> Unit = {},
@@ -97,14 +98,17 @@ internal fun DesktopBranchWorkspace(
     var collapsedOrigin by rememberSaveable(tree.scope) { mutableStateOf(false) }
     var cameraRequest by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var mapMenu by remember { mutableStateOf(false) }
+    var cameraMenu by remember { mutableStateOf(false) }
     var inspectorOpen by rememberSaveable(tree.scope) { mutableStateOf(false) }
     var query by remember(tree.scope) { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
     var probing by remember(tree.scope) { mutableStateOf(false) }
     var packet by remember(tree.scope, tree.nodes, tree.defaultTarget) { mutableStateOf<PcbProbeResult?>(null) }
     var packetRun by remember(tree.scope) { androidx.compose.runtime.mutableIntStateOf(0) }
     val searchFocus = remember { FocusRequester() }
     val focus = remember { FocusRequester() }
+    LaunchedEffect(searchOpen) { if (searchOpen) searchFocus.requestFocus() }
     fun go(id: String?, selectId: String? = id) {
         focusId = id
         expandedIds = expandableIds
@@ -141,25 +145,32 @@ internal fun DesktopBranchWorkspace(
     BoxWithConstraints(
         modifier.focusRequester(focus).onPreviewKeyEvent { event ->
             when {
-                event.type != KeyEventType.KeyDown || searching || overlayOpen || probing -> false
-                event.key == Key.Slash -> {
-                    searchFocus.requestFocus()
+                event.type != KeyEventType.KeyDown || overlayOpen || probing -> false
+                event.key == Key.Escape && searchOpen -> {
+                    searchOpen = false
+                    query = ""
+                    focus.requestFocus()
                     true
                 }
-                (event.key == Key.Delete || event.key == Key.Backspace) && deleteSelected != null -> {
-                    deleteSelected()
+                searching -> false
+                event.key == Key.Slash -> {
+                    searchOpen = true
                     true
+                }
+                (event.key == Key.Delete || event.key == Key.Backspace) && delete != null -> {
+                    val node = branches.byId[selectedId]?.takeIf(canDelete)
+                    if (node != null) delete(node)
+                    node != null
                 }
                 else -> false
             }
         }.focusable()
     ) {
-        val small = maxWidth < 480.dp
         val narrow = maxWidth < 790.dp
-        val stackedTools = maxWidth < 615.dp
         val inspectorWidth = if (maxWidth < 1060.dp) 218.dp else 262.dp
         val effectiveView = if (graphProblem == null) view else RoutePresentation.LIST
         val selectFromSearch: (PolicyNode) -> Unit = { node ->
+            searchOpen = false
             query = ""
             go(branches.path(node.id).dropLast(1).lastOrNull()?.id, node.id)
             savedView = RoutePresentation.MAP.name
@@ -167,37 +178,6 @@ internal fun DesktopBranchWorkspace(
             focus.requestFocus()
         }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val title: @Composable () -> Unit = {
-                Column {
-                    Text(
-                        "Плата маршрутов", color = ExpertColors.text, fontSize = if (small) 22.sp else 28.sp,
-                        lineHeight = 34.sp, fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-            val probeKey: @Composable () -> Unit = {
-                if (effectiveView == RoutePresentation.MAP) {
-                    InstrumentCommand({ probing = true }, Modifier.testTag("pcb-probe-open")) { Text("Тест пути") }
-                }
-            }
-            if (small) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.weight(1f)) { title() }
-                probeKey()
-            }
-            Row(
-                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (!small) Box(Modifier.weight(1f)) { title() }
-                MapSearch(
-                    branches, if (small) Modifier.weight(1f) else Modifier.width(if (narrow) 186.dp else 205.dp),
-                    searchFocus, query, { query = it }, { searching = it }, selectFromSearch
-                )
-                val parent = branches.byId[actualFocus]
-                InstrumentIconKey({ add(parent) }, enabled = canAdd(parent)) { KeyIcon(KeyGlyph.Add, description = "Добавить правило") }
-                if (!small) probeKey()
-            }
             graphProblem?.let { ExpertMessage("Схема показана списком", it, warning = true) }
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
@@ -212,31 +192,44 @@ internal fun DesktopBranchWorkspace(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (stackedTools) MapBreadcrumbs(branches.path(actualFocus), ::changeFocus, Modifier.weight(1f))
-                            else {
+                            if (searchOpen) {
+                                MapSearch(branches, Modifier.weight(1f), searchFocus, query, { query = it },
+                                    { searching = it }, selectFromSearch)
+                            } else {
                                 MapBreadcrumbs(branches.path(actualFocus), ::changeFocus, Modifier.weight(1f))
-                                RouteViewSelector(effectiveView, { savedView = it.name }, graphAvailable = graphProblem == null,
-                                    modifier = Modifier.width(250.dp))
                             }
-                            if (graphProblem == null && effectiveView == RoutePresentation.MAP && !narrow) {
-                                val expandable = remember(branches, actualFocus) {
-                                    branches.visible(actualFocus, branches.children.keys.filterNotNull().toSet())
-                                        .mapNotNull { it.id.takeIf(branches.children::containsKey) }
-                                }
-                                if (expandable.isNotEmpty()) {
-                                    val opened = !collapsedOrigin && expandedIds.containsAll(expandable)
-                                    MapButton(if (opened) "Свернуть всё" else "Раскрыть всё", {
-                                        expandedIds = if (opened) emptyList() else expandable
-                                        collapsedOrigin = false
-                                        if (opened) onSelect(branches.byId[actualFocus])
-                                        cameraRequest++
-                                    })
-                                }
-                            }
+                            val next = if (effectiveView == RoutePresentation.MAP) RoutePresentation.LIST else RoutePresentation.MAP
+                            MapButton(next.title,
+                                { savedView = next.name }, enabled = graphProblem == null, modifier = Modifier.testTag(next.tag))
                             Box {
-                                MapButton("Ещё", { mapMenu = true })
+                                InstrumentIconKey({ mapMenu = true }, Modifier.testTag("branch-workspace-menu")) {
+                                    KeyIcon(KeyGlyph.MoreHorizontal, description = "Команды схемы")
+                                }
                                 InstrumentMenu(mapMenu, { mapMenu = false }) {
-                                    if (effectiveView == RoutePresentation.LIST) InstrumentMenuItem(
+                                    InstrumentMenuItem({ Text("Найти правило") },
+                                        { mapMenu = false; searchOpen = true }, Modifier.testTag("branch-search"))
+                                    if (graphProblem == null) InstrumentMenuItem({ Text("Тест пути") },
+                                        { mapMenu = false; probing = true }, Modifier.testTag("pcb-probe-open"))
+                                    val parent = branches.byId[actualFocus]
+                                    InstrumentMenuItem({ Text("Добавить правило") }, { mapMenu = false; add(parent) },
+                                        enabled = canAdd(parent))
+                                    if (effectiveView == RoutePresentation.MAP) {
+                                        InstrumentMenuItem({ Text("Масштаб и положение") }, { mapMenu = false; cameraMenu = true })
+                                        if (actualFocus != null) InstrumentMenuItem({ Text("Вся схема") },
+                                            { mapMenu = false; changeFocus(null) })
+                                        val expandable = branches.visible(actualFocus, expandableIds.toSet())
+                                            .mapNotNull { it.id.takeIf(branches.children::containsKey) }
+                                        if (expandable.isNotEmpty()) {
+                                            val opened = !collapsedOrigin && expandedIds.containsAll(expandable)
+                                            InstrumentMenuItem({ Text(if (opened) "Свернуть всё" else "Раскрыть всё") }, {
+                                                mapMenu = false
+                                                expandedIds = if (opened) emptyList() else expandable
+                                                collapsedOrigin = false
+                                                if (opened) onSelect(branches.byId[actualFocus])
+                                                cameraRequest++
+                                            })
+                                        }
+                                    } else InstrumentMenuItem(
                                         text = { Text("Упорядочить узлы") },
                                         enabled = tree.positions.isNotEmpty() && layoutEnabled,
                                         onClick = {
@@ -245,13 +238,13 @@ internal fun DesktopBranchWorkspace(
                                             cameraRequest++
                                         }
                                     )
+                                    if (narrow && inspectorHost == null) InstrumentMenuItem({ Text("Свойства") },
+                                        { mapMenu = false; openInspector() })
                                     menuItems { mapMenu = false }
                                 }
                             }
                             scopePicker()
                         }
-                        if (stackedTools) RouteViewSelector(effectiveView, { savedView = it.name }, graphAvailable = graphProblem == null,
-                            modifier = Modifier.padding(vertical = 3.dp).width(272.dp).align(Alignment.CenterHorizontally))
                         HorizontalDivider(color = ExpertColors.border)
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when {
@@ -262,7 +255,7 @@ internal fun DesktopBranchWorkspace(
                                 else -> viewStates.SaveableStateProvider("board") { RuleBranchMap(
                                     tree, branches, targetName, inactiveReason, actualFocus, selectedId,
                                     expandedIds.toSet(), collapsedOrigin, cameraRequest,
-                                    select = ::showSelection,
+                                    select = onSelect,
                                     fold = { id ->
                                         if (id == actualFocus) {
                                             if (!collapsedOrigin) onSelect(branches.byId[actualFocus])
@@ -278,21 +271,25 @@ internal fun DesktopBranchWorkspace(
                                     openChannel = { id -> openChannel(id); openInspector() }, move = move,
                                     arrange = { arrange(); cameraRequest++ },
                                     onBranch = { onSelect(it) },
+                                    toolsOpen = cameraMenu,
+                                    closeTools = { cameraMenu = false },
+                                    selectionActions = { node, close ->
+                                        InstrumentMenuItem({ Text("Редактировать") }, { close(); edit(node) }, enabled = layoutEnabled)
+                                        if (canAdd(node)) InstrumentMenuItem({ Text("Добавить дочернее правило") }, { close(); add(node) })
+                                        if (node != null && node.id in expandableIds) InstrumentMenuItem({ Text("Открыть ветку") },
+                                            { close(); changeFocus(node.id) })
+                                        InstrumentMenuItem({ Text("Свойства") }, { close(); showSelection(node) })
+                                        if (delete != null && node != null && canDelete(node)) InstrumentMenuItem({ Text("Удалить правило") },
+                                            { close(); delete(node) })
+                                    },
+                                    onEditPart = edit.takeIf { layoutEnabled },
+                                    onAddPart = { node -> if (canAdd(node)) ({ add(node) }) else null },
                                     modifier = Modifier.fillMaxSize()
                                 ) }
                             }
                         }
-                        HorizontalDivider(color = ExpertColors.border)
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(Modifier.weight(1f)) {
-                                if (effectiveView == RoutePresentation.MAP) PcbProbeReadout(packet)
-                                else Text("Правил в схеме · ${tree.nodes.size}", color = ExpertColors.muted, fontSize = 12.sp)
-                            }
-                            if (actualFocus != null) MapButton("Вся схема", { changeFocus(null) })
-                            if (narrow && inspectorHost == null) MapButton("Свойства", ::openInspector)
+                        if (effectiveView == RoutePresentation.MAP && packet != null) {
+                            PcbProbeReadout(packet, Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                         }
                     }
                 }
@@ -303,6 +300,7 @@ internal fun DesktopBranchWorkspace(
         if (probing) PcbPacketDialog(tree.boardNetworks(), compilePacket, onResult = { result ->
             probing = false
             packet = PcbProbeResult(result, ++packetRun)
+            savedView = RoutePresentation.MAP.name
             if (result.nodeIds.isNotEmpty() && actualFocus != null) {
                 focusId = null
                 expandedIds = expandableIds

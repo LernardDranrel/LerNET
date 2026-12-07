@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import app.lernet.LerNetApp
@@ -93,6 +94,18 @@ class LibraryMainNavigationTest {
         assertTrue("fixture puts the mounted cassette well below the first viewport",
             home.state.value.groups.indexOfFirst { it.id == studio } > 24)
         val reserve = home.state.value.profiles.single { it.name == "Резерв" }.id
+        ui.onNodeWithTag("home_profile_details", true).performScrollTo()
+        settle()
+        ui.onNodeWithTag("home_profile_details", true).tap()
+        ui.onNodeWithTag("cassette_inspection").assertIsDisplayed()
+        ui.onNodeWithText("Редактор конфига").assertIsDisplayed()
+        ui.onNodeWithText("Плата маршрутов").assertIsDisplayed()
+        ui.onNodeWithTag("library_picker_close").assertDoesNotExist()
+        ui.onNodeWithText("Сменить кассету").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        ui.onNodeWithTag("cassette_inspection").assertDoesNotExist()
+        ui.onNodeWithTag("library_picker_close").assertIsDisplayed()
+        back()
         ui.onNodeWithTag("home_profile_change", true).performScrollTo()
         settle()
         ui.onNodeWithTag("home_profile_change", true).tap()
@@ -146,7 +159,7 @@ class LibraryMainNavigationTest {
         ui.onNodeWithTag("vpn_section_routes").tap()
         waitFor { ui.onAllNodesWithTag("branch-list-open").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("branch-list-open").assertIsDisplayed().tap()
-        ui.onNodeWithTag("branch-map-open").assertIsDisplayed()
+        ui.onNodeWithTag("expert-branch-map").assertIsDisplayed()
         capture("main-routes-320")
         ui.onNodeWithTag("vpn_section_diag").tap()
         ui.onNodeWithTag("vpn_section_diag").assertIsSelected()

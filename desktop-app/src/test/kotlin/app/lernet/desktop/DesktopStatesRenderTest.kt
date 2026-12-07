@@ -172,7 +172,7 @@ class DesktopStatesRenderTest {
                 pointer(androidx.compose.ui.input.pointer.PointerEventType.Release, end, false)
                 repeat(28) { paint() }
             }
-            fun labelText() = tag("home_profile_change").config[SemanticsProperties.Text].map { it.text }
+            fun labelText() = tag("home_profile_details").config[SemanticsProperties.Text].map { it.text }
             drag("library_profile_de")
             assertThat(store.load().selectedProfileId).isEqualTo("de")
             assertThat(labelText()).contains("Германия")

@@ -125,8 +125,10 @@ internal fun ExpertRoutes(
         canAdd = { !state.busy && (it == null || canAddPolicyChild(it)) }, add = ::newNode,
         move = { key, point -> onIntent(ExpertIntent.UpdateLayout(tree.scope, mapOf(key to point))) },
         arrange = { onIntent(ExpertIntent.UpdateLayout(tree.scope, emptyMap(), true)) }, modifier = modifier,
-        layoutEnabled = !state.busy, overlayOpen = editing != null || deleting != null || editingChannel != null || folderSettings || profileSettings,
-        deleteSelected = selected?.takeUnless(PolicyOtherwise::isOtherwise)?.let { { deleting = it } },
+        layoutEnabled = !state.busy, overlayOpen = editing != null || deleting != null || editingChannel != null || folderSettings || profileSettings || transferOpen,
+        edit = { node -> editing = node ?: rootOtherwise },
+        delete = { deleting = it },
+        canDelete = { !state.busy && !PolicyOtherwise.isOtherwise(it) },
         menuItems = { close ->
             InstrumentMenuItem(text = { Text("Перенос схемы…") }, enabled = !state.busy, onClick = { close(); transferOpen = true })
             InstrumentMenuItem(text = { Text("Новый канал") }, enabled = !state.busy, onClick = {

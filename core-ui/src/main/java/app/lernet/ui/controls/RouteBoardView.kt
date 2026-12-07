@@ -1,14 +1,12 @@
 package app.lernet.ui.controls
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -23,9 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lernet.routing.BoardPart
@@ -86,59 +82,13 @@ fun clampPcbMount(delta: Offset): Offset = Offset(
 )
 
 @Composable
-fun RoutePcbBranchRack(keys: List<PcbBranchKey>, active: String?, onBranch: (String) -> Unit, modifier: Modifier = Modifier) {
-    if (keys.isEmpty()) return
-    BoxWithConstraints(modifier.fillMaxWidth().background(Color(0xFF20352C)).padding(horizontal = 5.dp, vertical = 4.dp)
-        .testTag("route-branch-rack")) {
-        val direct = keys.size <= 5 && keys.size * 53f <= maxWidth.value
-        val showRank = maxWidth >= 520.dp
-        var menu by remember { mutableStateOf(false) }
-        var query by remember { mutableStateOf("") }
-        val keyFace: @Composable (PcbBranchKey, Modifier) -> Unit = { key, space ->
-            RadioKey(if (showRank) "${key.rank} ${key.title}" else key.title, active == key.id, enabled = true,
-                reducedMotion = LocalInstrumentMotionReduced.current,
-                style = TextStyle(fontSize = (if (showRank) 13 else 11).sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
-                modifier = space.height(40.dp).testTag("route-branch-key:" + key.id).semantics { contentDescription = key.title },
-                height = 40.dp, glyph = null, onClick = { onBranch(key.id) })
-        }
-        if (direct) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                keys.forEach { keyFace(it, Modifier.weight(1f)) }
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(keys, key = PcbBranchKey::id) { keyFace(it, Modifier.widthIn(min = 70.dp, max = 156.dp)) }
-                }
-                Box {
-                    InstrumentIconKey({ menu = true; query = "" }, Modifier.testTag("route-branch-search")) {
-                        KeyIcon(KeyGlyph.Search, description = "Найти ветку")
-                    }
-                    InstrumentMenu(menu, { menu = false }, Modifier.width(268.dp).heightIn(max = 410.dp)) {
-                        InstrumentSearch(query, { query = it }, "Найти ветку", Modifier.padding(7.dp))
-                        val hits = keys.filter { it.title.contains(query.trim(), ignoreCase = true) || it.rank == query.trim() }
-                        if (hits.isEmpty()) Text("Ветки не найдены", Modifier.padding(14.dp), color = LightGuide.muted)
-                        hits.take(40).forEach { key ->
-                            InstrumentMenuItem({ Text(listOf(key.rank, key.title).filter(String::isNotBlank).joinToString("  ")) },
-                                { menu = false; onBranch(key.id) })
-                        }
-                        if (hits.size > 40) Text("Уточните название ветки", Modifier.padding(12.dp), color = LightGuide.muted)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun RoutePcbBranchHeader(key: PcbBranchKey, onFit: () -> Unit, modifier: Modifier = Modifier) {
     Row(modifier.clickable(role = Role.Button, onClick = onFit)
         .semantics { contentDescription = "Вписать ветку «${key.title}»" }
         .testTag("route-branch-fit:" + key.id)
-        .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(key.rank, color = Color(0xFFE0C28A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text(key.title, color = Color(0xFFE3EBD9), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
-            fontWeight = FontWeight.Bold)
+        .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        val rank = key.rank.toIntOrNull()?.toString()?.padStart(2, '0') ?: key.rank
+        Text(rank, color = Color(0xFFE0C28A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
         KeyIcon(KeyGlyph.FitView, Modifier.size(13.dp), tint = Color(0xFFBCD2BE))
     }
 }
@@ -150,7 +100,7 @@ fun DrawScope.drawPcbLanes(layout: RouteBoardLayout, active: String?, factor: Fl
         val area = Rect(part.topLeft * factor + origin, part.bottomRight * factor + origin)
         if (!area.overlaps(screen)) continue
         val corner = CornerRadius(7f * factor)
-        drawRoundRect(Brush.linearGradient(listOf(Color(0xFF294538), Color(0xFF1B322A)),
+        drawRoundRect(Brush.linearGradient(listOf(Color(0xB9294538), Color(0xAD1B322A)),
             start = area.topLeft, end = area.bottomRight), area.topLeft, area.size, corner)
         drawRoundRect(if (lane.rootId == active) Color(0xFFB1BE92) else Color(0xFF668775),
             area.topLeft, area.size, corner, style = Stroke((1.3f * factor).coerceAtLeast(.4f)))
@@ -169,23 +119,25 @@ fun pcbBoardTrack(
     walls: List<Rect>,
 ): List<Offset> {
     if (fromInput && toLane != null) {
-        val x = toLane.plate.x + 8f
-        val feed = from.left + 5f
+        val x = to.center.x
+        val feed = from.center.x
         val rail = layout.inputRailY
         return listOf(Offset(feed, from.bottom - 1f), Offset(feed, rail), Offset(x, rail),
-            Offset(x, to.top + 51f), Offset(to.left + 4f, to.top + 51f))
+            Offset(x, to.top - 6f))
     }
     if (!toSocket && fromLane != null && fromLane == toLane && to.top > from.bottom) {
         val inner = minOf(from.left + 10f, to.left - 8f)
-        val busy = walls.any { it != from && it != to && inner in it.left..it.right && it.top < to.top + 51f && it.bottom > from.bottom }
+        val contact = to.top + PCB_RULE_CONTACT_Y
+        val busy = walls.any { it != from && it != to && inner in it.left..it.right && it.top < contact && it.bottom > from.bottom }
         val x = if (busy) fromLane.plate.x + 9f else inner
         return listOf(Offset(from.left + 10f, from.bottom - 1f), Offset(from.left + 10f, from.bottom + 7f),
-            Offset(x, from.bottom + 7f), Offset(x, to.top + 51f), Offset(to.left + 4f, to.top + 51f))
+            Offset(x, from.bottom + 7f), Offset(x, contact), Offset(to.left + 2f, contact))
     }
     if (toSocket && fromLane != null && to.top > fromLane.plate.y + fromLane.plate.height) {
         val bus = layout.outputs.first().y - 13f
-        val x = fromLane.plate.x + fromLane.plate.width + 7f
-        return listOf(Offset(from.right - 2f, from.bottom - 14f), Offset(x, from.bottom - 14f),
+        val x = maxOf(from.right + 16f, fromLane.plate.x + fromLane.plate.width + 4f)
+        val contact = from.top + PCB_RULE_CONTACT_Y
+        return listOf(Offset(from.right - 1f, contact), Offset(x, contact),
             Offset(x, bus), Offset(to.center.x, bus), Offset(to.center.x, to.top + 4f))
     }
     return routePcbCopper(from, to, walls, fromInput, toSocket)

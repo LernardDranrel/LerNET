@@ -2,6 +2,8 @@ package app.lernet.desktop
 
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
 import app.lernet.ui.controls.PcbBranchKey
@@ -18,6 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +68,7 @@ internal fun BoxScope.RouteMapMiniature(
     val border = Color(0xFF658273)
     val shape = RoundedCornerShape(7.dp)
     if (viewport.width > 440 * density && viewport.height > 230 * density) {
-        Canvas(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(126.dp, 77.dp)
+        Canvas(Modifier.align(Alignment.BottomStart).padding(8.dp).size(126.dp, 77.dp)
             .clip(shape).background(Color(0xFF172E24)).border(1.dp, border, shape).padding(5.dp)
             .semantics { contentDescription = "Мини-карта схемы" }
             .pointerInput(bounds, viewport, transform.zoom) {
@@ -94,26 +100,25 @@ internal fun BoxScope.RouteMapMiniature(
 }
 
 @Composable
-internal fun RouteMapToolbar(zoom: Float, onZoom: (Float) -> Unit, onFit: () -> Unit, onArrange: (() -> Unit)?) {
-    val border = Color(0xFF658273)
-    BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).background(Color(0xFF25382E)).padding(horizontal = 7.dp)) {
-        val compact = maxWidth < 337.dp
-        val key = Modifier.size(36.dp)
-        Row(Modifier.align(Alignment.CenterStart).clip(RoundedCornerShape(4.dp)).background(Color(0xFF172E24))
-            .border(1.dp, border, RoundedCornerShape(4.dp)), verticalAlignment = Alignment.CenterVertically) {
-            InstrumentIconKey({ onZoom(1f / 1.2f) }, key) { KeyIcon(KeyGlyph.Remove, description = "Уменьшить масштаб") }
-            Text("${(zoom * 100).roundToInt()}%", Modifier.padding(horizontal = 3.dp), color = Color(0xFFDFE5D8), fontSize = 12.sp)
-            InstrumentIconKey({ onZoom(1.2f) }, key) { KeyIcon(KeyGlyph.Add, description = "Увеличить масштаб") }
-        }
-        if (compact) InstrumentIconKey(onFit, Modifier.align(Alignment.Center).size(36.dp).testTag("branch-map-fit")) {
-            KeyIcon(KeyGlyph.FitView, description = "Вся плата")
-        } else InstrumentAuxKey(onFit, Modifier.align(Alignment.Center).testTag("branch-map-fit")) {
+internal fun RouteMapToolbar(zoom: Float, onZoom: (Float) -> Unit, onFit: () -> Unit, onArrange: (() -> Unit)?,
+    modifier: Modifier = Modifier, toolsOpen: Boolean? = null, closeTools: () -> Unit = {}) {
+    var localMenu by remember { mutableStateOf(false) }
+    val close = { if (toolsOpen != null) closeTools() else localMenu = false }
+    Box(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            InstrumentAuxKey(onFit, Modifier.testTag("branch-map-fit").semantics { contentDescription = "Вся плата" }) {
             KeyIcon(KeyGlyph.FitView, Modifier.size(15.dp))
-            Spacer(Modifier.width(5.dp))
-            Text("Вся плата")
+                Text((zoom * 100).roundToInt().toString() + "%", fontSize = 12.sp)
+            }
+            if (toolsOpen == null) InstrumentIconKey({ localMenu = true }) {
+                KeyIcon(KeyGlyph.MoreHorizontal, description = "Масштаб и положение")
+            }
         }
-        if (onArrange != null) InstrumentAuxKey(onArrange, Modifier.align(Alignment.CenterEnd).testTag("branch-map-arrange")) {
-            Text("Уложить")
+        InstrumentMenu(toolsOpen ?: localMenu, close) {
+            InstrumentMenuItem({ Text("Увеличить масштаб") }, { close(); onZoom(1.2f) })
+            InstrumentMenuItem({ Text("Уменьшить масштаб") }, { close(); onZoom(1f / 1.2f) })
+            if (onArrange != null) InstrumentMenuItem({ Text("Упорядочить платы") }, { close(); onArrange() },
+                Modifier.testTag("branch-map-arrange"))
         }
     }
 }

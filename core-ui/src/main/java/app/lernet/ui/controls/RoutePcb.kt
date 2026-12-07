@@ -156,6 +156,7 @@ private val boardEdge = RoundedCornerShape(6.dp)
 
 /** The silk screen, glass and LEDs are registered to the corresponding features on the rendered plate. */
 private const val PANEL_EDGE = 13f
+internal const val PCB_RULE_CONTACT_Y = 51f
 private const val PANEL_VERTICAL = 11f
 private const val TITLE_GAP = 7f
 private const val CHIP_SIDE = 56f
@@ -251,10 +252,12 @@ fun RoutePcbModule(
                     drawLine(lacquer, at - Offset(screw * .6f, screw * .45f), at + Offset(screw * .6f, screw * .45f), 1.dp.toPx())
                 }
             }
-            val contact = 51.dp.toPx()
+            val contact = PCB_RULE_CONTACT_Y.dp.toPx()
             repeat(3) { pin ->
                 val y = contact + (pin - 1) * 5.dp.toPx()
-                drawLine(brass, Offset(0f, y), Offset(8.dp.toPx(), y), 2.dp.toPx(), StrokeCap.Round)
+                val length = 8.dp.toPx()
+                drawLine(brass, Offset(0f, y), Offset(length, y), 2.dp.toPx())
+                drawLine(brass, Offset(size.width - length, y), Offset(size.width, y), 2.dp.toPx())
             }
         }
         Column(Modifier.fillMaxSize().padding(horizontal = PANEL_EDGE.dp, vertical = PANEL_VERTICAL.dp)) {
@@ -406,34 +409,20 @@ fun DrawScope.drawRoutePcb(plate: Rect, unit: Float) {
         val notch = i * 5.5f
         val upper = plate.topRight + Offset(-30f - notch, 40f) * p
         val lower = plate.bottomLeft + Offset(35f + notch, -27f) * p
-        val topPath = listOf(upper, upper + Offset(-24f, 0f) * p, upper + Offset(-43f, 19f + notch) * p,
+        val topPath = listOf(upper, upper + Offset(-43f, 0f) * p, upper + Offset(-43f, 19f + notch) * p,
             upper + Offset(-100f, 19f + notch) * p)
-        val lowerPath = listOf(lower, lower + Offset(17f, -19f - notch) * p, lower + Offset(66f, -19f - notch) * p)
+        val lowerPath = listOf(lower, lower + Offset(0f, -19f - notch) * p, lower + Offset(66f, -19f - notch) * p)
         for (points in listOf(topPath, lowerPath)) {
-            drawPath(pcbPath(points), Color(0x66D89D60), style = Stroke(1.6f * p, cap = StrokeCap.Round))
+            drawPath(pcbPath(points), Color(0x66D89D60), style = Stroke(1.6f * p))
             pcbVia(points.last(), 2.1f * p, Color(0x90D1A96B), p)
         }
     }
 }
 
-fun pcbPath(points: List<Offset>, bevel: Float = 0f): Path = Path().apply {
+private fun pcbPath(points: List<Offset>): Path = Path().apply {
     if (points.isEmpty()) return@apply
     moveTo(points.first().x, points.first().y)
-    for (i in 1 until points.lastIndex) {
-        val a = points[i - 1]
-        val b = points[i]
-        val c = points[i + 1]
-        val before = (a - b).getDistance()
-        val after = (c - b).getDistance()
-        if (bevel > 0f && before > .01f && after > .01f) {
-            val r = min(bevel, min(before, after) * .42f)
-            val entry = b + (a - b) * (r / before)
-            val exit = b + (c - b) * (r / after)
-            lineTo(entry.x, entry.y)
-            lineTo(exit.x, exit.y)
-        } else lineTo(b.x, b.y)
-    }
-    lineTo(points.last().x, points.last().y)
+    points.drop(1).forEach { lineTo(it.x, it.y) }
 }
 
 fun pcbPointAt(points: List<Offset>, progress: Float): Offset? {
@@ -458,10 +447,10 @@ fun DrawScope.drawPcbPulse(path: List<Offset>, unit: Float, progress: Float) {
 fun DrawScope.drawPcbCopper(points: List<Offset>, unit: Float, lit: Boolean, tentative: Boolean = false) {
     if (points.size < 2) return
     val p = unit.coerceAtLeast(.07f)
-    val path = pcbPath(points, 12f * p)
+    val path = pcbPath(points)
     val dash = if (tentative && lit) PathEffect.dashPathEffect(floatArrayOf(8f * p, 5f * p)) else null
     fun ink(color: Color, width: Float, pattern: PathEffect? = null) = drawPath(path, color,
-        style = Stroke(width * p, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = pattern))
+        style = Stroke(width * p, cap = StrokeCap.Butt, join = StrokeJoin.Miter, pathEffect = pattern))
     if (lit) {
         ink(Color(0xED352F20), 7.4f)
         ink(Color(0x95F8B86D), 5f)

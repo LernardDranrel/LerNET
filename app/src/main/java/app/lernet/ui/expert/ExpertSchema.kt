@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -148,11 +146,12 @@ internal fun ExpertSchema(
     fun move(node: PolicyNode, direction: Int) {
         onIntent(ExpertIntent.EditChecked(policy, ExpertEdits.move(policy, scope, node.id, direction)))
     }
-    val nodeMenu: @Composable (PolicyNode?) -> Unit = { node ->
+    val nodeMenu: @Composable (PolicyNode?, close: () -> Unit) -> Unit = { node, close ->
         val channel = node?.target as? PolicyTarget.Channel
-        ExpertNodeMenu(node, tree, onAdd = { add(node) }, onOtherwise = { node?.let(::addOtherwise) },
+        ExpertNodeActions(node, tree, onAdd = { add(node) }, onOtherwise = { node?.let(::addOtherwise) },
             onMove = { direction -> node?.let { move(it, direction) } }, onDelete = { deleting = node?.id },
-            onEdit = { editing = node ?: rootOtherwise }, onChannel = channel?.let { { channelDetail = it.id } })
+            onEdit = { editing = node ?: rootOtherwise }, onChannel = channel?.let { { channelDetail = it.id } },
+            close = close)
     }
     Column(modifier) {
         RuleBranchWorkspace(
@@ -160,26 +159,32 @@ internal fun ExpertSchema(
             targetLabel = { targetTitle(it.target, bundle, policy) },
             canAdd = { it == null || ExpertEdits.canAddChild(it) }, onAdd = ::add,
             onEdit = { editing = it ?: rootOtherwise }, nodeMenu = nodeMenu,
-            overlayOpen = editing != null || deleting != null || channelDetail != null || chooseScope || help || changes,
+            overlayOpen = editing != null || deleting != null || channelDetail != null || chooseScope || help || changes || transferOpen,
             modifier = Modifier.weight(1f), onReorder = ::move,
             compilePacket = { app.lernet.routing.policy.BoardPacketPreview.expert(
                 policy, tree.scope, app.lernet.config.policy.PolicyMigration.inventory(bundle), app.lernet.routing.RoutePlatform.ANDROID,
             ) },
             packetNetworks = remember(tree) { tree.boardNetworks() },
-            header = { showSearch ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            onHelp = { help = true },
+            onTransfer = { transferOpen = true },
+            header = { branch, up, actions ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (up != null) InstrumentIconKey(up, Modifier.testTag("branch-list-back")) {
+                        Icon(LerNetSymbols.arrowBack(), stringResource(R.string.expert_branch_parent))
+                    }
                     InstrumentAuxKey({ chooseScope = true }, Modifier.weight(1f)) {
-                        Text(scopeTitle(scope, bundle), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                        Column(Modifier.weight(1f, false)) {
+                            if (branch != null) Text(scopeTitle(scope, bundle), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                            Text(branch ?: scopeTitle(scope, bundle), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         Icon(LerNetSymbols.expandMore(), null, Modifier.size(18.dp))
                     }
-                    InstrumentIconKey({ transferOpen = true }) { Icon(LerNetSymbols.download(), "Перенос схемы") }
-                    InstrumentIconKey(showSearch, Modifier.testTag("branch-search")) {
-                        Icon(Icons.Outlined.Search, stringResource(R.string.expert_branch_search))
-                    }
-                    InstrumentIconKey({ help = true }) { Icon(LerNetSymbols.help(), stringResource(R.string.expert_schema_help)) }
+                    actions()
                 }
             },
-            board = { packet ->
+            board = { packet, workspace ->
                 ExpertGraph(
                     tree, bundle, policy, runtime.inactiveNodeIds,
                     onEdit = { editing = it }, onChannel = { channelDetail = it }, onRoot = { editing = rootOtherwise },
@@ -194,6 +199,7 @@ internal fun ExpertSchema(
                     packetExit = packet?.preview?.target,
                     selectedKey = navigation.selectedId?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT,
                     onSelect = { canvasKey -> navigation.selectedId = index.byId.values.firstOrNull { PolicyCanvasKeys.node(it.id) == canvasKey }?.id },
+                    workspace = workspace,
                 )
             },
         )

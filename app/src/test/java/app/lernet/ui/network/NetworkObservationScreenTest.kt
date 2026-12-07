@@ -161,7 +161,7 @@ class NetworkObservationScreenTest {
         rule.setContent { LerNetTheme { app.lernet.ui.controls.InstrumentAppearance(150, true) {
             NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot.copy(sources = listOf(dns))), {}, {}, {}, {})
         } } }
-        openPage("source-dns")
+        rule.onNodeWithTag("report-chapter-Путь").performTouchInput { click(center) }
         val page = rule.onNodeWithTag("report_pages")
         page.performScrollToNode(hasTestTag("network-row-row-180"))
         val row = rule.onNodeWithTag("network-row-row-180")
@@ -174,11 +174,10 @@ class NetworkObservationScreenTest {
     }
 
     private fun openPage(id: String, frame: String? = null) {
-        rule.onNodeWithTag("report-index").performTouchInput { click(center) }
+        val chapter = if (id.startsWith("source-") && id != "sources") "Путь" else "История"
+        rule.onNodeWithTag("report-chapter-$chapter").performTouchInput { click(center) }
         frame?.let { capture(it, dialog = true) }
-        val target = "report-page-" + id
-        rule.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasTestTag(target))
-        rule.onNodeWithTag(target).assertIsDisplayed().performTouchInput { click(center) }
+        rule.onNodeWithTag("report-page-$id").assertIsDisplayed().performTouchInput { click(center) }
     }
 
     private fun capture(name: String, dialog: Boolean = false) {

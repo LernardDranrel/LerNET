@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,12 @@ import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyDnsMode
 import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.ui.theme.LerNetTheme
+import app.lernet.ui.controls.InstrumentAppearance
+import app.lernet.ui.nav.LocalOpenInspector
+import app.lernet.ui.nav.LocalWorkspaceStatus
+import app.lernet.ui.nav.StripStatus
+import app.lernet.ui.nav.StripTone
+import app.lernet.ui.nav.WorkspaceToolbar
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import org.junit.Rule
@@ -164,6 +171,42 @@ class ExpertChromeTest {
         assertThat(expertPosition).isEqualTo(vpnPosition)
         rule.onNodeWithText("VPN", substring = false).performClick()
         rule.onNodeWithTag("home_mode_switch").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h760dp-mdpi")
+    fun narrowHeaderKeepsTheModeAndBothSideBanksSeparateAtLargeType() {
+        var inspection = 0
+        var settings = 0
+        var expert by mutableStateOf(false)
+        var font by mutableStateOf(100)
+        rule.setContent {
+            LerNetTheme { InstrumentAppearance(font, true) {
+                CompositionLocalProvider(
+                    LocalOpenInspector provides { inspection++ },
+                    LocalWorkspaceStatus provides StripStatus("Трафик проходит", StripTone.OK),
+                ) {
+                    WorkspaceToolbar(expert, {}, null, { settings++ }, { expert = false }, { expert = true })
+                }
+            } }
+        }
+        fun verifySeparateBanks(suffix: String) {
+            val tags = listOf("workspace_library", suffix + "_mode_switch", "session_inspector", suffix + "_settings")
+            val bounds = tags.map { rule.onNodeWithTag(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+            bounds.zipWithNext().forEach { (left, right) -> assertThat(left.right).isAtMost(right.left) }
+            rule.onNodeWithText("VPN").assertIsDisplayed()
+            rule.onNodeWithText("Эксперт").assertIsDisplayed()
+        }
+        verifySeparateBanks("home")
+        rule.runOnIdle { font = 150 }
+        verifySeparateBanks("home")
+        rule.onNodeWithText("Эксперт").performTouchInput { click(center) }
+        verifySeparateBanks("expert")
+        rule.onNodeWithTag("session_inspector").performTouchInput { click(center) }
+        rule.onNodeWithTag("expert_settings").performTouchInput { click(center) }
+        assertThat(inspection).isEqualTo(1)
+        assertThat(settings).isEqualTo(1)
+        capture("android-header-320-type-150.png")
     }
 
     @Test

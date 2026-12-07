@@ -4,6 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -85,19 +88,29 @@ class DesktopBasicV2RenderTest {
         try {
             screenshot(scene, "vpn-branch-home")
             click(scene, "Правила")
-            assertThat(awaitNode(scene, "Схема по умолчанию") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
-                .config[SemanticsProperties.Selected]).isTrue()
-            click(scene, "Папки и список")
+            awaitNode(scene, "Схема по умолчанию") { it.config.getOrNull(SemanticsProperties.TestTag) == "expert-branch-map" }
+            click(scene, "Список")
             screenshot(scene, "vpn-branch-list")
             awaitNode(scene, "Клавиша схемы") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "vpn-branch-map")
-            assertThat(nodes(scene).any { "Плата маршрутов" in texts(it) }).isTrue()
+            val work = awaitNode(scene, "Рабочие сервисы на плате") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:work" }
+            val point = work.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Move, point)
+            scene.sendPointerEvent(PointerEventType.Press, point, buttons = PointerButtons(isSecondaryPressed = true),
+                button = PointerButton.Secondary)
+            scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Secondary)
+            click(scene, "Свойства")
+            assertThat(store.load().rules).isEqualTo(rules)
+            work.config[SemanticsActions.OnClick].action!!.invoke()
             val collapse = awaitNode(scene, "Свернуть · Рабочие сервисы") { "Свернуть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             collapse.config[SemanticsActions.OnClick].action!!.invoke()
             val fold = awaitNode(scene, "Раскрыть · Рабочие сервисы") { "Раскрыть · Рабочие сервисы" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             fold.config[SemanticsActions.OnClick].action!!.invoke()
             screenshot(scene, "vpn-branch-expanded")
+            awaitNode(scene, "Команды схемы") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-workspace-menu" }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            click(scene, "Найти правило")
             val search = awaitNode(scene, "Найти правило") {
                 "Найти правило" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
                     it.config.getOrNull(SemanticsActions.SetText) != null
@@ -115,7 +128,8 @@ class DesktopBasicV2RenderTest {
             val reopened = DesktopStore(dir).load()
             assertThat(reopened.rules.first { it.id == source.id }).isEqualTo(source.copy(title = "Вход в портал"))
             assertThat(reopened.rules.filter { it.profileId == "home" }).containsExactly(other)
-            click(scene, "Ещё")
+            awaitNode(scene, "Команды схемы") { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-workspace-menu" }
+                .config[SemanticsActions.OnClick].action!!.invoke()
             click(scene, "Перенос схемы…")
             screenshot(scene, "vpn-scheme-transfer")
             click(scene, "Скопировать с…")

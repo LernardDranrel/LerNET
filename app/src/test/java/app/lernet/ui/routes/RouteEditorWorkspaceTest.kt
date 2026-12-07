@@ -96,9 +96,12 @@ class RouteEditorWorkspaceTest {
             rule.onNodeWithTag("branch-row:sso").assertIsDisplayed()
             rule.onNodeWithTag("branch-map-open").performClick()
             rule.onNodeWithTag("branch-map-node:sso").performClick()
+            rule.onNodeWithTag("branch-workspace-menu").performClick()
+            rule.onNodeWithText("Масштаб и положение").performClick()
             rule.onNodeWithTag("branch-map-zoom-in").performClick()
             rule.onNodeWithTag("branch-map-fit").performClick()
-            capture("vpn-branch-map", R.string.routes_close_editor)
+            capture("vpn-branch-map", R.string.expert_branch_parent)
+            rule.onNodeWithTag("branch-map-node:sso").performClick()
             rule.onNodeWithTag("branch-map-edit").performClick()
             rule.onNode(hasText("Единый вход") and hasSetTextAction()).performTextReplacement("Вход в портал")
             rule.onNodeWithText(rule.activity.getString(R.string.done)).performClick()
@@ -119,7 +122,8 @@ class RouteEditorWorkspaceTest {
             val saved = runBlocking { repository.listRuleNodes(owner) }
             assertThat(saved).containsExactlyElementsIn(before.map { if (it.id == "sso") it.copy(title = "Вход в портал") else it })
             assertThat(runBlocking { repository.listRuleNodes(home.id) }).isEqualTo(untouched)
-            rule.onNodeWithContentDescription("Перенос схемы").performClick()
+            rule.onNodeWithTag("branch-workspace-menu").performClick()
+            rule.onNodeWithTag("branch-transfer").performClick()
             rule.onNodeWithTag("scheme-copy").performClick()
             rule.onNodeWithText("Конфиг · Дом").performClick()
             rule.waitUntil(10_000) { rule.onAllNodesWithText("В черновик").fetchSemanticsNodes().isNotEmpty() }
@@ -129,6 +133,7 @@ class RouteEditorWorkspaceTest {
             assertThat(runBlocking { repository.listRuleNodes(owner) }).isEqualTo(saved)
             rule.runOnIdle { vm = load() }
             awaitDatabase { !vm.state.value.loading }
+            rule.onNodeWithTag("branch-workspace-menu").performClick()
             rule.onNodeWithTag("branch-search").performClick()
             rule.onNodeWithTag("branch-search-field").performTextInput("Вход в портал")
             rule.onNodeWithTag("branch-search-result:sso").assertTextContains("Рабочие сервисы", substring = true)

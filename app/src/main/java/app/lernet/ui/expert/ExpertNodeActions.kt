@@ -22,46 +22,52 @@ import app.lernet.ui.icons.LerNetSymbols
 
 /** Actions stay with their node; menu closures never act on a different selection. */
 @Composable
-internal fun ExpertNodeMenu(
+internal fun ExpertNodeActions(
     node: PolicyNode?, tree: PolicyTree, onAdd: () -> Unit, onOtherwise: () -> Unit,
     onMove: (Int) -> Unit, onDelete: () -> Unit, onEdit: (() -> Unit)? = null, onChannel: (() -> Unit)? = null,
     canAdd: Boolean = node == null || ExpertEdits.canAddChild(node),
     showOtherwise: Boolean = node != null && canAddMissingOtherwise(tree, node),
+    close: () -> Unit,
     extraItems: @Composable (close: () -> Unit) -> Unit = {},
 ) {
-    var expanded by remember(tree.scope, node?.id) { mutableStateOf(false) }
+    if (onEdit != null) {
+        InstrumentMenuItem(text = { Text(stringResource(R.string.expert_selected_properties)) },
+            onClick = { close(); onEdit() })
+    }
+    if (onChannel != null) {
+        InstrumentMenuItem(text = { Text(stringResource(R.string.expert_channel_incoming)) },
+            onClick = { close(); onChannel() })
+    }
+    InstrumentMenuItem(
+        text = { Text(stringResource(R.string.route_add_child)) },
+        enabled = canAdd,
+        onClick = { close(); onAdd() },
+    )
+    if (showOtherwise) {
+        InstrumentMenuItem(text = { Text(stringResource(R.string.expert_add_otherwise)) },
+            onClick = { close(); onOtherwise() })
+    }
+    if (node != null && !PolicyOtherwise.isOtherwise(node)) {
+        listOf(-1 to R.string.expert_move_up, 1 to R.string.expert_move_down).forEach { (direction, label) ->
+            InstrumentMenuItem(text = { Text(stringResource(label)) },
+                enabled = PolicyBranchEditing.canMoveNode(tree, node.id, direction),
+                onClick = { close(); onMove(direction) })
+        }
+        InstrumentMenuItem(text = { Text(stringResource(R.string.expert_remove)) },
+            onClick = { close(); onDelete() })
+    }
+    extraItems(close)
+}
+
+@Composable
+internal fun BranchOptionsKey(identity: String?, items: @Composable (close: () -> Unit) -> Unit) {
+    var expanded by remember(identity) { mutableStateOf(false) }
     Box {
         InstrumentIconKey({ expanded = true }) {
             Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.expert_node_options))
         }
         InstrumentMenu(expanded, onDismissRequest = { expanded = false }) {
-            if (onEdit != null) {
-                InstrumentMenuItem(text = { Text(stringResource(R.string.expert_selected_properties)) },
-                    onClick = { expanded = false; onEdit() })
-            }
-            if (onChannel != null) {
-                InstrumentMenuItem(text = { Text(stringResource(R.string.expert_channel_incoming)) },
-                    onClick = { expanded = false; onChannel() })
-            }
-            InstrumentMenuItem(
-                text = { Text(stringResource(R.string.route_add_child)) },
-                enabled = canAdd,
-                onClick = { expanded = false; onAdd() },
-            )
-            if (showOtherwise) {
-                InstrumentMenuItem(text = { Text(stringResource(R.string.expert_add_otherwise)) },
-                    onClick = { expanded = false; onOtherwise() })
-            }
-            if (node != null && !PolicyOtherwise.isOtherwise(node)) {
-                listOf(-1 to R.string.expert_move_up, 1 to R.string.expert_move_down).forEach { (direction, label) ->
-                    InstrumentMenuItem(text = { Text(stringResource(label)) },
-                        enabled = PolicyBranchEditing.canMoveNode(tree, node.id, direction),
-                        onClick = { expanded = false; onMove(direction) })
-                }
-                InstrumentMenuItem(text = { Text(stringResource(R.string.expert_remove)) },
-                    onClick = { expanded = false; onDelete() })
-            }
-            extraItems { expanded = false }
+            items { expanded = false }
         }
     }
 }

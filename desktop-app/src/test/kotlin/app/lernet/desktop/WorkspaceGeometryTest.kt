@@ -22,7 +22,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalComposeUiApi::class)
 class WorkspaceGeometryTest {
-    @Test fun eitherEndOfTheCassetteSelectsAProfileWithoutFocusingTheFilter() {
+    @Test fun cassetteOpensItsOwnDetailsAndTheEjectKeyOpensAnUnfocusedChooser() {
         val store = DesktopStore(Files.createTempDirectory("lernet-cassette-selection"))
         store.save(StoredState(profiles = listOf(
             StoredProfile("a", "Основной", "VLESS", emptyList(), ""),
@@ -53,8 +53,16 @@ class WorkspaceGeometryTest {
                 try {
                     frames()
                     for ((x, next) in listOf(.25f to "b", .75f to "a")) {
-                        tap("home_profile_line", x)
-                        assertNotNull("chooser opened at $width / $x", tagged("cancel_cassette_selection"))
+                        tap("home_profile_details", x)
+                        assertNotNull("cassette details opened at $width / $x", tagged("cassette_inspection"))
+                        assertNull(tagged("cancel_cassette_selection"))
+                        val outside = Offset(5f, 5f)
+                        scene.sendPointerEvent(PointerEventType.Press, outside, buttons = PointerButtons(isPrimaryPressed = true))
+                        scene.sendPointerEvent(PointerEventType.Release, outside)
+                        frames()
+                        assertNull(tagged("cassette_inspection"))
+                        tap("home_profile_change", .5f)
+                        assertNotNull("eject opened chooser at $width", tagged("cancel_cassette_selection"))
                         assertFalse("search stays inactive", requireNotNull(tagged("library_search")).config.getOrNull(SemanticsProperties.Focused) == true)
                         tap("library_profile_$next", .4f)
                         assertEquals(next, controller.state.value.saved.selectedProfileId)

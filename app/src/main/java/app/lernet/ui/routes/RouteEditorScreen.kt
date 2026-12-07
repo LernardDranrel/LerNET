@@ -22,13 +22,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -60,7 +59,7 @@ import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyTree
 import app.lernet.routing.policy.vpnOwnerScope
 import app.lernet.routing.policy.vpnRuleBranch
-import app.lernet.ui.expert.ExpertNodeMenu
+import app.lernet.ui.expert.ExpertNodeActions
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberThumbZoneBottomPadding
 import app.lernet.ui.theme.LerNetDimens
@@ -144,12 +143,12 @@ fun RouteEditorScreen(
         if (id == null) onIntent(RouteEditorIntent.AddChild(null, elseRule = true))
         else onIntent(RouteEditorIntent.Edit(id))
     }
-    val header: @Composable ((() -> Unit)?) -> Unit = { search ->
+    val transfer: (() -> Unit)? = if (
+        readScheme != null && importScheme != null && !state.routesLocked && !state.saving && !state.loading
+    ) ({ transferOpen = true }) else null
+    val header: @Composable (String?, (() -> Unit)?, @Composable RowScope.() -> Unit) -> Unit = { branch, up, actions ->
         RouteTopBar(state.profileName, owners, state.ownerId, { requestLeave(it) },
-            onBack = requestBack, backEnabled = !state.saving,
-            showClose = navigation.parentId != null,
-            onHelp = { helpOpen = true }, onSearch = search,
-            transfer = if (readScheme != null && !state.routesLocked && !state.saving && !state.loading) ({ transferOpen = true }) else null)
+            onBack = up ?: requestBack, backEnabled = !state.saving, branch = branch, actions = actions)
     }
     RouteDialogs(state, onIntent)
     if (helpOpen) {
@@ -166,7 +165,11 @@ fun RouteEditorScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (state.routesLocked || state.loading) {
-                header(null)
+                header(null, null) {
+                    InstrumentIconKey({ helpOpen = true }) {
+                        Icon(LerNetSymbols.help(), stringResource(R.string.canvas_help))
+                    }
+                }
                 if (state.routesLocked) RoutesLockedCard(state, onIntent)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             } else {
@@ -179,30 +182,34 @@ fun RouteEditorScreen(
                         canAdd = { !state.saving }, onAdd = { onIntent(RouteEditorIntent.AddChild(it?.id)) },
                         onEdit = ::edit, overlayOpen = state.editingId != null || state.confirmDeleteId != null ||
                             state.confirmEdge != null || state.applyPrompt || state.pendingOutcome != null ||
-                            confirmLeave || helpOpen || openChannel != null || state.orphansOpen,
+                            confirmLeave || helpOpen || openChannel != null || state.orphansOpen || transferOpen,
                         modifier = Modifier.fillMaxSize(),
                         onReorder = { node, delta -> onIntent(RouteEditorIntent.Move(node.id, delta)) },
                         compilePacket = { app.lernet.routing.policy.BoardPacketPreview.vpn(
                             state.nodes.map { it.toRuleNode() }, tree.scope, app.lernet.routing.RoutePlatform.ANDROID,
                         ) },
                         packetNetworks = remember(tree) { tree.boardNetworks() },
-                        header = { search ->
-                            header(search)
+                        onHelp = { helpOpen = true },
+                        onTransfer = transfer,
+                        onLeave = requestBack,
+                        header = { title, up, tools ->
+                            header(title, up, tools)
                             ElseRepairNotice(state.fieldErrors, onIntent, Modifier.padding(horizontal = 16.dp))
                             if (state.terminalRejected || hasMisplaced) {
                                 Text(stringResource(R.string.route_terminal), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
                             }
                         },
-                        nodeMenu = { node ->
+                        nodeMenu = { node, close ->
                             val rule = byId[node?.id]
                             val pipe = rule?.pipeName?.takeIf { it.isNotBlank() }
-                            ExpertNodeMenu(node, tree, onAdd = { onIntent(RouteEditorIntent.AddChild(node?.id)) },
+                            ExpertNodeActions(node, tree, onAdd = { onIntent(RouteEditorIntent.AddChild(node?.id)) },
                                 onOtherwise = { onIntent(RouteEditorIntent.AddChild(node?.id, elseRule = true)) },
                                 onMove = { delta -> node?.let { onIntent(RouteEditorIntent.Move(it.id, delta)) } },
                                 onDelete = { node?.let { onIntent(RouteEditorIntent.RequestDelete(it.id)) } },
                                 onEdit = { edit(node) }, onChannel = pipe?.let { { openChannel = it } },
                                 canAdd = !state.saving,
                                 showOtherwise = index.children(node?.id).none { it.otherwise },
+                                close = close,
                             ) { close ->
                                 if (rule != null && !rule.isElseRule()) {
                                     InstrumentMenuItem(text = { Text(stringResource(if (rule.enabled) R.string.vpn_disable_rule else R.string.vpn_enable_rule)) },
@@ -214,14 +221,14 @@ fun RouteEditorScreen(
                                 }
                             }
                         },
-                        board = { packet ->
+                        board = { packet, workspace ->
                             RouteCanvas(state, capture, { intent ->
-                                if (intent is RouteEditorIntent.SelectCanvas && intent.id != null) {
-                                    navigation.selectedId = intent.id.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey)
+                                if (intent is RouteEditorIntent.SelectCanvas) {
+                                    navigation.selectedId = intent.id?.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey)
                                 }
                                 onIntent(intent)
                             }, Modifier.fillMaxSize(), focusBranch = navigation.parentId,
-                                initialSelection = navigation.selectedId, packet = packet)
+                                initialSelection = navigation.selectedId, packet = packet, workspace = workspace)
                         },
                     )
                 }
@@ -427,8 +434,8 @@ private fun RouteTopBar(
     currentOwner: String,
     onOwner: (String) -> Unit,
     onBack: () -> Unit,
-    backEnabled: Boolean, showClose: Boolean,
-    onHelp: () -> Unit, onSearch: (() -> Unit)?, transfer: (() -> Unit)?,
+    backEnabled: Boolean, branch: String?,
+    actions: @Composable RowScope.() -> Unit,
 ) {
     var pick by remember { mutableStateOf(false) }
     InstrumentPageBar(
@@ -437,11 +444,12 @@ private fun RouteTopBar(
                 Modifier.clickable(enabled = owners.size > 1 && backEnabled, onClickLabel = stringResource(R.string.routes_owner_pick)) { pick = true }
                     .testTag("routes_owner"),
             ) {
-                Text(stringResource(R.string.routes_owner_label), style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (branch == null) stringResource(R.string.routes_owner_label) else title,
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        title.ifBlank { stringResource(R.string.routes_title) },
+                        branch ?: title.ifBlank { stringResource(R.string.routes_title) },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -462,20 +470,13 @@ private fun RouteTopBar(
             }
         },
         navigationIcon = {
-            InstrumentIconKey(onClick = onBack, enabled = backEnabled) {
-                Icon(if (showClose) LerNetSymbols.close() else LerNetSymbols.arrowBack(),
-                    contentDescription = stringResource(if (showClose) R.string.routes_close_editor else R.string.back))
+            InstrumentIconKey(onClick = onBack, enabled = backEnabled,
+                modifier = if (branch == null) Modifier else Modifier.testTag("branch-list-back")) {
+                Icon(LerNetSymbols.arrowBack(),
+                    contentDescription = stringResource(if (branch == null) R.string.back else R.string.expert_branch_parent))
             }
         },
-        actions = {
-            if (transfer != null) InstrumentIconKey(transfer) { Icon(LerNetSymbols.download(), "Перенос схемы") }
-            if (onSearch != null) InstrumentIconKey(onSearch, Modifier.testTag("branch-search")) {
-                Icon(Icons.Outlined.Search, stringResource(R.string.expert_branch_search))
-            }
-            InstrumentIconKey(onClick = onHelp) {
-                Icon(LerNetSymbols.help(), contentDescription = stringResource(R.string.canvas_help))
-            }
-        },
+        actions = actions,
         minimumTitleWidth = 88.dp,
     )
 }

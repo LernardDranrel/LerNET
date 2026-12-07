@@ -35,6 +35,7 @@ import app.lernet.engine.TrafficDisplay
 import app.lernet.engine.policy.VpnTone
 import app.lernet.engine.text.HomeWords
 import app.lernet.ui.controls.LightGuideKey
+import app.lernet.ui.controls.CassetteInspection
 import app.lernet.ui.controls.ProfileSelector
 import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.theme.LerNetOk
@@ -53,6 +54,7 @@ internal fun ProfileLine(
     verified: Boolean = false,
     assignedCountry: String? = null,
     outboundJson: String? = null,
+    inspection: CassetteInspection? = null,
 ) {
     val subtitle = when {
         folderSource && group != null -> app.lernet.ui.controls.orderLabel(group.connection.order)
@@ -72,6 +74,7 @@ internal fun ProfileLine(
         sourceId = sourceId, folder = folderSource, activeExit = activeExit,
         assignedCountry = assignedCountry, outboundJson = outboundJson,
         latencyMs = latencyMs, verified = verified, reducedMotion = app.lernet.ui.motion.rememberReduceMotion(),
+        inspection = inspection,
     )
 }
 

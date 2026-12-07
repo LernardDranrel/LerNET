@@ -110,11 +110,11 @@ internal fun NetworkObservationScreen(
         val pathIds = setOf("adapters", "routes", "dns", "wlan", "radio", "wifi", "filters")
         val (path, device) = sources.distinctBy { it.id }.partition { it.id in pathIds }
         buildList {
-            add(ReportPage("findings", "Выводы", "Обзор"))
-            path.forEach { add(ReportPage("source-" + it.id, it.title, "Сетевой путь")) }
+            add(ReportPage("findings", "Выводы", "Выводы"))
+            path.forEach { add(ReportPage("source-" + it.id, it.title, "Путь")) }
             device.forEach { add(ReportPage("source-" + it.id, it.title, "Устройство")) }
-            if (sources.isNotEmpty()) add(ReportPage("sources", "Источники снимка", "Снимок"))
-            add(ReportPage("history", "История", "Снимок"))
+            add(ReportPage("history", "История", "История"))
+            if (sources.isNotEmpty()) add(ReportPage("sources", "Источники снимка", "История"))
         }
     }
     val shown = pages.firstOrNull { it.id == page }?.id ?: "findings"

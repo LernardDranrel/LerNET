@@ -1,22 +1,21 @@
 package app.lernet.ui.routes
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,13 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import app.lernet.R
 import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentChoice
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
-import app.lernet.ui.icons.LerNetSymbols
 import io.github.xingray.compose.infinitecanvas.CanvasMode
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
@@ -89,8 +86,18 @@ internal fun rememberSchemaCanvasState(key: Any): InfiniteCanvasState {
 internal fun SchemaCanvas(
     state: InfiniteCanvasState, nodes: List<CanvasNode>, modifier: Modifier = Modifier,
     navigation: AndroidPcbNavigation? = null, pixelBounds: Map<String, Rect> = emptyMap(),
+    onEmptyTap: (() -> Unit)? = null,
 ) {
     val current by rememberUpdatedState(navigation)
+    val emptyTap by rememberUpdatedState(onEmptyTap)
+    val blank = if (onEmptyTap != null) Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Final)
+            if (!currentEvent.buttons.isSecondaryPressed && waitForUpOrCancellation(PointerEventPass.Final) != null) {
+                emptyTap?.invoke()
+            }
+        }
+    } else Modifier
     val pinch = Modifier.pointerInput(state) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -129,7 +136,7 @@ internal fun SchemaCanvas(
         }
     }
     val unit = LocalDensity.current.density * state.viewport.scale
-    BoxWithConstraints(modifier.then(pinch).then(pan).semantics { this[BoardPixelsPerUnit] = unit }) {
+    BoxWithConstraints(modifier.then(pinch).then(pan).then(blank).semantics { this[BoardPixelsPerUnit] = unit }) {
         val viewport = state.viewport
         val density = LocalDensity.current
         val screen = Rect(Offset.Zero, Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()))
@@ -155,48 +162,39 @@ internal fun SchemaCanvas(
 internal fun SchemaCanvasControls(
     state: InfiniteCanvasState, onCenter: () -> Unit,
     frameLabel: String = stringResource(R.string.branch_map_fit),
-    onAlign: (() -> Unit)? = null, onHelp: (() -> Unit)? = null, zoomAnchor: Offset = Offset.Zero,
+    onAlign: (() -> Unit)? = null, zoomAnchor: Offset = Offset.Zero,
     modifier: Modifier = Modifier,
-    overview: @Composable () -> Unit = {},
     wiring: Boolean = false,
     afterZoom: () -> Unit = {},
+    workspace: PcbWorkspaceActions? = null,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val compact = maxWidth < 480.dp || LocalDensity.current.fontScale > 1.3f
-        val showPercentage = maxWidth >= 310.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            overview()
-            if (wiring) {
-                val wiringActive = state.canvasMode == CanvasMode.Select
-                InstrumentChoice(wiringActive, { state.switchMode(if (wiringActive) CanvasMode.Pan else CanvasMode.Select) },
-                    label = { KeyIcon(KeyGlyph.Branch, description = "Соединить платы") })
-            }
-            val zoomOutLabel = stringResource(R.string.expert_graph_zoom_out)
-            InstrumentIconKey({ zoomBoard(state, 0.8f, zoomAnchor); afterZoom() }, enabled = state.viewport.scale > BOARD_MIN_ZOOM,
-                modifier = Modifier.testTag("branch-map-zoom-out").semantics { contentDescription = zoomOutLabel }) {
-                KeyIcon(KeyGlyph.Remove)
-            }
-            if (showPercentage) Text("${state.viewport.scalePercent}%", style = MaterialTheme.typography.labelLarge)
-            InstrumentIconKey({ zoomBoard(state, 1.25f, zoomAnchor); afterZoom() }, modifier = Modifier.testTag("branch-map-zoom-in"), enabled = state.viewport.scale < 2.65f) {
-                KeyIcon(KeyGlyph.Add, description = stringResource(R.string.expert_graph_zoom_in))
-            }
-            if (compact) {
-                InstrumentIconKey(onCenter, Modifier.testTag("branch-map-fit")) { KeyIcon(KeyGlyph.FitView, description = frameLabel) }
-                if (onHelp != null || onAlign != null) {
-                    var expanded by remember { mutableStateOf(false) }
-                    Box {
-                        InstrumentIconKey({ expanded = true }) { KeyIcon(KeyGlyph.MoreHorizontal, description = stringResource(R.string.expert_more)) }
-                        InstrumentMenu(expanded, { expanded = false }) {
-                            onAlign?.let { InstrumentMenuItem({ Text(stringResource(R.string.expert_align_graph)) }, { expanded = false; it() }) }
-                            onHelp?.let { InstrumentMenuItem({ Text(stringResource(R.string.canvas_help)) }, { expanded = false; it() }) }
-                        }
-                    }
+    var localMenu by remember { mutableStateOf(false) }
+    val wireActive = wiring && state.canvasMode == CanvasMode.Select
+    val close = { if (workspace != null) workspace.closeCameraMenu() else localMenu = false }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (wireActive) InstrumentAuxKey({ state.switchMode(CanvasMode.Pan) }) { Text("Завершить соединение") }
+        Box {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                InstrumentAuxKey(onCenter, Modifier.testTag("branch-map-fit").semantics { contentDescription = frameLabel }) {
+                    KeyIcon(KeyGlyph.FitView)
+                    Text(state.viewport.scalePercent.toString() + "%", style = MaterialTheme.typography.labelLarge)
                 }
-            } else {
-                InstrumentAuxKey(onCenter, Modifier.testTag("branch-map-fit")) { Text(frameLabel) }
-                onAlign?.let { InstrumentAuxKey(it) { Text(stringResource(R.string.expert_align_graph)) } }
-                onHelp?.let { InstrumentIconKey(it) { Icon(LerNetSymbols.help(), contentDescription = stringResource(R.string.canvas_help)) } }
+                if (workspace == null) InstrumentIconKey({ localMenu = true }) {
+                    KeyIcon(KeyGlyph.MoreHorizontal, description = "Масштаб и положение")
+                }
+            }
+            InstrumentMenu(workspace?.cameraMenuOpen ?: localMenu, close) {
+                InstrumentMenuItem({ Text(stringResource(R.string.expert_graph_zoom_in)) },
+                    { zoomBoard(state, 1.25f, zoomAnchor); afterZoom(); close() },
+                    Modifier.testTag("branch-map-zoom-in"), enabled = state.viewport.scale < 2.65f)
+                InstrumentMenuItem({ Text(stringResource(R.string.expert_graph_zoom_out)) },
+                    { zoomBoard(state, .8f, zoomAnchor); afterZoom(); close() },
+                    Modifier.testTag("branch-map-zoom-out"), enabled = state.viewport.scale > BOARD_MIN_ZOOM)
+                if (wiring) InstrumentMenuItem({ Text(if (wireActive) "Завершить соединение" else "Соединить платы") }, {
+                    state.switchMode(if (wireActive) CanvasMode.Pan else CanvasMode.Select)
+                    close()
+                })
+                if (onAlign != null) InstrumentMenuItem({ Text(stringResource(R.string.expert_align_graph)) }, { close(); onAlign() })
             }
         }
     }

@@ -95,7 +95,7 @@ private enum class ObservationPage(val title: String, val mark: String, val help
 
 private val reportPages = mapOf(
     "Выводы" to listOf(ObservationPage.OVERVIEW),
-    "Сетевой путь" to listOf(ObservationPage.ADAPTERS, ObservationPage.ROUTES, ObservationPage.DNS, ObservationPage.FILTERS),
+    "Путь" to listOf(ObservationPage.ADAPTERS, ObservationPage.ROUTES, ObservationPage.DNS, ObservationPage.FILTERS),
     "Устройство" to listOf(ObservationPage.APPS, ObservationPage.SYSTEM, ObservationPage.EVENTS),
     "История" to listOf(ObservationPage.CHANGES, ObservationPage.ALL),
 ).flatMap { (section, pages) -> pages.map { ReportPage(it.name, it.title, section) } }

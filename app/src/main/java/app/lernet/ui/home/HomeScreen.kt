@@ -112,6 +112,7 @@ fun HomeScreen(
     onOpenRoutes: ((String) -> Unit)? = null,
     onOpenNetwork: (() -> Unit)? = null,
     onCancelHop: (() -> Unit)? = null,
+    onOpenConfig: ((String) -> Unit)? = null,
 ) {
     val snapshot = state.snapshot
     var confirmExit by remember { mutableStateOf(false) }
@@ -149,6 +150,7 @@ fun HomeScreen(
             onCancelHop = onCancelHop,
             onOpenTrace = onOpenTrace,
             onOpenRoutes = onOpenRoutes,
+            onOpenConfig = onOpenConfig,
             onOpenNetwork = onOpenNetwork,
             onOpenDiag = onOpenDiag,
             showCrashBanner = showCrashBanner,
@@ -168,6 +170,7 @@ private fun HomeBody(
     onCancelHop: (() -> Unit)?,
     onOpenTrace: (() -> Unit)?,
     onOpenRoutes: ((String) -> Unit)?,
+    onOpenConfig: ((String) -> Unit)?,
     onOpenNetwork: (() -> Unit)?,
     onOpenDiag: () -> Unit,
     showCrashBanner: Boolean,
@@ -209,6 +212,8 @@ private fun HomeBody(
     }?.let { channelWarning(it) }
     val targetTrace = state.traceForConnection()
     val traceAnchor = remember { BringIntoViewRequester() }
+    val owner = homeRouteOwnerId(state)
+    val cassette = state.activeProfile
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -236,24 +241,26 @@ private fun HomeBody(
             connectionWarning = channelWarning,
             connectionHint = stringResource(R.string.channel_pipe_silent_hint).takeIf { channelWarning != null },
         ) {
+            val group = state.groups.firstOrNull { cassette?.id in it.profileIds }
             ProfileLine(
-            name = selectedFolder?.name ?: state.activeProfile?.name,
-            group = state.groups.firstOrNull { state.activeProfile?.id in it.profileIds },
-            empty = state.profiles.isEmpty(),
-            onChange = onOpenDrawer,
-            proxyMode = state.effectiveMode == RunMode.PROXY,
-            sourceId = selectedFolder?.let { "folder/${it.id}" } ?: "profile/${state.activeProfile?.id.orEmpty()}",
-            folderSource = selectedFolder != null,
-            assignedCountry = state.activeProfile?.let { profile ->
-                state.groups.firstOrNull { profile.id in it.profileIds }?.connection?.countries?.get(profile.id)
-            },
-            outboundJson = state.activeProfile?.selectedOutbound()?.singBoxJson,
-            latencyMs = path.serverMs,
-            verified = path.session?.vpnStatus == VpnStatus.ONLINE,
-            activeExit = path.session?.activeProfileId?.let { id -> state.profiles.firstOrNull { it.id == id }?.name },
+                name = selectedFolder?.name ?: cassette?.name,
+                group = group,
+                empty = state.profiles.isEmpty(),
+                onChange = onOpenDrawer,
+                proxyMode = state.effectiveMode == RunMode.PROXY,
+                sourceId = selectedFolder?.let { "folder/${it.id}" } ?: "profile/${cassette?.id.orEmpty()}",
+                folderSource = selectedFolder != null,
+                assignedCountry = cassette?.let { group?.connection?.countries?.get(it.id) },
+                outboundJson = cassette?.selectedOutbound()?.singBoxJson,
+                latencyMs = path.serverMs,
+                verified = path.session?.vpnStatus == VpnStatus.ONLINE,
+                activeExit = path.session?.activeProfileId?.let { id -> state.profiles.firstOrNull { it.id == id }?.name },
+                inspection = if (cassette != null && onOpenConfig != null) app.lernet.ui.controls.CassetteInspection(
+                    vpn.text, if (owner != null && onOpenRoutes != null) ({ onOpenRoutes(owner) }) else null,
+                    { onOpenConfig(cassette.id) },
+                ) else null,
             )
         }
-        val owner = homeRouteOwnerId(state)
         val inspectExit = app.lernet.ui.nav.LocalOpenInspector.current
         if (owner != null && onOpenRoutes != null && onOpenNetwork != null) {
             app.lernet.ui.controls.ConnectionPathStrip(

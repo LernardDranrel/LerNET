@@ -246,7 +246,7 @@ internal fun RadioKey(label: String, latched: Boolean, enabled: Boolean, reduced
 }
 
 enum class RoutePresentation(val title: String, val tag: String) {
-    LIST("Папки и список", "branch-list-open"),
+    LIST("Список", "branch-list-open"),
     MAP("Схема", "branch-map-open");
 
     companion object {
@@ -254,12 +254,4 @@ enum class RoutePresentation(val title: String, val tag: String) {
         val default = MAP
         fun restore(saved: String?) = if (saved == LIST.name) LIST else default
     }
-}
-
-@Composable
-fun RouteViewSelector(view: RoutePresentation, select: (RoutePresentation) -> Unit,
-                      graphAvailable: Boolean = true, modifier: Modifier = Modifier) {
-    InstrumentTabs(listOf(RoutePresentation.MAP, RoutePresentation.LIST), view, RoutePresentation::title, select,
-        modifier, tag = RoutePresentation::tag, enabled = { it != RoutePresentation.MAP || graphAvailable },
-        minKeyHeight = 42.dp, glyph = { if (it == RoutePresentation.MAP) KeyGlyph.Branch else KeyGlyph.Menu })
 }

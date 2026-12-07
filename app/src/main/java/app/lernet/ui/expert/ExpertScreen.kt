@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -343,12 +344,17 @@ internal fun ExpertScreen(
         modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            app.lernet.ui.nav.WorkspaceToolbar(true, onOpenDrawer, onOpenDiag, onSettings, onVpn, {}) {
+            app.lernet.ui.nav.WorkspaceToolbar(true, onOpenDrawer, onOpenDiag, onSettings, onVpn, {}) { compactInspector ->
+                val inspector = app.lernet.ui.nav.LocalOpenInspector.current
                 Box {
-                        InstrumentIconKey(onClick = { archiveMenu = true }, Modifier.testTag("expert_more")) {
+                        InstrumentIconKey(onClick = { archiveMenu = true }, Modifier.size(44.dp).testTag("expert_more")) {
                             Icon(LerNetSymbols.more(), contentDescription = stringResource(R.string.expert_more))
                         }
                         InstrumentMenu(archiveMenu, onDismissRequest = { archiveMenu = false }) {
+                            if (compactInspector && inspector != null) InstrumentMenuItem(
+                                text = { Text("Сведения о сеансе") },
+                                onClick = { archiveMenu = false; inspector() },
+                            )
                             InstrumentMenuItem(
                                 text = { Text(stringResource(R.string.cd_diag)) },
                                 onClick = { archiveMenu = false; onOpenDiag() },

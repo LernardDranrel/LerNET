@@ -49,9 +49,9 @@ import app.lernet.ui.controls.PcbRulePanel
 import app.lernet.ui.controls.PcbSocket
 import app.lernet.ui.controls.RoutePcbModule
 import app.lernet.ui.controls.RoutePcbTerminal
-import app.lernet.ui.controls.RoutePcbBranchRack
 import app.lernet.ui.controls.clampPcbMount
 import app.lernet.ui.controls.pcbRuleReadout
+import app.lernet.ui.controls.pcbContextMenu
 import app.lernet.ui.controls.rememberPcbPanelHeight
 import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.theme.LerNetDimens
@@ -79,6 +79,7 @@ internal fun RouteCanvas(
     modifier: Modifier = Modifier,
     focusBranch: String? = null, initialSelection: String? = null,
     packet: PcbProbeResult? = null,
+    workspace: PcbWorkspaceActions,
 ) {
     val canvas = rememberSchemaCanvasState(state.ownerId)
     val density = LocalDensity.current.density
@@ -157,7 +158,12 @@ internal fun RouteCanvas(
         val point = positions.getValue(key) * density
         return holders.getOrPut(key) { CanvasNodeState(point.x, point.y, fixed = true) }
     }
-    fun card(key: String, tag: String, onClick: (() -> Unit)? = null, content: @Composable (Modifier) -> Unit): CanvasNode {
+    fun select(key: String, menu: Boolean) {
+        onIntent(RouteEditorIntent.SelectCanvas(key))
+        workspace.pick(key.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey), menu)
+    }
+    fun card(key: String, tag: String, onClick: (() -> Unit)? = null, onMenu: (() -> Unit)? = null,
+        content: @Composable (Modifier) -> Unit): CanvasNode {
         val part = parts.getValue(key)
         val model = holder(key)
         return CanvasNode(key, state = model, content = {
@@ -165,20 +171,21 @@ internal fun RouteCanvas(
             if (onClick != null) {
                 val pin = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
                 val stored = pin?.let { Offset(it.x, it.y) } ?: baseline(key, part)
-                face = face.boardDrag(key, model, stored, state.routesLocked || state.saving, onIntent).clickable(onClick = onClick)
+                face = face.boardDrag(key, model, stored, state.routesLocked || state.saving, onIntent, workspace.clear)
+                    .pcbContextMenu(onMenu).clickable(onClick = onClick)
             }
             content(face)
         })
     }
     val nodes = buildList {
-        add(card(CanvasIds.ROOT, "branch-map-root", { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.ROOT)) }) { face ->
+        add(card(CanvasIds.ROOT, "branch-map-root", { select(CanvasIds.ROOT, false) }, { select(CanvasIds.ROOT, true) }) { face ->
             RoutePcbTerminal(SchemaWords.ROOT_TITLE, null, enabled = true, state.canvasSelection == CanvasIds.ROOT,
                 matched = false, face)
         })
         visible.forEach { node ->
             val id = CanvasIds.rule(node.id)
             if (id !in parts) return@forEach
-            add(card(id, "branch-map-node:" + node.id, { onIntent(RouteEditorIntent.SelectCanvas(id)) }) { face ->
+            add(card(id, "branch-map-node:" + node.id, { select(id, false) }, { select(id, true) }) { face ->
                 val otherwise = node.isElseRule()
                 val branching = node.id in children
                 RoutePcbModule(panels.getValue(node.id),
@@ -196,6 +203,7 @@ internal fun RouteCanvas(
         pipes.forEach { name ->
             val id = CanvasIds.pipe(name)
             add(card(id, "branch-map-channel:" + name, {
+                workspace.clear()
                 onIntent(RouteEditorIntent.SelectCanvas(id))
                 openChannel = name
             }) { face ->
@@ -225,7 +233,7 @@ internal fun RouteCanvas(
     val openingBranch by rememberSaveable(state.ownerId, focusBranch) { mutableStateOf(focusBranch ?: initialSelection) }
     val navigation = rememberAndroidPcbNavigation(state.ownerId, openingBranch, layout,
         bounds, viewportSize, density, canvas, ready = !state.loading,
-        onBranch = { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it))) })
+        onBranch = { workspace.clear(); onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it))) })
     val (headers, headerBounds) = pcbLaneHeaders(layout, branchKeys, navigation, density)
     val edges = remember(visible, sockets) {
         SchemaEdges.edges(visible).map { PcbBoardEdge(it.fromId, it.toId, it) } + sockets.flatMap { (socket, rules) ->
@@ -267,21 +275,12 @@ internal fun RouteCanvas(
         val chosen = packetNodes.lastOrNull()?.let(lanes::get)?.rootId
         if (chosen != null) navigation.show(chosen, whole = true)
     }
-    val selectedRule = selected?.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey)?.let { id -> visible.firstOrNull { it.id == id } }
     val screenFactor = canvas.viewport.scale * density
     val origin = canvas.viewport.offset
     val screenCards = cards.mapValues { (_, card) -> card.project(screenFactor, origin) }
     val screenEdges = copper.mapNotNull { (edge, path) -> edge.editable?.let { it to path.map { p -> p * screenFactor + origin } } }.toMap()
     val wiring = canvas.canvasMode == CanvasMode.Select && !state.routesLocked && !state.saving
     Column(modifier.fillMaxSize()) {
-        SchemaCanvasControls(canvas, onCenter = { navigation.show(null) }, frameLabel = "Вся плата",
-            onAlign = if (state.routesLocked || state.saving) null else ({
-                if (state.layout.keys.any { it.startsWith("pin:") }) onIntent(RouteEditorIntent.ClearPins)
-                navigation.show(navigation.active)
-            }), modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding),
-            zoomAnchor = boardZoomAnchor(canvas, viewportSize, selected?.let(cards::get), density),
-            wiring = !state.routesLocked, afterZoom = navigation::constrain)
-        RoutePcbBranchRack(branchKeys, navigation.active, { navigation.pick(it) })
         if (state.cycleRejected) Text(stringResource(R.string.route_cycle), color = MaterialTheme.colorScheme.error,
             modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding))
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { viewportSize = it }
@@ -290,7 +289,8 @@ internal fun RouteCanvas(
             }) {
             PcbBoardLayer(canvas, density, bounds, layout, navigation.active, copper, lit, playback) { progress.value }
             SchemaCanvas(canvas, nodes + headers, Modifier.fillMaxSize().testTag("expert-branch-map"), navigation,
-                cards.mapValues { (_, card) -> card.project(density) } + headerBounds)
+                cards.mapValues { (_, card) -> card.project(density) } + headerBounds,
+                onEmptyTap = { workspace.clear(); onIntent(RouteEditorIntent.SelectCanvas(null)) })
             if (wiring) PcbWirePorts(screenCards, selected, viewportSize) {
                 val applied = CanvasGraph.applyLinks(state.nodes, setOf(it))
                 if (applied.nodes != state.nodes || applied.rejectedCycle || applied.rejectedTerminal) {
@@ -299,23 +299,24 @@ internal fun RouteCanvas(
             }
             if (navigation.active == null && viewportSize.height > 180f * density) {
                 BoardOverview(canvas, cards.values.map { it.project(density) }, viewportSize,
-                    Modifier.align(Alignment.BottomEnd).padding(6.dp).size(95.dp, 57.dp))
+                    Modifier.align(Alignment.BottomStart).padding(6.dp).size(95.dp, 57.dp))
             }
             if (!state.routesLocked) {
                 state.selectedEdge?.let { edge -> screenEdges[edge]?.let { path ->
                     PcbEdgeBreakButton(edge, path) { onIntent(RouteEditorIntent.RequestBreakEdge(it)) }
                 } }
-                val selectedCard = selected?.let(cards::get)
-                if (!wiring && selectedRule != null && selectedRule.canAdoptChild() && selectedCard != null) {
-                    val below = selectedCard.project(screenFactor, origin).let { Offset(it.center.x, it.bottom) }
-                    val side = 44f * density
-                    if (below.x in side..(viewportSize.width - side) && below.y in 0f..(viewportSize.height - side - 8f * density)) {
-                        InstrumentIconKey({ onIntent(RouteEditorIntent.AddChild(selectedRule.id)) }, Modifier.offset {
-                            IntOffset((below.x - side / 2f).roundToInt(), (below.y + 6f * density).roundToInt())
-                        }) { KeyIcon(KeyGlyph.Add, description = stringResource(R.string.route_add_child)) }
-                    }
+                if (!wiring) selected?.let(screenCards::get)?.let { card ->
+                    workspace.selectionKeys(card, viewportSize, screenCards.values.filter { it != card })
                 }
             }
+            SchemaCanvasControls(canvas, onCenter = { workspace.clear(); navigation.show(null) }, frameLabel = "Вся плата",
+                onAlign = if (state.routesLocked || state.saving) null else ({
+                    if (state.layout.keys.any { it.startsWith("pin:") }) onIntent(RouteEditorIntent.ClearPins)
+                    workspace.clear()
+                    navigation.show(navigation.active)
+                }), modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                zoomAnchor = boardZoomAnchor(canvas, viewportSize, selected?.let(cards::get), density),
+                wiring = !state.routesLocked && !state.saving, afterZoom = navigation::constrain, workspace = workspace)
         }
     }
     openChannel?.let { name ->
@@ -335,19 +336,24 @@ private fun socketKey(socket: PcbSocket): String = "socket:" + socket.name
 private fun Modifier.boardDrag(
     key: String, node: CanvasNodeState, storage: Offset,
     locked: Boolean, onIntent: (RouteEditorIntent) -> Unit,
+    onStart: () -> Unit,
 ): Modifier {
     val send by rememberUpdatedState(onIntent)
+    val startMove by rememberUpdatedState(onStart)
     if (locked) return this
     return pointerInput(key, node, storage) {
         var start = Offset.Zero
         detectDragGesturesAfterLongPress(
-            onDragStart = { start = Offset(node.x, node.y); send(RouteEditorIntent.SelectCanvas(key)) },
+            onDragStart = { start = Offset(node.x, node.y); startMove(); send(RouteEditorIntent.SelectCanvas(key)) },
             onDragCancel = { node.x = start.x; node.y = start.y },
             onDragEnd = {
-                if (node.x != start.x || node.y != start.y) {
+                if ((Offset(node.x, node.y) - start).getDistance() >= 3.dp.toPx()) {
                     val saved = storage + (Offset(node.x, node.y) - start) / density
                     send(RouteEditorIntent.PinNode(key, CanvasPoint(saved.x.coerceIn(-100000f, 100000f),
                         saved.y.coerceIn(-100000f, 100000f))))
+                } else {
+                    node.x = start.x
+                    node.y = start.y
                 }
             }
         ) { change, amount ->

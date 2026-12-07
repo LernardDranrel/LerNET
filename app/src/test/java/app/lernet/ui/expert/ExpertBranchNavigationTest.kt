@@ -6,9 +6,12 @@ import android.graphics.Canvas
 import android.view.View
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
@@ -20,6 +23,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -171,13 +175,19 @@ class ExpertBranchNavigationTest {
 
     @Test
     @Config(qualifiers = "w320dp-h700dp-mdpi")
-    fun trimmedSelectionOpensTheWholeConditionWithoutEnteringEditMode() {
+    fun contextualMenuOpensTheWholeConditionWithoutEnteringEditMode() {
         val full = (1..18).joinToString(" ИЛИ ") { "branch-$it.office.example" }
+        var menu by mutableStateOf(false)
         compose.setContent {
             LerNetTheme { InstrumentAppearance(150, true) {
-                BranchSelection("Филиалы", full, null, true, {}) { error("Full condition should open read-only") }
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                    BranchSelection(androidx.compose.ui.geometry.Rect(32f, 60f, 248f, 154f),
+                        androidx.compose.ui.unit.IntSize(320, 700), "Филиалы", full, null, null,
+                        { error("Full condition should open read-only") }, menu, { menu = it }) { }
+                }
             } }
         }
+        compose.onNodeWithTag("branch-map-actions").performClick()
         compose.onNodeWithTag("branch-full-condition").assertIsDisplayed().performTouchInput { click(center) }
         compose.onNodeWithTag("branch-full-condition-text").assertTextEquals(full)
         capture("branch-full-condition-150", dialog = true)
@@ -216,10 +226,15 @@ class ExpertBranchNavigationTest {
         compose.onNodeWithTag("branch-map-open").performClick()
         compose.onNodeWithTag("branch-map-node:access").assertIsDisplayed()
         val leaf = compose.onNodeWithTag("branch-map-node:sso")
-        leaf.assertIsDisplayed().performClick()
         compose.onNodeWithTag("branch-map-fit").performClick()
+        leaf.assertIsDisplayed().performTouchInput { longClick(center) }
+        compose.onNodeWithTag("branch-full-condition").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("branch-full-condition-text").assertTextContains("login.portal.corp.example", substring = true)
+        compose.onNodeWithText(compose.activity.getString(R.string.expert_close)).performClick()
         compose.onNodeWithTag("branch-map-root").assertIsDisplayed()
         val small = leaf.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("branch-workspace-menu").performClick()
+        compose.onNodeWithText("Масштаб и положение").performClick()
         compose.onNodeWithTag("branch-map-zoom-in").performClick()
         assertThat(leaf.fetchSemanticsNode().boundsInRoot.width).isGreaterThan(small.width)
         compose.onNodeWithTag("branch-map-fit").performClick()
@@ -246,18 +261,19 @@ class ExpertBranchNavigationTest {
             assertThat(intents).isEmpty()
         }
         capture("branch-map")
-        val legend = compose.onNode(hasText("Схема") and hasAnyAncestor(hasTestTag("branch-map-open")),
+        val legend = compose.onNode(hasText("Список") and hasAnyAncestor(hasTestTag("branch-list-open")),
             useUnmergedTree = true).fetchSemanticsNode()
         val printed = mutableListOf<TextLayoutResult>()
         compose.runOnIdle { legend.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(printed) }
         val layout = printed.single()
         assertThat(layout.lineCount).isEqualTo(1)
         com.google.common.truth.Truth.assertWithMessage(
-            "Схема: face %s, text %sx%s, %s", layout.size,
+            "Список: face %s, text %sx%s, %s", layout.size,
             layout.multiParagraph.width, layout.multiParagraph.height, layout.layoutInput.style
         ).that(layout.hasVisualOverflow).isFalse()
         compose.onNodeWithText("Диагностика", useUnmergedTree = true).assertIsDisplayed()
 
+        leaf.performClick()
         compose.onNodeWithTag("branch-map-edit").assertIsDisplayed().performClick()
         val name = compose.onNodeWithText(compose.activity.getString(R.string.expert_rule_title))
         name.assertIsDisplayed()
@@ -289,6 +305,7 @@ class ExpertBranchNavigationTest {
             node("partner", "Единый вход", "partners"),
         ))
         openSchema(NetworkPolicy(device = tree))
+        compose.onNodeWithTag("branch-workspace-menu").performClick()
         compose.onNodeWithTag("branch-search").performClick()
         val search = compose.onNodeWithTag("branch-search-field")
         search.performTextInput("Единый вход")
@@ -298,6 +315,7 @@ class ExpertBranchNavigationTest {
         search.performTextReplacement("Доступ сотрудников")
         compose.onNodeWithTag("branch-search-result:level-59").performClick()
         compose.onNodeWithTag("branch-row:employee").assertIsDisplayed()
+        compose.onNodeWithTag("branch-workspace-menu").performClick()
         compose.onNodeWithTag("branch-path").performClick()
         compose.onNodeWithTag("branch-ancestor:level-59").assertIsDisplayed()
         capture("branch-deep-path", dialog = true)

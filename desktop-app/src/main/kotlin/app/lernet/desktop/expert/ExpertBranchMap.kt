@@ -2,6 +2,9 @@ package app.lernet.desktop.expert
 
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.PcbPartControls
 
 import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.LocalInstrumentMotionReduced
@@ -15,6 +18,7 @@ import app.lernet.ui.controls.drawPcbCopper
 import app.lernet.ui.controls.drawPcbPulse
 import app.lernet.ui.controls.clampPcbMount
 import app.lernet.ui.controls.pcbBoardTrack
+import app.lernet.ui.controls.pcbContextMenu
 import app.lernet.ui.controls.pcbRect
 import app.lernet.ui.controls.pcbRuleReadout
 import app.lernet.ui.controls.rememberPcbPanelHeight
@@ -27,6 +31,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.desktop.RouteEditorCanvas
 import app.lernet.desktop.inspectorOrigin
@@ -106,6 +112,11 @@ internal fun RuleBranchMap(
     tentative: Boolean = false,
     foldEnabled: Boolean = true,
     onBranch: (PolicyNode) -> Unit = {},
+    toolsOpen: Boolean? = null,
+    closeTools: () -> Unit = {},
+    selectionActions: (@Composable (PolicyNode?, close: () -> Unit) -> Unit)? = null,
+    onEditPart: ((PolicyNode?) -> Unit)? = null,
+    onAddPart: (PolicyNode?) -> (() -> Unit)? = { null },
 ) {
     val density = LocalDensity.current.density
     val rootKey = focusId?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
@@ -124,6 +135,8 @@ internal fun RuleBranchMap(
         }.toMap()
     }
     var dragging by remember(tree.scope, focusId) { mutableStateOf<String?>(null) }
+    var actionKey by remember(tree.scope, focusId) { mutableStateOf<String?>(null) }
+    var menuOpen by remember(tree.scope, focusId) { mutableStateOf(false) }
     var revealChild by remember(tree.scope, focusId) { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
     val channelByKey = channels.associateBy { PolicyCanvasKeys.channel(it.id) }
@@ -246,12 +259,22 @@ internal fun RuleBranchMap(
     val initiallyHighlighted = visible.firstOrNull { it.id in highlighted }?.id?.let(layout::laneFor)?.rootId
     val overview = RouteMapOverview(cards, edges, selectedKey, dragging != null, layout,
         branchKeys, boardLanes[selectedKey]?.rootId ?: initiallyHighlighted, packet?.run,
-        packetNodes.lastOrNull()?.let(boardLanes::get)?.rootId, { id -> branches.byId[id]?.let(onBranch) })
+        packetNodes.lastOrNull()?.let(boardLanes::get)?.rootId, { id ->
+            actionKey = null
+            menuOpen = false
+            branches.byId[id]?.let(onBranch)
+        })
+    fun pick(key: String, node: PolicyNode?, menu: Boolean) {
+        actionKey = key
+        menuOpen = menu
+        select(node)
+    }
     RouteEditorCanvas(
         owner = Triple(tree.scope, focusId, cameraRequest), bounds = bounds,
         modifier = modifier.testTag("expert-branch-map"), overview = overview,
         onArrange = arrange.takeIf { layoutEnabled },
         reveal = cards[revealChild], onRevealed = { revealChild = null },
+        toolsOpen = toolsOpen, closeTools = closeTools,
         connections = { transform ->
             for (edge in edges.sortedBy { lit(it) }) {
                 drawPcbCopper(paths.getValue(edge).map { transform.project(it, density) }, density * transform.zoom, lit(edge), tentative)
@@ -284,7 +307,7 @@ internal fun RuleBranchMap(
                     RouteEditorPositioned(rect.topLeft, transform, if (key == dragging || selected) 1f else 0f) {
                         val drag = if (!layoutEnabled || (outlet != null && channel == null)) Modifier
                             else Modifier.routeEditorDrag(key, transform.zoom,
-                                onStart = { dragging = key; dragDelta = Offset.Zero },
+                                onStart = { actionKey = null; menuOpen = false; dragging = key; dragDelta = Offset.Zero },
                                 onDrag = { dragDelta += transform.canvasDelta(it, density) },
                                 onEnd = {
                                     val shift = storedOffset(key) + dragDelta
@@ -298,8 +321,14 @@ internal fun RuleBranchMap(
                             )
                         val interact = when {
                             !foldEnabled -> Modifier
-                            channel != null -> Modifier.inspectorOrigin().selectable(selected, role = Role.Button) { openChannel(channel.id) }
-                            outlet == null -> Modifier.inspectorOrigin().selectable(selected, role = Role.Button) { select(node) }
+                            channel != null -> Modifier.inspectorOrigin().selectable(selected, role = Role.Button) {
+                                actionKey = null
+                                menuOpen = false
+                                openChannel(channel.id)
+                            }
+                            outlet == null -> Modifier.inspectorOrigin().pcbContextMenu(
+                                selectionActions?.let { { pick(key, node, true) } },
+                            ).selectable(selected, role = Role.Button) { pick(key, node, false) }
                             else -> Modifier
                         }
                         val part = Modifier.size(rect.width.dp, rect.height.dp)
@@ -313,7 +342,7 @@ internal fun RuleBranchMap(
                             RoutePcbModule(panels.getValue(node.id),
                                 if (kids.isEmpty()) PcbSocket.forTarget(node.target).mark else "ВЕТКИ",
                                 rank, node.enabled && inactiveReason(node) == null, selected, matched, part,
-                                fold = if (kids.isEmpty() || !foldEnabled) null else ({
+                                fold = if (kids.isEmpty() || !foldEnabled || !selected) null else ({
                                     Box(Modifier.size(24.dp).clip(RoundedCornerShape(4.dp)).background(LightGuide.elevated)
                                         .clickable(role = Role.Button) {
                                             revealChild = if (open) null else PolicyCanvasKeys.node(kids.first().id)
@@ -323,6 +352,33 @@ internal fun RuleBranchMap(
                                         KeyIcon(if (open) KeyGlyph.Remove else KeyGlyph.Add, tint = ExpertColors.blue)
                                     }
                                 }))
+                        }
+                    }
+                }
+            }
+            val active = actionKey
+            if (active != null && active == selectedKey && selectionActions != null) {
+                cards[active]?.let { box ->
+                    val node = branches.byId[PolicyCanvasKeys.nodeId(active)]
+                    val addPart = onAddPart(node)
+                    val close = { menuOpen = false }
+                    fun project(rect: Rect) = Rect(transform.project(rect.topLeft, density), rect.size * (density * transform.zoom))
+                    PcbPartControls(project(box),
+                        IntSize(constraints.maxWidth, constraints.maxHeight),
+                        1 + (if (onEditPart != null) 1 else 0) + (if (addPart != null) 1 else 0), menuOpen,
+                        Modifier.testTag("branch-map-selection"), cards.values.filter { it != box }.map(::project)) {
+                        if (onEditPart != null) InstrumentIconKey({ onEditPart(node) },
+                            Modifier.size(42.dp).testTag("branch-map-edit").semantics { contentDescription = "Редактировать" }) {
+                            Text("✎")
+                        }
+                        if (addPart != null) InstrumentIconKey(addPart, Modifier.size(42.dp).testTag("branch-map-add")) {
+                            KeyIcon(KeyGlyph.Add, description = "Добавить дочернее правило")
+                        }
+                        Box {
+                            InstrumentIconKey({ menuOpen = true }, Modifier.size(42.dp).testTag("branch-map-actions")) {
+                                KeyIcon(KeyGlyph.MoreHorizontal, description = "Команды платы")
+                            }
+                            InstrumentMenu(menuOpen, close) { selectionActions(node, close) }
                         }
                     }
                 }

@@ -83,8 +83,7 @@ class ExpertOffscreenTest {
         try {
             repeat(3) { scene.render(0).close() }
             click(scene, "Схема")
-            val view = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
-            assertThat(view.config[SemanticsProperties.Selected]).isTrue()
+            assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == "expert-branch-map" }).isTrue()
             repeat(3) { scene.render(0).close() }
             val fit = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-fit" }
             fit.config[SemanticsActions.OnClick].action!!.invoke()
@@ -95,7 +94,9 @@ class ExpertOffscreenTest {
                 it.config.getOrNull(SemanticsProperties.TestTag).orEmpty().startsWith("branch-map-node:") &&
                     it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { label -> label.startsWith("Работа.") }
             }
-            val fold = nodesBefore.first { "Свернуть · Работа" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            branch.config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(3) { scene.render(0).close() }
+            val fold = nodes(scene).first { "Свернуть · Работа" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             assertThat(branch.boundsInRoot.top).isGreaterThan(root.boundsInRoot.bottom)
             assertThat(fold.boundsInRoot.right).isAtMost(branch.boundsInRoot.right)
             assertThat(nodesBefore.any { "Единый вход" in texts(it) }).isTrue()
@@ -103,6 +104,10 @@ class ExpertOffscreenTest {
             screenshot(scene, "map-collapsed")
             assertThat(nodes(scene).none { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:in" }).isTrue()
             assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:other" }).isTrue()
+            nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-workspace-menu" }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(3) { scene.render(0).close() }
+            click(scene, "Найти правило")
             val search = nodes(scene).first {
                 "Найти правило" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
                     it.config.getOrNull(SemanticsActions.SetText) != null
@@ -187,18 +192,15 @@ class ExpertOffscreenTest {
                 )
                 if (title == "Схема") {
                     fun tab(tag: String) = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
-                    fun selected(tag: String) = tab(tag).config[SemanticsProperties.Selected]
-                    assertThat(selected("branch-map-open")).isTrue()
+                    assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == "expert-branch-map" }).isTrue()
                     tab("branch-list-open").config[SemanticsActions.OnClick].action!!.invoke()
                     repeat(4) { scene.render(0).close() }
-                    assertThat(selected("branch-list-open")).isTrue()
+                    assertThat(nodes(scene).none { it.config.getOrNull(SemanticsProperties.TestTag) == "expert-branch-map" }).isTrue()
                     assertThat(nodes(scene).none { "Расположение" in texts(it) }).isTrue()
                     tab("branch-map-open").config[SemanticsActions.OnClick].action!!.invoke()
                     screenshot(scene, "routing-board")
-                    assertThat(selected("branch-map-open")).isTrue()
-                    assertThat(selected("branch-list-open")).isFalse()
-                    val fit = nodes(scene).firstOrNull { "Вписать" in texts(it) }
-                    fit?.config?.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+                    assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == "expert-branch-map" }).isTrue()
+                    tab("branch-map-fit").config[SemanticsActions.OnClick].action!!.invoke()
                     repeat(4) { scene.render(0).close() }
                     assertThat(nodes(scene).any { "Общий выход" in texts(it) ||
                         "Общий выход" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }).isTrue()

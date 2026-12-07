@@ -256,12 +256,14 @@ class NetworkObservationRenderTest {
     private fun allNodes(scene: ImageComposeScene) = scene.semanticsOwners.flatMap { nodes(it.rootSemanticsNode) }
     @OptIn(ExperimentalComposeUiApi::class)
     private fun selectPage(scene: ImageComposeScene, id: String) {
-        clickTag(scene, "report-index")
-        val picker = allNodes(scene).single { (it.config.getOrElseNullable(SemanticsProperties.IndexForKey) { null }?.invoke("page:$id") ?: -1) >= 0 }
-        val index = picker.config[SemanticsProperties.IndexForKey]("page:$id")
-        picker.config[SemanticsActions.ScrollToIndex].action!!.invoke(index)
-        pumpFrames(scene)
-        clickTag(scene, "report-page-$id")
+        val chapter = when (id) {
+            "OVERVIEW" -> "Выводы"
+            "ADAPTERS", "ROUTES", "DNS", "FILTERS" -> "Путь"
+            "APPS", "SYSTEM", "EVENTS" -> "Устройство"
+            else -> "История"
+        }
+        clickTag(scene, "report-chapter-$chapter")
+        if (id != "OVERVIEW") clickTag(scene, "report-page-$id")
     }
     @OptIn(ExperimentalComposeUiApi::class)
     private fun clickTag(scene: ImageComposeScene, wanted: String, scroll: Boolean = false) {

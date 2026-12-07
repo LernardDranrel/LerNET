@@ -523,6 +523,7 @@ private fun AppNavHost(
                 onCancelHop = homeViewModel::cancelHop,
                 onOpenTrace = { navController.navigate(Dest.Trace.route) { launchSingleTop = true } },
                 onOpenRoutes = { owner -> navController.navigate(Dest.Routes.of(owner)) { launchSingleTop = true } },
+                onOpenConfig = { profile -> navController.navigate(Dest.Config.of(profile)) { launchSingleTop = true } },
                 onOpenNetwork = { navController.navigate(Dest.Network.route) { launchSingleTop = true } },
                 onOpenExpert = { navController.navigate(Dest.Expert.route) { launchSingleTop = true } },
                 expertActive = expertActive,

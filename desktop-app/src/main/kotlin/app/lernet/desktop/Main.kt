@@ -872,6 +872,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         tried = ui.tried.takeIf { holding }, diagnostics = diagnostics,
                         onOpenRules = { owner -> routeOwnerId = owner; tab = Tab.ROUTES },
+                        onOpenConfig = { profile -> navigate { editorId = profile; tab = Tab.PROFILES } },
                         connectionError = ui.connectionError, reducedMotion = reducedMotion, onOpenTrace = ::openTrace,
                         onNetworkReport = { tab = Tab.NETWORK },
                         onInspectPath = { paneSettings.inspectorHidden = false; if (!dockInspector) inspectorOpen = true })
@@ -1333,7 +1334,8 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     dockTarget: Boolean = false, onDockBounds: (Rect?) -> Unit = {},
     onFirstImport: ((String) -> Unit)? = null, onFirstFolder: ((String) -> Unit)? = null, onRestore: (() -> Unit)? = null,
     onOpenLibrary: ((FocusRequester) -> Unit)? = null, cassetteFocus: FocusRequester = remember { FocusRequester() },
-    onOpenTrace: (() -> Unit)? = null, onNetworkReport: (() -> Unit)? = null, onInspectPath: (() -> Unit)? = null) {
+    onOpenTrace: (() -> Unit)? = null, onNetworkReport: (() -> Unit)? = null, onInspectPath: (() -> Unit)? = null,
+    onOpenConfig: ((String) -> Unit)? = null) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     if (selected == null) {
         val folder = saved.groups.firstOrNull { it.id == saved.selectedFolderId && it.subscriptionUrl == null }
@@ -1395,6 +1397,9 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
             }, source = {
                 HomeProfileLine(saved, selected, group, proxyMode, cassetteFocus, onOpenLibrary,
                     dockTarget = dockTarget, onDockBounds = onDockBounds,
+                    inspection = onOpenConfig?.let { edit ->
+                        app.lernet.ui.controls.CassetteInspection(vpn.text, { onOpenRules(routeOwner(selected)) }, { edit(selected.id) })
+                    },
                     latencyMs = probes[selected.id]?.takeUnless { it.latencyIsEndToEnd }?.latencyMs,
                     activeExit = runningProfileId?.let { id -> saved.profiles.firstOrNull { it.id == id }?.name },
                     verified = vpn == VpnStatus.ONLINE && runningProfileId == selected.id, reducedMotion = reducedMotion)
@@ -1437,7 +1442,8 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
 @Composable
 private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: StoredGroup?, proxyMode: Boolean, focus: FocusRequester,
     onOpenLibrary: ((FocusRequester) -> Unit)?, latencyMs: Long?, activeExit: String?, verified: Boolean,
-    reducedMotion: Boolean, dockTarget: Boolean, onDockBounds: (Rect?) -> Unit) {
+    reducedMotion: Boolean, dockTarget: Boolean, onDockBounds: (Rect?) -> Unit,
+    inspection: app.lernet.ui.controls.CassetteInspection?) {
     val directory = group?.takeIf { it.id == saved.selectedFolderId }
     DisposableEffect(Unit) { onDispose { onDockBounds(null) } }
     Box {
@@ -1445,12 +1451,14 @@ private fun HomeProfileLine(saved: StoredState, selected: StoredProfile, group: 
             name = directory?.name ?: selected.name,
             subtitle = directory?.let { app.lernet.ui.controls.orderLabel(it.connection.order) }
                 ?: HomeWords.profileSubtitle(group?.name, group?.autoSwap == true, proxyMode),
-            modifier = Modifier.focusRequester(focus).onGloballyPositioned { onDockBounds(it.boundsInWindow()) }, dropTarget = dockTarget,
+            modifier = Modifier.then(if (inspection == null) Modifier.focusRequester(focus) else Modifier)
+                .onGloballyPositioned { onDockBounds(it.boundsInWindow()) }, dropTarget = dockTarget,
             changeLabel = "Выбрать кассету",
             onChoose = onOpenLibrary?.let { open -> { open(focus) } },
             sourceId = directory?.let { "folder/${it.id}" } ?: "profile/${selected.id}", folder = directory != null,
             assignedCountry = group?.connection?.countries?.get(selected.id), outboundJson = selected.selectedOutbound?.singBoxJson,
             activeExit = activeExit, latencyMs = latencyMs, verified = verified, reducedMotion = reducedMotion,
+            inspection = inspection, chooseModifier = Modifier.focusRequester(focus),
         )
     }
 }
