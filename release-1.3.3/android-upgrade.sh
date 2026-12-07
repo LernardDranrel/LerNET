@@ -10,7 +10,8 @@ export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 old="$RUNNER_TEMP/previous.apk"
 curl --fail --silent --show-error --location --retry 3 "https://github.com/LernardDranrel/LerNET/releases/download/v1.3.2/LerNET-1.3.2-android.apk" --output "$old"
-echo "0854c8ddde89ccf68fe35a5ee060da6d6e8bddb2ee9d07c3566704377db9cabb  $old" | sha256sum --check -
+digest=$(jq -er '.previous_assets["LerNET-1.3.2-android.apk"].digest | sub("^sha256:"; "")' release-1.3.3/build.json)
+printf '%s  %s\n' "$digest" "$old" | sha256sum --strict --check -
 api=34
 image="system-images;android-$api;google_apis;x86_64"
 install_sdk_part() {
