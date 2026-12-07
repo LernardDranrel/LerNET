@@ -268,9 +268,9 @@ class ExpertBranchNavigationTest {
         val layout = printed.single()
         assertThat(layout.lineCount).isEqualTo(1)
         com.google.common.truth.Truth.assertWithMessage(
-            "Список: face %s, text %sx%s, %s", layout.size,
-            layout.multiParagraph.width, layout.multiParagraph.height, layout.layoutInput.style
-        ).that(layout.hasVisualOverflow).isFalse()
+            "Список: face %s, line ends at %s", layout.size, layout.getLineRight(0)
+        ).that(layout.getLineRight(0)).isAtMost(layout.size.width + .5f)
+        assertThat(layout.isLineEllipsized(0)).isFalse()
         compose.onNodeWithText("Диагностика", useUnmergedTree = true).assertIsDisplayed()
 
         leaf.performClick()

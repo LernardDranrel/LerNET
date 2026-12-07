@@ -14,7 +14,9 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -122,22 +124,6 @@ fun ProfileSelector(
                     translationY = -size.height * ((travel.value - .27f) / .73f).coerceIn(0f, 1f)
                 }, verified = verified && !exchanging, reducedMotion = reducedMotion, nameTag = "home_profile_name")
             BayLatches(w, h) { (travel.value / .27f).coerceIn(0f, 1f) }
-            if (inspection != null) {
-                InstrumentMenu(inspectionOpen, onDismissRequest = { inspectionOpen = false },
-                    modifier = Modifier.widthIn(max = 280.dp).testTag("cassette_inspection")) {
-                    Column(Modifier.padding(horizontal = 13.dp, vertical = 7.dp)) {
-                        Text(label.name, style = MaterialTheme.typography.titleSmall, color = LightGuide.ink)
-                        Text(inspection.status, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
-                    }
-                    listOf("Плата маршрутов" to inspection.openRules, "Редактор конфига" to inspection.editProfile,
-                        "Сменить кассету" to onChoose).forEach { (title, action) ->
-                        if (action != null) InstrumentMenuItem(text = { Text(title) }, onClick = {
-                            inspectionOpen = false
-                            action()
-                        })
-                    }
-                }
-            }
         }
         Box(Modifier.fillMaxWidth(.99f).padding(top = 2.dp)) {
             Column {
@@ -179,6 +165,26 @@ fun ProfileSelector(
             }
         }
       }
+    }
+    if (inspection != null && inspectionOpen) {
+        InstrumentDialog(
+            onDismissRequest = { inspectionOpen = false },
+            modifier = Modifier.testTag("cassette_inspection"),
+            title = { Text(label.name) },
+            confirmButton = { InstrumentAuxKey({ inspectionOpen = false }, Modifier.testTag("cassette_close")) { Text("Закрыть") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(inspection.status, Modifier.fillMaxWidth().phosphorDisplay().padding(10.dp), color = LightGuide.muted)
+                    listOf("Плата маршрутов" to inspection.openRules, "Редактор конфига" to inspection.editProfile,
+                        "Сменить кассету" to onChoose).forEach { (title, action) ->
+                        if (action != null) InstrumentAuxKey({
+                            inspectionOpen = false
+                            action()
+                        }, Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text(title) }
+                    }
+                }
+            },
+        )
     }
 }
 

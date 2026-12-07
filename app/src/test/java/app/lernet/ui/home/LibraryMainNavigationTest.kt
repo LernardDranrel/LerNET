@@ -7,7 +7,6 @@ import android.net.Uri
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import app.lernet.LerNetApp
@@ -101,8 +100,7 @@ class LibraryMainNavigationTest {
         ui.onNodeWithText("Редактор конфига").assertIsDisplayed()
         ui.onNodeWithText("Плата маршрутов").assertIsDisplayed()
         ui.onNodeWithTag("library_picker_close").assertDoesNotExist()
-        ui.onNodeWithText("Сменить кассету").performSemanticsAction(SemanticsActions.OnClick)
-        settle()
+        ui.onNodeWithText("Сменить кассету").tap()
         ui.onNodeWithTag("cassette_inspection").assertDoesNotExist()
         ui.onNodeWithTag("library_picker_close").assertIsDisplayed()
         back()
@@ -158,7 +156,9 @@ class LibraryMainNavigationTest {
 
         ui.onNodeWithTag("vpn_section_routes").tap()
         waitFor { ui.onAllNodesWithTag("branch-list-open").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("expert-branch-map").assertIsDisplayed()
         ui.onNodeWithTag("branch-list-open").assertIsDisplayed().tap()
+        ui.onNodeWithTag("branch-map-open").assertIsDisplayed().tap()
         ui.onNodeWithTag("expert-branch-map").assertIsDisplayed()
         capture("main-routes-320")
         ui.onNodeWithTag("vpn_section_diag").tap()

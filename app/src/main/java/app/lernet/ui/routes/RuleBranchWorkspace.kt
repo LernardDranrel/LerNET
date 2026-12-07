@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.R
@@ -163,8 +166,8 @@ internal fun RuleBranchWorkspace(
             InstrumentAuxKey({
                 clearSelection()
                 navigation.view = next
-            }, Modifier.testTag(next.tag)) {
-                Text(next.title, maxLines = 1)
+            }, Modifier.widthIn(min = 76.dp).heightIn(min = 42.dp).testTag(next.tag)) {
+                Text(next.title, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             Box {
                 InstrumentIconKey({ sessionTools = true }, Modifier.testTag("branch-workspace-menu")) {
