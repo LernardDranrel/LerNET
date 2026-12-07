@@ -165,8 +165,7 @@ internal fun RouteCanvas(
             if (onClick != null) {
                 val pin = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
                 val stored = pin?.let { Offset(it.x, it.y) } ?: baseline(key, part)
-                face = face.boardDrag(key, model, stored,
-                    { canvas.viewport.scale }, state.routesLocked || state.saving, onIntent).clickable(onClick = onClick)
+                face = face.boardDrag(key, model, stored, state.routesLocked || state.saving, onIntent).clickable(onClick = onClick)
             }
             content(face)
         })
@@ -334,11 +333,10 @@ private fun socketKey(socket: PcbSocket): String = "socket:" + socket.name
 /** A deliberate long press moves the part without changing traffic precedence. */
 @Composable
 private fun Modifier.boardDrag(
-    key: String, node: CanvasNodeState, storage: Offset, zoom: () -> Float,
+    key: String, node: CanvasNodeState, storage: Offset,
     locked: Boolean, onIntent: (RouteEditorIntent) -> Unit,
 ): Modifier {
     val send by rememberUpdatedState(onIntent)
-    val scale by rememberUpdatedState(zoom)
     if (locked) return this
     return pointerInput(key, node, storage) {
         var start = Offset.Zero
@@ -354,7 +352,8 @@ private fun Modifier.boardDrag(
             }
         ) { change, amount ->
             change.consume()
-            val next = Offset(node.x, node.y) + amount / scale()
+            // This handler is inside the transformed node, so Compose already supplies local pixels.
+            val next = Offset(node.x, node.y) + amount
             node.x = next.x
             node.y = next.y
         }

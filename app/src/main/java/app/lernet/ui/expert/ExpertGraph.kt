@@ -281,7 +281,7 @@ internal fun ExpertGraph(
                         onDragCancel = { moved.remove(key) },
                     ) { change, delta ->
                         change.consume()
-                        moved[key] = (moved[key] ?: start) + delta / (density * canvas.viewport.scale)
+                        moved[key] = (moved[key] ?: start) + delta / density
                     }
                 }.clickable(onClick = action)
             }
