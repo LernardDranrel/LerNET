@@ -358,8 +358,10 @@ fun RoutePcbTerminal(
         }
         Column(Modifier.weight(1f)) {
             LcdText(socket?.mark ?: "Вход на плату", light, 9.5f)
-            Text(title, color = paper, fontSize = 14.sp, lineHeight = 16.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            val singleWord = socket != null && title.none { it.isWhitespace() }
+            Text(title, color = paper, fontSize = if (singleWord) 12.sp else 14.sp, lineHeight = 16.sp,
+                maxLines = if (singleWord) 1 else 2, softWrap = !singleWord, overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.SemiBold)
         }
     }
 }
