@@ -17,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,16 +37,22 @@ import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.engine.text.SchemaWords
 import app.lernet.routing.BoardPart
+import app.lernet.routing.BoardShift
 import app.lernet.routing.RouteBoardLayout
 import app.lernet.routing.RouteLayoutNode
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
 import app.lernet.ui.controls.PcbProbeResult
+import app.lernet.ui.controls.PcbBranchKey
+import app.lernet.ui.controls.PcbRulePanel
 import app.lernet.ui.controls.PcbSocket
 import app.lernet.ui.controls.RoutePcbModule
 import app.lernet.ui.controls.RoutePcbTerminal
+import app.lernet.ui.controls.RoutePcbBranchRack
+import app.lernet.ui.controls.clampPcbMount
 import app.lernet.ui.controls.pcbRuleReadout
+import app.lernet.ui.controls.rememberPcbPanelHeight
 import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.theme.LerNetDimens
 import io.github.xingray.compose.infinitecanvas.CanvasMode
@@ -78,9 +83,6 @@ internal fun RouteCanvas(
     val canvas = rememberSchemaCanvasState(state.ownerId)
     val density = LocalDensity.current.density
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    var centerRequest by remember { mutableIntStateOf(0) }
-    var handledCenterRequest by remember { mutableIntStateOf(0) }
-    var centered by rememberSaveable(state.ownerId, focusBranch) { mutableStateOf(false) }
     var openChannel by remember(state.ownerId) { mutableStateOf<String?>(null) }
     val holders = remember(state.ownerId) { mutableMapOf<String, CanvasNodeState>() }
     val visible = remember(state.nodes) { RouteFolders.attached(state.nodes) }
@@ -95,9 +97,39 @@ internal fun RouteCanvas(
             .groupBy { routeTone(it.action, it.pipeName).socket }.toSortedMap()
     }
     val socketKeys = sockets.keys.map(::socketKey) + pipes.map(CanvasIds::pipe)
-    val layout = remember(visible, socketKeys.size) {
-        val ordered = visible.sortedWith(compareBy({ it.sortIndex }, { it.id }))
-        RouteBoardLayout.arrange(ordered.map { RouteLayoutNode(it.id, it.parentId) }, null, socketKeys.size, compact = true)
+    val order = remember(visible) {
+        visible.sortedWith(compareBy({ it.sortIndex }, { it.id })).map { RouteLayoutNode(it.id, it.parentId) }
+    }
+    val titles = visible.associate { node -> node.id to ruleHeadline(node) }
+    val panels = remember(visible, children, titles) {
+        visible.associate { node ->
+            node.id to PcbRulePanel(titles.getValue(node.id), pcbRuleReadout(node.shownConditions(), node.isElseRule(),
+                children[node.id].orEmpty().map { titles.getValue(it.id) }))
+        }
+    }
+    val legacy = remember(order, socketKeys.size) { RouteBoardLayout.legacyPlacement(order, null, socketKeys.size, compact = true) }
+    val ruleMounts = remember(legacy, state.layout) {
+        legacy.rules.mapNotNull { (id, part) ->
+            state.layout[CanvasIds.pin(CanvasIds.rule(id))]?.takeIf(CanvasPoint::isValid)?.let {
+                id to BoardShift(it.x - part.x, it.y - part.y)
+            }
+        }.toMap()
+    }
+    val height = rememberPcbPanelHeight()
+    val layout = remember(order, panels, socketKeys.size, height, ruleMounts) {
+        RouteBoardLayout.arrange(order, null, socketKeys.size, compact = true, mounted = ruleMounts) { id, width ->
+            height(panels.getValue(id), width)
+        }
+    }
+    val lanes = remember(layout) {
+        layout.rules.keys.mapNotNull { id -> layout.laneFor(id)?.let { CanvasIds.rule(id) to it } }.toMap()
+    }
+    val branchKeys = remember(layout, visible, panels) {
+        val byId = visible.associateBy { it.id }
+        layout.lanes.mapIndexed { index, lane ->
+            val rule = byId.getValue(lane.rootId)
+            PcbBranchKey(lane.rootId, panels.getValue(lane.rootId).title, if (rule.isElseRule()) "—" else (index + 1).toString())
+        }
     }
     val parts = remember(layout, socketKeys) {
         buildMap {
@@ -106,8 +138,20 @@ internal fun RouteCanvas(
             socketKeys.zip(layout.outputs).forEach { (key, part) -> put(key, part) }
         }
     }
-    fun storedPosition(key: String, part: BoardPart): Offset = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
-        ?.let { Offset(it.x, it.y) } ?: Offset(part.x, part.y)
+    fun baseline(key: String, part: BoardPart): Offset {
+        val old = when {
+            key == CanvasIds.ROOT -> legacy.input
+            CanvasIds.isRule(key) -> legacy.rules[CanvasIds.ruleKey(key)]
+            else -> legacy.outputs.getOrNull(socketKeys.indexOf(key))
+        } ?: part
+        return Offset(old.x, old.y)
+    }
+    fun storedPosition(key: String, part: BoardPart): Offset {
+        val anchor = Offset(part.x, part.y)
+        if (CanvasIds.isRule(key)) return anchor
+        val saved = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid) ?: return anchor
+        return anchor + clampPcbMount(Offset(saved.x, saved.y) - baseline(key, part))
+    }
     val positions = parts.mapValues { (id, part) -> storedPosition(id, part) }
     fun holder(key: String): CanvasNodeState {
         val point = positions.getValue(key) * density
@@ -119,7 +163,10 @@ internal fun RouteCanvas(
         return CanvasNode(key, state = model, content = {
             var face = Modifier.size(part.width.dp, part.height.dp).testTag(tag)
             if (onClick != null) {
-                face = face.boardDrag(key, model, state.routesLocked || state.saving, onIntent).clickable(onClick = onClick)
+                val pin = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
+                val stored = pin?.let { Offset(it.x, it.y) } ?: baseline(key, part)
+                face = face.boardDrag(key, model, stored,
+                    { canvas.viewport.scale }, state.routesLocked || state.saving, onIntent).clickable(onClick = onClick)
             }
             content(face)
         })
@@ -127,7 +174,7 @@ internal fun RouteCanvas(
     val nodes = buildList {
         add(card(CanvasIds.ROOT, "branch-map-root", { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.ROOT)) }) { face ->
             RoutePcbTerminal(SchemaWords.ROOT_TITLE, null, enabled = true, state.canvasSelection == CanvasIds.ROOT,
-                matched = false, canvas.viewport.scale, face)
+                matched = false, face)
         })
         visible.forEach { node ->
             val id = CanvasIds.rule(node.id)
@@ -135,19 +182,16 @@ internal fun RouteCanvas(
             add(card(id, "branch-map-node:" + node.id, { onIntent(RouteEditorIntent.SelectCanvas(id)) }) { face ->
                 val otherwise = node.isElseRule()
                 val branching = node.id in children
-                val conditions = node.shownConditions()
-                val block = conditions.blocks.firstOrNull()
-                val readout = pcbRuleReadout(conditions, otherwise, children[node.id].orEmpty().size, block?.let { blockTitle(it.kind) })
-                RoutePcbModule(ruleHeadline(node), readout.condition, readout.value,
-                    if (branching) "" else routeTone(node.action, node.pipeName).socket.mark, readout.face,
+                RoutePcbModule(panels.getValue(node.id),
+                    if (branching) "ВЕТКИ" else routeTone(node.action, node.pipeName).socket.mark,
                     if (otherwise) "↳" else RouteFolders.priorityRank(visible, node).toString(),
-                    node.enabled && node.id !in inactive, state.canvasSelection == id, node.id in hitRules, canvas.viewport.scale, face)
+                    node.enabled && node.id !in inactive, state.canvasSelection == id, node.id in hitRules, face)
             })
         }
         sockets.keys.forEach { socket ->
             add(card(socketKey(socket), "board-outlet:" + socket.name) { face ->
                 RoutePcbTerminal(socket.caption, socket, enabled = true, selected = false,
-                    hitExit?.let { it.channelId == null && PcbSocket.forTarget(it.target) == socket } == true, canvas.viewport.scale, face)
+                    hitExit?.let { it.channelId == null && PcbSocket.forTarget(it.target) == socket } == true, face)
             })
         }
         pipes.forEach { name ->
@@ -157,7 +201,7 @@ internal fun RouteCanvas(
                 openChannel = name
             }) { face ->
                 RoutePcbTerminal(name, PcbSocket.CHANNEL, enabled = true, state.canvasSelection == id,
-                    hitExit?.channelId == name, canvas.viewport.scale, face)
+                    hitExit?.channelId == name, face)
             })
         }
     }
@@ -178,13 +222,18 @@ internal fun RouteCanvas(
         }
     }
     val cards = parts.mapValues { (id, part) -> part.worldRect(holder(id).let { Offset(it.x / density, it.y / density) }) }
-    val bounds = pcbBounds(cards.values, layout.plate)
+    val bounds = layout.plate.worldRect()
+    val openingBranch by rememberSaveable(state.ownerId, focusBranch) { mutableStateOf(focusBranch ?: initialSelection) }
+    val navigation = rememberAndroidPcbNavigation(state.ownerId, openingBranch, layout,
+        bounds, viewportSize, density, canvas, ready = !state.loading,
+        onBranch = { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it))) })
+    val (headers, headerBounds) = pcbLaneHeaders(layout, branchKeys, navigation, density)
     val edges = remember(visible, sockets) {
         SchemaEdges.edges(visible).map { PcbBoardEdge(it.fromId, it.toId, it) } + sockets.flatMap { (socket, rules) ->
             rules.map { PcbBoardEdge(CanvasIds.rule(it.id), socketKey(socket)) }
         }
     }
-    val copper = rememberBoardCopper(cards, edges, CanvasIds.ROOT, socketKeys.toSet())
+    val copper = rememberBoardCopper(cards, edges, CanvasIds.ROOT, socketKeys.toSet(), layout, lanes)
     val selected = state.canvasSelection
     val ancestors = remember(selected, edges) {
         val parent = edges.filter { it.editable?.kind == SchemaEdgeKind.TREE }.associateBy { it.to }
@@ -215,16 +264,9 @@ internal fun RouteCanvas(
             onIntent(RouteEditorIntent.SelectEdge(null))
         }
     }
-    LaunchedEffect(viewportSize, state.loading, focusBranch, centerRequest) {
-        if (state.loading || (centered && centerRequest == handledCenterRequest)) return@LaunchedEffect
-        val focus = focusBranch?.let(CanvasIds::rule)?.let(cards::get)
-        val fit = if (focus != null && centerRequest == 0) {
-            val directChildren = children[focusBranch].orEmpty().mapNotNull { cards[CanvasIds.rule(it.id)] }
-            pcbBounds(directChildren + focus)
-        } else bounds
-        val reserve = if (viewportSize.height > 180f * density) 51f * density else 0f
-        centered = frameBranch(canvas, viewportSize, listOf(fit.project(density)), 9f * density, bottom = reserve)
-        handledCenterRequest = centerRequest
+    LaunchedEffect(packet?.run) {
+        val chosen = packetNodes.lastOrNull()?.let(lanes::get)?.rootId
+        if (chosen != null) navigation.show(chosen, whole = true)
     }
     val selectedRule = selected?.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey)?.let { id -> visible.firstOrNull { it.id == id } }
     val screenFactor = canvas.viewport.scale * density
@@ -233,27 +275,30 @@ internal fun RouteCanvas(
     val screenEdges = copper.mapNotNull { (edge, path) -> edge.editable?.let { it to path.map { p -> p * screenFactor + origin } } }.toMap()
     val wiring = canvas.canvasMode == CanvasMode.Select && !state.routesLocked && !state.saving
     Column(modifier.fillMaxSize()) {
-        SchemaCanvasControls(canvas, onCenter = { centerRequest++ },
+        SchemaCanvasControls(canvas, onCenter = { navigation.show(null) }, frameLabel = "Вся плата",
             onAlign = if (state.routesLocked || state.saving) null else ({
                 if (state.layout.keys.any { it.startsWith("pin:") }) onIntent(RouteEditorIntent.ClearPins)
-                centerRequest++
+                navigation.show(navigation.active)
             }), modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding),
-            zoomAnchor = boardZoomAnchor(canvas, viewportSize, selected?.let(cards::get), density), wiring = !state.routesLocked)
+            zoomAnchor = boardZoomAnchor(canvas, viewportSize, selected?.let(cards::get), density),
+            wiring = !state.routesLocked, afterZoom = navigation::constrain)
+        RoutePcbBranchRack(branchKeys, navigation.active, { navigation.pick(it) })
         if (state.cycleRejected) Text(stringResource(R.string.route_cycle), color = MaterialTheme.colorScheme.error,
             modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding))
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { viewportSize = it }
             .pcbEdgeInput(screenCards.values.toList(), screenEdges, !wiring, state.selectedEdge) {
                 onIntent(RouteEditorIntent.SelectEdge(it))
             }) {
-            PcbBoardLayer(canvas, density, bounds, copper, lit, playback) { progress.value }
-            SchemaCanvas(canvas, nodes, Modifier.fillMaxSize().testTag("expert-branch-map"))
+            PcbBoardLayer(canvas, density, bounds, layout, navigation.active, copper, lit, playback) { progress.value }
+            SchemaCanvas(canvas, nodes + headers, Modifier.fillMaxSize().testTag("expert-branch-map"), navigation,
+                cards.mapValues { (_, card) -> card.project(density) } + headerBounds)
             if (wiring) PcbWirePorts(screenCards, selected, viewportSize) {
                 val applied = CanvasGraph.applyLinks(state.nodes, setOf(it))
                 if (applied.nodes != state.nodes || applied.rejectedCycle || applied.rejectedTerminal) {
                     onIntent(RouteEditorIntent.ApplyGraph(applied.nodes, applied.rejectedCycle, applied.rejectedTerminal))
                 }
             }
-            if (viewportSize.height > 180f * density) {
+            if (navigation.active == null && viewportSize.height > 180f * density) {
                 BoardOverview(canvas, cards.values.map { it.project(density) }, viewportSize,
                     Modifier.align(Alignment.BottomEnd).padding(6.dp).size(95.dp, 57.dp))
             }
@@ -288,21 +333,30 @@ private fun socketKey(socket: PcbSocket): String = "socket:" + socket.name
 
 /** A deliberate long press moves the part without changing traffic precedence. */
 @Composable
-private fun Modifier.boardDrag(key: String, node: CanvasNodeState, locked: Boolean, onIntent: (RouteEditorIntent) -> Unit): Modifier {
+private fun Modifier.boardDrag(
+    key: String, node: CanvasNodeState, storage: Offset, zoom: () -> Float,
+    locked: Boolean, onIntent: (RouteEditorIntent) -> Unit,
+): Modifier {
     val send by rememberUpdatedState(onIntent)
+    val scale by rememberUpdatedState(zoom)
     if (locked) return this
-    return pointerInput(key, node) {
+    return pointerInput(key, node, storage) {
         var start = Offset.Zero
         detectDragGesturesAfterLongPress(
             onDragStart = { start = Offset(node.x, node.y); send(RouteEditorIntent.SelectCanvas(key)) },
             onDragCancel = { node.x = start.x; node.y = start.y },
             onDragEnd = {
-                if (node.x != start.x || node.y != start.y) send(RouteEditorIntent.PinNode(key, CanvasPoint(node.x / density, node.y / density)))
+                if (node.x != start.x || node.y != start.y) {
+                    val saved = storage + (Offset(node.x, node.y) - start) / density
+                    send(RouteEditorIntent.PinNode(key, CanvasPoint(saved.x.coerceIn(-100000f, 100000f),
+                        saved.y.coerceIn(-100000f, 100000f))))
+                }
             }
         ) { change, amount ->
             change.consume()
-            node.x = (node.x + amount.x).coerceIn(-100000f * density, 100000f * density)
-            node.y = (node.y + amount.y).coerceIn(-100000f * density, 100000f * density)
+            val next = Offset(node.x, node.y) + amount / scale()
+            node.x = next.x
+            node.y = next.y
         }
     }
 }

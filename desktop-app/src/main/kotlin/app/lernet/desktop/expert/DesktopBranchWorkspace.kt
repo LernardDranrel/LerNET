@@ -277,6 +277,7 @@ internal fun DesktopBranchWorkspace(
                                     packet = packet, layoutEnabled = layoutEnabled,
                                     openChannel = { id -> openChannel(id); openInspector() }, move = move,
                                     arrange = { arrange(); cameraRequest++ },
+                                    onBranch = { onSelect(it) },
                                     modifier = Modifier.fillMaxSize()
                                 ) }
                             }

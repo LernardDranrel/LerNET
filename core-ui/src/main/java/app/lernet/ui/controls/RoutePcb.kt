@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -40,7 +43,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lernet.routing.ConditionKind
@@ -90,32 +96,42 @@ enum class PcbSocket(val mark: String, val caption: String, val light: Color) {
     }
 }
 
-data class PcbRuleReadout(val face: PcbRuleFace, val condition: String, val value: String)
+data class PcbConditionRow(val label: String, val value: String)
+data class PcbRuleReadout(val face: PcbRuleFace, val logic: String, val rows: List<PcbConditionRow>)
+data class PcbRulePanel(val title: String, val readout: PcbRuleReadout)
 
-fun pcbRuleReadout(conditions: RuleConditions, otherwise: Boolean, children: Int, firstType: String?): PcbRuleReadout {
-    val face = PcbRuleFace.forRule(conditions, otherwise, children > 0)
-    val network = conditions.blocks.singleOrNull()?.connection
-    val condition = when {
-        otherwise -> "Правило"
-        network?.transport == "wifi" -> "Wi-Fi"
-        network?.transport == "ethernet" -> "Ethernet"
-        network?.transport == "cellular" -> "SIM"
-        conditions.blocks.size > 1 -> face.label
-        conditions.blocks.isEmpty() && children > 0 -> "Развилка"
-        else -> firstType ?: face.label
+fun pcbRuleReadout(
+    conditions: RuleConditions,
+    otherwise: Boolean,
+    children: List<String>,
+): PcbRuleReadout {
+    val face = PcbRuleFace.forRule(conditions, otherwise, children.isNotEmpty())
+    return when {
+        otherwise -> PcbRuleReadout(face, "ИНАЧЕ", listOf(PcbConditionRow("Вход", "Остальной трафик")))
+        conditions.blocks.isEmpty() && children.isNotEmpty() -> PcbRuleReadout(face, "ИЛИ · любая подветка",
+            children.mapIndexed { index, name -> PcbConditionRow((index + 1).toString(), name) })
+        conditions.blocks.isEmpty() -> PcbRuleReadout(face, "УСЛОВИЯ", listOf(PcbConditionRow("Правило", "Не задано")))
+        else -> {
+            val logic = when {
+                conditions.blocks.size == 1 -> "УСЛОВИЕ"
+                conditions.join == MatchJoin.AND -> "И · все условия"
+                else -> "ИЛИ · любое условие"
+            }
+            PcbRuleReadout(face, logic, conditions.blocks.map { block ->
+                val label = when (block.kind) {
+                    ConditionKind.DOMAIN -> "Домен"
+                    ConditionKind.GEOIP -> "Страна"
+                    ConditionKind.PRIVATE -> "Частная"
+                    ConditionKind.CIDR -> "Подсеть"
+                    ConditionKind.APP -> "Прилож."
+                    ConditionKind.PROCESS -> "Процесс"
+                    ConditionKind.CONNECTION_NETWORK -> "Сеть"
+                }
+                val value = block.displayValues().joinToString(" · ").ifBlank { "Не задано" }
+                PcbConditionRow(label, value)
+            })
+        }
     }
-    val value = when {
-        otherwise -> "Ост. трафик"
-        network != null -> network.ssid.ifBlank { network.profileName }.ifBlank { network.adapterName }
-            .ifBlank { network.subscriptionName }.ifBlank { network.simSlot?.let { "Слот $it" }.orEmpty() }
-            .ifBlank { network.caption() }
-        conditions.blocks.size > 1 -> "${conditions.blocks.size} усл. · " +
-            if (conditions.join == MatchJoin.AND) "И" else "ИЛИ"
-        conditions.blocks.size == 1 -> conditions.blocks.single().displayValues().joinToString(", ").ifBlank { "Не задано" }
-        children > 0 -> "ИЛИ · $children"
-        else -> "Не задано"
-    }
-    return PcbRuleReadout(face, condition, value)
 }
 
 private val paper = Color(0xFFFFF3DC)
@@ -137,94 +153,142 @@ private val logicBoard = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
 private val boardEdge = RoundedCornerShape(6.dp)
 
 /** The silk screen, glass and LEDs are registered to the corresponding features on the rendered plate. */
+private const val PANEL_EDGE = 13f
+private const val PANEL_VERTICAL = 11f
+private const val TITLE_GAP = 7f
+private const val CHIP_SIDE = 56f
+private const val CHIP_GAP = 8f
+private const val LCD_EDGE = 8f
+private const val LCD_TOP = 7f
+private const val ROW_SPACE = 4f
+private const val LABEL_GAP = 5f
+private const val FOLD_SPACE = 27f
+
+private val plateTitle = TextStyle(fontSize = 17.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold)
+private val plateLogic = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+private val plateLabel = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontFamily = FontFamily.Monospace)
+private val plateValue = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+
+private fun labelWidth(width: Float) = if (width >= 280f) 62f else 49f
+
+/** Height is calculated using the same styles and row widths as the LCD itself. */
+@Composable
+fun rememberPcbPanelHeight(): (PcbRulePanel, Float) -> Float {
+    val measure = rememberTextMeasurer(cacheSize = 128)
+    val density = LocalDensity.current
+    return androidx.compose.runtime.remember(measure, density) {
+        { panel, width ->
+            fun measured(text: String, style: TextStyle, available: Float): Float = with(density) {
+                measure.measure(text, style, constraints = Constraints(maxWidth = available.dp.roundToPx().coerceAtLeast(1)))
+                    .size.height.toDp().value
+            }
+            val title = measured(panel.title, plateTitle, width - 2 * PANEL_EDGE - FOLD_SPACE)
+            val glass = width - 2 * PANEL_EDGE - CHIP_SIDE - CHIP_GAP - 2 * LCD_EDGE
+            val label = labelWidth(width)
+            val rows = panel.readout.rows.sumOf { (key, value) ->
+                (maxOf(measured(key, plateLabel, label), measured(value, plateValue, glass - label - LABEL_GAP)) + ROW_SPACE + 2f).toDouble()
+            }.toFloat()
+            val lcd = measured(panel.readout.logic, plateLogic, glass) + 2 * LCD_TOP + ROW_SPACE + rows
+            ceil(2 * PANEL_VERTICAL + TITLE_GAP + title + maxOf(lcd, 58f) + 3f)
+        }
+    }
+}
+
 @Composable
 fun RoutePcbModule(
-    title: String, condition: String, value: String, exit: String, face: PcbRuleFace,
-    rank: String, enabled: Boolean, selected: Boolean, matched: Boolean, zoom: Float,
+    panel: PcbRulePanel,
+    exit: String,
+    rank: String,
+    enabled: Boolean,
+    selected: Boolean,
+    matched: Boolean,
     modifier: Modifier = Modifier,
     fold: @Composable (() -> Unit)? = null,
 ) {
-    val overview = zoom < .67f
-    val light = when (exit) {
-        PcbSocket.BLOCK.mark -> PcbSocket.BLOCK.light
-        PcbSocket.DIRECT.mark -> PcbSocket.DIRECT.light
-        else -> face.phosphor
+    val readout = panel.readout
+    val face = readout.face
+    val light = PcbSocket.entries.firstOrNull { it.mark == exit }?.light ?: face.phosphor
+    val board = when (face) {
+        PcbRuleFace.NETWORK -> Color(0xFF346852)
+        PcbRuleFace.DOMAIN -> Color(0xFF2C5D65)
+        PcbRuleFace.COUNTRY -> Color(0xFF634D62)
+        PcbRuleFace.LOGIC -> Color(0xFF425849)
+        PcbRuleFace.OTHERWISE -> Color(0xFF4F5751)
     }
     BoxWithConstraints(modifier.semantics {
         val fallback = if (face == PcbRuleFace.OTHERWISE) "Если ни одно условие на этом уровне не подошло" else ""
-        contentDescription = listOf(title, condition, value, exit, fallback, if (enabled) "" else "Отключено")
+        contentDescription = listOf(panel.title, readout.logic, exit, fallback, if (enabled) "" else "Отключено")
             .filter(String::isNotBlank).joinToString(". ")
-    }) {
-        val w = maxWidth
-        val h = maxHeight
-        val ratio = (w.value / RouteBoardLayout.RULE_WIDTH).coerceIn(.65f, 1f)
-        if (selected) {
-            Box(Modifier.offset(w * .01f, h * .03f).size(w * .98f, h * .93f)
-                .background(brass.copy(alpha = .14f), boardEdge).border(2.dp, brass, boardEdge))
-        }
-        val filter = if (!enabled) darkenedBoard else if (face == PcbRuleFace.LOGIC) logicBoard else null
-        Image(instrumentPlate("route-pcb-" + face.plate), null, Modifier.fillMaxSize(),
-            contentScale = ContentScale.FillBounds, colorFilter = filter)
-        if (!overview) {
-            Text(title, Modifier.offset(w * .12047f, h * .132f).size(w * .49f, h * .19f),
-                color = paper, fontWeight = FontWeight.Bold, fontSize = (17f * ratio).sp,
-                lineHeight = (18f * ratio).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(
-            Modifier.offset(w * .10945f, h * .37433f).size(w * .4937f, h * .31931f)
-                .background(Brush.verticalGradient(listOf(Color(0xFF1A3432), Color(0xFF0B201D))), RoundedCornerShape(2.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val step = 3.dp.toPx()
-                var y = 2.dp.toPx()
-                while (y < size.height) {
-                    drawLine(Color.Black.copy(alpha = .19f), Offset(0f, y), Offset(size.width, y), 1f)
-                    y += step
+    }.background(Brush.linearGradient(listOf(board.copy(alpha = .87f), board, Color(0xFF263D34))), boardEdge)
+        .border((if (selected) 2 else 1).dp, if (selected) brass else Color(0xFF829B8B), boardEdge)) {
+        val label = labelWidth(maxWidth.value)
+        Canvas(Modifier.matchParentSize()) {
+            val screw = 3.dp.toPx()
+            for (x in listOf(screw * 2, size.width - screw * 2)) {
+                for (y in listOf(screw * 2, size.height - screw * 2)) {
+                    val at = Offset(x, y)
+                    drawCircle(Color(0xFF283730), screw + 1.dp.toPx(), at)
+                    drawCircle(screws, screw, at)
+                    drawLine(lacquer, at - Offset(screw * .6f, screw * .45f), at + Offset(screw * .6f, screw * .45f), 1.dp.toPx())
                 }
             }
-            if (overview) {
-                val quick = when (face) {
-                    PcbRuleFace.NETWORK -> condition
-                    PcbRuleFace.COUNTRY -> value.substringBefore(',').take(6)
-                    PcbRuleFace.DOMAIN -> face.label
-                    PcbRuleFace.LOGIC -> when {
-                        "· ИЛИ" in value || value.startsWith("ИЛИ") -> "ИЛИ"
-                        value.endsWith("· И") -> "И"
-                        else -> "УСЛОВИЕ"
+            val contact = 51.dp.toPx()
+            repeat(3) { pin ->
+                val y = contact + (pin - 1) * 5.dp.toPx()
+                drawLine(brass, Offset(0f, y), Offset(8.dp.toPx(), y), 2.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        Column(Modifier.fillMaxSize().padding(horizontal = PANEL_EDGE.dp, vertical = PANEL_VERTICAL.dp)) {
+            Text(panel.title, Modifier.fillMaxWidth().padding(end = FOLD_SPACE.dp), color = paper, style = plateTitle)
+            Spacer(Modifier.height(TITLE_GAP.dp))
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP.dp)) {
+                val glassShape = RoundedCornerShape(3.dp)
+                Box(Modifier.weight(1f).fillMaxHeight().background(
+                    Brush.linearGradient(listOf(Color(0xFF142D27), Color(0xFF0D201B))), glassShape)
+                    .border(1.dp, Color(0xFF9AA587), glassShape)) {
+                    Canvas(Modifier.matchParentSize()) {
+                        var y = 2.dp.toPx()
+                        while (y < size.height - 2.dp.toPx()) {
+                            drawLine(Color.Black.copy(alpha = .20f), Offset(2.dp.toPx(), y),
+                                Offset(size.width - 2.dp.toPx(), y), 1f)
+                            y += 3.dp.toPx()
+                        }
                     }
-                    PcbRuleFace.OTHERWISE -> exit.ifBlank { face.label }
-                }
-                LcdText(if (enabled) quick else "ПАУЗА", light, 19.5f * ratio, Modifier.padding(horizontal = 2.dp))
-            } else {
-                Column(Modifier.fillMaxWidth().padding(horizontal = w * .022f), verticalArrangement = Arrangement.Center) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        LcdText(condition, Color(0xFFC6D6C3), 10f * ratio, Modifier.weight(1f))
-                        if (enabled) LcdText(exit, light, 10f * ratio)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = LCD_EDGE.dp, vertical = LCD_TOP.dp)) {
+                        Text(readout.logic, color = brass, style = plateLogic)
+                        Spacer(Modifier.height(ROW_SPACE.dp))
+                        for ((key, value) in readout.rows) {
+                            Row(Modifier.fillMaxWidth().padding(vertical = (ROW_SPACE / 2f).dp),
+                                horizontalArrangement = Arrangement.spacedBy(LABEL_GAP.dp)) {
+                                Text(key, Modifier.width(label.dp), color = Color(0xFFA8C6B9), style = plateLabel)
+                                Text(value, Modifier.weight(1f), color = face.phosphor, style = plateValue)
+                            }
+                        }
                     }
-                    LcdText(value, face.phosphor, 13f * ratio)
+                }
+                Column(Modifier.width(CHIP_SIDE.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Image(instrumentPlate("route-pcb-chip-" + face.plate), null, Modifier.fillMaxWidth().height(43.dp),
+                        contentScale = ContentScale.Fit)
+                    Row(Modifier.fillMaxWidth().background(Color(0xFF182A24), RoundedCornerShape(3.dp))
+                        .padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+                        Canvas(Modifier.size(6.dp)) {
+                            if (matched) drawCircle(Brush.radialGradient(listOf(brass, Color.Transparent),
+                                center, size.width), size.width)
+                            drawCircle(light.copy(alpha = if (enabled) .95f else .32f))
+                        }
+                        LcdText(exit, light, 9.5f)
+                    }
                 }
             }
         }
-        Canvas(Modifier.fillMaxSize()) {
-            fun lamp(x: Float, color: Color, on: Boolean) {
-                val center = Offset(size.width * x, size.height * .72744f)
-                val radius = size.width * .020f
-                if (on) drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .66f), color.copy(alpha = 0f)),
-                    center, radius * 2.45f), radius * 2.45f, center)
-                drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF7DD), color, Color(0xFF70563A)),
-                    center - Offset(radius * .28f, radius * .32f), radius * 1.4f),
-                    radius, center, alpha = if (on) .98f else .24f)
+        if (fold != null) Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)) { fold() }
+        else if (rank.isNotBlank()) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 7.dp)
+                .background(Color(0xFF22392E), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 2.dp)) {
+                LcdText(rank, paper, 9f)
             }
-            lamp(.76614f, light, enabled)
-            lamp(.84173f, Color(0xFFFFE195), matched)
         }
-        if (rank.isNotBlank()) {
-            Box(Modifier.background(Color(0xFF21372C), boardEdge).border(1.dp, Color(0xFF758B72), boardEdge)
-                .padding(horizontal = 4.dp, vertical = 1.dp)) { LcdText(rank, paper, 12f) }
-        }
-        if (overview) RoutePcbCaption(title, selected, zoom, Modifier.align(Alignment.TopCenter).offset(y = h + 1.dp).width(w * .96f))
-        if (fold != null) Box(Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 7.dp)) { fold() }
     }
 }
 
@@ -236,17 +300,6 @@ private fun LcdText(text: String, ink: Color, size: Float, modifier: Modifier = 
 }
 
 @Composable
-private fun RoutePcbCaption(title: String, selected: Boolean, zoom: Float, modifier: Modifier) {
-    val labelSize = (11f / zoom.coerceAtLeast(.27f)).coerceAtMost(35f)
-    Box(modifier.background(Color(0xFF152B22), boardEdge)
-        .border(1.dp, if (selected) brass else Color(0xFF6F826B), boardEdge)
-        .padding(horizontal = 3.dp, vertical = 1.dp), contentAlignment = Alignment.Center) {
-        Text(title, color = if (selected) brass else paper, fontSize = labelSize.sp, lineHeight = (labelSize + 1f).sp,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
 fun RoutePcbMini(face: PcbRuleFace, enabled: Boolean, modifier: Modifier = Modifier) {
     val filter = if (!enabled) darkenedBoard else if (face == PcbRuleFace.LOGIC) logicBoard else null
     Image(instrumentPlate("route-pcb-" + face.plate), null, modifier.size(34.dp, 21.dp),
@@ -255,14 +308,11 @@ fun RoutePcbMini(face: PcbRuleFace, enabled: Boolean, modifier: Modifier = Modif
 
 @Composable
 fun RoutePcbTerminal(
-    title: String, socket: PcbSocket?, enabled: Boolean, selected: Boolean, matched: Boolean, zoom: Float,
+    title: String, socket: PcbSocket?, enabled: Boolean, selected: Boolean, matched: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val light = socket?.light ?: PcbSocket.VPN.light
-    val overview = zoom < .67f
-    val far = zoom < .46f
-    BoxWithConstraints(modifier.semantics { contentDescription = title }) {
-      Row(Modifier.fillMaxSize()
+    Row(modifier.semantics { contentDescription = title }
         .background(Brush.linearGradient(listOf(Color(0xFF4B624B), Color(0xFF273E32), Color(0xFF1D3028))), boardEdge)
         .border((if (selected) 2 else 1).dp, if (selected) brass else Color(0xFF7D8F6E), boardEdge)
         .padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -277,15 +327,11 @@ fun RoutePcbTerminal(
                 drawCircle(light.copy(alpha = if (matched) .96f else if (enabled) .50f else .17f), radius)
             }
         }
-        if (far) {
-            LcdText(socket?.mark ?: "ВХОД", light, if (socket == null) 23f else 20f)
-        } else if (!overview) {
+        Column(Modifier.weight(1f)) {
+            LcdText(socket?.mark ?: "Вход на плату", light, 9.5f)
             Text(title, color = paper, fontSize = 14.sp, lineHeight = 16.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
         }
-      }
-      if (overview && !far) RoutePcbCaption(title, selected, zoom,
-          Modifier.align(Alignment.TopCenter).offset(y = maxHeight + 1.dp).width(maxWidth * .97f))
     }
 }
 
@@ -383,17 +429,18 @@ fun DrawScope.drawPcbPulse(path: List<Offset>, unit: Float, progress: Float) {
     drawCircle(Color(0xFFFFEDB9), radius, at)
 }
 
-fun DrawScope.drawPcbCopper(points: List<Offset>, unit: Float, lit: Boolean) {
+fun DrawScope.drawPcbCopper(points: List<Offset>, unit: Float, lit: Boolean, tentative: Boolean = false) {
     if (points.size < 2) return
     val p = unit.coerceAtLeast(.07f)
     val path = pcbPath(points, 12f * p)
-    fun ink(color: Color, width: Float) = drawPath(path, color,
-        style = Stroke(width * p, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    val dash = if (tentative && lit) PathEffect.dashPathEffect(floatArrayOf(8f * p, 5f * p)) else null
+    fun ink(color: Color, width: Float, pattern: PathEffect? = null) = drawPath(path, color,
+        style = Stroke(width * p, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = pattern))
     if (lit) {
         ink(Color(0xED352F20), 7.4f)
         ink(Color(0x95F8B86D), 5f)
-        ink(Color(0xFCFFD392), 2.6f)
-        ink(Color(0xD6FFECB7), .90f)
+        ink(Color(0xFCFFD392), 2.6f, dash)
+        ink(Color(0xD6FFECB7), .90f, dash)
     } else {
         ink(Color(0xDE192A1C), 6f)
         ink(Color(0xC7A97149), 3.65f)

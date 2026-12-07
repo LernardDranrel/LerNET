@@ -4,6 +4,8 @@ import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
+import app.lernet.ui.controls.PcbBranchKey
+import app.lernet.routing.RouteBoardLayout
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -38,26 +40,15 @@ import kotlin.math.roundToInt
 internal data class RouteMapOverview(
     val cards: Map<String, Rect>,
     val edges: List<Pair<String, String>>,
-    val origin: String,
     val selected: String,
     val dragging: Boolean,
-) {
-    fun fit(bounds: Rect, viewport: IntSize, density: Float, readable: Boolean): RouteCanvasTransform {
-        val width = (viewport.width / density - 32f).coerceAtLeast(1f)
-        val hasMiniature = viewport.width > 440 * density && viewport.height > 230 * density
-        val height = (viewport.height / density - if (hasMiniature) 100f else 25f).coerceAtLeast(1f)
-        val whole = minOf(1.25f, width / bounds.width.coerceAtLeast(1f), height / bounds.height.coerceAtLeast(1f))
-        val zoom = if (readable) maxOf(.90f, whole) else whole
-        val anchor = cards[selected] ?: cards.getValue(origin)
-        fun center(low: Float, high: Float, extent: Float, target: Float): Float {
-            val half = extent / (2 * zoom)
-            return if (high - low <= 2 * half) (high + low) / 2 else target.coerceIn(low + half, high - half)
-        }
-        val point = Offset(center(bounds.left, bounds.right, width, anchor.center.x), center(bounds.top, bounds.bottom, height, anchor.center.y))
-        val reserve = if (hasMiniature) 38f * density else 4f * density
-        return RouteCanvasTransform(zoom, Offset(viewport.width / 2f, viewport.height / 2f - reserve) - point * (zoom * density))
-    }
-}
+    val layout: RouteBoardLayout,
+    val branches: List<PcbBranchKey>,
+    val initialBranch: String?,
+    val probeRun: Int?,
+    val probeBranch: String?,
+    val onBranch: (String) -> Unit,
+)
 
 @Composable
 internal fun BoxScope.RouteMapMiniature(
@@ -115,11 +106,11 @@ internal fun RouteMapToolbar(zoom: Float, onZoom: (Float) -> Unit, onFit: () -> 
             InstrumentIconKey({ onZoom(1.2f) }, key) { KeyIcon(KeyGlyph.Add, description = "Увеличить масштаб") }
         }
         if (compact) InstrumentIconKey(onFit, Modifier.align(Alignment.Center).size(36.dp).testTag("branch-map-fit")) {
-            KeyIcon(KeyGlyph.FitView, description = "Вписать")
+            KeyIcon(KeyGlyph.FitView, description = "Вся плата")
         } else InstrumentAuxKey(onFit, Modifier.align(Alignment.Center).testTag("branch-map-fit")) {
             KeyIcon(KeyGlyph.FitView, Modifier.size(15.dp))
             Spacer(Modifier.width(5.dp))
-            Text("Вписать")
+            Text("Вся плата")
         }
         if (onArrange != null) InstrumentAuxKey(onArrange, Modifier.align(Alignment.CenterEnd).testTag("branch-map-arrange")) {
             Text("Уложить")

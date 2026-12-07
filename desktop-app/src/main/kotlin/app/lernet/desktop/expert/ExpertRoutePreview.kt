@@ -264,12 +264,11 @@ internal fun ExpertRoutePreview(
                     shownScope = it
                 }
                 val graphState = state.copy(draft = selectedPolicy, selectedScope = shownScope)
-                ExpertGraph(ExpertPolicyEditing.tree(selectedPolicy, shownScope), graphState, null,
-                    Modifier.fillMaxWidth().height(380.dp), select = {}, channelEdit = {}, defaultEdit = {},
+                ExpertGraph(ExpertPolicyEditing.tree(selectedPolicy, shownScope), graphState,
+                    Modifier.fillMaxWidth().height(380.dp),
                     highlightedNodeIds = shownNodes, highlightedRoot = !showRecorded && (preview?.confidence == PolicyPreviewConfidence.MATCHED || selectedCandidate != null),
                     highlightedDefaultTarget = !showRecorded && (preview?.confidence == PolicyPreviewConfidence.MATCHED && preview?.nodeIds?.isEmpty() == true ||
-                        selectedCandidate?.rule?.nodeIds?.isEmpty() == true), possiblePath = selectedCandidate != null,
-                    readOnly = true)
+                        selectedCandidate?.rule?.nodeIds?.isEmpty() == true), possiblePath = selectedCandidate != null)
                 if (!showRecorded && preview?.confidence == PolicyPreviewConfidence.MATCHED) preview?.scopes.orEmpty().distinct().forEach { scope ->
                     InstrumentAuxKey(onClick = { onIntent(ExpertIntent.SelectScope(scope)); openRoutes() }) {
                         Text("Редактировать: ${ExpertPolicyEditing.scopeName(scope, state)}")

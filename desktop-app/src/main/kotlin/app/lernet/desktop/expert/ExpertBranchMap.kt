@@ -5,14 +5,19 @@ import app.lernet.ui.controls.KeyIcon
 
 import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.LocalInstrumentMotionReduced
+import app.lernet.ui.controls.PcbBranchKey
+import app.lernet.ui.controls.PcbRulePanel
 import app.lernet.ui.controls.PcbProbeResult
 import app.lernet.ui.controls.PcbSocket
 import app.lernet.ui.controls.RoutePcbModule
 import app.lernet.ui.controls.RoutePcbTerminal
 import app.lernet.ui.controls.drawPcbCopper
 import app.lernet.ui.controls.drawPcbPulse
+import app.lernet.ui.controls.clampPcbMount
+import app.lernet.ui.controls.pcbBoardTrack
+import app.lernet.ui.controls.pcbRect
 import app.lernet.ui.controls.pcbRuleReadout
-import app.lernet.ui.controls.routePcbCopper
+import app.lernet.ui.controls.rememberPcbPanelHeight
 
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.Animatable
@@ -41,6 +46,7 @@ import app.lernet.desktop.RouteEditorPositioned
 import app.lernet.desktop.RouteMapOverview
 import app.lernet.desktop.routeEditorDrag
 import app.lernet.routing.BoardPart
+import app.lernet.routing.BoardShift
 import app.lernet.routing.RouteBoardLayout
 import app.lernet.routing.RouteLayoutNode
 import app.lernet.routing.RouteTreeLayout
@@ -96,6 +102,10 @@ internal fun RuleBranchMap(
     highlighted: Set<String>, packet: PcbProbeResult?, layoutEnabled: Boolean,
     arrange: () -> Unit,
     modifier: Modifier = Modifier,
+    highlightInput: Boolean = false,
+    tentative: Boolean = false,
+    foldEnabled: Boolean = true,
+    onBranch: (PolicyNode) -> Unit = {},
 ) {
     val density = LocalDensity.current.density
     val rootKey = focusId?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
@@ -105,6 +115,13 @@ internal fun RuleBranchMap(
     // Keep saved coordinates relative to the complete tree even when a branch is folded.
     val original = remember(branches) {
         RouteTreeLayout.vertical(branches.ordered.map { RouteLayoutNode(it.id, it.parentId) }, 274f, 146f)
+    }
+    val ruleMounts = remember(tree.positions, original) {
+        original.nodes.mapNotNull { (id, point) ->
+            tree.positions[PolicyCanvasKeys.node(id)]?.takeIf(PolicyCanvasPoint::isValid)?.let {
+                id to BoardShift(it.y - point.y, it.x - point.x)
+            }
+        }.toMap()
     }
     var dragging by remember(tree.scope, focusId) { mutableStateOf<String?>(null) }
     var revealChild by remember(tree.scope, focusId) { mutableStateOf<String?>(null) }
@@ -139,8 +156,25 @@ internal fun RuleBranchMap(
         }
     }
     val outletByKey = outlets.associateBy(BoardOutlet::id)
-    val layout = remember(visible, focusId, outlets.size) {
-        RouteBoardLayout.arrange(visible.map { RouteLayoutNode(it.id, it.parentId) }, focusId, outlets.size, compact = false)
+    val panels = remember(visible, branches) {
+        visible.associate { node ->
+            node.id to PcbRulePanel(policyNodeTitle(node), pcbRuleReadout(node.conditions, PolicyOtherwise.isOtherwise(node),
+                branches.children[node.id].orEmpty().filterNot(PolicyNode::detached).map(::policyNodeTitle)))
+        }
+    }
+    val panelHeight = rememberPcbPanelHeight()
+    val layout = remember(visible, focusId, outlets.size, panels, panelHeight, ruleMounts) {
+        RouteBoardLayout.arrange(visible.map { node -> RouteLayoutNode(node.id, node.parentId.takeUnless { node.detached }) },
+            focusId, outlets.size, compact = false, mounted = ruleMounts) { id, width ->
+            panelHeight(panels.getValue(id), width)
+        }
+    }
+    val boardLanes = remember(layout) {
+        layout.rules.keys.mapNotNull { id -> layout.laneFor(id)?.let { PolicyCanvasKeys.node(id) to it } }.toMap()
+    }
+    val branchKeys = remember(layout, panels, branches) {
+        layout.lanes.mapIndexed { index, lane -> PcbBranchKey(lane.rootId, panels.getValue(lane.rootId).title,
+            if (PolicyOtherwise.isOtherwise(branches.byId.getValue(lane.rootId))) "—" else (index + 1).toString()) }
     }
     val outletRow = (original.nodes.values.maxOfOrNull { it.y } ?: original.root.y) + 146f
     val channelBaselines = channels.mapIndexed { i, c -> PolicyCanvasKeys.channel(c.id) to Offset(40f+i*274f, outletRow) }.toMap()
@@ -156,7 +190,8 @@ internal fun RuleBranchMap(
     }
     val cards = buildMap<String, Rect> {
         fun card(key: String, part: BoardPart) {
-            val shift = storedOffset(key) + if (key == dragging) dragDelta else Offset.Zero
+            val staticShift = if (key in boardLanes) Offset.Zero else clampPcbMount(storedOffset(key))
+            val shift = staticShift + if (key == dragging) dragDelta else Offset.Zero
             put(key, Rect(Offset(part.x, part.y) + shift, Size(part.width, part.height)))
         }
         card(rootKey, layout.input)
@@ -175,19 +210,14 @@ internal fun RuleBranchMap(
             c.nextChannel?.let(PolicyCanvasKeys::channel)?.takeIf(cards::containsKey)?.let { add(key to it) }
         }
     }
-    val plate = layout.plate
-    val bounds = Rect(
-        minOf(plate.x, cards.values.minOf { it.left } - 24f),
-        minOf(plate.y, cards.values.minOf { it.top } - 24f),
-        maxOf(plate.x + plate.width, cards.values.maxOf { it.right } + 24f),
-        maxOf(plate.y + plate.height, cards.values.maxOf { it.bottom } + 25f),
-    )
+    val bounds = layout.plate.pcbRect()
     val selectedKey = selectedChannel?.let(PolicyCanvasKeys::channel) ?: selectedId?.let(PolicyCanvasKeys::node) ?: PolicyCanvasKeys.ROOT
     val trail = remember(branches, selectedId) { branches.path(selectedId).mapTo(mutableSetOf()) { PolicyCanvasKeys.node(it.id) } }
-    val paths = remember(cards, edges, rootKey, outletByKey.keys) {
+    val paths = remember(cards, edges, rootKey, outletByKey.keys, layout, boardLanes) {
         val obstacles = cards.values.toList()
         edges.associateWith { (from, to) ->
-            routePcbCopper(cards.getValue(from), cards.getValue(to), obstacles, from == rootKey, to in outletByKey)
+            pcbBoardTrack(layout, cards.getValue(from), cards.getValue(to), boardLanes[from], boardLanes[to],
+                from == rootKey, to in outletByKey, obstacles)
         }
     }
     val packetNodes = packet?.preview?.nodeIds.orEmpty().filter(branches.byId::containsKey).map(PolicyCanvasKeys::node)
@@ -213,7 +243,10 @@ internal fun RuleBranchMap(
         return to in trail || PolicyCanvasKeys.nodeId(to) in highlighted ||
             (to in outletByKey && (from == selectedKey || PolicyCanvasKeys.nodeId(from) in highlighted))
     }
-    val overview = RouteMapOverview(cards, edges, rootKey, selectedKey, dragging != null)
+    val initiallyHighlighted = visible.firstOrNull { it.id in highlighted }?.id?.let(layout::laneFor)?.rootId
+    val overview = RouteMapOverview(cards, edges, selectedKey, dragging != null, layout,
+        branchKeys, boardLanes[selectedKey]?.rootId ?: initiallyHighlighted, packet?.run,
+        packetNodes.lastOrNull()?.let(boardLanes::get)?.rootId, { id -> branches.byId[id]?.let(onBranch) })
     RouteEditorCanvas(
         owner = Triple(tree.scope, focusId, cameraRequest), bounds = bounds,
         modifier = modifier.testTag("expert-branch-map"), overview = overview,
@@ -221,7 +254,7 @@ internal fun RuleBranchMap(
         reveal = cards[revealChild], onRevealed = { revealChild = null },
         connections = { transform ->
             for (edge in edges.sortedBy { lit(it) }) {
-                drawPcbCopper(paths.getValue(edge).map { transform.project(it, density) }, density * transform.zoom, lit(edge))
+                drawPcbCopper(paths.getValue(edge).map { transform.project(it, density) }, density * transform.zoom, lit(edge), tentative)
             }
             if (packetMatched && progress.value < 1f) {
                 val along = progress.value * packetEdges.size
@@ -264,6 +297,7 @@ internal fun RuleBranchMap(
                                 onCancel = { dragging = null },
                             )
                         val interact = when {
+                            !foldEnabled -> Modifier
                             channel != null -> Modifier.inspectorOrigin().selectable(selected, role = Role.Button) { openChannel(channel.id) }
                             outlet == null -> Modifier.inspectorOrigin().selectable(selected, role = Role.Button) { select(node) }
                             else -> Modifier
@@ -272,16 +306,14 @@ internal fun RuleBranchMap(
                             .testTag(if (key == rootKey) "branch-map-root" else "branch-map-node:${id ?: key}")
                             .then(drag).then(interact)
                         if (outlet != null || key == rootKey || node == null) {
-                            RoutePcbTerminal(title, outlet?.socket, true, selected, matched, transform.zoom, part)
+                            RoutePcbTerminal(title, outlet?.socket, true, selected, matched || key == rootKey && highlightInput, part)
                         } else {
                             val otherwise = PolicyOtherwise.isOtherwise(node)
-                            val type = node.conditions.blocks.firstOrNull()?.let { ExpertPolicyEditing.kindName(it.kind) }
-                            val readout = pcbRuleReadout(node.conditions, otherwise, kids.size, type)
                             val rank = if (otherwise) "↳" else branches.path(id).joinToString(".") { (it.sortIndex + 1).toString() }
-                            RoutePcbModule(title, readout.condition, readout.value,
-                                if (kids.isEmpty()) PcbSocket.forTarget(node.target).mark else "",
-                                readout.face, rank, node.enabled && inactiveReason(node) == null, selected, matched, transform.zoom, part,
-                                fold = if (kids.isEmpty()) null else ({
+                            RoutePcbModule(panels.getValue(node.id),
+                                if (kids.isEmpty()) PcbSocket.forTarget(node.target).mark else "ВЕТКИ",
+                                rank, node.enabled && inactiveReason(node) == null, selected, matched, part,
+                                fold = if (kids.isEmpty() || !foldEnabled) null else ({
                                     Box(Modifier.size(24.dp).clip(RoundedCornerShape(4.dp)).background(LightGuide.elevated)
                                         .clickable(role = Role.Button) {
                                             revealChild = if (open) null else PolicyCanvasKeys.node(kids.first().id)

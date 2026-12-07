@@ -169,7 +169,7 @@ fun <T> WorkspaceSectionKeys(items: List<T>, selected: T, title: (T) -> String, 
 }
 
 @Composable
-private fun RadioKey(label: String, latched: Boolean, enabled: Boolean, reducedMotion: Boolean,
+internal fun RadioKey(label: String, latched: Boolean, enabled: Boolean, reducedMotion: Boolean,
     style: TextStyle, modifier: Modifier, height: Dp, glyph: KeyGlyph?, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressing by source.collectIsPressedAsState()

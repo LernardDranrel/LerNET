@@ -45,7 +45,7 @@ class DesktopExpertV2Test {
                 nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == ExpertPage.ROUTES.title }
                     .config[SemanticsActions.OnClick].action!!.invoke()
                 frame()
-                val origin = clickable("Офисный маршрут").single { it.config.contains(SemanticsProperties.Selected) }
+                val origin = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:office" }
                 origin.config[SemanticsActions.RequestFocus].action!!.invoke()
                 frame()
                 origin.config[SemanticsActions.OnClick].action!!.invoke()
@@ -58,7 +58,8 @@ class DesktopExpertV2Test {
                 assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == "workspace_inspector" }).isEqualTo(width == 1440)
                 assertThat(clickable("Офисный маршрут").any { it.config.getOrNull(SemanticsProperties.Focused) == true }).isTrue()
                 if (width == 760) {
-                    clickable("Офисный маршрут").single().config[SemanticsActions.OnClick].action!!.invoke()
+                    nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:office" }
+                        .config[SemanticsActions.OnClick].action!!.invoke()
                     frame()
                     state.value = ExpertUiState(NetworkPolicy(), reducedMotion = true)
                     frame()

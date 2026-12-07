@@ -11,21 +11,46 @@ class RouteBoardLayoutTest {
     )
 
     @Test
-    fun `native placements use the approved board registration`() {
-        val wide = RouteBoardLayout.arrange(reference, null, 3, compact = false)
-        assertThat(wide.plate.width).isEqualTo(728f)
-        assertThat(wide.input).isEqualTo(BoardPart(264f, 31f, 182f, 61f))
-        assertThat(wide.rules.getValue("office").x).isEqualTo(42f)
-        assertThat(wide.rules.getValue("media").x).isEqualTo(399f)
-        assertThat(wide.rules.getValue("chat").x - wide.rules.getValue("video").x).isEqualTo(200f)
-        assertThat(wide.rules.getValue("chat").y - wide.rules.getValue("video").y).isEqualTo(17f)
+    fun `roots share a horizontal rail and each subtree has its own area`() {
+        for (compact in listOf(false, true)) {
+            val board = RouteBoardLayout.arrange(reference, null, 3, compact)
+            assertThat(board.lanes.map { it.rootId }).containsExactly("office", "media", "country", "otherwise").inOrder()
+            assertThat(board.input.y + board.input.height).isLessThan(board.inputRailY)
+            assertThat(board.lanes.map { it.plate.y }.distinct()).hasSize(1)
+            board.lanes.zipWithNext().forEach { (left, right) ->
+                assertThat(left.plate.x + left.plate.width).isLessThan(right.plate.x)
+            }
+            val media = board.laneFor("media")
+            for (id in listOf("video", "chat")) {
+                assertThat(board.laneFor(id)).isEqualTo(media)
+                assertThat(board.rules.getValue(id).x).isGreaterThan(board.rules.getValue("media").x)
+            }
+        }
+    }
 
-        val compact = RouteBoardLayout.arrange(reference, null, 3, compact = true)
-        assertThat(compact.plate.width).isEqualTo(565f)
-        assertThat(compact.rules.getValue("office").x).isEqualTo(36f)
-        assertThat(compact.rules.getValue("media").x).isEqualTo(317f)
-        assertThat(compact.rules.getValue("chat").x - compact.rules.getValue("video").x).isEqualTo(24f)
-        assertThat(compact.rules.getValue("chat").y).isGreaterThan(compact.rules.getValue("video").y + 90f)
+    @Test
+    fun `new condition rows move same lane descendants without shuffling other branches`() {
+        val short = RouteBoardLayout.arrange(reference, null, 3, compact = true) { _, _ -> 100f }
+        val tall = RouteBoardLayout.arrange(reference, null, 3, compact = true) { id, _ -> if (id == "media") 172f else 100f }
+        assertThat(tall.rules.getValue("media").height - short.rules.getValue("media").height).isEqualTo(72f)
+        assertThat(tall.rules.getValue("video").y - short.rules.getValue("video").y).isEqualTo(72f)
+        assertThat(tall.rules.getValue("chat").y - short.rules.getValue("chat").y).isEqualTo(72f)
+        assertThat(tall.rules.getValue("country")).isEqualTo(short.rules.getValue("country"))
+        assertThat(tall.laneFor("office")).isEqualTo(short.laneFor("office"))
+    }
+
+    @Test
+    fun `saved manual placement expands its section while respecting sibling space`() {
+        fun place(mounts: Map<String, BoardShift>) =
+            RouteBoardLayout.arrange(reference, null, 2, compact = true, mounted = mounts) { _, _ -> 100f }
+        val initial = place(emptyMap())
+        val moved = place(mapOf("video" to BoardShift(150f, 60f)))
+        assertThat(moved.rules.getValue("video").x - initial.rules.getValue("video").x).isEqualTo(150f)
+        assertThat(moved.rules.getValue("video").y - initial.rules.getValue("video").y).isEqualTo(60f)
+        val media = requireNotNull(moved.laneFor("video")).plate
+        val next = requireNotNull(moved.laneFor("country")).plate
+        assertThat(media.x + media.width).isLessThan(next.x)
+        assertThat(moved.rules.getValue("chat").y).isGreaterThan(moved.rules.getValue("video").y + 100f)
     }
 
     @Test

@@ -50,18 +50,18 @@ class ExpertOffscreenTest {
         val branches = DesktopRuleBranches(PolicyTree(PolicyScope.Device, rules))
         assertThat(branches.path("r60").map { it.id }).containsExactlyElementsIn(rules.map { it.id }).inOrder()
         assertThat(branches.visible("r59", emptySet()).single().id).isEqualTo("r60")
-        val size = androidx.compose.ui.unit.IntSize(760, 480)
+        val size = androidx.compose.ui.geometry.Size(760f, 480f)
         val bounds = androidx.compose.ui.geometry.Rect(0f, 0f, 16800f, 62f)
         val first = androidx.compose.ui.geometry.Rect(0f, 0f, 216f, 62f)
         val last = first.translate(androidx.compose.ui.geometry.Offset(16584f, 0f))
-        val map = app.lernet.desktop.RouteMapOverview(mapOf("root" to first, "r60" to last), emptyList(), "root", "r60", false)
-        val entry = map.fit(bounds, size, 1f, readable = true)
-        assertThat(entry.zoom).isAtLeast(.9f)
-        assertThat(entry.project(last.center, 1f).x).isAtLeast(0f)
-        assertThat(entry.project(last.center, 1f).x).isAtMost(size.width.toFloat())
-        val whole = map.fit(bounds, size, 1f, readable = false)
-        assertThat(whole.project(first.topLeft, 1f).x).isAtLeast(0f)
-        assertThat(whole.project(last.bottomRight, 1f).x).isAtMost(size.width.toFloat())
+        val entry = app.lernet.ui.controls.fitPcbCamera(bounds, last, size, 1f, fitHeight = false)
+        assertThat(entry.scale).isAtLeast(.9f)
+        val selected = entry.offset.x + last.center.x * entry.scale
+        assertThat(selected).isAtLeast(0f)
+        assertThat(selected).isAtMost(size.width)
+        val whole = app.lernet.ui.controls.fitPcbCamera(bounds, null, size, 1f, fitHeight = true)
+        assertThat(whole.offset.x + first.left * whole.scale).isAtLeast(0f)
+        assertThat(whole.offset.x + last.right * whole.scale).isAtMost(size.width)
     }
 
     @Test
@@ -85,6 +85,9 @@ class ExpertOffscreenTest {
             click(scene, "Схема")
             val view = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-open" }
             assertThat(view.config[SemanticsProperties.Selected]).isTrue()
+            repeat(3) { scene.render(0).close() }
+            val fit = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-fit" }
+            fit.config[SemanticsActions.OnClick].action!!.invoke()
             repeat(3) { scene.render(0).close() }
             val nodesBefore = nodes(scene)
             val root = nodesBefore.first { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-root" }

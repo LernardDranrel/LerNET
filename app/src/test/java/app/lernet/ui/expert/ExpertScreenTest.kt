@@ -235,7 +235,7 @@ class ExpertScreenTest {
             }
         }
         val component = rule.onNodeWithTag("branch-map-node:" + node.id)
-        val unit = component.fetchSemanticsNode().boundsInRoot.width / app.lernet.routing.RouteBoardLayout.RULE_WIDTH
+        val unit = rule.onNodeWithTag("expert-branch-map").fetchSemanticsNode().config[app.lernet.ui.routes.BoardPixelsPerUnit]
         component.performTouchInput {
             down(center)
             advanceEventTime(700)

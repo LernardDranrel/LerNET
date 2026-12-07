@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
@@ -56,6 +58,9 @@ import io.github.xingray.compose.infinitecanvas.CanvasMode
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
 import kotlin.math.roundToInt
+import kotlin.math.abs
+
+internal val BoardPixelsPerUnit = SemanticsPropertyKey<Float>("BoardPixelsPerUnit")
 
 /** One viewport, grid and touch engine for VPN, Expert and simulator graphs. */
 @Composable
@@ -81,7 +86,11 @@ internal fun rememberSchemaCanvasState(key: Any): InfiniteCanvasState {
 }
 
 @Composable
-internal fun SchemaCanvas(state: InfiniteCanvasState, nodes: List<CanvasNode>, modifier: Modifier = Modifier) {
+internal fun SchemaCanvas(
+    state: InfiniteCanvasState, nodes: List<CanvasNode>, modifier: Modifier = Modifier,
+    navigation: AndroidPcbNavigation? = null, pixelBounds: Map<String, Rect> = emptyMap(),
+) {
+    val current by rememberUpdatedState(navigation)
     val pinch = Modifier.pointerInput(state) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -91,26 +100,46 @@ internal fun SchemaCanvas(state: InfiniteCanvasState, nodes: List<CanvasNode>, m
                     val anchor = event.calculateCentroid(useCurrent = false)
                     zoomBoard(state, event.calculateZoom(), anchor)
                     state.viewport.offset += event.calculatePan()
+                    current?.constrain()
                     event.changes.forEach { it.consume() }
                 }
             } while (event.changes.any { it.pressed })
         }
     }
-    BoxWithConstraints(modifier.then(pinch)) {
+    val pan = Modifier.pointerInput(state) {
+        var traveled = Offset.Zero
+        var intent: Boolean? = null
+        detectDragGestures(onDragStart = {
+            traveled = Offset.Zero
+            intent = null
+        }, onDragEnd = {
+            if (intent == true && abs(traveled.x) >= 55.dp.toPx() && abs(traveled.x) > abs(traveled.y) * 1.4f) {
+                current?.step(if (traveled.x < 0f) 1 else -1)
+            }
+        }) { pointer, distance ->
+            pointer.consume()
+            traveled += distance
+            if (intent == null && traveled.getDistance() >= 5.dp.toPx()) {
+                intent = current?.canStep() == true && abs(traveled.x) > abs(traveled.y) * 1.4f
+            }
+            if (intent != true) {
+                state.viewport.offset += distance
+                current?.constrain()
+            }
+        }
+    }
+    val unit = LocalDensity.current.density * state.viewport.scale
+    BoxWithConstraints(modifier.then(pinch).then(pan).semantics { this[BoardPixelsPerUnit] = unit }) {
         val viewport = state.viewport
         val density = LocalDensity.current
         val screen = Rect(Offset.Zero, Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()))
         // Keep a margin for the board captions and the largest full-size plate.
         val nearby = screen.inflate(with(density) { 240.dp.toPx() } * viewport.scale)
-        Box(Modifier.matchParentSize().pointerInput(state) {
-            detectDragGestures { pointer, distance ->
-                pointer.consume()
-                state.viewport.offset += distance
-            }
-        })
         nodes.forEach { node ->
             val at = viewport.worldToScreen(Offset(node.state.x, node.state.y))
-            if (nearby.contains(at)) key(node.id) {
+            val visible = pixelBounds[node.id]?.let { screen.overlaps(it.project(viewport.scale, viewport.offset)) }
+                ?: nearby.contains(at)
+            if (visible) key(node.id) {
                 Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }
                     .graphicsLayer {
                         scaleX = viewport.scale
@@ -130,6 +159,7 @@ internal fun SchemaCanvasControls(
     modifier: Modifier = Modifier,
     overview: @Composable () -> Unit = {},
     wiring: Boolean = false,
+    afterZoom: () -> Unit = {},
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val compact = maxWidth < 480.dp || LocalDensity.current.fontScale > 1.3f
@@ -143,12 +173,12 @@ internal fun SchemaCanvasControls(
                     label = { KeyIcon(KeyGlyph.Branch, description = "Соединить платы") })
             }
             val zoomOutLabel = stringResource(R.string.expert_graph_zoom_out)
-            InstrumentIconKey({ zoomBoard(state, 0.8f, zoomAnchor) }, enabled = state.viewport.scale > BOARD_MIN_ZOOM,
+            InstrumentIconKey({ zoomBoard(state, 0.8f, zoomAnchor); afterZoom() }, enabled = state.viewport.scale > BOARD_MIN_ZOOM,
                 modifier = Modifier.testTag("branch-map-zoom-out").semantics { contentDescription = zoomOutLabel }) {
                 KeyIcon(KeyGlyph.Remove)
             }
             if (showPercentage) Text("${state.viewport.scalePercent}%", style = MaterialTheme.typography.labelLarge)
-            InstrumentIconKey({ zoomBoard(state, 1.25f, zoomAnchor) }, modifier = Modifier.testTag("branch-map-zoom-in"), enabled = state.viewport.scale < 2.65f) {
+            InstrumentIconKey({ zoomBoard(state, 1.25f, zoomAnchor); afterZoom() }, modifier = Modifier.testTag("branch-map-zoom-in"), enabled = state.viewport.scale < 2.65f) {
                 KeyIcon(KeyGlyph.Add, description = stringResource(R.string.expert_graph_zoom_in))
             }
             if (compact) {

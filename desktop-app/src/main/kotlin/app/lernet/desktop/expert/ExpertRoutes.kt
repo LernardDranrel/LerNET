@@ -6,42 +6,22 @@ import app.lernet.ui.controls.rememberSchemeFiles
 import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import app.lernet.desktop.RouteCanvasTransform
-import app.lernet.desktop.RouteEditorCanvas
-import app.lernet.desktop.RouteEditorNodeActions
-import app.lernet.desktop.RouteEditorNodeFace
-import app.lernet.desktop.RouteEditorPositioned
-import app.lernet.desktop.routeEditorDrag
 import app.lernet.desktop.routeEditorStateSaver
-import app.lernet.routing.RouteLayoutNode
-import app.lernet.routing.RouteTreeLayout
 import app.lernet.routing.policy.PolicyBranchEditing
 import app.lernet.routing.policy.PolicyCanvasKeys
-import app.lernet.routing.policy.PolicyCanvasPoint
 import app.lernet.routing.policy.PolicyChannel
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyOtherwise
@@ -292,220 +272,31 @@ internal fun ExpertRoutes(
 internal fun ExpertGraph(
     sourceTree: PolicyTree,
     state: ExpertUiState,
-    selectedId: String?,
     modifier: Modifier,
-    select: (PolicyNode) -> Unit,
-    channelEdit: (PolicyChannel) -> Unit,
-    defaultEdit: () -> Unit,
-    addChild: ((PolicyNode) -> Unit)? = null,
-    addRoot: (() -> Unit)? = null,
-    highlightedNodeIds: Set<String> = emptySet(),
-    selectedRoot: Boolean = false,
-    highlightedRoot: Boolean = false,
-    highlightedDefaultTarget: Boolean = false,
-    possiblePath: Boolean = false,
-    readOnly: Boolean = false,
-    updateLayout: (Map<String, PolicyCanvasPoint>, Boolean) -> Unit = { _, _ -> },
+    highlightedNodeIds: Set<String>,
+    highlightedRoot: Boolean,
+    highlightedDefaultTarget: Boolean,
+    possiblePath: Boolean,
 ) {
-    val tree = PolicyBranchEditing.displayTree(sourceTree)
-    val defaultNode = tree.nodes.first { it.parentId == null && !it.detached && PolicyOtherwise.isOtherwise(it) }
-    val highlightedNodes = if (highlightedDefaultTarget) highlightedNodeIds + defaultNode.id else highlightedNodeIds
-    val pathTone = if (possiblePath) ExpertColors.amber else ExpertColors.green
-    val density = LocalDensity.current.density
-    val positions = remember(tree.scope) { mutableStateMapOf<String, Offset>() }
-    var draggingKey by remember(tree.scope) { mutableStateOf<String?>(null) }
-    var aligning by remember(tree.scope) { mutableStateOf(false) }
-    LaunchedEffect(tree.positions) {
-        if (draggingKey == null) positions.clear()
-        aligning = false
+    val tree = remember(sourceTree) { PolicyBranchEditing.displayTree(sourceTree) }
+    val branches = remember(tree) { DesktopRuleBranches(tree) }
+    val defaultNode = branches.children[null].orEmpty().firstOrNull(PolicyOtherwise::isOtherwise)
+    val highlighted = if (highlightedDefaultTarget && defaultNode != null) highlightedNodeIds + defaultNode.id else highlightedNodeIds
+    val channels = state.draft.channels.filter { it.owner == tree.scope }.distinctBy { it.id }.map { channel ->
+        BoardChannel(channel.id, channel.name, ExpertPolicyEditing.targetName(channel.target, state),
+            tree.nodes.filter { it.target == PolicyTarget.Channel(channel.id) }.map(PolicyNode::id),
+            (channel.target as? PolicyTarget.Channel)?.id)
     }
-    fun position(key: String, automatic: Offset): Offset = positions[key]
-        ?: tree.positions[key]?.takeIf { !aligning && it.isValid() }?.let { Offset(it.x, it.y) } ?: automatic
-    fun drag(key: String, point: Offset, delta: Offset, transform: RouteCanvasTransform) {
-        val current = positions[key] ?: point
-        val next = current + transform.canvasDelta(delta, density)
-        positions[key] = Offset(
-            next.x.coerceIn(-PolicyCanvasPoint.MAX_COORDINATE, PolicyCanvasPoint.MAX_COORDINATE),
-            next.y.coerceIn(-PolicyCanvasPoint.MAX_COORDINATE, PolicyCanvasPoint.MAX_COORDINATE)
-        )
-    }
-    fun commitDrag() {
-        val point = draggingKey?.let { key -> positions[key]?.let { key to PolicyCanvasPoint(it.x, it.y) } }
-        if (point != null) updateLayout(mapOf(point), false)
-        draggingKey = null
-    }
-    fun cancelDrag() {
-        draggingKey?.let { positions.remove(it) }
-        draggingKey = null
-    }
-    val nodes = tree.nodes.sortedWith(compareBy<PolicyNode> { it.sortIndex }.thenBy { it.id })
-    val layout = remember(nodes) { RouteTreeLayout.vertical(nodes.map { RouteLayoutNode(it.id, it.parentId) }, 274f, 146f) }
-    val pointMap = layout.nodes.mapValues { (id, point) -> position(PolicyCanvasKeys.node(id), Offset(point.x, point.y)) }
-    val root = position(PolicyCanvasKeys.ROOT, Offset(layout.root.x, layout.root.y))
-    val channels = state.draft.channels.filter { it.owner == tree.scope }.distinctBy { it.id }
-    val highlightedChannels = mutableSetOf<String>()
-    fun collectChannels(target: PolicyTarget) {
-        var current = target
-        while (current is PolicyTarget.Channel && highlightedChannels.add(current.id)) {
-            val channelId = current.id
-            current = channels.firstOrNull { it.id == channelId }?.target ?: break
-        }
-    }
-    nodes.filter { it.id in highlightedNodes }.forEach { collectChannels(it.target) }
-    val channelTop = (pointMap.values.maxOfOrNull { it.y } ?: root.y) + 146f
-    val channelPoints = channels.mapIndexed { index, channel ->
-        channel.id to position(PolicyCanvasKeys.channel(channel.id), Offset(40f + index * 274f, channelTop))
-    }.toMap()
-    val points = pointMap.values + channelPoints.values + root
-    val bounds = Rect(points.minOf { it.x }, points.minOf { it.y }, points.maxOf { it.x } + 304f, points.maxOf { it.y } + 134f)
-    RouteEditorCanvas(
-        tree.scope, bounds, modifier.fillMaxSize(),
-        onArrange = if (readOnly) {
-            null
-        } else {
-            fun() {
-                positions.clear()
-                aligning = true
-                updateLayout(emptyMap(), true)
-            }
-        },
-        connections = { transform ->
-            fun px(point: Offset) = transform.project(point, density)
-            fun line(from: Offset, to: Offset, lane: Int = 0, highlighted: Boolean = false) {
-                val start = px(from + Offset(105f, 76f))
-                val end = px(to + Offset(105f, 0f))
-                val middle = if (end.y > start.y + 20.dp.toPx()) {
-                    (start.y + end.y) / 2f + lane * 3.dp.toPx()
-                } else {
-                    maxOf(start.y, end.y) + 18.dp.toPx() + lane * 8.dp.toPx()
-                }
-                val path = Path().apply {
-                    moveTo(start.x, start.y)
-                    lineTo(start.x, middle)
-                    lineTo(end.x, middle)
-                    lineTo(end.x, end.y)
-                }
-                drawPath(
-                    path, if (highlighted) pathTone else ExpertColors.border,
-                    style = Stroke(
-                        (if (highlighted) 2.5.dp else 1.5.dp).toPx(),
-                        pathEffect = if (highlighted && possiblePath) {
-                            PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))
-                        } else {
-                            null
-                        }
-                    )
-                )
-            }
-            nodes.forEach { node ->
-                pointMap[node.id]?.let { line(node.parentId?.let { pointMap[it] } ?: root, it, highlighted = node.id in highlightedNodes) }
-            }
-            nodes.forEachIndexed { index, node ->
-                val destination = (node.target as? PolicyTarget.Channel)?.id?.let { channelPoints[it] }
-                if (destination != null) pointMap[node.id]?.let { line(it, destination, index % 6, node.id in highlightedNodes) }
-            }
-            channels.forEachIndexed { index, channel ->
-                (channel.target as? PolicyTarget.Channel)?.id?.let { channelPoints[it] }?.let {
-                    line(channelPoints.getValue(channel.id), it, index, channel.id in highlightedChannels)
-                }
-            }
-        }, content = { transform ->
-            GraphCard(
-                root, transform, app.lernet.engine.text.SchemaWords.ROOT_TITLE, app.lernet.engine.text.SchemaWords.ROOT_SUBTITLE, selectedRoot, false, null,
-                defaultEdit, { drag(PolicyCanvasKeys.ROOT, root, it, transform) },
-                target = app.lernet.engine.text.SchemaWords.BRANCHING,
-                highlightTone = pathTone, onAdd = addRoot, draggable = !readOnly,
-                highlighted = highlightedRoot || highlightedNodes.isNotEmpty(),
-                onDragStart = { draggingKey = PolicyCanvasKeys.ROOT }, onDragEnd = ::commitDrag, onDragCancel = ::cancelDrag
-            )
-            nodes.forEach { node ->
-                val point = pointMap.getValue(node.id)
-                GraphCard(
-                    point, transform, policyNodeTitle(node), ExpertPolicyEditing.conditionSummary(node),
-                    selectedId == node.id, false,
-                    ExpertPolicyEditing.inactiveReason(node, tree, state)
-                        ?: if (!node.enabled) {
-                            "Выключена"
-                        } else if (node.detached) {
-                            "Отсоединена"
-                        } else {
-                            null
-                        },
-                    { select(node) }, { drag(PolicyCanvasKeys.node(node.id), point, it, transform) },
-                    target = policyNodeTargetLabel(node, tree, state),
-                    onAdd = if (canAddPolicyChild(node) && addChild != null) {
-                        fun() {
-                            addChild(node)
-                        }
-                    } else {
-                        null
-                    },
-                    highlightTone = pathTone, draggable = !readOnly, highlighted = node.id in highlightedNodes,
-                    onDragStart = { draggingKey = PolicyCanvasKeys.node(node.id) },
-                    onDragEnd = ::commitDrag, onDragCancel = ::cancelDrag
-                )
-            }
-            channels.forEach { channel ->
-                val point = channelPoints.getValue(channel.id)
-                GraphCard(
-                    point, transform, "Канал: ${channel.name}",
-                    "Входов: ${ExpertPolicyEditing.channelReferenceCount(state.draft, channel.id)}", false, true, null,
-                    { channelEdit(channel) }, { drag(PolicyCanvasKeys.channel(channel.id), point, it, transform) },
-                    target = ExpertPolicyEditing.targetName(channel.target, state),
-                    draggable = !readOnly,
-                    highlightTone = pathTone, highlighted = channel.id in highlightedChannels,
-                    onDragStart = { draggingKey = PolicyCanvasKeys.channel(channel.id) },
-                    onDragEnd = ::commitDrag, onDragCancel = ::cancelDrag
-                )
-            }
-        }
+    RuleBranchMap(
+        tree = tree, branches = branches,
+        targetName = { policyNodeTargetLabel(it, tree, state) },
+        inactiveReason = { ExpertPolicyEditing.inactiveReason(it, tree, state) },
+        focusId = null, selectedId = null, expanded = branches.children.keys.filterNotNull().toSet(),
+        collapsedOrigin = false, cameraRequest = highlighted.hashCode(), select = {}, fold = {}, move = { _, _ -> },
+        channels = channels, selectedChannel = null, openChannel = {}, highlighted = highlighted,
+        packet = null, layoutEnabled = false, arrange = {}, modifier = modifier,
+        highlightInput = highlightedRoot, tentative = possiblePath, foldEnabled = false,
     )
-}
-
-@Composable
-private fun GraphCard(
-    point: Offset,
-    transform: RouteCanvasTransform,
-    title: String,
-    description: String,
-    selected: Boolean,
-    channel: Boolean,
-    inactive: String?,
-    onClick: () -> Unit,
-    onDrag: (Offset) -> Unit,
-    target: String = "Путь по умолчанию",
-    onDragEnd: () -> Unit = {},
-    onDragStart: () -> Unit = {},
-    onDragCancel: () -> Unit = {},
-    onAdd: (() -> Unit)? = null,
-    draggable: Boolean = true,
-    highlighted: Boolean = false,
-    highlightTone: androidx.compose.ui.graphics.Color = ExpertColors.green,
-) {
-    val tone = when {
-        inactive != null -> ExpertColors.muted
-        channel -> ExpertColors.amber
-        else -> ExpertColors.blue
-    }
-    RouteEditorPositioned(point, transform) {
-        RouteEditorNodeActions(selected, onAdd) {
-            RouteEditorNodeFace(
-                title, inactive ?: description, target, tone, selected,
-                Modifier.then(
-                    if (draggable) {
-                        Modifier.routeEditorDrag(title, transform.zoom, { onDragStart() }, onDrag, onDragEnd, onDragCancel)
-                    } else {
-                        Modifier
-                    }
-                )
-                    .then(if (draggable) Modifier.clickable(onClick = onClick) else Modifier).semantics {
-                        this.selected = selected
-                        contentDescription = "$title. $description. $target.${inactive?.let { " Неактивно: $it" }.orEmpty()}"
-                    },
-                muted = inactive != null, channel = channel, highlighted = highlighted, highlightTone = highlightTone
-            )
-        }
-    }
 }
 
 private fun canAddPolicyChild(node: PolicyNode): Boolean = PolicyOtherwise.isOtherwise(node) ||
