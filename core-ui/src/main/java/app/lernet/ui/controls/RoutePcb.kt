@@ -44,9 +44,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lernet.routing.ConditionKind
@@ -170,6 +172,14 @@ private val plateLabel = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontFam
 private val plateValue = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
 
 private fun labelWidth(width: Float) = if (width >= 280f) 62f else 49f
+private fun glassWidth(width: Float) = width - 2 * PANEL_EDGE - CHIP_SIDE - CHIP_GAP - 2 * LCD_EDGE
+
+private fun putValueOnSeparateLine(value: String, available: Float, measure: TextMeasurer, density: Density): Boolean {
+    val width = with(density) { available.dp.roundToPx() }
+    return value.split(' ', '\n', '\t').any { word ->
+        word.isNotEmpty() && measure.measure(word, plateValue, softWrap = false, maxLines = 1).size.width > width
+    }
+}
 
 /** Height is calculated using the same styles and row widths as the LCD itself. */
 @Composable
@@ -183,10 +193,16 @@ fun rememberPcbPanelHeight(): (PcbRulePanel, Float) -> Float {
                     .size.height.toDp().value
             }
             val title = measured(panel.title, plateTitle, width - 2 * PANEL_EDGE - FOLD_SPACE)
-            val glass = width - 2 * PANEL_EDGE - CHIP_SIDE - CHIP_GAP - 2 * LCD_EDGE
+            val glass = glassWidth(width)
             val label = labelWidth(width)
             val rows = panel.readout.rows.sumOf { (key, value) ->
-                (maxOf(measured(key, plateLabel, label), measured(value, plateValue, glass - label - LABEL_GAP)) + ROW_SPACE + 2f).toDouble()
+                val valueColumn = glass - label - LABEL_GAP
+                val lineHeight = if (putValueOnSeparateLine(value, valueColumn, measure, density)) {
+                    measured(key, plateLabel, glass) + measured(value, plateValue, glass)
+                } else {
+                    maxOf(measured(key, plateLabel, label), measured(value, plateValue, valueColumn))
+                }
+                (lineHeight + ROW_SPACE + 2f).toDouble()
             }.toFloat()
             val lcd = measured(panel.readout.logic, plateLogic, glass) + 2 * LCD_TOP + ROW_SPACE + rows
             ceil(2 * PANEL_VERTICAL + TITLE_GAP + title + maxOf(lcd, 58f) + 3f)
@@ -207,6 +223,8 @@ fun RoutePcbModule(
 ) {
     val readout = panel.readout
     val face = readout.face
+    val measure = rememberTextMeasurer()
+    val density = LocalDensity.current
     val light = PcbSocket.entries.firstOrNull { it.mark == exit }?.light ?: face.phosphor
     val board = when (face) {
         PcbRuleFace.NETWORK -> Color(0xFF346852)
@@ -222,6 +240,7 @@ fun RoutePcbModule(
     }.background(Brush.linearGradient(listOf(board.copy(alpha = .87f), board, Color(0xFF263D34))), boardEdge)
         .border((if (selected) 2 else 1).dp, if (selected) brass else Color(0xFF829B8B), boardEdge)) {
         val label = labelWidth(maxWidth.value)
+        val valueColumn = glassWidth(maxWidth.value) - label - LABEL_GAP
         Canvas(Modifier.matchParentSize()) {
             val screw = 3.dp.toPx()
             for (x in listOf(screw * 2, size.width - screw * 2)) {
@@ -258,10 +277,17 @@ fun RoutePcbModule(
                         Text(readout.logic, color = brass, style = plateLogic)
                         Spacer(Modifier.height(ROW_SPACE.dp))
                         for ((key, value) in readout.rows) {
-                            Row(Modifier.fillMaxWidth().padding(vertical = (ROW_SPACE / 2f).dp),
-                                horizontalArrangement = Arrangement.spacedBy(LABEL_GAP.dp)) {
-                                Text(key, Modifier.width(label.dp), color = Color(0xFFA8C6B9), style = plateLabel)
-                                Text(value, Modifier.weight(1f), color = face.phosphor, style = plateValue)
+                            val line = Modifier.fillMaxWidth().padding(vertical = (ROW_SPACE / 2f).dp)
+                            if (putValueOnSeparateLine(value, valueColumn, measure, density)) {
+                                Column(line) {
+                                    Text(key, color = Color(0xFFA8C6B9), style = plateLabel)
+                                    Text(value, color = face.phosphor, style = plateValue)
+                                }
+                            } else {
+                                Row(line, horizontalArrangement = Arrangement.spacedBy(LABEL_GAP.dp)) {
+                                    Text(key, Modifier.width(label.dp), color = Color(0xFFA8C6B9), style = plateLabel)
+                                    Text(value, Modifier.weight(1f), color = face.phosphor, style = plateValue)
+                                }
                             }
                         }
                     }
