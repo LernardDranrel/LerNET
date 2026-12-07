@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -186,7 +187,10 @@ class ExpertChromeTest {
                     LocalOpenInspector provides { inspection++ },
                     LocalWorkspaceStatus provides StripStatus("Трафик проходит", StripTone.OK),
                 ) {
-                    WorkspaceToolbar(expert, {}, null, { settings++ }, { expert = false }, { expert = true })
+                    Column {
+                        WorkspaceToolbar(expert, {}, null, { settings++ }, { expert = false }, { expert = true })
+                        ExpertBottomMenu(ExpertSection.OVERVIEW) {}
+                    }
                 }
             } }
         }
@@ -202,6 +206,13 @@ class ExpertChromeTest {
         verifySeparateBanks("home")
         rule.onNodeWithText("Эксперт").performTouchInput { click(center) }
         verifySeparateBanks("expert")
+        val rail = rule.onNodeWithTag("workspace_footer").fetchSemanticsNode().boundsInRoot
+        val keys = listOf("overview", "schema", "journal").map {
+            rule.onNodeWithTag("expert_tab_" + it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        keys.zipWithNext().forEach { (left, right) -> assertThat(left.right).isAtMost(right.left) }
+        assertThat(keys.map { it.width }.max() - keys.map { it.width }.min()).isAtMost(1f)
+        assertThat(keys.last().right).isAtMost(rail.right - 2f)
         rule.onNodeWithTag("session_inspector").performTouchInput { click(center) }
         rule.onNodeWithTag("expert_settings").performTouchInput { click(center) }
         assertThat(inspection).isEqualTo(1)

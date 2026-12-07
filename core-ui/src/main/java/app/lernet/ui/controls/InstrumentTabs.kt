@@ -71,6 +71,7 @@ fun <T> InstrumentTabs(
     minKeyHeight: Dp = 48.dp, reducedMotion: Boolean = LocalInstrumentMotionReduced.current,
     reactivateSelected: Boolean = false, accessibilityTitle: (T) -> String = title,
     minKeyWidth: Dp = 54.dp, glyph: (T) -> KeyGlyph? = { null },
+    scrollWhenNarrow: Boolean = true,
 ) {
     if (items.isEmpty()) return
     val density = LocalDensity.current
@@ -106,7 +107,7 @@ fun <T> InstrumentTabs(
                         maxLines = 2, constraints = Constraints(maxWidth = faceWidth)).hasVisualOverflow)
             }
         }
-        val keyWidth = if (room >= 44.dp && fit) regular else natural
+        val keyWidth = if (!scrollWhenNarrow || room >= 44.dp && fit) regular else natural
         val scrolls = keyWidth > room
         val labelHeight = with(density) { labels.indices.maxOf { i ->
             measure.measure(labels[i], if (scrolls || ' ' !in labels[i]) style else legends[i], softWrap = ' ' in labels[i],
@@ -164,7 +165,7 @@ fun <T> WorkspaceSectionKeys(items: List<T>, selected: T, title: (T) -> String, 
         InstrumentTabs(items, selected, title, onSelect,
             Modifier.padding(vertical = if (fullSize) 9.dp else 3.dp), tag = tag,
             minKeyHeight = if (fullSize) 54.dp else 48.dp, minKeyWidth = if (fullSize) 115.dp else 89.dp,
-            reactivateSelected = reactivateSelected, glyph = glyph)
+            reactivateSelected = reactivateSelected, glyph = glyph, scrollWhenNarrow = false)
     }
 }
 

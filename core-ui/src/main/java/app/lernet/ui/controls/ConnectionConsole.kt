@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -112,15 +113,15 @@ fun ConnectionConsole(
 private fun SessionDisplay(
     status: String, hint: String?, signal: Color, elapsed: String?, statusTag: String, wide: Boolean,
 ) {
-    Row(Modifier.fillMaxWidth().heightIn(min = if (wide) 81.dp else 68.dp).phosphorDisplay()
-        .padding(horizontal = if (wide) 17.dp else 11.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 13.dp else 8.dp)) {
+    val lamp: @Composable () -> Unit = {
         Canvas(Modifier.size(if (wide) 12.dp else 9.dp)) {
             drawCircle(signal.copy(alpha = .14f), size.minDimension / 2)
             drawCircle(signal, size.minDimension * .34f)
             drawCircle(Color.White.copy(alpha = .45f), size.minDimension * .13f, center + Offset(-.7.dp.toPx(), -.8.dp.toPx()))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    }
+    val message: @Composable (Modifier) -> Unit = { space ->
+        Column(space, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val statusLines = if (wide) 1 else 2
             Text(status, Modifier.testTag(statusTag).semantics { liveRegion = LiveRegionMode.Polite },
                 color = signal, style = if (wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
@@ -128,12 +129,39 @@ private fun SessionDisplay(
             Text(hint.orEmpty(), color = LightGuide.muted, style = MaterialTheme.typography.bodySmall,
                 minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        VerticalDivider(Modifier.height(32.dp), color = LightGuide.rim)
-        Column(Modifier.width(if (wide) 132.dp else 68.dp).testTag("session_elapsed")) {
-            Engraving("СЕАНС", align = TextAlign.Start)
-            Text(elapsed ?: "—", color = LightGuide.phosphor,
-                style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
-                fontFamily = FontFamily.Monospace)
+    }
+    val timer: @Composable () -> Unit = {
+        Text(elapsed ?: "—", color = LightGuide.phosphor,
+            style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
+            fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = if (wide) 81.dp else 68.dp).phosphorDisplay()
+        .padding(horizontal = if (wide) 17.dp else 11.dp, vertical = 10.dp)) {
+        val stackClock = !wide && maxWidth < 225.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        if (stackClock) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    lamp()
+                    message(Modifier.weight(1f))
+                }
+                HorizontalDivider(color = LightGuide.rim)
+                Row(Modifier.fillMaxWidth().testTag("session_elapsed"), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Engraving("СЕАНС", align = TextAlign.Start)
+                    timer()
+                }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (wide) 13.dp else 8.dp)) {
+                lamp()
+                message(Modifier.weight(1f))
+                VerticalDivider(Modifier.height(32.dp), color = LightGuide.rim)
+                Column(Modifier.width(if (wide) 132.dp else 68.dp).testTag("session_elapsed")) {
+                    Engraving("СЕАНС", align = TextAlign.Start)
+                    timer()
+                }
+            }
         }
     }
 }
