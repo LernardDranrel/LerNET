@@ -69,8 +69,9 @@ fun constrainPcbCamera(camera: PcbCamera, board: Rect, lane: Rect?, viewport: Si
             viewport.width / 2f - lane.center.x * factor)
         else -> axis(lane.left, lane.right, viewport.width, camera.offset.x)
     }
-    val vertical = lane ?: board
-    return camera.copy(offset = Offset(x, axis(vertical.top, vertical.bottom, viewport.height, camera.offset.y, lane != null)))
+    // The branch guides horizontal movement. The shared input and outputs are outside it.
+    val y = axis(board.top, board.bottom, viewport.height, camera.offset.y, lane != null)
+    return camera.copy(offset = Offset(x, y))
 }
 
 fun canStepPcbLane(lane: Rect?, camera: PcbCamera, viewport: Size, density: Float): Boolean =
