@@ -126,7 +126,10 @@ class ExpertScreenTest {
             }
         }
         rule.onNodeWithTag("expert-branch-map").assertIsDisplayed()
+        rule.onNodeWithTag("branch-map-fit").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("branch-map-root").assertIsDisplayed()
         rule.onNodeWithTag("branch-list-open").assertIsDisplayed()
+        rule.onNodeWithTag("branch-workspace-menu").assertIsDisplayed().performClick()
         rule.onNodeWithTag("branch-search").assertIsDisplayed()
         capture("android-expert-schema-compact.png")
     }

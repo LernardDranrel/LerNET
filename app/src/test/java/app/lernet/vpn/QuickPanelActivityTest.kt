@@ -167,8 +167,13 @@ class QuickPanelActivityTest {
         val home = rule.runOnIdle { ViewModelProvider(rule.activity)[HomeViewModel::class.java] }
         seed(home)
         rule.onNodeWithText("Резерв").performClick()
-        awaitState { home.state.value.activeProfile?.name == "Резерв" }
-        rule.onNodeWithText("Выбрано для подключения · Резерв").assertIsDisplayed()
+        val acknowledgement = "Выбрано для подключения · Резерв"
+        awaitState {
+            home.state.value.activeProfile?.name == "Резерв" &&
+                home.quickSwitch.feedback.value?.result == QuickResult.Selected &&
+                rule.onAllNodesWithText(acknowledgement).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText(acknowledgement).assertIsDisplayed()
         rule.onNode(isSelected().and(hasClickAction())).assertIsNotEnabled()
         assertNull(home.state.value.nextSourceName)
         capture("android-activity-320")

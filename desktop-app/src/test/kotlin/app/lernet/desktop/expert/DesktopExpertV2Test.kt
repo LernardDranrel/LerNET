@@ -40,16 +40,22 @@ class DesktopExpertV2Test {
             }
             fun frame() = repeat(6) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); scene.render().close() }
             fun clickable(text: String) = nodes(scene).filter { text in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            fun tagged(tag: String) = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            fun openProperties() {
+                tagged("branch-map-node:office").config[SemanticsActions.OnClick].action!!.invoke()
+                frame()
+                tagged("branch-map-actions").config[SemanticsActions.OnClick].action!!.invoke()
+                frame()
+                clickable("Свойства").single().config[SemanticsActions.OnClick].action!!.invoke()
+                frame()
+            }
             try {
                 frame()
-                nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == ExpertPage.ROUTES.title }
-                    .config[SemanticsActions.OnClick].action!!.invoke()
+                tagged(ExpertPage.ROUTES.title).config[SemanticsActions.OnClick].action!!.invoke()
                 frame()
-                val origin = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:office" }
-                origin.config[SemanticsActions.RequestFocus].action!!.invoke()
+                tagged("branch-map-node:office").config[SemanticsActions.RequestFocus].action!!.invoke()
                 frame()
-                origin.config[SemanticsActions.OnClick].action!!.invoke()
-                frame()
+                openProperties()
                 val close = clickable("Закрыть").single()
                 assertThat(close.config.getOrNull(SemanticsProperties.TestTag) == "panel_close").isEqualTo(width == 760)
                 close.config[SemanticsActions.OnClick].action!!.invoke()
@@ -58,9 +64,7 @@ class DesktopExpertV2Test {
                 assertThat(nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == "workspace_inspector" }).isEqualTo(width == 1440)
                 assertThat(clickable("Офисный маршрут").any { it.config.getOrNull(SemanticsProperties.Focused) == true }).isTrue()
                 if (width == 760) {
-                    nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "branch-map-node:office" }
-                        .config[SemanticsActions.OnClick].action!!.invoke()
-                    frame()
+                    openProperties()
                     state.value = ExpertUiState(NetworkPolicy(), reducedMotion = true)
                     frame()
                     clickable("Закрыть").single().config[SemanticsActions.OnClick].action!!.invoke()
