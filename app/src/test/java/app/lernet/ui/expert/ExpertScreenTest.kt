@@ -13,7 +13,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +25,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import app.lernet.R
 import app.lernet.config.policy.ExternalExitKind
 import app.lernet.config.policy.ExternalExitProfiles
 import app.lernet.config.policy.ExternalExitRequest
@@ -216,7 +216,7 @@ class ExpertScreenTest {
     }
 
     @Test
-    fun longPressDragCommitsOnlyTheFingerDeltaAndRetainsSemanticRule() {
+    fun heldSwipeKeepsThePartInPlaceAndOnlyTheArrowCommitsItsPosition() {
         // A last rule without conditions is shown as the legacy «ИНАЧЕ» branch, so the fixture needs a condition.
         val node = PolicyNode("drag", title = "Drag rule", conditions = app.lernet.routing.RuleConditions(
             blocks = listOf(app.lernet.routing.ConditionBlock(app.lernet.routing.ConditionKind.DOMAIN, listOf("example.com")))))
@@ -226,19 +226,16 @@ class ExpertScreenTest {
                 PolicyCanvasKeys.node(node.id) to PolicyCanvasPoint(100f, 180f)
             )
         )
-        var committed: Pair<String, PolicyCanvasPoint>? = null
-        var density = 1f
+        val commands = mutableListOf<ExpertIntent>()
         rule.setContent {
-            density = LocalDensity.current.density
             FixtureTheme {
-                ExpertGraph(
-                    tree, bundle, NetworkPolicy(device = tree), emptySet(), {}, {}, {},
-                    { key, point -> committed = key to point }, {}
+                ExpertSchema(
+                    ExpertRuntimeState(saved = NetworkPolicy(device = tree)), bundle,
+                    { commands += it }, Modifier.height(460.dp),
                 )
             }
         }
         val component = rule.onNodeWithTag("branch-map-node:" + node.id)
-        val unit = rule.onNodeWithTag("expert-branch-map").fetchSemanticsNode().config[app.lernet.ui.routes.BoardPixelsPerUnit]
         component.performTouchInput {
             down(center)
             advanceEventTime(700)
@@ -246,11 +243,15 @@ class ExpertScreenTest {
             moveBy(Offset(60f, 30f))
             up()
         }
+        rule.runOnIdle { assertThat(commands).isEmpty() }
+        component.performClick()
+        rule.onNodeWithTag("branch-map-actions").performClick()
+        rule.onNodeWithTag("pcb-position-open").performClick()
+        rule.onNodeWithContentDescription(rule.activity.getString(R.string.pcb_move_left)).performClick()
         rule.runOnIdle {
-            assertThat(committed?.first).isEqualTo(PolicyCanvasKeys.node(node.id))
-            assertThat(requireNotNull(committed).second.x).isWithin(0.6f).of(100f + 120f / unit)
-            assertThat(requireNotNull(committed).second.y).isWithin(0.6f).of(180f + 60f / unit)
-            assertThat(tree.nodes).containsExactly(node)
+            assertThat(commands).containsExactly(ExpertIntent.UpdateLayout(
+                PolicyScope.Device, mapOf(PolicyCanvasKeys.node(node.id) to PolicyCanvasPoint(92f, 180f)),
+            ))
         }
         capture("android-expert-graph.png")
     }

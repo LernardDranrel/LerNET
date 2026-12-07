@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,16 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -67,9 +63,11 @@ import app.lernet.ui.routes.PcbBoardLayer
 import app.lernet.ui.routes.PcbWorkspaceActions
 import app.lernet.ui.routes.SchemaCanvas
 import app.lernet.ui.routes.SchemaCanvasControls
+import app.lernet.ui.routes.arrangeAndroidPcb
 import app.lernet.ui.routes.boardZoomAnchor
 import app.lernet.ui.routes.branchRuleTitle
 import app.lernet.ui.routes.pcbLaneHeaders
+import app.lernet.ui.routes.pcbPositionActions
 import app.lernet.ui.controls.pcbContextMenu
 import app.lernet.ui.routes.project
 import app.lernet.ui.routes.rememberBoardCopper
@@ -146,7 +144,7 @@ internal fun ExpertGraph(
     }
     val panelHeight = rememberPcbPanelHeight()
     val layout = remember(order, panels, socketKeys.size, panelHeight, ruleMounts) {
-        RouteBoardLayout.arrange(order, null, socketKeys.size, compact = true, mounted = ruleMounts) { id, width ->
+        arrangeAndroidPcb(order, socketKeys.size, ruleMounts) { id, width ->
             panelHeight(panels.getValue(id), width)
         }
     }
@@ -176,11 +174,9 @@ internal fun ExpertGraph(
         val saved = tree.positions[key]?.takeIf { it.isValid() && key !in lanes }
         Offset(part.x, part.y) + (saved?.let { clampPcbMount(Offset(it.x, it.y) - baseline(key)) } ?: Offset.Zero)
     }
-    val moved = remember(tree.scope) { mutableStateMapOf<String, Offset>() }
     val holders = remember(tree.scope) { mutableMapOf<String, CanvasNodeState>() }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var centerAfterAlign by remember { mutableStateOf(false) }
-    val latestCommit by rememberUpdatedState(onPosition)
     val shownHighlight = if (highlightRoot && playbackRun == null && ordered.none { it.id in highlightedNodes }) {
         children[null].orEmpty().filter(PolicyOtherwise::isOtherwise).mapTo(mutableSetOf(), PolicyNode::id)
     } else highlightedNodes
@@ -245,7 +241,7 @@ internal fun ExpertGraph(
             progress.animateTo(1f, tween((playback.size * 410).coerceIn(750, 2400), easing = LinearEasing))
         }
     }
-    val cards = parts.mapValues { (key, part) -> part.worldRect(moved[key] ?: positions.getValue(key)) }
+    val cards = parts.mapValues { (key, part) -> part.worldRect(positions.getValue(key)) }
     val copper = rememberBoardCopper(cards, edges, root, socketKeys.toSet(), layout, lanes)
     val plate = layout.plate.worldRect()
     val navigation = rememberAndroidPcbNavigation(tree.scope, focusBranch, layout, plate, viewportSize, density, canvas,
@@ -260,7 +256,6 @@ internal fun ExpertGraph(
         if (chosen != null) navigation.show(chosen.rootId, whole = true)
     }
     LaunchedEffect(tree.positions, centerAfterAlign) {
-        moved.clear()
         if (centerAfterAlign && tree.positions.isEmpty()) {
             navigation.show(navigation.active)
             centerAfterAlign = false
@@ -274,28 +269,7 @@ internal fun ExpertGraph(
         return CanvasNode(key, state = holder, content = {
             var surface = Modifier.size(part.width.dp, part.height.dp).testTag(tag)
             if (action != null && !readOnly) {
-                val storage = tree.positions[key]?.takeIf(PolicyCanvasPoint::isValid)?.let { Offset(it.x, it.y) } ?: baseline(key)
-                val clearSelection by rememberUpdatedState(workspace?.clear)
-                surface = surface.pointerInput(key, density, storage) {
-                    var start = Offset.Zero
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { start = Offset(holder.x, holder.y) / density; clearSelection?.invoke() },
-                        onDragEnd = {
-                            val next = moved[key]
-                            if (next != null && (next - start).getDistance() >= 3f) {
-                                val stored = storage + (next - start)
-                                val limit = PolicyCanvasPoint.MAX_COORDINATE
-                                latestCommit(key, PolicyCanvasPoint(stored.x.coerceIn(-limit, limit), stored.y.coerceIn(-limit, limit)))
-                            } else {
-                                moved.remove(key)
-                            }
-                        },
-                        onDragCancel = { moved.remove(key) },
-                    ) { change, delta ->
-                        change.consume()
-                        moved[key] = (moved[key] ?: start) + delta / density
-                    }
-                }.pcbContextMenu(onMenu).clickable(onClick = action)
+                surface = surface.pcbContextMenu(onMenu).clickable(onClick = action)
             }
             content(surface)
         })
@@ -368,18 +342,22 @@ internal fun ExpertGraph(
                     }
                 }
             }
-            if (!readOnly && workspace != null) selectedKey?.let(cards::get)?.let { part ->
+            if (!readOnly && workspace != null && selectedKey != null) cards[selectedKey]?.let { part ->
                 val factor = density * canvas.viewport.scale
                 val origin = canvas.viewport.offset
+                val placement = if (selectedKey in lanes) {
+                    val anchor = baseline(selectedKey)
+                    val stored = tree.positions[selectedKey]?.takeIf(PolicyCanvasPoint::isValid)?.let { Offset(it.x, it.y) } ?: anchor
+                    pcbPositionActions(anchor, stored) { onPosition(selectedKey, PolicyCanvasPoint(it.x, it.y)) }
+                } else emptyMap()
                 workspace.selectionKeys(part.project(factor, origin), viewportSize,
-                    cards.values.filter { it != part }.map { it.project(factor, origin) })
+                    cards.values.filter { it != part }.map { it.project(factor, origin) }, placement)
             }
             SchemaCanvasControls(canvas, onCenter = { workspace?.clear?.invoke(); navigation.show(null) }, frameLabel = "Вся плата",
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
                 zoomAnchor = boardZoomAnchor(canvas, viewportSize, selectedKey?.let(cards::get), density),
                 afterZoom = navigation::constrain,
                 onAlign = if (readOnly) null else ({
-                    moved.clear()
                     workspace?.clear?.invoke()
                     if (tree.positions.isNotEmpty()) { centerAfterAlign = true; onAlign() } else navigation.show(navigation.active)
                 }), workspace = workspace)

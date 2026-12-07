@@ -78,7 +78,7 @@
     <string name="expert_remove_body">Изменение попадёт в черновик. До сохранения и применения активная схема продолжит работать.</string>
     <string name="expert_move_up">Выше по приоритету</string>
     <string name="expert_move_down">Ниже по приоритету</string>
-    <string name="expert_priority_hint">Ветки проверяются сверху вниз. Первое подходящее правило выбирает путь. Перетаскивание блоков меняет только расположение, а кнопки приоритета — порядок обработки.</string>
+    <string name="expert_priority_hint">Первое подходящее правило выбирает путь. Порядок проверки меняется командами «Выше по приоритету» и «Ниже по приоритету» в меню правила.</string>
     <string name="expert_channel_add">Добавить общий канал</string>
     <string name="expert_channel_name">Название канала</string>
     <string name="expert_channel_hint">Один канал объединяет несколько веток в этой схеме. Его идентичность сохраняется при переименовании.</string>
@@ -122,7 +122,13 @@
     <string name="expert_export_warning">Архив включает конфиги и их секреты. Передавай его только доверенному человеку.</string>
     <string name="expert_storage_error">Не удалось сохранить или прочитать схему. Предыдущая сохранённая версия оставлена; проверь журнал.</string>
     <string name="expert_invalid_port">Порт должен быть числом от 1 до 65535.</string>
-    <string name="expert_canvas_hint">Ладошка двигает полотно. Чтобы переместить блок, выключи ладошку и удерживай блок. Свойства и действия доступны внутри каждого блока. Двумя пальцами меняй масштаб. Линии показывают родителя и общие каналы.</string>
+    <string name="expert_canvas_hint">Проведи пальцем по плате, чтобы прокрутить её. Двумя пальцами можно менять масштаб. Чтобы сдвинуть блок, открой его меню и выбери «Положение на плате».</string>
+    <string name="pcb_position">Положение на плате</string>
+    <string name="pcb_position_close">Закрыть настройку положения</string>
+    <string name="pcb_move_left">Сдвинуть влево</string>
+    <string name="pcb_move_up">Сдвинуть вверх</string>
+    <string name="pcb_move_down">Сдвинуть вниз</string>
+    <string name="pcb_move_right">Сдвинуть вправо</string>
     <string name="expert_align_graph">Выровнять схему</string>
     <string name="expert_portal_hint">Общий канал · веток: %1$d</string>
     <string name="expert_channel_incoming">Подключённые ветки</string>

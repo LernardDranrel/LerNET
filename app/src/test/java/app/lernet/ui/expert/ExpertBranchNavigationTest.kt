@@ -183,7 +183,9 @@ class ExpertBranchNavigationTest {
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                     BranchSelection(androidx.compose.ui.geometry.Rect(32f, 60f, 248f, 154f),
                         androidx.compose.ui.unit.IntSize(320, 700), "Филиалы", full, null, null,
-                        { error("Full condition should open read-only") }, menu, { menu = it }) { }
+                        { error("Full condition should open read-only") }, menu, { menu = it },
+                        nearby = emptyList(), placement = emptyMap(), positioning = false,
+                        setPositioning = { error("Position controls are unavailable in this fixture") }) { }
                 }
             } }
         }

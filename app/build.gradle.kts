@@ -34,7 +34,7 @@ android {
         manifestPlaceholders["lernetAppLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 141
+        versionCode = 142
         versionName = buildLabel
         buildConfigField("String", "GIT_SHA", "\"${gitHeadSha()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -156,7 +156,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.compose.infinite.canvas)
-    implementation(libs.reorderable)
     implementation(libs.material.symbols.outlined)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

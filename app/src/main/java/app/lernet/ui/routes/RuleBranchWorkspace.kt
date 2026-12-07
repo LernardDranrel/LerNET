@@ -54,7 +54,7 @@ internal class PcbWorkspaceActions(
     val clear: () -> Unit,
     val cameraMenuOpen: Boolean,
     val closeCameraMenu: () -> Unit,
-    val selectionKeys: @Composable (Rect, IntSize, Collection<Rect>) -> Unit,
+    val selectionKeys: @Composable (Rect, IntSize, Collection<Rect>, Map<PcbDirection, () -> Unit>) -> Unit,
 )
 
 @Stable
@@ -127,6 +127,7 @@ internal fun RuleBranchWorkspace(
     var sessionTools by androidx.compose.runtime.remember(owner) { mutableStateOf(false) }
     var cameraMenu by androidx.compose.runtime.remember(owner) { mutableStateOf(false) }
     var showingSelection by rememberSaveable(owner) { mutableStateOf(false) }
+    var positioning by rememberSaveable(owner) { mutableStateOf(false) }
     var partMenu by androidx.compose.runtime.remember(owner) { mutableStateOf(false) }
     var packet by androidx.compose.runtime.remember(owner, index) { mutableStateOf<PcbProbeResult?>(null) }
     var packetRun by androidx.compose.runtime.remember(owner) { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -134,6 +135,7 @@ internal fun RuleBranchWorkspace(
     fun clearSelection() {
         showingSelection = false
         partMenu = false
+        positioning = false
     }
     fun goUp() {
         clearSelection()
@@ -156,7 +158,11 @@ internal fun RuleBranchWorkspace(
         }
     }
     BackHandler(enabled = !overlayOpen && !path && !search && !probing && (showingSelection || parent != null)) {
-        if (showingSelection) clearSelection() else goUp()
+        when {
+            positioning -> positioning = false
+            showingSelection -> clearSelection()
+            else -> goUp()
+        }
     }
     val listStates = key(owner) { rememberSaveableStateHolder() }
     Column(modifier) {
@@ -209,11 +215,12 @@ internal fun RuleBranchWorkspace(
                                 navigation.selectedId = id
                                 showingSelection = true
                                 partMenu = menu
+                                positioning = false
                             },
                             clear = ::clearSelection,
                             cameraMenuOpen = cameraMenu,
                             closeCameraMenu = { cameraMenu = false },
-                            selectionKeys = { bounds, viewport, nearby ->
+                            selectionKeys = { bounds, viewport, nearby, placement ->
                                 if (showingSelection) {
                                     val node = index.byId[navigation.selectedId]
                                     val enter = if (node != null && node != parent && index.children(node.id).isNotEmpty()) ({
@@ -223,7 +230,8 @@ internal fun RuleBranchWorkspace(
                                     BranchSelection(bounds, viewport, node?.let { branchRuleTitle(it) } ?: ownerTitle,
                                         node?.let { branchRuleCondition(it) }, enter,
                                         if (canAdd(node)) ({ onAdd(node) }) else null,
-                                        { onEdit(node) }, partMenu, { partMenu = it }, nearby) { close -> nodeMenu(node, close) }
+                                        { onEdit(node) }, partMenu, { partMenu = it }, nearby,
+                                        placement, positioning, { positioning = it }) { close -> nodeMenu(node, close) }
                                 }
                             },
                         ))

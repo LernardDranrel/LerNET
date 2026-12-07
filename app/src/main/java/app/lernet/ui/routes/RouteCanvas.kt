@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,14 +18,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -118,7 +115,7 @@ internal fun RouteCanvas(
     }
     val height = rememberPcbPanelHeight()
     val layout = remember(order, panels, socketKeys.size, height, ruleMounts) {
-        RouteBoardLayout.arrange(order, null, socketKeys.size, compact = true, mounted = ruleMounts) { id, width ->
+        arrangeAndroidPcb(order, socketKeys.size, ruleMounts) { id, width ->
             height(panels.getValue(id), width)
         }
     }
@@ -169,10 +166,7 @@ internal fun RouteCanvas(
         return CanvasNode(key, state = model, content = {
             var face = Modifier.size(part.width.dp, part.height.dp).testTag(tag)
             if (onClick != null) {
-                val pin = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
-                val stored = pin?.let { Offset(it.x, it.y) } ?: baseline(key, part)
-                face = face.boardDrag(key, model, stored, state.routesLocked || state.saving, onIntent, workspace.clear)
-                    .pcbContextMenu(onMenu).clickable(onClick = onClick)
+                face = face.pcbContextMenu(onMenu).clickable(onClick = onClick)
             }
             content(face)
         })
@@ -228,7 +222,7 @@ internal fun RouteCanvas(
             }
         }
     }
-    val cards = parts.mapValues { (id, part) -> part.worldRect(holder(id).let { Offset(it.x / density, it.y / density) }) }
+    val cards = parts.mapValues { (id, part) -> part.worldRect(positions.getValue(id)) }
     val bounds = layout.plate.worldRect()
     val openingBranch by rememberSaveable(state.ownerId, focusBranch) { mutableStateOf(focusBranch ?: initialSelection) }
     val navigation = rememberAndroidPcbNavigation(state.ownerId, openingBranch, layout,
@@ -306,7 +300,13 @@ internal fun RouteCanvas(
                     PcbEdgeBreakButton(edge, path) { onIntent(RouteEditorIntent.RequestBreakEdge(it)) }
                 } }
                 if (!wiring) selected?.let(screenCards::get)?.let { card ->
-                    workspace.selectionKeys(card, viewportSize, screenCards.values.filter { it != card })
+                    val placement = selected?.takeIf { CanvasIds.isRule(it) && !state.saving }?.let { key ->
+                        val origin = baseline(key, parts.getValue(key))
+                        val pin = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
+                        val stored = pin?.let { Offset(it.x, it.y) } ?: origin
+                        pcbPositionActions(origin, stored) { onIntent(RouteEditorIntent.PinNode(key, CanvasPoint(it.x, it.y))) }
+                    }.orEmpty()
+                    workspace.selectionKeys(card, viewportSize, screenCards.values.filter { it != card }, placement)
                 }
             }
             SchemaCanvasControls(canvas, onCenter = { workspace.clear(); navigation.show(null) }, frameLabel = "Вся плата",
@@ -330,38 +330,3 @@ internal fun RouteCanvas(
 }
 
 private fun socketKey(socket: PcbSocket): String = "socket:" + socket.name
-
-/** A deliberate long press moves the part without changing traffic precedence. */
-@Composable
-private fun Modifier.boardDrag(
-    key: String, node: CanvasNodeState, storage: Offset,
-    locked: Boolean, onIntent: (RouteEditorIntent) -> Unit,
-    onStart: () -> Unit,
-): Modifier {
-    val send by rememberUpdatedState(onIntent)
-    val startMove by rememberUpdatedState(onStart)
-    if (locked) return this
-    return pointerInput(key, node, storage) {
-        var start = Offset.Zero
-        detectDragGesturesAfterLongPress(
-            onDragStart = { start = Offset(node.x, node.y); startMove(); send(RouteEditorIntent.SelectCanvas(key)) },
-            onDragCancel = { node.x = start.x; node.y = start.y },
-            onDragEnd = {
-                if ((Offset(node.x, node.y) - start).getDistance() >= 3.dp.toPx()) {
-                    val saved = storage + (Offset(node.x, node.y) - start) / density
-                    send(RouteEditorIntent.PinNode(key, CanvasPoint(saved.x.coerceIn(-100000f, 100000f),
-                        saved.y.coerceIn(-100000f, 100000f))))
-                } else {
-                    node.x = start.x
-                    node.y = start.y
-                }
-            }
-        ) { change, amount ->
-            change.consume()
-            // This handler is inside the transformed node, so Compose already supplies local pixels.
-            val next = Offset(node.x, node.y) + amount
-            node.x = next.x
-            node.y = next.y
-        }
-    }
-}

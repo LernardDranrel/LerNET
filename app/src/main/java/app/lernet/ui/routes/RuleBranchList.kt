@@ -62,8 +62,6 @@ import app.lernet.ui.controls.ExpertFormDialog
 import app.lernet.ui.expert.ExpertHint
 import app.lernet.ui.icons.LerNetSymbols
 import kotlinx.coroutines.flow.first
-import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @Composable
 internal fun RuleBranchList(
@@ -97,14 +95,6 @@ internal fun RuleBranchList(
         }
     }
     val state = rememberLazyListState()
-    val reorder = rememberReorderableLazyListState(state) { from, to ->
-        val source = index.byId[from.key] ?: return@rememberReorderableLazyListState
-        val target = index.byId[to.key] ?: return@rememberReorderableLazyListState
-        if (!source.otherwise && !target.otherwise && source.parentId == target.parentId) {
-            val peers = index.children(source.parentId)
-            onReorder?.invoke(source, peers.indexOf(target) - peers.indexOf(source))
-        }
-    }
     LaunchedEffect(revealId, rows) {
         if (revealId != null) {
             val position = rows.indexOfFirst { it.first.id == revealId }
@@ -139,65 +129,61 @@ internal fun RuleBranchList(
             HorizontalDivider()
         }
         items(rows, key = { it.first.id }) { (node, depth) ->
-            ReorderableItem(reorder, key = node.id) {
-                val handle = if (onReorder != null && !node.otherwise) Modifier.longPressDraggableHandle() else Modifier
-                val count = index.children(node.id).size
-                val chosen = selectedId == node.id
-                val peers = index.children(node.parentId)
-                val position = peers.indexOf(node)
-                val level = (depth.coerceAtMost(4) * if (compact) 9 else 13).dp
-                val edge = Color(0xFF607C6A)
-                Row(Modifier.fillMaxWidth().padding(start = level).drawBehind {
-                    if (chosen) drawRect(Color(0xFF345346))
-                    if (depth > 0) drawLine(edge, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height))
-                }.padding(start = if (depth > 0) 5.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (count > 0) {
-                        val isFolded = node.id in folded
-                        InstrumentIconKey({ folded = if (isFolded) folded - node.id else folded + node.id },
-                            Modifier.testTag("branch-fold:${node.id}")) {
-                            Icon(if (isFolded) LerNetSymbols.chevronRight() else LerNetSymbols.expandMore(),
-                                if (isFolded) "Раскрыть подветки" else "Свернуть подветки")
-                        }
+            val count = index.children(node.id).size
+            val chosen = selectedId == node.id
+            val peers = index.children(node.parentId)
+            val position = peers.indexOf(node)
+            val level = (depth.coerceAtMost(4) * if (compact) 9 else 13).dp
+            val edge = Color(0xFF607C6A)
+            Row(Modifier.fillMaxWidth().padding(start = level).drawBehind {
+                if (chosen) drawRect(Color(0xFF345346))
+                if (depth > 0) drawLine(edge, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height))
+            }.padding(start = if (depth > 0) 5.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (count > 0) {
+                    val isFolded = node.id in folded
+                    InstrumentIconKey({ folded = if (isFolded) folded - node.id else folded + node.id },
+                        Modifier.testTag("branch-fold:${node.id}")) {
+                        Icon(if (isFolded) LerNetSymbols.chevronRight() else LerNetSymbols.expandMore(),
+                            if (isFolded) "Раскрыть подветки" else "Свернуть подветки")
                     }
-                    Row(
-                        Modifier.weight(1f).testTag("branch-row:${node.id}").semantics { selected = chosen }
-                            .clickable(role = Role.Button) { onOpen(node) }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        RoutePcbMini(PcbRuleFace.forRule(node.conditions, node.otherwise, count > 0),
-                            node.enabled && node.id !in inactive, handle)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                branchRuleTitle(node), style = MaterialTheme.typography.titleSmall,
-                                color = if (chosen) Color(0xFFF5CF90) else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                branchRuleCondition(node), style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                if (count > 0) stringResource(R.string.expert_branch_children, count) else targetLabel(node),
-                                style = MaterialTheme.typography.labelMedium, color = PcbSocket.forTarget(node.target).light,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                            if (!node.enabled) ExpertHint(R.string.expert_rule_disabled)
-                            if (node.id in inactive) ExpertHint(R.string.expert_inactive_android)
-                            if (node.detached) ExpertHint(R.string.expert_detached)
-                            if (node.protected) ExpertHint(R.string.expert_rule_protected)
-                        }
-                        if (!compact) Icon(LerNetSymbols.chevronRight(), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (!compact && onReorder != null && !node.otherwise) {
-                        app.lernet.ui.controls.PriorityArrows(
-                            position > 0 && !peers[position - 1].otherwise,
-                            peers.getOrNull(position + 1)?.otherwise == false,
-                            { onReorder(node, -1) }, { onReorder(node, 1) },
-                        )
-                    }
-                    nodeMenu(node)
                 }
+                Row(
+                    Modifier.weight(1f).testTag("branch-row:${node.id}").semantics { selected = chosen }
+                        .clickable(role = Role.Button) { onOpen(node) }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    RoutePcbMini(PcbRuleFace.forRule(node.conditions, node.otherwise, count > 0), node.enabled && node.id !in inactive)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            branchRuleTitle(node), style = MaterialTheme.typography.titleSmall,
+                            color = if (chosen) Color(0xFFF5CF90) else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            branchRuleCondition(node), style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            if (count > 0) stringResource(R.string.expert_branch_children, count) else targetLabel(node),
+                            style = MaterialTheme.typography.labelMedium, color = PcbSocket.forTarget(node.target).light,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!node.enabled) ExpertHint(R.string.expert_rule_disabled)
+                        if (node.id in inactive) ExpertHint(R.string.expert_inactive_android)
+                        if (node.detached) ExpertHint(R.string.expert_detached)
+                        if (node.protected) ExpertHint(R.string.expert_rule_protected)
+                    }
+                    if (!compact) Icon(LerNetSymbols.chevronRight(), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!compact && onReorder != null && !node.otherwise) {
+                    app.lernet.ui.controls.PriorityArrows(
+                        position > 0 && !peers[position - 1].otherwise,
+                        peers.getOrNull(position + 1)?.otherwise == false,
+                        { onReorder(node, -1) }, { onReorder(node, 1) },
+                    )
+                }
+                nodeMenu(node)
             }
             HorizontalDivider()
         }
