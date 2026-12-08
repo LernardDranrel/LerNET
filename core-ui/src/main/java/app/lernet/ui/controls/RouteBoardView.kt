@@ -50,32 +50,23 @@ fun fitPcbCamera(board: Rect, lane: Rect?, viewport: Size, density: Float, fitHe
     val factor = scale * density
     val x = viewport.width / 2f - target.center.x * factor
     val y = if (lane == null) viewport.height / 2f - target.center.y * factor else margin - target.top * factor
-    return constrainPcbCamera(PcbCamera(scale, Offset(x, y)), board, lane, viewport, density)
+    return constrainPcbCamera(PcbCamera(scale, Offset(x, y)), board, viewport, density)
 }
 
-fun constrainPcbCamera(camera: PcbCamera, board: Rect, lane: Rect?, viewport: Size, density: Float): PcbCamera {
+fun constrainPcbCamera(camera: PcbCamera, board: Rect, viewport: Size, density: Float): PcbCamera {
     if (viewport.isEmpty()) return camera
     val factor = camera.scale * density
     val margin = 13f * density
-    fun axis(start: Float, end: Float, size: Float, offset: Float, alignTop: Boolean = false): Float {
+    fun axis(start: Float, end: Float, size: Float, offset: Float): Float {
         val extent = (end - start) * factor
         val room = (size - margin * 2f).coerceAtLeast(0f)
-        if (extent <= room) return (if (alignTop) margin else (size - extent) / 2f) - start * factor
+        if (extent <= room) return (size - extent) / 2f - start * factor
         return offset.coerceIn(size - end * factor - margin, margin - start * factor)
     }
-    val x = when {
-        lane == null -> axis(board.left, board.right, viewport.width, camera.offset.x)
-        lane.width * factor <= viewport.width - 2 * margin + 1f -> axis(board.left, board.right, viewport.width,
-            viewport.width / 2f - lane.center.x * factor)
-        else -> axis(lane.left, lane.right, viewport.width, camera.offset.x)
-    }
-    // The branch guides horizontal movement. The shared input and outputs are outside it.
-    val y = axis(board.top, board.bottom, viewport.height, camera.offset.y, lane != null)
+    val x = axis(board.left, board.right, viewport.width, camera.offset.x)
+    val y = axis(board.top, board.bottom, viewport.height, camera.offset.y)
     return camera.copy(offset = Offset(x, y))
 }
-
-fun canStepPcbLane(lane: Rect?, camera: PcbCamera, viewport: Size, density: Float): Boolean =
-    lane != null && lane.width * camera.scale * density <= viewport.width - 26f * density + 1f
 
 fun clampPcbMount(delta: Offset): Offset = Offset(
     delta.x.coerceIn(-RouteBoardLayout.MOUNT_TRAVEL_X, RouteBoardLayout.MOUNT_TRAVEL_X),

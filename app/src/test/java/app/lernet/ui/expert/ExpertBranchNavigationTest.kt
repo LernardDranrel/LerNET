@@ -96,6 +96,26 @@ class ExpertBranchNavigationTest {
     }
 
     @Test
+    @Config(qualifiers = "w390dp-h844dp-mdpi")
+    fun horizontalDragKeepsItsPositionWhenTheFingerLifts() {
+        val tree = PolicyTree(PolicyScope.Device, listOf(node("media", "Медиа"), node("office", "Офис", order = 1)))
+        openSchema(NetworkPolicy(device = tree))
+        val board = compose.onNodeWithTag("expert-branch-map")
+        val module = compose.onNodeWithTag("branch-map-node:media")
+        val initial = module.fetchSemanticsNode().boundsInRoot.right
+        board.performTouchInput {
+            val start = Offset(width * .78f, height * .63f)
+            down(start)
+            repeat(5) { moveTo(start - Offset(22f * (it + 1), 0f)) }
+        }
+        val held = module.fetchSemanticsNode().boundsInRoot.right
+        assertThat(initial - held).isGreaterThan(80f)
+        board.performTouchInput { up() }
+        assertThat(module.fetchSemanticsNode().boundsInRoot.right).isWithin(1f).of(held)
+        compose.runOnIdle { assertThat(intents).isEmpty() }
+    }
+
+    @Test
     fun coldPanelCountsLibraryCassettesAndOpensThoseCassettesAfterTheChannelsWereViewed() {
         val library = bundle.copy(profiles = listOf(office, office.copy(id = "reserve", name = "Запас")))
         val cold = ExpertRuntimeState(saved = NetworkPolicy())

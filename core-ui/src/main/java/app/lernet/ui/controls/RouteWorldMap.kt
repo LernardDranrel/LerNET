@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -43,7 +44,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import app.lernet.ui.routes.MapPosition
 import app.lernet.ui.routes.RouteMapHop
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -62,20 +62,29 @@ fun RouteWorldMap(
     origin: String = "От устройства · ICMP",
 ) {
     val reduced = LocalInstrumentMotionReduced.current
-    val numbers = remember(hops) { hops.map { it.number } }
+    val mapped = remember(hops) { hops.filter { it.position != null } }
     val legs = remember(hops) { mappedLegs(hops) }
-    val maximum = hops.size.toFloat()
+    val maximum = legs.size.toFloat()
     var position by rememberSaveable(target) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     var playing by remember(target) { mutableStateOf(false) }
     var userChoice by rememberSaveable(target) { mutableStateOf<Int?>(null) }
+    var showObservations by rememberSaveable(target) { mutableStateOf(false) }
     val cursor = position.coerceIn(0f, maximum)
+    val reached = legs.getOrNull(cursor.toInt())?.from ?: mapped.lastOrNull()
     val active = userChoice?.let { number -> hops.find { it.number == number } }
-        ?: if (position.isFinite()) hops.getOrNull(cursor.toInt() - 1)
-        else hops.firstOrNull { it.position != null } ?: hops.firstOrNull()
+        ?: if (position.isFinite()) reached else mapped.firstOrNull()
+    val listed = if (showObservations) hops else mapped
     val track = rememberLazyListState()
-    LaunchedEffect(playing, numbers, probing, reduced) {
+    LaunchedEffect(probing) {
+        if (probing) {
+            playing = false
+            position = Float.POSITIVE_INFINITY
+            userChoice = null
+        }
+    }
+    LaunchedEffect(playing, legs, probing, reduced) {
         if (!playing) return@LaunchedEffect
-        if (probing || reduced || hops.isEmpty()) {
+        if (probing || reduced || legs.isEmpty()) {
             playing = false
             position = Float.POSITIVE_INFINITY
             return@LaunchedEffect
@@ -85,8 +94,8 @@ fun RouteWorldMap(
         animate(start, maximum, animationSpec = tween(duration, easing = LinearEasing)) { current, _ -> position = current }
         playing = false
     }
-    LaunchedEffect(active?.number) {
-        val index = hops.indexOf(active)
+    LaunchedEffect(active?.number, listed) {
+        val index = listed.indexOf(active)
         if (index >= 0) track.scrollToItem(index)
     }
     val choose: (RouteMapHop) -> Unit = { hop ->
@@ -96,13 +105,14 @@ fun RouteWorldMap(
     }
     Column(modifier.fillMaxWidth().testTag("route_world").instrumentPlate(fasteners = true).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TraceDisplay(target, origin, probing, hops.lastOrNull()?.number ?: 0, active?.number)
-        TraceChart(hops, legs, cursor, active, target, choose)
-        if (hops.isNotEmpty()) {
+        val selected = mapped.indexOf(active).takeIf { it >= 0 }?.plus(1)
+        TraceDisplay(target, origin, probing, mapped.size, selected)
+        TraceChart(mapped, legs, cursor, position.isFinite() && cursor < maximum, reached?.number, active, target, choose)
+        if (legs.isNotEmpty()) {
             val transport: () -> Unit = {
                 if (reduced) {
                     position = maximum
-                    userChoice = hops.last().number
+                    userChoice = mapped.last().number
                 } else if (playing) playing = false else {
                     if (cursor >= maximum) position = 0f
                     userChoice = null
@@ -115,15 +125,23 @@ fun RouteWorldMap(
                 userChoice = null
             }, onSeek = {
                 playing = false
-                position = it.roundToInt().toFloat()
+                position = it
                 userChoice = null
             })
-            LazyRow(Modifier.fillMaxWidth().selectableGroup().testTag("trace_hops"), state = track,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(hops, key = { it.number }) { hop -> TraceKey(hop, active == hop) { choose(hop) } }
+        }
+        if (mapped.size < hops.size) {
+            InstrumentDisclosure(showObservations, "Все переходы измерения") {
+                showObservations = !showObservations
+                if (!showObservations && mapped.none { it.number == userChoice }) userChoice = null
             }
         }
-        TraceDetails(active, hops.any { it.position != null })
+        if (listed.isNotEmpty()) {
+            LazyRow(Modifier.fillMaxWidth().selectableGroup().testTag("trace_hops"), state = track,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(listed, key = { it.number }) { hop -> TraceKey(hop, active == hop) { choose(hop) } }
+            }
+        }
+        TraceDetails(active, mapped.isNotEmpty(), hops.isNotEmpty(), legs.any { it.hasGap })
     }
 }
 
@@ -137,10 +155,10 @@ private fun TraceDisplay(target: String, origin: String, probing: Boolean, count
                 style = MaterialTheme.typography.labelSmall, color = LightGuide.muted, fontFamily = FontFamily.Monospace)
         }
         Column {
-            Text("ПЕРЕХОД", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted, fontFamily = FontFamily.Monospace)
-            val step = (selected ?: 0).toString().padStart(2, '0')
+            Text("НА КАРТЕ", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted, fontFamily = FontFamily.Monospace)
+            val step = selected?.toString()?.padStart(2, '0') ?: "—"
             val total = count.toString().padStart(2, '0')
-            Text("$step / $total", Modifier.testTag("trace_step"), style = MaterialTheme.typography.labelLarge,
+            Text(if (count > 0) "$step / $total" else "—", Modifier.testTag("trace_step"), style = MaterialTheme.typography.labelLarge,
                 color = chartGlow, fontFamily = FontFamily.Monospace)
         }
     }
@@ -149,8 +167,10 @@ private fun TraceDisplay(target: String, origin: String, probing: Boolean, count
 @Composable
 private fun TraceChart(
     hops: List<RouteMapHop>,
-    legs: List<List<Pair<MapPosition, MapPosition>>>,
+    legs: List<TraceLeg>,
     cursor: Float,
+    inTransit: Boolean,
+    reached: Int?,
     active: RouteMapHop?,
     target: String,
     choose: (RouteMapHop) -> Unit,
@@ -161,8 +181,8 @@ private fun TraceChart(
     var chartSize by remember { mutableStateOf(Size.Zero) }
     val camera = adjusted ?: fitted
     val latestCamera by rememberUpdatedState(camera)
-    val markers = remember(hops, cursor.toInt()) {
-        hops.take(cursor.toInt()).filter { it.position != null }.groupBy { requireNotNull(it.position) }
+    val markers = remember(hops, reached) {
+        hops.takeWhile { reached != null && it.number <= reached }.groupBy { requireNotNull(it.position) }
     }
     val latestMarkers by rememberUpdatedState(markers)
     val latestActive by rememberUpdatedState(active)
@@ -203,9 +223,14 @@ private fun TraceChart(
                 drawImage(base, dstOffset = IntOffset(projection.origin.x.roundToInt(), projection.origin.y.roundToInt()),
                     dstSize = IntSize(projection.world.width.roundToInt(), projection.world.height.roundToInt()))
                 drawRect(Color(0x26143C2B))
-                legs.forEachIndexed { index, line ->
+                var movingPoint: Offset? = null
+                legs.forEachIndexed { index, leg ->
                     val progress = (cursor - index).coerceIn(0f, 1f)
-                    if (progress > 0f && line.isNotEmpty()) drawLeg(line, projection, progress)
+                    val current = inTransit && index == cursor.toInt()
+                    if (progress > 0f || current) {
+                        val point = drawLeg(leg, projection, progress)
+                        if (current) movingPoint = point
+                    }
                 }
                 for (location in markers.keys) {
                     val lit = location == active?.position
@@ -213,6 +238,10 @@ private fun TraceChart(
                     drawCircle(chartSea, 5.dp.toPx(), point)
                     drawCircle(if (lit) chartBrass else chartGlow, 3.dp.toPx(), point)
                     if (lit) drawCircle(chartBrass, 7.dp.toPx(), point, style = Stroke(1.3.dp.toPx()))
+                }
+                movingPoint?.let { point ->
+                    drawCircle(chartGlow.copy(alpha = .26f), 8.dp.toPx(), point)
+                    drawCircle(chartGlow, 3.2.dp.toPx(), point)
                 }
                 val location = active?.position
                 if (location != null && label != null) {
@@ -252,27 +281,25 @@ private fun TraceChartKey(legend: String, name: String, tag: String, enabled: Bo
         .semantics { contentDescription = name }, enabled = enabled) { Text(legend) }
 }
 
-private fun DrawScope.drawLeg(line: List<Pair<MapPosition, MapPosition>>, projection: RouteMapProjection, progress: Float) {
-    val pixels = line.map { (a, b) -> projection.pixel(a) to projection.pixel(b) }
+private fun DrawScope.drawLeg(leg: TraceLeg, projection: RouteMapProjection, progress: Float): Offset {
+    val pixels = leg.segments.map { (a, b) -> projection.pixel(a) to projection.pixel(b) }
     val length = pixels.sumOf { (a, b) -> (b - a).getDistance().toDouble() }.toFloat()
+    val dashes = if (leg.hasGap) PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())) else null
     var distance = length * progress
     for ((a, b) in pixels) {
         val delta = b - a
         val width = delta.getDistance()
-        if (width <= 0f || distance <= 0f) continue
+        if (width <= 0f) continue
         val flown = distance.coerceAtMost(width)
         val nose = a + delta * (flown / width)
-        drawLine(chartGlow.copy(alpha = .17f), a, nose, 5.dp.toPx(), StrokeCap.Round)
-        drawLine(chartBrass, a, nose, 1.5.dp.toPx(), StrokeCap.Round)
-        if (distance <= width && flown >= 7.dp.toPx()) {
-            val direction = delta / width
-            val tail = nose - direction * 7.dp.toPx()
-            val wing = Offset(-direction.y, direction.x) * 3.dp.toPx()
-            drawLine(chartGlow, nose, tail + wing, 2.dp.toPx(), StrokeCap.Round)
-            drawLine(chartGlow, nose, tail - wing, 2.dp.toPx(), StrokeCap.Round)
+        if (flown > 0f) {
+            drawLine(chartGlow.copy(alpha = .17f), a, nose, 5.dp.toPx(), StrokeCap.Round, pathEffect = dashes)
+            drawLine(chartBrass, a, nose, 1.5.dp.toPx(), StrokeCap.Round, pathEffect = dashes)
         }
+        if (distance <= width) return nose
         distance -= flown
     }
+    return pixels.last().second
 }
 
 @Composable
@@ -302,11 +329,12 @@ private fun TraceKey(hop: RouteMapHop, selected: Boolean, onSelect: () -> Unit) 
 }
 
 @Composable
-private fun TraceDetails(hop: RouteMapHop?, mapped: Boolean) {
+private fun TraceDetails(hop: RouteMapHop?, mapped: Boolean, hasObservations: Boolean, hasGaps: Boolean) {
     val note = when {
-        hop == null -> "После проверки здесь появятся переходы."
-        mapped -> "Метки показывают страну по IP. Пропуски разрывают линию."
-        else -> "Для этих узлов страна не определена."
+        !hasObservations -> "После проверки здесь появятся переходы."
+        !mapped -> "Для измеренных узлов нет меток на карте."
+        hasGaps -> "Метки показывают страну по IP. Пунктир отмечает пропуск между метками."
+        else -> "Метки показывают страну по IP."
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (hop != null) {

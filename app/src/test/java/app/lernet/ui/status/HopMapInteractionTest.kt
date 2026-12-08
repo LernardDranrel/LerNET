@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -35,9 +36,9 @@ import org.robolectric.annotation.GraphicsMode
 class HopMapInteractionTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun recordedRouteKeepsSilentNodesAndSelectsCountryWithoutRefreshing() {
-        val hops = listOf(HopStop("192.168.1.1", null, false), HopStop(null, null, true),
-            HopStop("77.88.8.8", "RU", false, rttMs = 14), HopStop("8.8.8.8", "US", false, rttMs = 72))
+    @Test fun recordedRouteDrawsAGapAndShowsSilentHopsOnDemand() {
+        val hops = listOf(HopStop("192.168.1.1", null, false), HopStop("77.88.8.8", "RU", false, rttMs = 14),
+            HopStop(null, null, true), HopStop("8.8.8.8", "US", false, rttMs = 72))
         val snapshot = app.lernet.engine.ConnectionSnapshot.idle().copy(hops = hops, hopHost = "vpn.example")
         ui.setContent { LerNetTheme {
             androidx.compose.material3.Surface(color = app.lernet.ui.controls.LightGuide.background) {
@@ -46,8 +47,12 @@ class HopMapInteractionTest {
                 }
             }
         } }
-        ui.onNodeWithTag("route_hop_2").performClick()
-        ui.onNodeWithText("Узел 2 · Без ответа").assertIsDisplayed()
+        ui.onNodeWithTag("route_hop_3").assertDoesNotExist()
+        ui.onNodeWithText("Пунктир отмечает пропуск", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Все переходы измерения").performClick()
+        ui.onNodeWithTag("route_hop_3").performClick()
+        ui.onNodeWithText("Узел 3 · Без ответа").assertIsDisplayed()
+        ui.onNodeWithText("Свернуть подробности").performClick()
         ui.onNodeWithTag("route_hop_4").performClick()
         ui.onNodeWithText("8.8.8.8 · 72 мс").assertIsDisplayed()
         val panelHeight = ui.onNodeWithTag("phone_trace").fetchSemanticsNode().boundsInRoot.bottom.toInt()
@@ -56,7 +61,7 @@ class HopMapInteractionTest {
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
             val file = File("build/reports/ui/android-trace-map.png")
-            file.parentFile.mkdirs()
+            file.parentFile?.mkdirs()
             val height = panelHeight.coerceIn(1, bitmap.height)
             val panel = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, height)
             file.outputStream().use { assertTrue(panel.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -85,16 +90,22 @@ class HopMapInteractionTest {
         ui.onNodeWithTag("trace_world_fit").performClick()
         ui.mainClock.autoAdvance = false
         ui.onNodeWithTag("trace_play").performClick()
-        ui.mainClock.advanceTimeBy(870)
+        ui.mainClock.advanceTimeBy(320)
         ui.onNodeWithText("Пауза").assertIsDisplayed()
+        val scrubber = ui.onNodeWithTag("trace_seek")
+        fun progress() = scrubber.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        assertTrue("The marker should be between the two map points", progress() in 0.1f..0.9f)
         ui.onNodeWithTag("trace_play").performClick()
         ui.mainClock.advanceTimeBy(50)
-        val frozen = ui.onNodeWithTag("trace_step").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+        val frozen = progress()
         ui.mainClock.advanceTimeBy(3000)
-        assertEquals(frozen, ui.onNodeWithTag("trace_step").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text])
-        ui.onNodeWithTag("route_hop_2").performClick()
-        ui.mainClock.advanceTimeByFrame()
+        assertEquals(frozen, progress(), 0f)
+        ui.onNodeWithTag("trace_play").performClick()
+        ui.mainClock.advanceTimeBy(510)
+        ui.onNodeWithTag("trace_step").assertTextEquals("02 / 02")
         ui.mainClock.autoAdvance = true
+        ui.onNodeWithText("Все переходы измерения").performScrollTo().performClick()
+        ui.onNodeWithTag("route_hop_2").performScrollTo().performClick()
         ui.onNodeWithText("Узел 2 · Без ответа").performScrollTo().assertIsDisplayed()
     }
 
@@ -115,7 +126,8 @@ class HopMapInteractionTest {
         ui.onNodeWithTag("trace_import_text").performTextReplacement("1  10.1.0.1  1.51 ms\n2  * * *\n3  8.8.8.8  51 ms")
         ui.onNodeWithTag("trace_import_confirm").performClick()
         ui.onNodeWithText("Измерение на выходе VPN").assertIsDisplayed()
-        ui.onNodeWithTag("trace_play").assertIsDisplayed()
+        ui.onNodeWithTag("trace_play").assertDoesNotExist()
+        ui.onNodeWithText("Все переходы измерения").performClick()
         ui.onNodeWithTag("route_hop_2").performClick()
         ui.onNodeWithText("Узел 2 · Без ответа").performScrollTo().assertIsDisplayed()
     }
@@ -123,7 +135,7 @@ class HopMapInteractionTest {
     @Test
     fun verticalGestureOverTheFittedMapScrollsToTheTraceControls() {
         val page = ScrollState(0)
-        val hops = listOf(RouteMapHop(1, "192.0.2.1", "DE", 14), RouteMapHop(2, "192.0.2.2", "FR", 26))
+        val hops = listOf(RouteMapHop(1, "84.200.69.80", "DE", 14), RouteMapHop(2, "8.8.8.8", "US", 26))
         ui.setContent {
             LerNetTheme {
                 Column(Modifier.fillMaxSize().verticalScroll(page)) {

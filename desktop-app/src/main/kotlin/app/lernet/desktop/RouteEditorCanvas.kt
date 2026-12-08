@@ -3,7 +3,6 @@ package app.lernet.desktop
 import app.lernet.ui.controls.PcbCamera
 import app.lernet.ui.controls.RoutePcbBranchHeader
 import app.lernet.ui.controls.branchFrame
-import app.lernet.ui.controls.canStepPcbLane
 import app.lernet.ui.controls.constrainPcbCamera
 import app.lernet.ui.controls.drawPcbLanes
 import app.lernet.ui.controls.fitPcbCamera
@@ -93,7 +92,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
-import kotlin.math.abs
 
 
 
@@ -186,8 +184,7 @@ internal fun RouteEditorCanvas(
     val focus = remember(owner) { FocusRequester() }
     fun update(next: RouteCanvasTransform) {
         transform = if (overview == null) next else {
-            val fitted = constrainPcbCamera(PcbCamera(next.zoom, next.pan), bounds, branchFrame(activeBranch),
-                viewportSize, density)
+            val fitted = constrainPcbCamera(PcbCamera(next.zoom, next.pan), bounds, viewportSize, density)
             RouteCanvasTransform(fitted.scale, fitted.offset)
         }
     }
@@ -196,15 +193,9 @@ internal fun RouteEditorCanvas(
         transform = fit(id, whole)
         fitted = true
     }
-    fun canStep() = canStepPcbLane(branchFrame(activeBranch), PcbCamera(transform.zoom, transform.pan), viewportSize, density)
     fun pickBranch(id: String, whole: Boolean = false) {
         focusBranch(id, whole)
         overview?.onBranch?.invoke(id)
-    }
-    fun step(direction: Int) {
-        val branches = overview?.branches ?: return
-        val current = branches.indexOfFirst { it.id == activeBranch }
-        if (current >= 0) branches.getOrNull(current + direction)?.let { pickBranch(it.id) }
     }
     LaunchedEffect(owner) { focus.requestFocus() }
     LaunchedEffect(owner, viewport, bounds, overview?.branches, overview?.dragging, reveal) {
@@ -216,9 +207,10 @@ internal fun RouteEditorCanvas(
             onRevealed()
         } else if (!fitted) {
             focusBranch(activeBranch, whole = viewport.height >= 380f * density)
-        } else if (activeBranch != null && overview?.branches?.none { it.id == activeBranch } == true) {
-            focusBranch(overview.branches.firstOrNull()?.id)
-        } else update(transform)
+        } else {
+            if (activeBranch != null && overview?.branches?.none { it.id == activeBranch } == true) activeBranch = null
+            update(transform)
+        }
     }
     LaunchedEffect(overview?.probeRun, viewport) {
         val run = overview?.probeRun
@@ -242,8 +234,6 @@ internal fun RouteEditorCanvas(
         fitted = true
         update(transform.copy(pan = transform.pan + amount))
     }
-    val stepBoard by rememberUpdatedState<(Int) -> Unit> { step(it) }
-    val laneFits by rememberUpdatedState<() -> Boolean> { canStep() }
     Box(
         Modifier.fillMaxSize().clipToBounds().background(if (overview == null) LightGuide.background else LightGuide.surface)
             .focusRequester(focus)
@@ -257,8 +247,7 @@ internal fun RouteEditorCanvas(
                         Key.DirectionUp -> Offset(0f, 48f)
                         else -> Offset(0f, -48f)
                     }
-                    if (delta.x != 0f && canStep()) step(if (delta.x < 0f) 1 else -1)
-                    else update(transform.copy(pan = transform.pan + delta * density))
+                    update(transform.copy(pan = transform.pan + delta * density))
                     fitted = true
                     true
                 } else if (!event.isCtrlPressed) {
@@ -294,22 +283,9 @@ internal fun RouteEditorCanvas(
     ) {
         Canvas(
             Modifier.fillMaxSize().pointerInput(owner) {
-                var traveled = Offset.Zero
-                var lateral: Boolean? = null
-                detectDragGestures(onDragStart = {
-                    traveled = Offset.Zero
-                    lateral = null
-                }, onDragEnd = {
-                    if (lateral == true && abs(traveled.x) >= 55.dp.toPx() && abs(traveled.x) > abs(traveled.y) * 1.4f) {
-                        stepBoard(if (traveled.x < 0f) 1 else -1)
-                    }
-                }) { change, amount ->
+                detectDragGestures { change, amount ->
                     change.consume()
-                    traveled += amount
-                    if (lateral == null && traveled.getDistance() >= 5.dp.toPx()) {
-                        lateral = laneFits() && abs(traveled.x) > abs(traveled.y) * 1.4f
-                    }
-                    if (lateral != true) dragBoard(amount)
+                    dragBoard(amount)
                 }
             }
         ) {

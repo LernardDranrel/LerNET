@@ -43,13 +43,18 @@ internal data class RouteMapProjection(val world: Size, val origin: Offset) {
     fun pixel(point: MapPosition) = origin + Offset(point.x * world.width, point.y * world.height)
 }
 
-/** Unmapped and unanswered hops break the route. Playback never interpolates through them. */
-internal fun mappedLegs(hops: List<RouteMapHop>): List<List<Pair<MapPosition, MapPosition>>> =
-    hops.mapIndexed { index, hop ->
-        val previous = hops.getOrNull(index - 1)
-        val start = previous?.position
-        val end = hop.position
-        if (previous == null || hop.number != previous.number + 1 || start == null || end == null || start == end) {
-            emptyList()
-        } else mapSegments(start, end)
+internal data class TraceLeg(
+    val from: RouteMapHop,
+    val to: RouteMapHop,
+    val segments: List<Pair<MapPosition, MapPosition>>,
+) {
+    val hasGap get() = to.number != from.number + 1
+}
+
+/** Connect the observed map points in trace order. A gap carries no measured intermediate position. */
+internal fun mappedLegs(hops: List<RouteMapHop>): List<TraceLeg> = hops.filter { it.position != null }
+    .zipWithNext().mapNotNull { (from, to) ->
+        val start = requireNotNull(from.position)
+        val end = requireNotNull(to.position)
+        if (start == end) null else TraceLeg(from, to, mapSegments(start, end))
     }

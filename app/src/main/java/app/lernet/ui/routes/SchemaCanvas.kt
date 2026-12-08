@@ -55,7 +55,6 @@ import io.github.xingray.compose.infinitecanvas.CanvasMode
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
 import kotlin.math.roundToInt
-import kotlin.math.abs
 
 internal val BoardPixelsPerUnit = SemanticsPropertyKey<Float>("BoardPixelsPerUnit")
 
@@ -114,25 +113,10 @@ internal fun SchemaCanvas(
         }
     }
     val pan = Modifier.pointerInput(state) {
-        var traveled = Offset.Zero
-        var intent: Boolean? = null
-        detectDragGestures(onDragStart = {
-            traveled = Offset.Zero
-            intent = null
-        }, onDragEnd = {
-            if (intent == true && abs(traveled.x) >= 55.dp.toPx() && abs(traveled.x) > abs(traveled.y) * 1.4f) {
-                current?.step(if (traveled.x < 0f) 1 else -1)
-            }
-        }) { pointer, distance ->
+        detectDragGestures { pointer, distance ->
             pointer.consume()
-            traveled += distance
-            if (intent == null && traveled.getDistance() >= 5.dp.toPx()) {
-                intent = current?.canStep() == true && abs(traveled.x) > abs(traveled.y) * 1.4f
-            }
-            if (intent != true) {
-                state.viewport.offset += distance
-                current?.constrain()
-            }
+            state.viewport.offset += distance
+            current?.constrain()
         }
     }
     val unit = LocalDensity.current.density * state.viewport.scale

@@ -23,7 +23,6 @@ import app.lernet.ui.controls.PcbCamera
 import app.lernet.ui.controls.PcbBranchKey
 import app.lernet.ui.controls.RoutePcbBranchHeader
 import app.lernet.ui.controls.branchFrame
-import app.lernet.ui.controls.canStepPcbLane
 import app.lernet.ui.controls.constrainPcbCamera
 import app.lernet.ui.controls.drawPcbCopper
 import app.lernet.ui.controls.drawPcbLanes
@@ -98,8 +97,6 @@ internal class AndroidPcbNavigation(
     private val setActive: (String?) -> Unit,
     private val onBranch: (String) -> Unit,
 ) {
-    private val branchFrame = layout.lanes.firstOrNull { it.rootId == active }?.let(layout::branchFrame)
-
     fun show(id: String?, whole: Boolean = false) {
         val lane = layout.lanes.firstOrNull { it.rootId == id }
         setActive(lane?.rootId)
@@ -110,19 +107,12 @@ internal class AndroidPcbNavigation(
 
     fun constrain() {
         canvas.viewport.offset = constrainPcbCamera(PcbCamera(canvas.viewport.scale, canvas.viewport.offset),
-            bounds, branchFrame, viewport, density).offset
+            bounds, viewport, density).offset
     }
-
-    fun canStep(): Boolean = canStepPcbLane(branchFrame, PcbCamera(canvas.viewport.scale, canvas.viewport.offset), viewport, density)
 
     fun pick(id: String, whole: Boolean = false) {
         show(id, whole)
         onBranch(id)
-    }
-
-    fun step(direction: Int) {
-        val index = layout.lanes.indexOfFirst { it.rootId == active }
-        if (index >= 0) layout.lanes.getOrNull(index + direction)?.let { pick(it.rootId) }
     }
 }
 
@@ -144,11 +134,14 @@ internal fun rememberAndroidPcbNavigation(
         density, canvas, { active = it }, onBranch)
     LaunchedEffect(ready, viewport, layout, initialRule, active, framed) {
         if (!ready || viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
-        if (!framed || (active != null && layout.lanes.none { it.rootId == active })) {
+        if (!framed) {
             val initial = initialRule?.let(layout::laneFor)?.rootId ?: layout.lanes.firstOrNull()?.rootId
             navigation.show(initial, whole = initial != null && viewport.height >= 380 * density)
             framed = true
-        } else navigation.constrain()
+        } else {
+            if (active != null && layout.lanes.none { it.rootId == active }) active = null
+            navigation.constrain()
+        }
     }
     return navigation
 }

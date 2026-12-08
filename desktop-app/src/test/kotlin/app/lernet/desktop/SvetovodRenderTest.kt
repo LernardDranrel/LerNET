@@ -38,10 +38,14 @@ class SvetovodRenderTest {
     )
 
     @Test
-    fun missingHopBreaksTheLineAndZoomAnchorsTheActualCountry() {
+    fun silentHopLeavesOneMarkedGapAndTheActualCountriesRemainZoomable() {
         val legs = mappedLegs(hops)
-        assertTrue(legs.take(3).all { it.isEmpty() })
-        assertEquals(2, legs.last().size)
+        assertEquals(listOf(1 to 3, 3 to 4), legs.map { it.from.number to it.to.number })
+        assertTrue(legs.first().hasGap)
+        assertFalse(legs.last().hasGap)
+        assertEquals(2, legs.last().segments.size)
+        assertEquals(hops[0].position, legs.first().segments.first().first)
+        assertEquals(hops[2].position, legs.first().segments.last().second)
         val point = requireNotNull(hops[2].position)
         val small = Size(318f, 226f)
         val camera = RouteMapCamera.fit(hops).zoomBy(1.7f)
@@ -49,6 +53,14 @@ class SvetovodRenderTest {
         assertTrue(p.x.isFinite() && p.y.isFinite())
         val moved = camera.pan(androidx.compose.ui.geometry.Offset(20f, 0f), camera.project(small).world)
         assertTrue(moved.project(small).pixel(point).x >= p.x)
+    }
+
+    @Test
+    fun routeWithOneKnownPositionHasNoMovingLeg() {
+        val sameCountry = RouteMapHop(5, "9.9.9.9", "US", 94)
+        val privateAddress = RouteMapHop(6, "192.168.8.1", null, 2)
+        val tcpOnly = RouteMapHop(7, "1.1.1.1", "AU", 88, tcpOnly = true)
+        assertTrue(mappedLegs(listOf(hops[2], sameCountry, privateAddress, tcpOnly)).isEmpty())
     }
 
     @Test
