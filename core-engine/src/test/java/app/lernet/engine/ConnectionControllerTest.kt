@@ -1,9 +1,14 @@
 package app.lernet.engine
 
 import app.lernet.config.model.NormalizedOutbound
+import app.lernet.config.model.BoostService
+import app.lernet.config.model.FolderBoost
 import app.lernet.config.model.Profile
 import app.lernet.config.model.ProfileSource
 import app.lernet.config.repo.RuleNodeRecord
+import app.lernet.engine.boost.BoostMember
+import app.lernet.engine.boost.BoostRequest
+import app.lernet.engine.boost.BoostRuntime
 import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.live.ChannelHealth
 import app.lernet.engine.live.ChannelWatch
@@ -43,6 +48,29 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConnectionControllerTest {
     private val dispatcher = StandardTestDispatcher()
+
+    @Test fun rejectedBoostPlanStillStartsThePrimaryAndReportsThePause() = runTest(dispatcher) {
+        val engine = RecordingBoxEngine().also { it.acceptBoost = false }
+        val profile = sampleProfile()
+        val primary = requireNotNull(profile.selectedOutbound())
+        val service = requireNotNull(BoostService.draft("mail", "Почта", "mail.example", ""))
+        val request = BoostRequest("test-folder", FolderBoost(enabled = true, services = listOf(service)), emptyMap(),
+            profile.id, listOf(BoostMember(profile.id, primary), BoostMember("backup", primary.copy(id = "backup-exit"))))
+        val runtime = BoostRuntime(backgroundScope, dispatcher = dispatcher)
+        var stored: SimpleSessionConfig? = null
+        val controller = ConnectionController(engine, backgroundScope, boostRuntime = runtime, boostForProfile = { request },
+            persistSessionIntent = { stored = it })
+        controller.connect(profile, catchAllNodes(), RunMode.FULL_VPN)
+        runCurrent()
+        assertThat(engine.checkedBoostJson.single()).contains("mail.example")
+        assertThat(engine.startedConfigs.single()).doesNotContain("mail.example")
+        assertThat(stored?.compiledJson).isEqualTo(engine.startedConfigs.single())
+        assertThat(stored?.boostPause?.folderId).isEqualTo(request.folderId)
+        assertThat(runtime.activity.value.pauseReason).contains("основной конфиг")
+        controller.disconnect()
+        runCurrent()
+        assertThat(runtime.activity.value.pauseReason).isNull()
+    }
 
     @Test fun changingAWorkingSessionAcknowledgesTheRequestedProfileAndReportsEngineRefusal() = runTest(dispatcher) {
         val engine = RecordingBoxEngine()
@@ -1629,6 +1657,8 @@ private class RecordingBoxEngine(
     val probedTags = mutableListOf<String>()
 
     val startedConfigs = mutableListOf<String>()
+    val checkedBoostJson = mutableListOf<String>()
+    var acceptBoost = true
 
     override val isNativeAvailable: Boolean = true
     override val engineVersion: String = "fake"
@@ -1636,6 +1666,11 @@ private class RecordingBoxEngine(
 
     var lastIntent = 0L
         private set
+
+    override suspend fun validateBoostConfig(compiledJson: String): Boolean {
+        checkedBoostJson += compiledJson
+        return acceptBoost
+    }
 
     override suspend fun start(compiledJson: String, mode: RunMode, intent: Long) {
         lastIntent = intent

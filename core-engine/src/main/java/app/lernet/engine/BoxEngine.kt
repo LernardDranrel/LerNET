@@ -1,5 +1,6 @@
 package app.lernet.engine
 
+import app.lernet.engine.boost.BoostProbe
 import app.lernet.engine.live.LiveConn
 import app.lernet.engine.policy.PolicyControlCapabilities
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +48,12 @@ interface BoxEngine {
 
     suspend fun probeOutbound(tag: String, url: String, timeoutMs: Int): Result<Int> =
         Result.success(0)
+
+    suspend fun probeBoost(tag: String, url: String, timeoutMs: Int): BoostProbe? = null
+
+    suspend fun selectBoost(selector: String, tag: String): Boolean = false
+
+    suspend fun validateBoostConfig(compiledJson: String): Boolean = true
 
     suspend fun stop()
 

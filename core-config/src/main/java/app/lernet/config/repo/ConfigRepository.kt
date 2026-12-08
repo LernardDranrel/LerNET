@@ -274,7 +274,7 @@ class ConfigRepository(
             bundle.groups.forEach { item ->
                 val id = groupIds.getValue(item.id)
                 upsertGroup(item.name, id, item.subscriptionUrl)
-                setFolderConnection(id, item.autoSwap, item.connection.remap(profileIds))
+                setFolderConnection(id, item.autoSwap, item.connection.remap(profileIds).withoutBoostConsent())
                 setGroupMembers(id, item.profileIds.map(profileIds::getValue))
                 (TransferCodec.remapCanvasLayout(item.canvasLayout, ruleIds)
                     ?: TransferCodec.layoutFromPositions(bundle.rules.filter { it.ownerId == RouteOwners.group(item.id) }, ruleIds))

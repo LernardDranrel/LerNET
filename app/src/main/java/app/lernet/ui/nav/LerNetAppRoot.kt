@@ -421,6 +421,7 @@ private fun drawerActions(
     onExportGroup: (String) -> Unit,
     close: () -> Unit,
 ): DrawerActions = DrawerActions(
+    boostRuntime = homeViewModel.boostRuntime,
     onSelectFolder = { id -> homeViewModel.onIntent(HomeIntent.SelectFolder(id)); close() },
     onFolderSettings = { id, swap, policy -> homeViewModel.onIntent(HomeIntent.SetFolderConnection(id, swap, policy)) },
     onSelect = {

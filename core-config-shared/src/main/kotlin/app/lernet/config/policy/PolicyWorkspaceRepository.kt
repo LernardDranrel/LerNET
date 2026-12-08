@@ -124,7 +124,10 @@ class PolicyWorkspaceRepository(
     @Synchronized
     fun previewImported(raw: String, replace: Boolean = false): PolicyImportPlan {
         require(store.loadPendingImport() == null) { "Сначала восстановите прерванный импорт, обновив список конфигов." }
-        val imported = PolicyWorkspaceCodec.decode(raw).let { it.copy(legacy = PolicyWorkspaceImport.canonicalLegacy(it.legacy)) }
+        val imported = PolicyWorkspaceCodec.decode(raw).let { workspace ->
+            val legacy = PolicyWorkspaceImport.canonicalLegacy(workspace.legacy)
+            workspace.copy(legacy = legacy.copy(groups = legacy.groups.map { it.copy(connection = it.connection.withoutBoostConsent()) }))
+        }
         val before = snapshot()
         if (replace) {
             val revision = nextRevision(before.saved.revision, before.draft.revision, imported.saved.revision)

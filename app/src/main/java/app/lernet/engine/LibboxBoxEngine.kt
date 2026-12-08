@@ -3,6 +3,8 @@ package app.lernet.engine
 import android.content.Context
 import app.lernet.BuildConfig
 import app.lernet.R
+import app.lernet.engine.boost.BoostOutcome
+import app.lernet.engine.boost.BoostProbe
 import app.lernet.engine.compile.AssembledKeys
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.log.CrashTrail
@@ -27,6 +29,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -188,6 +191,63 @@ class LibboxBoxEngine @Inject constructor(
                 Result.failure(error)
             }
         }
+
+    override suspend fun probeBoost(tag: String, url: String, timeoutMs: Int): BoostProbe? =
+        withContext(Dispatchers.IO) {
+            try {
+                if (server?.ready() != true) return@withContext null
+                val client = Libbox.newStandaloneCommandClient()
+                try {
+                    val result = client.urlTestOutbound(tag, url, timeoutMs)
+                    val failure = result.error.orEmpty().lowercase(java.util.Locale.ROOT)
+                    when {
+                        failure.startsWith("outbound or endpoint not found") || server == null -> null
+                        failure.contains("deadline exceeded") || failure.contains("timeout") || failure.contains("timed out") ->
+                            BoostProbe(BoostOutcome.TIMEOUT)
+                        failure.isNotBlank() -> BoostProbe(BoostOutcome.ERROR)
+                        else -> BoostProbe.reply(result.delay)
+                    }
+                } finally {
+                    runCatching { client.disconnect() }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    override suspend fun selectBoost(selector: String, tag: String): Boolean = withContext(Dispatchers.IO) {
+        if (server == null) return@withContext false
+        try {
+            val client = Libbox.newStandaloneCommandClient()
+            try {
+                client.selectOutbound(selector, tag)
+                true
+            } finally {
+                runCatching { client.disconnect() }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override suspend fun validateBoostConfig(compiledJson: String): Boolean = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            try {
+                setupIfNeeded()
+                Libbox.checkConfig(compiledJson)
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (rejected: Exception) {
+                LerNetLog.w(TAG, "Boost configuration check rejected (${rejected.javaClass.simpleName})")
+                false
+            }
+        }
+    }
 
     fun notifyRevoked() {
         emitFailed(null, ConnectionCause.ServiceRevoked)

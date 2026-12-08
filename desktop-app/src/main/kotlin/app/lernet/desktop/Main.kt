@@ -1005,11 +1005,17 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
         return
     }
     var settingsGroup by remember { mutableStateOf<String?>(null) }
+    var openFolderBoost by remember { mutableStateOf(false) }
+    fun openFolderSettings(groupId: String, boost: Boolean = false) {
+        openFolderBoost = boost
+        settingsGroup = groupId
+    }
     val search = shelfView.search
     val grouped = remember(saved.profiles) { saved.profiles.groupBy { it.groupId } }
     saved.groups.firstOrNull { it.id == settingsGroup }?.let { group ->
         FolderConnectionDialog(group.name, grouped[group.id].orEmpty().map { it.id to it.name },
-            group.connection, group.autoSwap, close = { settingsGroup = null }) { swap, policy ->
+            group.connection, group.autoSwap, folderId = group.id, boostRuntime = controller.boostRuntime,
+            openBoost = openFolderBoost, close = { settingsGroup = null }) { swap, policy ->
             if (controller.setFolderConnection(group.id, swap, policy)) settingsGroup = null
         }
     }
@@ -1183,7 +1189,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                     when {
                                         inspect != null -> inspect(group.id, true)
                                         !grouped[group.id].isNullOrEmpty() -> selectFolder(group.id)
-                                        group.subscriptionUrl != null -> settingsGroup = group.id
+                                        group.subscriptionUrl != null -> openFolderSettings(group.id)
                                         else -> onImport(group.id)
                                     }
                                 },
@@ -1243,7 +1249,9 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                             InstrumentMenuItem(text = { Text("Добавить конфиг сюда") }, onClick = { onImport(group.id); groupMenu = null })
                                         }
                                         InstrumentMenuItem(text = { Text("Настройки выхода папки") },
-                                            onClick = { groupMenu = null; settingsGroup = group.id })
+                                            onClick = { groupMenu = null; openFolderSettings(group.id) })
+                                        InstrumentMenuItem(text = { Text("Boost") },
+                                            onClick = { groupMenu = null; openFolderSettings(group.id, boost = true) })
                                         InstrumentMenuItem(text = { Text("Правила папки") }, onClick = { onGroupRoutes(group.id); groupMenu = null })
                                         InstrumentMenuItem(text = { Text("Экспортировать папку") }, onClick = { groupMenu = null; onExportGroup(group) })
                                         InstrumentMenuItem(text = { Text("Переименовать") }, onClick = { renameGroup = group; groupMenu = null })

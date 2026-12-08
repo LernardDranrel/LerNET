@@ -208,6 +208,7 @@ class HomeViewModel @Inject constructor(
     private val expertCoordinator: ExpertCoordinator,
     private val subscriptions: SubscriptionAutoRefresh,
 ) : ViewModel() {
+    val boostRuntime get() = controller.boostRuntime
     val events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 4)
     val transferMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
@@ -684,7 +685,8 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun requestSelect(id: String, folderId: String? = null) {
         val current = state.value
-        if (current.activeProfile?.id == id) {
+        val entersBoost = current.settings.selectedFolderId != folderId && current.groups.any { it.id == folderId && it.connection.boost.enabled }
+        if (current.activeProfile?.id == id && !entersBoost) {
             if (current.settings.selectedFolderId != folderId) settingsStore.setActiveProfile(id, folderId)
             return
         }
@@ -724,7 +726,8 @@ class HomeViewModel @Inject constructor(
         if (ExpertVpnSession.isOwned) return@pick QuickResult.Refused("Выходами управляет Эксперт.")
         val profiles = repository.profiles.first()
         val folderId = id.takeIf { folder }
-        val member = if (folder) repository.groups.first().firstOrNull { it.id == id }?.let { folderMember(it, profiles) }
+        val group = if (folder) repository.groups.first().firstOrNull { it.id == id } else null
+        val member = if (folder) group?.let { folderMember(it, profiles) }
             else profiles.firstOrNull { it.id == id }?.id
         if (member == null) return@pick QuickResult.Refused("Источник больше не доступен.")
         val before = controller.snapshot.value
@@ -735,7 +738,7 @@ class HomeViewModel @Inject constructor(
             else before.activeProfileId == member && isSessionActive(before.state)
         if (same && saved.selectedFolderId == folderId) return@pick QuickResult.Current
         if (epoch != controller.intentEpoch) return@pick QuickResult.Refused("Состояние сеанса изменилось.")
-        if (same || status == VpnStatus.OFF) {
+        if ((same && group?.connection?.boost?.enabled != true) || status == VpnStatus.OFF) {
             expertCoordinator.noteSimpleModeIntent()
             settingsStore.setActiveProfile(member, folderId)
             return@pick QuickResult.Selected

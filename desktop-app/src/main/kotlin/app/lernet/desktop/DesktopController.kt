@@ -19,6 +19,14 @@ import app.lernet.config.transfer.TransferCodec
 import app.lernet.desktop.protection.SimpleGuardStatus
 import app.lernet.desktop.protection.SimpleTunnelGuard
 import app.lernet.engine.RunMode
+import app.lernet.engine.boost.BoostAccess
+import app.lernet.engine.boost.BoostJournal
+import app.lernet.engine.boost.BoostMember
+import app.lernet.engine.boost.BoostNetwork
+import app.lernet.engine.boost.BoostPause
+import app.lernet.engine.boost.BoostPlan
+import app.lernet.engine.boost.BoostRequest
+import app.lernet.engine.boost.BoostRuntime
 import app.lernet.engine.compile.AssembledConfig
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.EnginePlatform
@@ -71,6 +79,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -85,6 +97,8 @@ internal class WindowsSimpleConnection(
     val desiredSnapshot: StoredState,
     val intentGeneration: Long,
     val nativeAttempt: Long,
+    val boost: BoostPlan? = null,
+    val boostPause: BoostPause? = null,
 )
 
 internal class WindowsSimpleRestoreLease private constructor(
@@ -233,6 +247,9 @@ class DesktopController internal constructor(
     private val expertReserved = AtomicBoolean(false)
     private val connectLock = Any()
     private val connectGeneration = AtomicLong()
+    private val boostScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val boostRuntime = BoostRuntime(boostScope, BoostJournal(store.workDirectory().resolve("boost-measurements.jsonl")))
+    @Volatile private var boostNetwork: BoostNetwork? = null
     private var pendingQuick: QuickAttempt? = null
     private var activeSimpleConnection: WindowsSimpleConnection? = null
     private var simpleRestoreLease: WindowsSimpleRestoreLease? = null
@@ -270,6 +287,12 @@ class DesktopController internal constructor(
             if ((status == TunnelStatus.RUNNING || desiredConnection) && scanAt - lastNetworkScanAt >= 3_000) {
                 lastNetworkScanAt = scanAt
                 runCatching { WindowsTunnelHealth.networkSignature() }.onSuccess { signature ->
+                    if (boostNetwork == null || signature != lastNetwork) {
+                        boostNetwork = signature.takeIf(String::isNotBlank)?.let {
+                            val identity = BoostNetwork.identify(it, "Сеть Windows")
+                            identity.copy(label = "Сеть Windows · ${identity.id.take(6).uppercase(java.util.Locale.ROOT)}")
+                        }
+                    }
                     if (signature != lastNetwork) {
                         lastNetwork = signature
                         networkMoved = true
@@ -288,6 +311,7 @@ class DesktopController internal constructor(
                     FlowSample(row.id, activeTag != null && activeTag in row.chains, row.upload, row.download, row.active)
                 }
                 if (lastStatus != TunnelStatus.RUNNING || lastNativeAttempt != sample.nativeAttempt) {
+                    startBoost(sample)
                     // A started core is no proof the config works: failures reset only on a verified reply.
                     schedule = TunnelProbeSchedule().also { it.onStart(System.currentTimeMillis()) }
                     traffic.clear()
@@ -837,7 +861,8 @@ class DesktopController internal constructor(
     fun selectFolder(id: String) {
         val saved = state.value.saved
         val next = folderMember(saved, id) ?: return
-        if (saved.selectedProfileId == next) change { it.copy(selectedFolderId = id) }
+        val entersBoost = saved.selectedFolderId != id && saved.groups.any { it.id == id && it.connection.boost.enabled }
+        if (saved.selectedProfileId == next && !entersBoost) change { it.copy(selectedFolderId = id) }
         else reconfigureConnection { it.copy(selectedProfileId = next, selectedFolderId = id) }
     }
 
@@ -863,7 +888,8 @@ class DesktopController internal constructor(
         val same = if (status == VpnStatus.OFF) saved.selectedProfileId == member else runningProfileId() == member
         if (same && saved.selectedFolderId == folderId) return QuickResult.Current
         val updated: (StoredState) -> StoredState = { it.copy(selectedProfileId = member, selectedFolderId = folderId) }
-        if (same || status == VpnStatus.OFF) {
+        val entersBoost = saved.groups.any { it.id == folderId && it.connection.boost.enabled }
+        if ((same && !entersBoost) || status == VpnStatus.OFF) {
             return if (change(updated)) QuickResult.Selected else QuickResult.Refused(state.value.message)
         }
         simpleRestriction()?.let { return QuickResult.Refused(it) }
@@ -1311,7 +1337,8 @@ class DesktopController internal constructor(
 
     private fun previewSaved(source: StoredState, profileId: String?, draftProfile: StoredProfile? = null,
                              draftRules: List<StoredRule>? = null, draftOwnerId: String? = null,
-                             userProxy: LocalProxyAccess? = null, appProxy: LocalProxyAccess? = null): AssembledConfig {
+                             userProxy: LocalProxyAccess? = null, appProxy: LocalProxyAccess? = null,
+                             allowBoost: Boolean = true): AssembledConfig {
         val saved = if (draftRules != null && draftOwnerId != null) source.copy(
             rules = source.rules.filterNot { it.profileId == draftOwnerId } + draftRules
         ) else source
@@ -1322,6 +1349,14 @@ class DesktopController internal constructor(
         val rules = DesktopRouteTree.executableRules(routingRules(saved, profile), "else-${profile.id}")
         val compiled = RouteCompiler.compile(rules, RoutePlatform.WINDOWS)
         val ruleSetDir = store.workDirectory().resolve("rule-set")
+        val boost = saved.groups.firstOrNull {
+            allowBoost && it.id == saved.selectedFolderId && it.id == profile.groupId && it.connection.boost.enabled
+        }?.let { folder ->
+            val members = saved.profiles.filter { it.groupId == folder.id }.mapNotNull { member ->
+                member.selectedOutbound?.let { BoostMember(member.id, it) }
+            }
+            BoostRequest(folder.id, folder.connection.boost, folder.connection.countries, profile.id, members)
+        }
         val assembled = ConfigAssembler.assemble(
             outbound = outbound,
             compiledRoute = compiled,
@@ -1336,6 +1371,7 @@ class DesktopController internal constructor(
             platform = EnginePlatform.WINDOWS,
             userProxy = userProxy,
             appProxy = appProxy,
+            boost = boost,
         )
         return if (assembled.isValid) assembled.copy(json = coreApi.inject(assembled.json)) else assembled
     }
@@ -1374,7 +1410,34 @@ class DesktopController internal constructor(
     private fun advanceIntent(quick: QuickAttempt? = null, reason: String = "Состояние сеанса изменилось."): Long {
         if (pendingQuick !== quick) pendingQuick?.refuse(reason)
         pendingQuick = quick
+        boostRuntime.detach()
         return connectGeneration.incrementAndGet()
+    }
+
+    private fun startBoost(connection: WindowsSimpleConnection) {
+        connection.boostPause?.let {
+            boostRuntime.reportPaused(it)
+            return
+        }
+        val plan = connection.boost ?: return
+        fun owns(): Boolean {
+            val observed = tunnel.state.value
+            return wantsSession(connection.intentGeneration) && observed.status == TunnelStatus.RUNNING &&
+                observed.attemptId == connection.nativeAttempt
+        }
+        boostRuntime.attach(connection, plan, BoostAccess(
+            ownsSession = ::owns,
+            enabled = {
+                val saved = state.value.saved
+                saved.selectedFolderId == plan.folderId && saved.groups.any { it.id == plan.folderId && it.connection.boost.enabled }
+            },
+            network = { boostNetwork },
+            probe = { candidate, url ->
+                if (!owns() || candidate.handshake?.let { handshakeBudget.tryTake(it, System.currentTimeMillis()) } == false) null
+                else coreApi.probeBoost(candidate.tag, url, 5_000)
+            },
+            select = { selector, tag -> synchronized(connectLock) { owns() && coreApi.selectBoost(selector, tag) } },
+        ))
     }
 
     private fun wantsSession(ticket: Long) = desiredConnection && !expertReserved.get() && connectGeneration.get() == ticket
@@ -1431,20 +1494,24 @@ class DesktopController internal constructor(
         thread(name = "lernet-windows-connect", isDaemon = true) {
             var routeErrorOwner: String? = null
             try {
-                // A fresh random login/password for every connection unless the user saved their own.
-                val assembled = previewSaved(savedAtStart, profileAtStart?.id,
-                    userProxy = LocalProxyAccess.forUserProxy(savedAtStart.proxyUsername, savedAtStart.proxyPassword),
-                    appProxy = LocalProxyAccess.random(freeLoopbackPort()))
-                if (!assembled.isValid) {
+                val userProxy = LocalProxyAccess.forUserProxy(savedAtStart.proxyUsername, savedAtStart.proxyPassword)
+                val appProxy = LocalProxyAccess.random(freeLoopbackPort())
+                fun assemble(allowBoost: Boolean) = previewSaved(savedAtStart, profileAtStart?.id,
+                    userProxy = userProxy, appProxy = appProxy, allowBoost = allowBoost)
+                val proposed = assemble(true)
+                if (!proposed.isValid) {
                     routeErrorOwner = profileAtStart?.groupId?.let { "grp_$it" } ?: profileAtStart?.id
                 }
-                check(assembled.isValid) { assembled.errors.joinToString("; ") }
-                assembled.notes.forEach(tunnel::logDiagnostic)
+                check(proposed.isValid) { proposed.errors.joinToString("; ") }
                 observeEndpointRoute(profileAtStart)
                 // The path check sends packets past the VPN: only the «Проверить путь» button starts it.
                 prepareRuleSets()
                 tunnel.journalMaxMb = savedAtStart.journalMaxMb
                 val path = synchronized(coreInstallLock) { coreExecutable(store.workDirectory()) }
+                val assembled = proposed.checkOptionalBoost({ tunnel.acceptsBoostConfig(path, it) }) { assemble(false) }
+                check(assembled.isValid) { assembled.errors.joinToString("; ") }
+                assembled.notes.forEach(tunnel::logDiagnostic)
+                assembled.boostNote?.let(tunnel::logDiagnostic)
                 synchronized(connectLock) {
                     synchronized(this) {
                         if (connectGeneration.get() != ticket || expertReserved.get()) return@thread
@@ -1466,7 +1533,8 @@ class DesktopController internal constructor(
                         keyOf(profile)?.let { handshakeBudget.record(it, System.currentTimeMillis()) }
                         lastRestartAt = System.currentTimeMillis()
                         val nativeAttempt = tunnel.start(launch)
-                        activeSimpleConnection = WindowsSimpleConnection(launch, profile.id, runMode, savedAtStart, ticket, nativeAttempt)
+                        activeSimpleConnection = WindowsSimpleConnection(launch, profile.id, runMode, savedAtStart, ticket, nativeAttempt,
+                            assembled.boost, assembled.boostPause)
                     }
                 }
                 mutable.update { it.copy(message = "Запускаем VPN") }
@@ -1944,7 +2012,7 @@ class DesktopController internal constructor(
                     try {
                         val nativeAttempt = tunnel.start(previous.launch)
                         activeSimpleConnection = WindowsSimpleConnection(previous.launch, previous.profileId, previous.mode,
-                            previous.desiredSnapshot, ticket, nativeAttempt)
+                            previous.desiredSnapshot, ticket, nativeAttempt, previous.boost, previous.boostPause)
                         mutable.update { it.copy(message = "Эксперт не запущен · восстанавливаем предыдущее подключение") }
                     } catch (error: Exception) {
                         desiredConnection = false
@@ -1995,6 +2063,7 @@ class DesktopController internal constructor(
         }
         if (stopped) sessionMarks.closedCleanly() else tunnel.logDiagnostic("Остановка ядра при выходе не подтверждена")
         monitorOpen = false
+        boostScope.cancel()
         monitorThread.interrupt()
         subscriptionSchedule?.interrupt()
         tracer.close()

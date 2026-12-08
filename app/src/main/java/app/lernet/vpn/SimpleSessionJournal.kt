@@ -4,6 +4,8 @@ import android.content.Context
 import app.lernet.config.model.DnsPolicy
 import app.lernet.engine.RunMode
 import app.lernet.engine.SimpleSessionConfig
+import app.lernet.engine.boost.BoostPlan
+import app.lernet.engine.boost.BoostPause
 import app.lernet.engine.compile.EngineDefaults
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.nio.file.Files
@@ -39,6 +41,8 @@ internal data class StoredSimpleSession(
     val tlsRecordFragment: Boolean = false,
     val realityKeyShare: String = "",
     val bypassApps: List<String> = emptyList(),
+    val boost: BoostPlan? = null,
+    val boostPause: BoostPause? = null,
 ) {
     fun config() = SimpleSessionConfig(
         profileId, outboundId, compiledJson, mode, logLevel,
@@ -46,7 +50,7 @@ internal data class StoredSimpleSession(
             tunMtu = tunMtu, xmuxChannels = xmuxChannels, directDnsServer = directDnsServer,
             tlsRecordFragment = tlsRecordFragment, realityKeyShare = realityKeyShare, bypassApps = bypassApps,
         ),
-        proxyTag, dnsPolicy
+        proxyTag, dnsPolicy, boost, boostPause
     )
 }
 
@@ -62,7 +66,7 @@ internal class SimpleSessionJournal(private val path: Path) {
                 it.mode, it.logLevel, it.defaults.tunMtu, directDnsServer = it.defaults.directDnsServer,
                 proxyTag = it.proxyTag, dnsPolicy = it.dnsPolicy, xmuxChannels = it.defaults.xmuxChannels,
                 tlsRecordFragment = it.defaults.tlsRecordFragment, realityKeyShare = it.defaults.realityKeyShare,
-                bypassApps = it.defaults.bypassApps,
+                bypassApps = it.defaults.bypassApps, boost = it.boost, boostPause = it.boostPause,
             )
         }
         Files.createDirectories(path.parent)

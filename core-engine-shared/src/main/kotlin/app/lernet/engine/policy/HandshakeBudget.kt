@@ -1,5 +1,6 @@
 package app.lernet.engine.policy
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -8,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** One server and the name LerNET shows the filter in the TLS handshake (SNI): the unit the filter counts on. */
+@Serializable
 data class HandshakeKey(val host: String, val port: Int, val sni: String) {
     override fun toString(): String = "$host:$port/$sni"
 

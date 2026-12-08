@@ -173,6 +173,11 @@ fun ConfigDrawer(
     var expandedGroups by if (choosingSource) pickerFolders else libraryFolders
     var creatingGroup by remember { mutableStateOf(false) }
     var settingsGroup by remember { mutableStateOf<String?>(null) }
+    var openFolderBoost by remember { mutableStateOf(false) }
+    fun openFolderSettings(groupId: String, boost: Boolean = false) {
+        openFolderBoost = boost
+        settingsGroup = groupId
+    }
     var createMenu by remember { mutableStateOf(false) }
     var movingId by remember { mutableStateOf<String?>(null) }
     var chooseFolderFor by rememberSaveable { mutableStateOf<String?>(null) }
@@ -289,7 +294,7 @@ fun ConfigDrawer(
     groups.firstOrNull { it.id == settingsGroup }?.let { group ->
         val members = profiles.filter { it.id in group.profileIds }.map { it.id to it.name }
         FolderConnectionDialog(group.name, members, group.connection, group.autoFailover,
-            close = { settingsGroup = null }) { swap, policy ->
+            folderId = group.id, boostRuntime = actions.boostRuntime, openBoost = openFolderBoost, close = { settingsGroup = null }) { swap, policy ->
             actions.onFolderSettings(group.id, swap, policy)
             settingsGroup = null
         }
@@ -512,9 +517,9 @@ fun ConfigDrawer(
                                                 actions.onMoveProfile(moving, group.id, group.profileIds.size)
                                             }
                                             movingId = null
-                                        } else if (actions.managementOnly) settingsGroup = group.id
+                                        } else if (actions.managementOnly) openFolderSettings(group.id)
                                         else if (group.profileIds.isNotEmpty()) actions.onSelectFolder(group.id)
-                                        else if (group.subscriptionUrl != null) settingsGroup = group.id
+                                        else if (group.subscriptionUrl != null) openFolderSettings(group.id)
                                         else actions.onImportIntoGroup(group.id)
                                     },
                                     probe = probes,
@@ -522,7 +527,8 @@ fun ConfigDrawer(
                                         renameGroup = group
                                     },
                                     onDelete = { deleteGroup = group },
-                                    onSettings = { settingsGroup = group.id },
+                                    onSettings = { openFolderSettings(group.id) },
+                                    onBoost = { openFolderSettings(group.id, boost = true) },
                                     index = folderIndex,
                                     folderCount = groups.size,
                                     actions = actions,
@@ -740,6 +746,7 @@ private fun FolderHeader(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onSettings: () -> Unit,
+    onBoost: () -> Unit,
     index: Int,
     folderCount: Int,
     actions: DrawerActions,
@@ -808,6 +815,8 @@ private fun FolderHeader(
                         }
                         InstrumentMenuItem(text = { Text("Настройки выхода папки") },
                             onClick = { menu = false; onSettings() })
+                        InstrumentMenuItem(text = { Text("Boost") },
+                            onClick = { menu = false; onBoost() })
                         if (index > 0) InstrumentMenuItem(
                             text = { Text(stringResource(R.string.drawer_move_up)) },
                             onClick = {

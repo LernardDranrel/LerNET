@@ -8,6 +8,11 @@ import app.lernet.config.parse.ImportCoordinator
 import app.lernet.config.repo.ConfigRepository
 import app.lernet.engine.BoxEngine
 import app.lernet.engine.ConnectionController
+import app.lernet.engine.boost.BoostJournal
+import app.lernet.engine.boost.BoostMember
+import app.lernet.engine.boost.BoostNetwork
+import app.lernet.engine.boost.BoostRequest
+import app.lernet.engine.boost.BoostRuntime
 import app.lernet.engine.compile.GeoRuleSetStore
 import app.lernet.engine.net.AsnCaches
 import app.lernet.engine.net.AsnFact
@@ -18,6 +23,7 @@ import app.lernet.engine.net.ShellPingTracer
 import app.lernet.settings.SettingsStore
 import app.lernet.ui.home.AndroidTunnelProbe
 import app.lernet.vpn.AndroidProtectedDialer
+import app.lernet.vpn.DefaultNetworkMonitor
 import app.lernet.vpn.VpnRuntime
 import dagger.Module
 import dagger.Provides
@@ -29,6 +35,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -77,7 +87,17 @@ object AppModule {
         dialer: OutboundDialer,
         @ApplicationContext context: Context,
         sessionStore: app.lernet.vpn.SimpleSessionStore,
-    ): ConnectionController = ConnectionController(
+        repository: ConfigRepository,
+        settingsStore: SettingsStore,
+    ): ConnectionController {
+        val enabledFolders = AtomicReference(setOf<String>())
+        val unnamedNetworks = UUID.randomUUID().toString()
+        scope.launch {
+            combine(repository.groups, settingsStore.settings) { groups, settings ->
+                groups.filter { it.id == settings.selectedFolderId && it.connection.boost.enabled }.map { it.id }.toSet()
+            }.collect(enabledFolders::set)
+        }
+        return ConnectionController(
         engine,
         scope,
         outboundDialer = dialer,
@@ -92,6 +112,39 @@ object AppModule {
         } },
         backupProbe = app.lernet.engine.net.TunnelFirstBackupProbe(dialer),
         penalties = persistedPenalties(context),
+        boostRuntime = BoostRuntime(scope, BoostJournal(context.noBackupFilesDir.resolve("boost-measurements.jsonl").toPath())),
+        boostForProfile = { profileId ->
+            val selected = settingsStore.settings.first().selectedFolderId
+            val folder = repository.groups.first().firstOrNull {
+                it.id == selected && profileId in it.profileIds && it.connection.boost.enabled
+            }
+            folder?.let {
+                val byId = repository.profiles.first().associateBy { profile -> profile.id }
+                val members = it.profileIds.mapNotNull { id -> byId[id]?.selectedOutbound()?.let { outbound -> BoostMember(id, outbound) } }
+                BoostRequest(it.id, it.connection.boost, it.connection.countries, profileId, members)
+            }
+        },
+        boostEnabled = { id -> id in enabledFolders.get() },
+        boostNetwork = {
+            DefaultNetworkMonitor.underlyingNetwork()?.let { network ->
+                val facts = DefaultNetworkMonitor.inventory.value.current
+                val known = when (facts.transport) {
+                    "wifi" -> facts.ssid
+                    "cellular" -> facts.subscription
+                    "ethernet" -> facts.profile
+                    else -> ""
+                }
+                val label = when (facts.transport) {
+                    "wifi" -> listOf("Wi-Fi", facts.ssid).filter(String::isNotBlank).joinToString(" · ")
+                    "cellular" -> listOf("Мобильная сеть", facts.subscriptionName).filter(String::isNotBlank).joinToString(" · ")
+                    "ethernet" -> facts.profileName.ifBlank { facts.adapterName.ifBlank { "Ethernet" } }
+                    else -> "Сеть Android"
+                }
+                val identity = if (known.isNotBlank()) "${facts.transport}:$known" else "$unnamedNetworks:${network.networkHandle}"
+                val recorded = BoostNetwork.identify(identity, label)
+                if (known.isNotBlank()) recorded else recorded.copy(label = "$label · ${recorded.id.take(6).uppercase(java.util.Locale.ROOT)}")
+            }
+        },
     ).also { controller ->
         scope.launch {
             app.lernet.vpn.DefaultNetworkMonitor.changes.collect {
@@ -104,6 +157,7 @@ object AppModule {
         controller.pathTracer = ShellPingTracer(annotate = { ip ->
             localGeoIp.country(ip)?.let { AsnFact(it, null, null) } ?: AsnCaches.shared.lookup(ip)
         }, details = hopDetails::lookup)
+    }
     }
 
     /** Resting configs survive an app restart, so a folder cannot swing A → B → A after a relaunch. */

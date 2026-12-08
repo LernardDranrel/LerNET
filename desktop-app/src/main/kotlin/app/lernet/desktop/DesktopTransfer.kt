@@ -88,7 +88,7 @@ object DesktopTransfer {
             bundle.groups.associate { groupOwner(it.id) to it.canvasLayout }
         val importedGroups = bundle.groups.map { group ->
             StoredGroup(groupIds.getValue(group.id), group.name, group.autoSwap,
-                TransferCodec.remapCanvasLayout(group.canvasLayout, ruleIds), group.subscriptionUrl, group.connection.remap(profileIds))
+                TransferCodec.remapCanvasLayout(group.canvasLayout, ruleIds), group.subscriptionUrl, group.connection.remap(profileIds).withoutBoostConsent())
         }
         val profileToGroup = bundle.groups.flatMap { group -> group.profileIds.map { it to groupIds.getValue(group.id) } }.toMap()
         val profileById = bundle.profiles.associateBy { it.id }

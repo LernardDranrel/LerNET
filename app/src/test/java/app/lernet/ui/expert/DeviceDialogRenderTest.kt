@@ -6,6 +6,9 @@ import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
@@ -14,10 +17,16 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import app.lernet.config.model.CountryFallback
 import app.lernet.config.model.FolderConnection
 import app.lernet.config.model.MemberOrder
+import app.lernet.engine.boost.BoostNetwork
+import app.lernet.engine.boost.BoostObservation
+import app.lernet.engine.boost.BoostOutcome
+import app.lernet.engine.boost.BoostRuntime
 import app.lernet.ui.controls.FolderConnectionDialog
 import app.lernet.ui.controls.PatchBayDialog
 import app.lernet.ui.theme.LerNetTheme
 import java.io.File
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -41,7 +50,7 @@ class DeviceDialogRenderTest {
         rule.setContent {
             LerNetTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    FolderConnectionDialog("Работа", members, policy, true, {}, { _, draft -> saved = draft })
+                    FolderConnectionDialog("Работа", members, policy, true, close = {}) { _, draft -> saved = draft }
                 }
             }
         }
@@ -58,6 +67,65 @@ class DeviceDialogRenderTest {
         rule.onNodeWithText("Назад").performClick()
         rule.onNodeWithText("Сохранить").performClick()
         assertEquals(policy, saved)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h760dp-xhdpi")
+    fun boostConsentServiceAndNetworkReportFitTheNarrowDialog() {
+        val members = listOf("frankfurt" to "Франкфурт", "reserve" to "Амстердам")
+        val runtime = BoostRuntime(CoroutineScope(EmptyCoroutineContext))
+        var saved by mutableStateOf(FolderConnection())
+        var visible by mutableStateOf(true)
+        rule.setContent {
+            LerNetTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    if (visible) FolderConnectionDialog("Медиа", members, saved, false, "media", runtime,
+                        openBoost = true, close = { visible = false }) { _, draft ->
+                        saved = draft
+                        visible = false
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("folder-boost-toggle").performClick()
+        rule.onNodeWithText("Смена выходного IP").assertIsDisplayed()
+        rule.onNodeWithText("Отмена").performClick()
+        rule.onNodeWithText("Сначала та же страна").assertDoesNotExist()
+        rule.onNodeWithTag("folder-boost-toggle").performClick()
+        rule.onNodeWithText("Включить Boost").performClick()
+        rule.onNodeWithTag("folder-boost-add").performClick()
+        rule.onNodeWithTag("boost-service-name").performTextInput("Видео")
+        rule.onNodeWithTag("boost-service-domains").performTextInput("video.example")
+        rule.onNodeWithText("Готово").performClick()
+        rule.onNodeWithText("Видео").assertIsDisplayed()
+        capture("android-boost-narrow")
+        rule.onNodeWithTag("folder-boost-save").performClick()
+        rule.runOnIdle {
+            check(saved.boost.enabled)
+            val service = saved.boost.services.single()
+            val now = System.currentTimeMillis()
+            runtime.journal.record(BoostObservation("media", service.id, service.probeUrl, "frankfurt",
+                BoostNetwork.identify("wifi", "Тестовая Wi-Fi"), now, BoostOutcome.REPLY, delayMs = 42))
+            runtime.journal.record(BoostObservation("media", service.id, service.probeUrl, "reserve",
+                BoostNetwork.identify("mobile", "Мобильная сеть"), now, BoostOutcome.TIMEOUT))
+            visible = true
+        }
+        rule.onNodeWithTag("folder-boost-statistics").performClick()
+        rule.onNodeWithText("Все сети").performClick()
+        rule.onNodeWithText("Тестовая Wi-Fi").performClick()
+        listOf("Конфиг", "Ответы", "Сбои", "Отклик").forEach { heading ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(heading, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals(1, layout.lineCount)
+            assertEquals(false, layout.isLineEllipsized(0))
+            assertEquals(heading.length, layout.getLineEnd(0, visibleEnd = true))
+        }
+        rule.onNodeWithText("42 мс").assertIsDisplayed()
+        rule.onNodeWithText("Нет замеров").assertIsDisplayed()
+        capture("android-boost-report-320")
     }
 
     @Test fun patchPanelKeepsAScrollableViewportAndConnectsAFilteredPort() {

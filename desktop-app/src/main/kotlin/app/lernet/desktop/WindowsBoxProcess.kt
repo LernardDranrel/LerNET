@@ -78,6 +78,22 @@ class WindowsBoxProcess internal constructor(
         start(WindowsLaunchSnapshot(executable, config))
     }
 
+    internal fun acceptsBoostConfig(executable: Path, config: String): Boolean = runCatching {
+        Files.createDirectories(directory)
+        val file = Files.createTempFile(directory, "boost-check-", ".json")
+        try {
+            Files.writeString(file, config)
+            checkConfig(executable, file)
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }.isSuccess
+
+    private fun checkConfig(executable: Path, file: Path) {
+        val checked = commandOutput(executable, "check", "-c", file.toString())
+        check(!checked.contains("FATAL", ignoreCase = true)) { checked }
+    }
+
     internal fun start(launch: WindowsLaunchSnapshot) = synchronized(processLock) {
         check(stop(waitForExit = true)) { "Предыдущее ядро ещё не завершилось. Новый туннель не запущен." }
         val ticket = generation.incrementAndGet()
@@ -96,8 +112,7 @@ class WindowsBoxProcess internal constructor(
                 val activeFile = Files.createTempFile(directory, "active-$ticket-", ".json")
                 configFile = activeFile
                 Files.writeString(activeFile, launch.config)
-                val checked = commandOutput(launch.executable, "check", "-c", activeFile.toString())
-                check(!checked.contains("FATAL", ignoreCase = true)) { checked }
+                checkConfig(launch.executable, activeFile)
                 if (generation.get() != ticket) return@thread
                 // Stop invalidates the ticket under the same lock used for actual process creation.
                 val running = synchronized(processLock) {

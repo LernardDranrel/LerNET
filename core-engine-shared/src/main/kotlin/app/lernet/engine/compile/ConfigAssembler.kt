@@ -4,6 +4,9 @@ import app.lernet.config.model.DnsPolicy
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.config.policy.ExternalExitProfiles
+import app.lernet.engine.boost.BoostPause
+import app.lernet.engine.boost.BoostPlan
+import app.lernet.engine.boost.BoostRequest
 import app.lernet.engine.RunMode
 import app.lernet.routing.CompiledRoute
 import app.lernet.routing.GeoRuleSets
@@ -35,11 +38,21 @@ data class AssembledConfig(
     /** Folder backups carried only to be checked through this core: outbound id → tag. No rule routes to them. */
     val standbyTags: Map<String, String> = emptyMap(),
     val systemRoutePrefix: List<JsonObject> = emptyList(),
+    val boost: BoostPlan? = null,
+    val boostNote: String? = null,
+    val boostPause: BoostPause? = null,
 ) {
     val isValid: Boolean get() = errors.isEmpty()
 
     /** What LerNET changed in the user's config, for the screen (see [ConfigNotes]). */
     val userChanges: List<String> get() = ConfigNotes.userVisible(notes)
+
+    inline fun checkOptionalBoost(accept: (String) -> Boolean, ordinary: () -> AssembledConfig): AssembledConfig {
+        val plan = boost ?: return this
+        if (!isValid || accept(json)) return this
+        val reason = "Ядро не приняло конфигурацию с резервами. Для этого сеанса используется основной конфиг."
+        return ordinary().copy(boostNote = "Boost приостановлен. $reason", boostPause = BoostPause(plan.folderId, reason))
+    }
 }
 
 object ConfigAssembler {
@@ -84,6 +97,7 @@ object ConfigAssembler {
          * (a full handshake with its server) while the running connection stays up. Nothing routes to them.
          */
         standby: List<NormalizedOutbound> = emptyList(),
+        boost: BoostRequest? = null,
     ): AssembledConfig {
         if (!compiledRoute.isValid) {
             return AssembledConfig(
@@ -121,6 +135,7 @@ object ConfigAssembler {
         val pipeTags = PipeAffinity.tags(pipeNames, setOf(outbound.tag, "direct"))
         val clones = pipeNames.map { name -> PipeAffinity.clone(taggedRaw, pipeTags.getValue(name), defaults.xmuxChannels) }
         val standbyOutbounds = standbyEntries(standby, outbound, defaults)
+        val boostConfig = BoostConfig.build(boost, outbound, defaults)
         val proxyAccess = if (mode == RunMode.PROXY) userProxy ?: LocalProxyAccess.random(LocalProxyAccess.USER_PORT) else null
         val inbound = inboundFor(mode, defaults, platform, proxyAccess)
         val preparedDns = DnsBlock.prepare(dnsJson, outbound.tag, dnsPolicy, defaults.directDnsServer)
@@ -129,7 +144,7 @@ object ConfigAssembler {
         val dns = if (networkAware) ConnectionNetworkDns.apply(preparedDns.dns, userRules, activeRoute.finalAction) else preparedDns.dns
         val prefix = appRules(appProxy, outbound.tag) + platformRules(mode, networkAware) + bypassRules(mode, platform, defaults)
         val rules = prefix +
-            userRules +
+            boostConfig.route(userRules, outbound.tag, activeRoute.finalAction) +
             finalReject(activeRoute)
         val finalTag = when (activeRoute.finalAction) {
             RouteAction.PROXY -> outbound.tag
@@ -147,7 +162,7 @@ object ConfigAssembler {
                 add(inbound)
                 if (appProxy != null) add(localListener(LocalListeners.APP_PROXY_TAG, appProxy))
             })
-            put("outbounds", outboundArray(tagged, clones.map { it.outbound } + standbyOutbounds.map { it.second }))
+            put("outbounds", outboundArray(tagged, clones.map { it.outbound } + standbyOutbounds.map { it.second } + boostConfig.outbounds))
             put("route", routeBlock(rules, finalTag, dns, ruleSets.entries))
         }
         val notes = buildList {
@@ -170,6 +185,11 @@ object ConfigAssembler {
             appProxy = appProxy,
             systemRoutePrefix = prefix,
             standbyTags = standbyOutbounds.associate { (id, obj) -> id to obj.getValue("tag").jsonPrimitive.content },
+            boost = boostConfig.plan,
+            boostNote = boostConfig.note,
+            boostPause = boost?.takeIf { boostConfig.plan == null }?.let { request ->
+                boostConfig.note?.let { BoostPause(request.folderId, it) }
+            },
         )
     }
 

@@ -25,6 +25,55 @@ class DesktopBasicV2RenderTest {
     private fun nextFrame() = frameTime.also { frameTime += 100_000_000 }
 
     @Test
+    fun `folder menu exposes Boost and stores explicit consent with a service`() {
+        val store = DesktopStore(Files.createTempDirectory("lernet-boost-menu"))
+        val group = StoredGroup("media", "Медиа")
+        val service = app.lernet.config.model.BoostService("video", "Видео", listOf("video.example"), "https://video.example/")
+        val policy = app.lernet.config.model.FolderConnection(countries = mapOf("de" to "DE", "nl" to "NL"),
+            boost = app.lernet.config.model.FolderBoost(services = listOf(service)))
+        fun profile(id: String, name: String, port: Int): StoredProfile {
+            val outbound = StoredOutbound("exit-$id", "proxy", "socks",
+                """{"type":"socks","server":"127.0.0.1","server_port":$port}""")
+            return StoredProfile(id, name, "JSON_PASTE", listOf(outbound), outbound.id, groupId = group.id)
+        }
+        store.save(StoredState(groups = listOf(group.copy(connection = policy)), mode = "PROXY", autostart = false,
+            profiles = listOf(profile("de", "Франкфурт", 10001), profile("nl", "Амстердам", 10002)),
+            selectedProfileId = "de", selectedFolderId = group.id))
+        val controller = DesktopController(store)
+        val scene = ImageComposeScene(1180, 760, Density(1f)) {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalInspectionMode provides true) {
+                MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                    Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
+                        DesktopScreen(controller, {}, {}, preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)),
+                            reducedMotion = true)
+                    }
+                }
+            }
+        }
+        try {
+            click(scene, "Действия с папкой")
+            screenshot(scene, "windows-boost-folder-menu")
+            click(scene, "Boost")
+            screenshot(scene, "windows-boost-off")
+            click(scene, "Смена выхода по сервисам")
+            screenshot(scene, "windows-boost-consent")
+            assertThat(store.load().groups.single().connection.boost.enabled).isFalse()
+            click(scene, "Включить Boost")
+            screenshot(scene, "windows-boost-enabled")
+            click(scene, "Статистика Boost")
+            screenshot(scene, "windows-boost-statistics")
+            awaitNode(scene, "Нет замеров") { "Нет замеров" in texts(it) }
+            click(scene, "Назад")
+            click(scene, "Сохранить")
+            assertThat(store.load().groups.single().connection.boost).isEqualTo(policy.boost.copy(enabled = true))
+            assertThat(controller.tunnel.state.value.status).isEqualTo(TunnelStatus.STOPPED)
+        } finally {
+            scene.close()
+            controller.close()
+        }
+    }
+
+    @Test
     fun `top buttons open settings and advanced knobs stay folded until asked`() {
         val controller = DesktopController(DesktopStore(Files.createTempDirectory("lernet-basic-v2")))
         val scene = ImageComposeScene(1440, 900, Density(1f)) {

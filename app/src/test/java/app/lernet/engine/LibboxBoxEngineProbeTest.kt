@@ -2,6 +2,8 @@ package app.lernet.engine
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import app.lernet.engine.boost.BoostOutcome
+import app.lernet.engine.boost.BoostProbe
 import app.lernet.vpn.EngineProcessHost
 import com.google.common.truth.Truth.assertThat
 import io.nekohasekai.libbox.CommandClient
@@ -151,6 +153,27 @@ class LibboxBoxEngineProbeTest {
         assertThat(client.calls).isEmpty()
     }
 
+    @Test
+    fun boostUsesHeadAndDistinguishesTimeoutFromUnavailableControl() = runBlocking {
+        assertThat(engine.probeBoost(TAG, URL, TIMEOUT_MS)).isEqualTo(BoostProbe.reply(0))
+        client.urlTestResult = urlTestResult(delayMs = 0, error = "context deadline exceeded")
+        assertThat(engine.probeBoost(TAG, URL, TIMEOUT_MS)).isEqualTo(BoostProbe(BoostOutcome.TIMEOUT))
+        client.urlTestResult = urlTestResult(delayMs = 0, error = "TLS certificate verification failed")
+        assertThat(engine.probeBoost(TAG, URL, TIMEOUT_MS)).isEqualTo(BoostProbe(BoostOutcome.ERROR))
+        client.urlTestFailure = IOException("Control socket closed")
+        assertThat(engine.probeBoost(TAG, URL, TIMEOUT_MS)).isNull()
+        assertThat(client.calls).containsExactlyElementsIn(List(4) { listOf("urlTestOutbound", "disconnect") }.flatten()).inOrder()
+    }
+
+    @Test
+    fun boostSelectionRequiresNativeAcknowledgement() = runBlocking {
+        assertThat(engine.selectBoost("service-selector", TAG)).isTrue()
+        assertThat(client.selectionArguments).containsExactly("service-selector", TAG).inOrder()
+        client.selectionFailure = IOException("Selector was replaced")
+        assertThat(engine.selectBoost("service-selector", TAG)).isFalse()
+        assertThat(client.calls).containsExactly("selectOutbound", "disconnect", "selectOutbound", "disconnect").inOrder()
+    }
+
     private fun urlTestResult(delayMs: Int, error: String = ""): URLTestOutboundResult =
         probeProxy(URLTestOutboundResult::class.java).also {
             val shadow = Shadow.extract<ProbeUrlTestResultShadow>(it)
@@ -203,6 +226,8 @@ class ProbeCommandClientShadow {
     var urlTestFailure: Throwable? = null
     var getUrlResult: GetURLResult? = null
     var getUrlFailure: Throwable? = null
+    var selectionArguments: List<String> = emptyList()
+    var selectionFailure: Throwable? = null
     var disconnectFailure: Throwable? = null
 
     @Implementation
@@ -228,6 +253,13 @@ class ProbeCommandClientShadow {
         getUrlArguments = listOf(tag, url, timeoutMs, maxBytes)
         getUrlFailure?.let { throw it }
         return requireNotNull(getUrlResult)
+    }
+
+    @Implementation
+    fun selectOutbound(selector: String, tag: String) {
+        calls += "selectOutbound"
+        selectionArguments = listOf(selector, tag)
+        selectionFailure?.let { throw it }
     }
 
     @Implementation

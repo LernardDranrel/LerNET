@@ -1,5 +1,8 @@
 package app.lernet.desktop
 
+import app.lernet.engine.boost.BoostOutcome
+import app.lernet.engine.boost.BoostProbe
+import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.URI
 import java.net.URLEncoder
@@ -47,7 +50,7 @@ class LocalCoreApi(
     private val secret: String = UUID.randomUUID().toString(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()
+    private val client = HttpClient.newBuilder().proxy(ProxySelector.of(null)).connectTimeout(Duration.ofSeconds(2)).build()
 
     fun inject(config: String): String {
         val root = json.parseToJsonElement(config).jsonObject
@@ -96,13 +99,7 @@ class LocalCoreApi(
     }
 
     fun delay(outboundTag: String, url: String, timeoutMs: Int = 30_000): Long {
-        val tag = URLEncoder.encode(outboundTag, Charsets.UTF_8).replace("+", "%20")
-        val target = URLEncoder.encode(url, Charsets.UTF_8)
-        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/proxies/$tag/delay?url=$target&timeout=$timeoutMs"))
-            .timeout(Duration.ofMillis(timeoutMs.toLong() + 2_000))
-            .header("Authorization", "Bearer $secret")
-            .GET().build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        val response = delayResponse(outboundTag, url, timeoutMs)
         check(response.statusCode() == 200) {
             val body = response.body().trim()
             val detail = runCatching {
@@ -117,6 +114,37 @@ class LocalCoreApi(
         return json.parseToJsonElement(response.body()).jsonObject.long("delay")
             .takeIf { it > 0 } ?: error("Проверка VPN не вернула задержку")
     }
+
+    fun probeBoost(tag: String, url: String, timeoutMs: Int): BoostProbe? = runCatching {
+        val response = delayResponse(tag, url, timeoutMs)
+        when (response.statusCode()) {
+            200 -> json.parseToJsonElement(response.body()).jsonObject.long("delay")
+                .takeIf { it > 0 }?.let { BoostProbe.reply(it.toInt()) }
+            504 -> BoostProbe(BoostOutcome.TIMEOUT)
+            503 -> BoostProbe(BoostOutcome.ERROR)
+            else -> null
+        }
+    }.getOrNull()
+
+    fun selectBoost(selector: String, tag: String): Boolean = runCatching {
+        val body = buildJsonObject { put("name", tag) }.toString()
+        val request = request("/proxies/${pathSegment(selector)}", Duration.ofSeconds(2))
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(body)).build()
+        client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() == 204
+    }.getOrDefault(false)
+
+    private fun delayResponse(tag: String, url: String, timeoutMs: Int): HttpResponse<String> {
+        val target = URLEncoder.encode(url, Charsets.UTF_8)
+        val location = "/proxies/${pathSegment(tag)}/delay?url=$target&timeout=$timeoutMs"
+        val request = request(location, Duration.ofMillis(timeoutMs.toLong() + 2_000)).GET().build()
+        return client.send(request, HttpResponse.BodyHandlers.ofString())
+    }
+
+    private fun request(path: String, timeout: Duration) = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
+        .timeout(timeout).header("Authorization", "Bearer $secret")
+
+    private fun pathSegment(value: String) = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
 
     private fun JsonObject.string(key: String): String = this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
     private fun JsonObject.long(key: String): Long = this[key]?.jsonPrimitive?.longOrNull ?: 0L

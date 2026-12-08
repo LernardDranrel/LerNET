@@ -10,11 +10,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.lernet.config.model.CountryFallback
 import app.lernet.config.model.FolderConnection
 import app.lernet.config.model.MemberOrder
+import app.lernet.engine.boost.BoostRuntime
 import java.util.Locale
 
 fun orderLabel(order: MemberOrder): String = when (order) {
@@ -26,12 +28,15 @@ fun orderLabel(order: MemberOrder): String = when (order) {
 @Composable
 fun FolderConnectionDialog(
     name: String, members: List<Pair<String, String>>, initial: FolderConnection, autoSwap: Boolean,
+    folderId: String? = null, boostRuntime: BoostRuntime? = null, openBoost: Boolean = false,
     close: () -> Unit, save: (Boolean, FolderConnection) -> Unit,
 ) {
     var draft by remember(initial) { mutableStateOf(initial) }
     var swap by remember(autoSwap) { mutableStateOf(autoSwap) }
     var assign by remember { mutableStateOf(false) }
     var member by remember { mutableStateOf<String?>(null) }
+    var boostOpen by remember(folderId, openBoost) { mutableStateOf(openBoost) }
+    fun commit() = save(swap, draft.copy(countries = draft.countries.filterKeys { id -> members.any { it.first == id } }))
     val countries = remember {
         val language = Locale.forLanguageTag("ru")
         Locale.getISOCountries().map { it to Locale("", it).getDisplayCountry(language) }.sortedBy { it.second }
@@ -47,6 +52,12 @@ fun FolderConnectionDialog(
     if (assign) {
         ChoiceSheet("Страны выходов", members.map { (id, label) -> id to listOfNotNull(label, draft.countries[id]).joinToString(" · ") },
             { assign = false }) { member = it }
+        return
+    }
+    if (boostOpen && folderId != null) {
+        BoostFolderDialog(name, folderId, members, draft, boostRuntime,
+            onChange = { draft = draft.copy(boost = it) }, onCountries = { assign = true },
+            onBack = { if (openBoost) close() else boostOpen = false }, onSave = ::commit)
         return
     }
     ExpertFormDialog(onDismissRequest = close, title = { Text(name) }, text = {
@@ -78,18 +89,21 @@ fun FolderConnectionDialog(
                 if (draft.country != CountryFallback.ANY && members.isNotEmpty())
                     LightGuideKey("Страны выходов · ${draft.countries.size}", { assign = true }, Modifier.fillMaxWidth())
             }
+            if (folderId != null) {
+                val detail = if (draft.boost.enabled) " · ${draft.boost.services.size} сервисов" else ""
+                LightGuideKey("Boost$detail", { boostOpen = true }, Modifier.fillMaxWidth().testTag("folder-boost-open"))
+            }
         }
     }, confirmButton = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LightGuideKey("Отмена", close, Modifier.weight(1f))
-            LightGuideKey("Сохранить", { save(swap, draft.copy(countries =
-                draft.countries.filterKeys { id -> members.any { it.first == id } })) }, Modifier.weight(1f), primary = true)
+            LightGuideKey("Сохранить", ::commit, Modifier.weight(1f), primary = true)
         }
     })
 }
 
 @Composable
-private fun ChoiceSheet(title: String, choices: List<Pair<String, String>>, close: () -> Unit, pick: (String) -> Unit) {
+internal fun ChoiceSheet(title: String, choices: List<Pair<String, String>>, close: () -> Unit, pick: (String) -> Unit) {
     var search by remember(title) { mutableStateOf("") }
     ExpertFormDialog(onDismissRequest = close, title = { Text(title) }, text = {
         Column(Modifier.fillMaxWidth()) {

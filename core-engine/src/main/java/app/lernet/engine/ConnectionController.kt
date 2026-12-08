@@ -1,5 +1,11 @@
 package app.lernet.engine
 
+import app.lernet.engine.boost.BoostAccess
+import app.lernet.engine.boost.BoostNetwork
+import app.lernet.engine.boost.BoostPause
+import app.lernet.engine.boost.BoostPlan
+import app.lernet.engine.boost.BoostRequest
+import app.lernet.engine.boost.BoostRuntime
 import app.lernet.config.net.AppTraffic
 import app.lernet.engine.policy.AppTrafficRoute
 
@@ -106,9 +112,15 @@ class ConnectionController(
     val handshakeBudget: HandshakeBudget = HandshakeBudget(),
     /** Wall clock for penalties and the handshake budget; virtual in tests. */
     private val clock: () -> Long = { System.currentTimeMillis() },
+    val boostRuntime: BoostRuntime? = null,
+    private val boostForProfile: suspend (String) -> BoostRequest? = { null },
+    private val boostEnabled: (String) -> Boolean = { false },
+    private val boostNetwork: () -> BoostNetwork? = { null },
 ) {
     private val mutex = Mutex()
-    private var engineReady = false
+    @Volatile private var engineReady = false
+    private var pendingBoost: BoostPlan? = null
+    private var pendingBoostPause: BoostPause? = null
     private var machineState = MachineState.idle()
     private var context = machineContext(ReconnectSettings(), app.lernet.engine.policy.FailoverSettings(), null)
 
@@ -298,6 +310,7 @@ class ConnectionController(
             EngineEvent.Started -> {
                 engineReady = true
                 dispatchLocked(PolicyEvent.EngineStarted)
+                startBoost()
                 if (_snapshot.value.state == ConnectionState.CONNECTING ||
                     _snapshot.value.state == ConnectionState.RECONNECTING
                 ) {
@@ -309,6 +322,7 @@ class ConnectionController(
                 // Native reports Failed only after abandoning the service. Unlike a failed
                 // health probe, this needs a new start, including when the underlay is offline.
                 engineReady = false
+                boostRuntime?.detach()
                 runningQuick?.refuse(event.cause.titleRu())
                 dispatchLocked(PolicyEvent.EngineFailed(event.cause))
             }
@@ -339,6 +353,25 @@ class ConnectionController(
                 )
             }
         }
+    }
+
+    private fun startBoost() {
+        pendingBoostPause?.let {
+            boostRuntime?.reportPaused(it)
+            return
+        }
+        val plan = pendingBoost ?: return
+        val epoch = intentEpoch
+        boostRuntime?.attach(epoch, plan, BoostAccess(
+            ownsSession = { intentEpoch == epoch && engineReady },
+            enabled = { boostEnabled(plan.folderId) },
+            network = boostNetwork,
+            probe = { candidate, url ->
+                if (candidate.handshake?.let(::takeBudget) == false) null
+                else engine.probeBoost(candidate.tag, url, 5_000)
+            },
+            select = { selector, tag -> engine.selectBoost(selector, tag) },
+        ))
     }
 
     private fun onStatus(event: EngineEvent.Status) {
@@ -420,7 +453,9 @@ class ConnectionController(
         HandshakeKey.fromOutboundJson(outbound.singBoxJson)?.let { outboundKeys[outbound.id] = it }
         val standby = if (standbyRefused) emptyList() else standbyCandidates(outbound.id)
         val assembled = try {
-            ConfigAssembler.assemble(
+            // Both variants use the same credentials for LerNET's own requests.
+            val appProxy = LocalProxyAccess.random(ConfigAssembler.APP_PROXY_PORT)
+            fun assemble(boost: BoostRequest?, backups: List<app.lernet.config.model.NormalizedOutbound>) = ConfigAssembler.assemble(
                 outbound,
                 compiled,
                 mode,
@@ -430,11 +465,15 @@ class ConnectionController(
                 ruleSetDirectory = ruleSetDirectory,
                 defaults = defaults,
                 userProxy = userProxy,
-                // New random login/password for LerNET's own requests on every connection.
-                appProxy = LocalProxyAccess.random(ConfigAssembler.APP_PROXY_PORT),
-                standby = standby,
+                appProxy = appProxy,
+                standby = backups,
+                boost = boost,
             )
+            assemble(boostForProfile(profile.id), standby).checkOptionalBoost({ engine.validateBoostConfig(it) }) {
+                assemble(null, emptyList())
+            }
         } catch (error: Throwable) {
+            if (error is CancellationException) throw error
             CrashTrail.recordFailure("ConfigAssembler.assemble", error)
             reject(ConnectionCause.InvalidConfig(listOf(error.message ?: "assemble")))
             return
@@ -454,11 +493,14 @@ class ConnectionController(
             pendingDefaults = defaults
             pendingUserProxy = assembled.userProxy
             pendingProxyTag = assembled.proxyTag
+            pendingBoost = assembled.boost
+            pendingBoostPause = assembled.boostPause
             standbyTags = assembled.standbyTags
             resetConnectMarkersLocked()
             try {
                 persistSessionIntent(SimpleSessionConfig(
                     profile.id, outbound.id, assembled.json, mode, logLevel, defaults, assembled.proxyTag, profile.dnsPolicy,
+                    assembled.boost, assembled.boostPause,
                 ))
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -472,8 +514,9 @@ class ConnectionController(
             if (userIntentEpoch.get() != epoch) return@withLock
             runningQuick = quick
             assembled.notes.forEach { LerNetLog.i(TAG, it) }
+            assembled.boostNote?.let { LerNetLog.i(TAG, it) }
             CrashTrail.mark("controller.connect profile=${profile.id} mode=$mode l7Gate=$l7UrlTestEnabled")
-            LerNetLog.i(TAG, "assembled json: ${assembled.json}")
+            if (assembled.boost == null) LerNetLog.i(TAG, "assembled json: ${assembled.json}")
             LerNetLog.i(TAG, "L7 probe tag=${pendingProxyTag ?: "?"} tcp=${pendingEndpoint?.label() ?: "missing"} log=$effectiveLog")
             dispatchLocked(
                 PolicyEvent.StartRequested(
@@ -524,6 +567,8 @@ class ConnectionController(
         pendingDefaults = config.defaults
         pendingProxyTag = config.proxyTag
         pendingDnsPolicy = config.dnsPolicy
+        pendingBoost = config.boost
+        pendingBoostPause = config.boostPause
         standbyTags = emptyMap()
         config.proxyTag?.let { keyFromAssembled(config.compiledJson, it) }?.let { outboundKeys[config.outboundId] = it }
         resetConnectMarkersLocked()
@@ -778,6 +823,7 @@ class ConnectionController(
         when (command) {
             is PolicyCommand.StartEngine -> {
                 engineReady = false
+                boostRuntime?.detach()
                 val previous = pendingOutboundId
                 if (previous != null && command.outboundId != previous) {
                     failoverSwitchJob?.cancel()
@@ -829,6 +875,7 @@ class ConnectionController(
             }
             is PolicyCommand.StopEngine -> {
                 engineReady = false
+                boostRuntime?.detach()
                 retryJob?.cancel()
                 healthJob?.cancel()
                 dnsHealthJob?.cancel()
@@ -855,6 +902,7 @@ class ConnectionController(
                 }
             }
             is PolicyCommand.ScheduleRetry -> {
+                boostRuntime?.detach()
                 dropInFlightPath()
                 retryJob?.cancel()
                 healthJob?.cancel()

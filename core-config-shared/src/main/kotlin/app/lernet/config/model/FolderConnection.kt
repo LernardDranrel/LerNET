@@ -15,6 +15,7 @@ data class FolderConnection(
     val order: MemberOrder = MemberOrder.IN_ORDER,
     val country: CountryFallback = CountryFallback.ANY,
     val countries: Map<String, String> = emptyMap(),
+    val boost: FolderBoost = FolderBoost(),
 ) {
     fun ranked(
         members: List<String>,
@@ -43,6 +44,9 @@ data class FolderConnection(
 
     fun remap(ids: Map<String, String>): FolderConnection = copy(countries =
         countries.mapNotNull { (old, value) -> ids[old]?.let { it to value } }.toMap())
+
+    /** Keep service definitions while requesting consent on the device receiving the archive. */
+    fun withoutBoostConsent(): FolderConnection = if (boost.enabled) copy(boost = boost.copy(enabled = false)) else this
 
     fun encode(): String? = if (this == FolderConnection()) null else codec.encodeToString(serializer(), this)
 
