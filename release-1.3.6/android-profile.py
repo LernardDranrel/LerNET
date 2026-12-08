@@ -199,6 +199,8 @@ elif sys.argv[1] == "trace":
         (output / name).write_bytes(png)
 
     tap(trace_key("Диагностика"))
+    # The preceding board check nudged a module in the disposable fixture.
+    tap(trace_key("Выйти без сохранения"))
     tap(trace_key("Трасса"))
     tap(trace_key("От выхода VPN"))
     tap(trace_key("Вставить трассу"))
