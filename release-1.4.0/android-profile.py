@@ -262,9 +262,7 @@ elif sys.argv[1] == "boost":
     tap(find(named("Отмена"), "cancel Boost consent"))
     find(named(f"Boost · {folder_name}"), "return to the folder settings")
     tap(find(named("Назад"), "close Boost settings"))
-    # check-device.sh uses a 1080px viewport and the library occupies at most 740px.
-    adb("shell", "input", "tap", "1055", "1100")
-    find(named("Разрез гнезда"), "return to the main console")
+    find(folder_menu, "return to the folder in the library")
     print("Signed Android ARM64 opened Boost directly from a folder and showed the opt-in warning.")
 else:
     raise ValueError("Expected import, check, mechanism, network, board, trace or boost")
