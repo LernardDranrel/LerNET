@@ -121,7 +121,8 @@ object AppModule {
             folder?.let {
                 val byId = repository.profiles.first().associateBy { profile -> profile.id }
                 val members = it.profileIds.mapNotNull { id -> byId[id]?.selectedOutbound()?.let { outbound -> BoostMember(id, outbound) } }
-                BoostRequest(it.id, it.connection.boost, it.connection.countries, profileId, members)
+                BoostRequest(it.id, it.connection.boost, it.connection.countries, profileId, members,
+                    context.noBackupFilesDir.resolve("boost-routes").absolutePath)
             }
         },
         boostEnabled = { id -> id in enabledFolders.get() },

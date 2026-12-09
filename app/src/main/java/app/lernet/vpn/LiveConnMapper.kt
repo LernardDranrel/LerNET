@@ -38,6 +38,8 @@ object LiveConnMapper {
             transport = connection.network?.takeIf { it.isNotBlank() },
             ipVersion = connection.ipVersion.takeIf { it == 4 || it == 6 },
             routeChain = runCatching { names(connection.chain()) }.getOrDefault(emptyList()),
+            inbound = connection.inbound.orEmpty(),
+            closedAt = connection.closedAt.takeIf { it > 0L },
         )
     }
 

@@ -38,6 +38,7 @@ data class BoostObservation(
     val outcome: BoostOutcome,
     val delayMs: Int? = null,
     val fingerprint: String = "",
+    val automaticDomain: String? = null,
 )
 
 data class BoostCounts(val replies: Int, val attempts: Int, val timeouts: Int, val medianMs: Int?) {

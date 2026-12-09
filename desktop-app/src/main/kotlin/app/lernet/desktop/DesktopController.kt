@@ -27,6 +27,8 @@ import app.lernet.engine.boost.BoostPause
 import app.lernet.engine.boost.BoostPlan
 import app.lernet.engine.boost.BoostRequest
 import app.lernet.engine.boost.BoostRuntime
+import app.lernet.engine.boost.BoostTraffic
+import app.lernet.engine.boost.prepareRestoredBoost
 import app.lernet.engine.compile.AssembledConfig
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.EnginePlatform
@@ -303,7 +305,7 @@ class DesktopController internal constructor(
             if (status == TunnelStatus.RUNNING && sample != null) {
                 mutableDiagnostics.value = runCatching { readDiagnostics() }
                     .getOrElse { previous -> CoreDiagnostics(error = previous.message ?: "Нет данных от ядра") }
-                recordConnections(mutableDiagnostics.value.connections)
+                if (mutableDiagnostics.value.error.isEmpty()) recordConnections(mutableDiagnostics.value.connections)
                 val saved = sample.desiredSnapshot
                 val profile = saved.profiles.firstOrNull { it.id == sample.profileId }
                 val activeTag = profile?.selectedOutbound?.tag
@@ -1355,7 +1357,8 @@ class DesktopController internal constructor(
             val members = saved.profiles.filter { it.groupId == folder.id }.mapNotNull { member ->
                 member.selectedOutbound?.let { BoostMember(member.id, it) }
             }
-            BoostRequest(folder.id, folder.connection.boost, folder.connection.countries, profile.id, members)
+            BoostRequest(folder.id, folder.connection.boost, folder.connection.countries, profile.id, members,
+                store.workDirectory().resolve("boost-routes").toString())
         }
         val assembled = ConfigAssembler.assemble(
             outbound = outbound,
@@ -1437,6 +1440,14 @@ class DesktopController internal constructor(
                 else coreApi.probeBoost(candidate.tag, url, 5_000)
             },
             select = { selector, tag -> synchronized(connectLock) { owns() && coreApi.selectBoost(selector, tag) } },
+            traffic = {
+                if (diagnostics.value.error.isNotEmpty()) emptyList()
+                else mutableHistory.value.mapNotNull { flow ->
+                    val outbound = flow.chains.singleOrNull() ?: return@mapNotNull null
+                    BoostTraffic.userHttps(flow.id, flow.host, flow.port, flow.network, flow.inbound, outbound,
+                        flow.startedAt, flow.lastSeenAt.takeUnless { flow.active }, flow.upload, flow.download)
+                }
+            },
         ))
     }
 
@@ -1508,7 +1519,9 @@ class DesktopController internal constructor(
                 prepareRuleSets()
                 tunnel.journalMaxMb = savedAtStart.journalMaxMb
                 val path = synchronized(coreInstallLock) { coreExecutable(store.workDirectory()) }
-                val assembled = proposed.checkOptionalBoost({ tunnel.acceptsBoostConfig(path, it) }) { assemble(false) }
+                val assembled = proposed.checkOptionalBoost({
+                    proposed.boost?.prepareAutomaticRoutes() != false && tunnel.acceptsBoostConfig(path, it)
+                }) { assemble(false) }
                 check(assembled.isValid) { assembled.errors.joinToString("; ") }
                 assembled.notes.forEach(tunnel::logDiagnostic)
                 assembled.boostNote?.let(tunnel::logDiagnostic)
@@ -2010,9 +2023,11 @@ class DesktopController internal constructor(
                     desiredConnection = true
                     sessionMarks.vpnWanted()
                     try {
-                        val nativeAttempt = tunnel.start(previous.launch)
-                        activeSimpleConnection = WindowsSimpleConnection(previous.launch, previous.profileId, previous.mode,
-                            previous.desiredSnapshot, ticket, nativeAttempt, previous.boost, previous.boostPause)
+                        val restored = prepareRestoredBoost(previous.launch.config, previous.boost, previous.boostPause)
+                        val launch = WindowsLaunchSnapshot(previous.launch.executable, restored.json)
+                        val nativeAttempt = tunnel.start(launch)
+                        activeSimpleConnection = WindowsSimpleConnection(launch, previous.profileId, previous.mode,
+                            previous.desiredSnapshot, ticket, nativeAttempt, restored.plan, restored.pause)
                         mutable.update { it.copy(message = "Эксперт не запущен · восстанавливаем предыдущее подключение") }
                     } catch (error: Exception) {
                         desiredConnection = false

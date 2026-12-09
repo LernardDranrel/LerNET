@@ -2,6 +2,8 @@ package app.lernet.engine.compile
 
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.policy.ExternalExitProfiles
+import app.lernet.engine.boost.BoostAutoExit
+import app.lernet.engine.boost.BoostAutoPlan
 import app.lernet.engine.boost.BoostCandidate
 import app.lernet.engine.boost.BoostPlan
 import app.lernet.engine.boost.BoostRequest
@@ -9,6 +11,7 @@ import app.lernet.engine.boost.BoostServiceRoute
 import app.lernet.engine.boost.boostFingerprint
 import app.lernet.engine.policy.HandshakeKey
 import app.lernet.routing.RouteAction
+import java.io.File
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -23,33 +26,51 @@ internal class BoostConfig private constructor(
     val outbounds: List<JsonObject>,
     val note: String?,
 ) {
-    private val domainRoutes = plan?.routes.orEmpty().flatMap { route ->
+    private val pinned = plan?.routes.orEmpty().flatMap { route ->
         route.service.domains.map { it to route.selector }
     }.sortedByDescending { (domain, _) -> domain.length }
+        .map { (domain, selector) ->
+            buildJsonObject { put("domain_suffix", buildJsonArray { add(JsonPrimitive(domain)) }) } to selector
+        }
+    private val automatic = plan?.automatic?.exits.orEmpty()
+    private val selections = pinned + automatic.map { exit ->
+        buildJsonObject {
+            put("rule_set", buildJsonArray { add(JsonPrimitive(exit.ruleSet)) })
+            put("port", 443)
+            put("network", "tcp")
+        } to exit.outboundTag
+    }
+    val ruleSets = automatic.map { exit ->
+        buildJsonObject {
+            put("tag", exit.ruleSet)
+            put("type", "local")
+            put("format", "source")
+            put("path", exit.file)
+        }
+    }
 
     fun route(userRules: List<JsonObject>, proxyTag: String, finalAction: RouteAction): List<JsonObject> {
-        if (domainRoutes.isEmpty()) return userRules
+        if (selections.isEmpty()) return userRules
         return buildList {
             for (rule in userRules) {
                 if (rule["outbound"]?.jsonPrimitive?.content == proxyTag) {
-                    addAll(domainRoutes.map { (domain, selector) -> scoped(domain, selector, JsonObject(rule - "outbound")) })
+                    addAll(selections.map { (test, exit) -> scoped(test, exit, JsonObject(rule - "outbound")) })
                 }
                 add(rule)
             }
             if (finalAction == RouteAction.PROXY) {
-                addAll(domainRoutes.map { (domain, selector) -> scoped(domain, selector, JsonObject(emptyMap())) })
+                addAll(selections.map { (test, exit) -> scoped(test, exit, JsonObject(emptyMap())) })
             }
         }
     }
 
-    private fun scoped(domain: String, selector: String, match: JsonObject): JsonObject {
-        val service = buildJsonObject { put("domain_suffix", buildJsonArray { add(JsonPrimitive(domain)) }) }
-        val body = if (match.isEmpty()) service else buildJsonObject {
+    private fun scoped(test: JsonObject, exit: String, match: JsonObject): JsonObject {
+        val body = if (match.isEmpty()) test else buildJsonObject {
             put("type", "logical")
             put("mode", "and")
-            put("rules", buildJsonArray { add(match); add(service) })
+            put("rules", buildJsonArray { add(match); add(test) })
         }
-        return JsonObject(body + ("outbound" to JsonPrimitive(selector)))
+        return JsonObject(body + ("outbound" to JsonPrimitive(exit)))
     }
 
     companion object {
@@ -76,6 +97,14 @@ internal class BoostConfig private constructor(
             }
             val blocked = "$prefix-block"
             val routes = request.settings.services.mapIndexed { index, service -> BoostServiceRoute(service, "$prefix-service-$index") }
+            val directory = request.automaticRuleDirectory?.takeIf(String::isNotBlank)?.takeIf { request.settings.discoversDomains }
+            val auto = directory?.let {
+                BoostAutoPlan(primary.tag, tags.drop(1).mapIndexed { index, candidate ->
+                    val name = "$prefix-auto-$index"
+                    BoostAutoExit(candidate.tag, name, File(directory, "$name.json").absolutePath.replace('\\', '/'))
+                })
+            }
+            if (routes.isEmpty() && auto == null) return inactive("Недоступен каталог автоматических маршрутов.")
             val primarySelector = selector(primaryCandidate.tag, listOf(primary.tag), primary.tag)
             val selectors = routes.map { route ->
                 selector(route.selector, tags.map { it.tag } + blocked, primaryCandidate.tag)
@@ -83,9 +112,10 @@ internal class BoostConfig private constructor(
             // The pinned lx core retains block as a selector leaf. Route rules still use reject.
             val block = buildJsonObject { put("type", "block"); put("tag", blocked) }
             val notEligible = (request.members.map { it.profileId }.distinct() - tags.map { it.profileId }.toSet()).size
-            val note = "Boost: ${routes.size} сервисов, ${tags.size} выходов" +
+            val discovery = if (auto != null) " · автоопределение доменов" else ""
+            val note = "Boost: ${routes.size} заданных сервисов, ${tags.size} выходов$discovery" +
                 if (notEligible > 0) " · неподходящих выходов $notEligible" else ""
-            return BoostConfig(BoostPlan(request.folderId, routes, tags, blocked, request.settings.preferSameCountry),
+            return BoostConfig(BoostPlan(request.folderId, routes, tags, blocked, request.settings.preferSameCountry, auto),
                 outbounds + listOf(block, primarySelector) + selectors, note)
         }
 

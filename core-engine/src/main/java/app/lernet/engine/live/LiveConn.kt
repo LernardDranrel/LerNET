@@ -52,11 +52,13 @@ data class LiveConn(
     val headers: String? = null,
     val body: String? = null,
     val pid: Long? = null,
-    /** Native connection creation time; only used to keep reset snapshots chronological. */
+    /** Native connection creation time, in Unix milliseconds. */
     val createdAt: Long = 0L,
     val transport: String? = null,
     val ipVersion: Int? = null,
     val routeChain: List<String> = emptyList(),
+    val inbound: String = "",
+    val closedAt: Long? = null,
 ) {
     val dest: String get() = "$destHost:$destPort"
 

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonPrimitive
 /** Reads back the login/password of LerNET's own loopback listeners from a generated config. */
 object LocalListeners {
     const val USER_PROXY_TAG = "mixed-in"
+    const val USER_TUN_TAG = "tun-in"
     const val APP_PROXY_TAG = "app-in"
 
     private val json = Json { ignoreUnknownKeys = true }

@@ -6,6 +6,9 @@ import app.lernet.engine.boost.BoostPause
 import app.lernet.engine.boost.BoostPlan
 import app.lernet.engine.boost.BoostRequest
 import app.lernet.engine.boost.BoostRuntime
+import app.lernet.engine.boost.BoostTraffic
+import app.lernet.engine.boost.RestoredBoost
+import app.lernet.engine.boost.prepareRestoredBoost
 import app.lernet.config.net.AppTraffic
 import app.lernet.engine.policy.AppTrafficRoute
 
@@ -371,6 +374,12 @@ class ConnectionController(
                 else engine.probeBoost(candidate.tag, url, 5_000)
             },
             select = { selector, tag -> engine.selectBoost(selector, tag) },
+            traffic = {
+                liveFeed.rows.value.mapNotNull { flow ->
+                    BoostTraffic.userHttps(flow.id, flow.domain ?: flow.destHost, flow.destPort, flow.transport,
+                        flow.inbound, flow.outbound, flow.createdAt, flow.closedAt, flow.uplink, flow.downlink)
+                }
+            },
         ))
     }
 
@@ -469,7 +478,12 @@ class ConnectionController(
                 standby = backups,
                 boost = boost,
             )
-            assemble(boostForProfile(profile.id), standby).checkOptionalBoost({ engine.validateBoostConfig(it) }) {
+            val proposed = assemble(boostForProfile(profile.id), standby)
+            val auto = proposed.boost?.takeIf { it.automatic != null }
+            proposed.checkOptionalBoost({
+                val prepared = auto == null || withContext(Dispatchers.IO) { auto.prepareAutomaticRoutes() }
+                prepared && engine.validateBoostConfig(it)
+            }) {
                 assemble(null, emptyList())
             }
         } catch (error: Throwable) {
@@ -559,6 +573,8 @@ class ConnectionController(
     /** System restart reuses effective JSON, including the former DNS and outbound settings. */
     suspend fun resumePersistentSession(config: SimpleSessionConfig, stillDesired: () -> Boolean): Boolean = mutex.withLock {
         if (!stillDesired() || machineState.snapshot.state != ConnectionState.DISCONNECTED) return@withLock false
+        val restored = restoreBoost(config.compiledJson, config.boost, config.boostPause)
+        if (!stillDesired()) return@withLock false
         val epoch = nextIntent()
         pendingRestoreGate = { userIntentEpoch.get() == epoch && stillDesired() }
         pendingEndpoint = config.proxyTag?.let { OutboundEndpoint.fromAssembled(config.compiledJson, it) }
@@ -567,13 +583,13 @@ class ConnectionController(
         pendingDefaults = config.defaults
         pendingProxyTag = config.proxyTag
         pendingDnsPolicy = config.dnsPolicy
-        pendingBoost = config.boost
-        pendingBoostPause = config.boostPause
+        pendingBoost = restored.plan
+        pendingBoostPause = restored.pause
         standbyTags = emptyMap()
         config.proxyTag?.let { keyFromAssembled(config.compiledJson, it) }?.let { outboundKeys[config.outboundId] = it }
         resetConnectMarkersLocked()
         dispatchLocked(
-            PolicyEvent.StartRequested(config.profileId, config.outboundId, config.mode, config.compiledJson, reason = REASON_RESUME),
+            PolicyEvent.StartRequested(config.profileId, config.outboundId, config.mode, restored.json, reason = REASON_RESUME),
         )
         true
     }
@@ -591,6 +607,7 @@ class ConnectionController(
             SimpleModeRestorePoint(
                 current.activeProfileId, current.activeOutboundId, current.mode, current.compiledJson, epoch,
                 pendingEndpoint, pendingLogLevel, pendingDefaults, pendingProxyTag, pendingDnsPolicy,
+                pendingBoost, pendingBoostPause,
             )
         } else {
             null
@@ -619,6 +636,8 @@ class ConnectionController(
                     ) {
                         return@withLock false
                     }
+                    val restoredConfig = restoreBoost(point.compiledJson, point.boost, point.boostPause)
+                    if (!stillDesired() || userIntentEpoch.get() != point.controllerEpoch) return@withLock false
                     val epoch = nextIntent()
                     restorationEpoch = epoch
                     pendingRestoreGate = { userIntentEpoch.get() == epoch && stillDesired() }
@@ -628,11 +647,13 @@ class ConnectionController(
                     pendingDefaults = point.defaults
                     pendingProxyTag = point.proxyTag
                     pendingDnsPolicy = point.dnsPolicy
+                    pendingBoost = restoredConfig.plan
+                    pendingBoostPause = restoredConfig.pause
                     standbyTags = emptyMap()
                     resetConnectMarkersLocked()
                     dispatchLocked(
                         PolicyEvent.StartRequested(
-                            point.profileId, point.outboundId, point.mode, point.compiledJson, reason = REASON_RESUME,
+                            point.profileId, point.outboundId, point.mode, restoredConfig.json, reason = REASON_RESUME,
                         ),
                     )
                     true
@@ -670,6 +691,10 @@ class ConnectionController(
             }
         }
     }
+
+    private suspend fun restoreBoost(json: String, plan: BoostPlan?, pause: BoostPause?): RestoredBoost =
+        if (plan?.automatic == null) prepareRestoredBoost(json, plan, pause)
+        else withContext(Dispatchers.IO) { prepareRestoredBoost(json, plan, pause) }
 
     suspend fun onPermissionDenied() {
         nextIntent()

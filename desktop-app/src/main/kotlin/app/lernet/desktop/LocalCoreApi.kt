@@ -10,6 +10,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -35,6 +36,9 @@ data class LiveConnection(
     val network: String,
     val active: Boolean = true,
     val lastSeenAt: Long = 0,
+    val inbound: String = "",
+    val port: Int = 0,
+    val startedAt: Long = 0,
 )
 
 data class CoreDiagnostics(
@@ -81,6 +85,7 @@ class LocalCoreApi(
         val connections = (root["connections"] as? JsonArray).orEmpty().mapNotNull { element ->
             val row = element as? JsonObject ?: return@mapNotNull null
             val metadata = row["metadata"] as? JsonObject ?: JsonObject(emptyMap())
+            val started = row.string("start")
             LiveConnection(
                 id = row.string("id"),
                 host = metadata.string("host"),
@@ -91,8 +96,11 @@ class LocalCoreApi(
                 chains = (row["chains"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
                 upload = row.long("upload"),
                 download = row.long("download"),
-                started = row.string("start"),
+                started = started,
                 network = metadata.string("network"),
+                inbound = metadata.string("type").substringAfter('/', ""),
+                port = metadata.string("destinationPort").toIntOrNull() ?: 0,
+                startedAt = runCatching { Instant.parse(started).toEpochMilli() }.getOrDefault(0),
             )
         }
         return CoreDiagnostics(root.long("uploadTotal"), root.long("downloadTotal"), connections)

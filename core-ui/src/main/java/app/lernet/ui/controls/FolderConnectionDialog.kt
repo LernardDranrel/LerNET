@@ -90,7 +90,11 @@ fun FolderConnectionDialog(
                     LightGuideKey("Страны выходов · ${draft.countries.size}", { assign = true }, Modifier.fillMaxWidth())
             }
             if (folderId != null) {
-                val detail = if (draft.boost.enabled) " · ${draft.boost.services.size} сервисов" else ""
+                val detail = when {
+                    !draft.boost.enabled -> ""
+                    draft.boost.discoversDomains -> " · Авто"
+                    else -> " · ${draft.boost.services.size} сервисов"
+                }
                 LightGuideKey("Boost$detail", { boostOpen = true }, Modifier.fillMaxWidth().testTag("folder-boost-open"))
             }
         }

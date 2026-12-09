@@ -13,6 +13,8 @@ import app.lernet.routing.MatchKind
 import app.lernet.routing.RouteAction
 import app.lernet.routing.RuleMatch
 import app.lernet.routing.Specificity
+import java.nio.file.Files
+import java.nio.file.Paths
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -72,6 +74,51 @@ class BoostCompileTest {
             boost = request.copy(settings = settings.copy(enabled = false)))
         assertEquals(plain.json, disabled.json)
         assertNull(disabled.boost)
+    }
+
+    @Test fun emptyAutoFolderCompilesAndRecoversFromUnavailableOptionalStorage() {
+        val autoSettings = FolderBoost(enabled = true)
+        assertNull(autoSettings.validationError())
+        assertTrue(autoSettings.discoversDomains)
+        val legacy = Json.decodeFromString<FolderBoost>("""{"enabled":true,"services":[{"id":"video","name":"Видео",
+            "domains":["video.example"],"probeUrl":"https://video.example/"}]}""")
+        assertFalse(legacy.discoversDomains)
+        val combined = legacy.copy(discoverOtherDomains = true)
+        assertEquals(combined, FolderConnection.decode(FolderConnection(boost = combined).encode()).boost)
+
+        val root = Files.createTempDirectory("lernet-auto-compile")
+        val clear = CompiledRule("direct", Specificity(MatchKind.EXACT_DOMAIN, 0, 0),
+            RuleMatch(domains = listOf("private.example")), RouteAction.DIRECT, "")
+        val route = CompiledRoute(listOf(clear), RouteAction.PROXY, emptyList())
+        val compiled = ConfigAssembler.assemble(proxy("work"), route, RunMode.PROXY, "warn",
+            boost = request.copy(settings = autoSettings, automaticRuleDirectory = root.toString()))
+        assertTrue(compiled.errors.toString(), compiled.isValid)
+        val plan = requireNotNull(compiled.boost)
+        assertTrue(plan.routes.isEmpty())
+        val exit = requireNotNull(plan.automatic).exits.single()
+        val config = Json.parseToJsonElement(compiled.json).jsonObject
+        val routing = config.getValue("route").jsonObject
+        val rules = routing.getValue("rules").jsonArray.map { it.jsonObject }
+        val direct = rules.indexOfFirst { it["domain"]?.jsonArray?.any { value -> value.jsonPrimitive.content == "private.example" } == true }
+        val automatic = rules.indexOfFirst { it["outbound"]?.jsonPrimitive?.content == exit.outboundTag }
+        assertTrue(direct >= 0 && automatic > direct)
+        assertEquals("tcp", rules[automatic]["network"]?.jsonPrimitive?.content)
+        assertEquals("443", rules[automatic]["port"]?.jsonPrimitive?.content)
+        assertEquals("local", routing.getValue("rule_set").jsonArray.single().jsonObject["type"]?.jsonPrimitive?.content)
+
+        assertTrue(plan.prepareAutomaticRoutes())
+        assertEquals("""{"version":3,"rules":[]}""", Files.readString(Paths.get(exit.file)))
+        assertEquals(compiled.json, prepareRestoredBoost(compiled.json, plan, null).json)
+        Files.delete(Paths.get(exit.file))
+        Files.createDirectory(Paths.get(exit.file))
+        Files.writeString(Paths.get(exit.file).resolve("block-replacement"), "fixture")
+        val restored = prepareRestoredBoost(compiled.json, plan, null)
+        assertNull(restored.plan)
+        assertEquals(request.folderId, restored.pause?.folderId)
+        val ordinary = Json.parseToJsonElement(restored.json).jsonObject.getValue("route").jsonObject
+        assertEquals(rules.filterIndexed { index, _ -> index != automatic }, ordinary.getValue("rules").jsonArray)
+        assertTrue(ordinary.getValue("rule_set").jsonArray.isEmpty())
+        assertEquals(routing.getValue("final"), ordinary.getValue("final"))
     }
 
     @Test fun nativeRejectionFallsBackToTheOriginalRouteWithoutDroppingTheFolder() {

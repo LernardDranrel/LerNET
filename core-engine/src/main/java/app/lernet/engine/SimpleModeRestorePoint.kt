@@ -1,6 +1,8 @@
 package app.lernet.engine
 
 import app.lernet.config.model.DnsPolicy
+import app.lernet.engine.boost.BoostPause
+import app.lernet.engine.boost.BoostPlan
 import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.net.OutboundEndpoint
 
@@ -16,4 +18,6 @@ class SimpleModeRestorePoint internal constructor(
     internal val defaults: EngineDefaults,
     internal val proxyTag: String?,
     internal val dnsPolicy: DnsPolicy,
+    internal val boost: BoostPlan?,
+    internal val boostPause: BoostPause?,
 )

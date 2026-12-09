@@ -71,6 +71,43 @@ class DeviceDialogRenderTest {
 
     @Test
     @Config(qualifiers = "w320dp-h760dp-xhdpi")
+    fun boostSavesWithNoSitesAndShowsAutomaticallyDetectedDomains() {
+        val members = listOf("primary" to "Франкфурт", "reserve" to "Амстердам")
+        val runtime = BoostRuntime(CoroutineScope(EmptyCoroutineContext))
+        var saved by mutableStateOf(FolderConnection())
+        var visible by mutableStateOf(true)
+        rule.setContent {
+            LerNetTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    if (visible) FolderConnectionDialog("Работа", members, saved, false, "work", runtime,
+                        openBoost = true, close = { visible = false }) { _, draft ->
+                        saved = draft
+                        visible = false
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("folder-boost-toggle").performClick()
+        rule.onNodeWithText("Смена выходного IP").assertIsDisplayed()
+        rule.onNodeWithText("Включить Boost").performClick()
+        rule.onNodeWithText("Домены определяются автоматически").assertIsDisplayed()
+        capture("android-boost-auto-320")
+        rule.onNodeWithTag("folder-boost-save").performClick()
+        rule.runOnIdle {
+            check(saved.boost.enabled && saved.boost.discoversDomains && saved.boost.services.isEmpty())
+            val domain = "video.example"
+            runtime.journal.record(BoostObservation("work", "auto-video", "https://$domain/", "reserve",
+                BoostNetwork.identify("wifi", "Тестовая Wi-Fi"), System.currentTimeMillis(), BoostOutcome.REPLY,
+                delayMs = 42, automaticDomain = domain))
+            visible = true
+        }
+        rule.onNodeWithTag("folder-boost-statistics").performClick()
+        rule.onNodeWithText("video.example").assertIsDisplayed()
+        rule.onNodeWithText("42 мс").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h760dp-xhdpi")
     fun boostConsentServiceAndNetworkReportFitTheNarrowDialog() {
         val members = listOf("frankfurt" to "Франкфурт", "reserve" to "Амстердам")
         val runtime = BoostRuntime(CoroutineScope(EmptyCoroutineContext))

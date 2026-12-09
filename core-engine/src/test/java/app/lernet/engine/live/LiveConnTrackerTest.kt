@@ -39,7 +39,8 @@ class LiveConnTrackerTest {
         val tracker = LiveConnTracker()
         tracker.onRow(row("c1", 100, 0), closed = false)
         tracker.onUpdate("c1", 900, 0)
-        val closed = tracker.onClosed("c1")!!
+        val closed = tracker.onClosed("c1", 1_234L)!!
+        assertThat(closed.closedAt).isEqualTo(1_234L)
         assertThat(closed.uplink).isEqualTo(1_000)
         // Sent and never answered: reported as unfinished, the block detector's signal.
         assertThat(closed.status).isEqualTo(LiveConnStatus.UNFINISHED)

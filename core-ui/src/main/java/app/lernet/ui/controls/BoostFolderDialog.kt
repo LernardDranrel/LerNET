@@ -58,7 +58,9 @@ internal fun BoostFolderDialog(
     if (confirm) {
         ExpertFormDialog(onDismissRequest = { confirm = false }, title = { Text("Смена выходного IP") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Boost отправляет HTTPS-проверки на указанные вами адреса через конфиги этой папки.")
+                Text(if (settings.discoversDomains)
+                    "После повторных сбоев соединений Boost проверяет обнаруженные HTTPS-домены через выходы папки."
+                else "Boost отправляет HTTPS-проверки на указанные вами адреса через выходы папки.")
                 Text("При смене выхода сервис может заметить другой публичный IP или регион и запросить повторный вход либо проверку безопасности.")
             }
         }, confirmButton = {
@@ -79,7 +81,7 @@ internal fun BoostFolderDialog(
         return
     }
     if (stats) {
-        BoostReport(folderId, members, settings.services, runtime, onBack = { stats = false })
+        BoostReport(folderId, members, settings.services + state?.discovered.orEmpty(), runtime, onBack = { stats = false })
         return
     }
     val problem = settings.validationError()
@@ -90,6 +92,15 @@ internal fun BoostFolderDialog(
                     if (settings.enabled) onChange(settings.copy(enabled = false)) else confirm = true
                 }
                 if (settings.enabled) {
+                    if (settings.services.isEmpty()) {
+                        Text("Домены определяются автоматически", style = MaterialTheme.typography.titleSmall)
+                        Text("При повторных сбоях HTTPS Boost проверит, отвечает ли домен через резерв.",
+                            color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        BoostToggle("Определять остальные домены", settings.discoversDomains, "folder-boost-discovery") {
+                            onChange(settings.copy(discoverOtherDomains = !settings.discoverOtherDomains))
+                        }
+                    }
                     BoostToggle("Сначала та же страна", settings.preferSameCountry, "folder-boost-country") {
                         onChange(settings.copy(preferSameCountry = !settings.preferSameCountry))
                     }
@@ -108,23 +119,30 @@ internal fun BoostFolderDialog(
                     else -> state.network?.label.orEmpty()
                 }
                 Text(instruction, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
-                Text("Состав сервисов и приоритет страны обновляются при следующем подключении.", color = LightGuide.muted,
+                Text("Изменения списка сервисов и параметров резерва действуют со следующего подключения.", color = LightGuide.muted,
                     style = MaterialTheme.typography.bodySmall)
             }
-            settings.services.forEach { service ->
+            val detected = state?.discovered.orEmpty()
+            if (settings.enabled && settings.discoversDomains && state?.network != null && detected.isEmpty()) {
+                Text("Наблюдаем за соединениями папки", color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
+            }
+            (settings.services + detected).forEach { service ->
+                val automatic = service in detected
                 val path = state?.services?.get(service.id)
-                Row(Modifier.fillMaxWidth().heightIn(min = 45.dp).clickable { editor = service }.padding(vertical = 5.dp),
+                val interaction = if (automatic) Modifier else Modifier.clickable { editor = service }
+                Row(Modifier.fillMaxWidth().heightIn(min = 45.dp).then(interaction).padding(vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(service.name, style = MaterialTheme.typography.titleSmall)
-                        Text(service.domains.joinToString(" · "), color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
+                        Text(if (automatic) "Обнаружен автоматически" else service.domains.joinToString(" · "),
+                            color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
                     }
                     val phase = path?.phase?.takeIf { state.network != null || it == BoostPhase.PAUSED }
                     if (phase != null) Column(Modifier.weight(.60f)) {
                         Text(boostPhaseText(phase), style = MaterialTheme.typography.labelSmall,
                             color = when (phase) {
                                 BoostPhase.BLOCKED, BoostPhase.SWITCH_ERROR -> LightGuide.problem
-                                BoostPhase.DEGRADED -> LightGuide.warning
+                                BoostPhase.DEGRADED, BoostPhase.NO_RESERVE -> LightGuide.warning
                                 else -> LightGuide.accent
                             })
                         path.profileId?.let(names::get)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -137,7 +155,7 @@ internal fun BoostFolderDialog(
             }
             InstrumentAuxKey({ editor = BoostService(UUID.randomUUID().toString(), "", emptyList(), "") },
                 Modifier.fillMaxWidth().testTag("folder-boost-add"), enabled = settings.services.size < FolderBoost.MAX_SERVICES) {
-                Text("Добавить сервис")
+                Text("Добавить сервис вручную")
             }
             InstrumentAuxKey({ stats = true }, Modifier.fillMaxWidth().testTag("folder-boost-statistics")) { Text("Статистика Boost") }
             if (problem != null) Text(problem, color = LightGuide.problem, style = MaterialTheme.typography.bodySmall)
@@ -192,9 +210,12 @@ private fun BoostReport(
     val saved = runtime?.journal?.observations?.collectAsState()?.value.orEmpty()
     val storageError = runtime?.journal?.storageError?.collectAsState()?.value == true
     val history = remember(saved, folderId) { BoostJournal.recent(saved, System.currentTimeMillis()).filter { it.folderId == folderId } }
+    val choices = (services + history.asReversed().mapNotNull { sample ->
+        sample.automaticDomain?.let { BoostService(sample.serviceId, it, listOf(it), sample.probeUrl) }
+    }).distinctBy { it.id }
     val networks = history.asReversed().map { it.network }.distinctBy { it.id }
     var networkId by remember { mutableStateOf("") }
-    var serviceId by remember { mutableStateOf(services.firstOrNull()?.id.orEmpty()) }
+    var serviceId by remember { mutableStateOf(choices.firstOrNull()?.id.orEmpty()) }
     var choosing by remember { mutableStateOf<String?>(null) }
     if (choosing == "network") {
         ChoiceSheet("Исходная сеть", listOf("" to "Все сети") + networks.map { it.id to it.label }, { choosing = null }) {
@@ -204,18 +225,18 @@ private fun BoostReport(
         return
     }
     if (choosing == "service") {
-        ChoiceSheet("Сервис", services.map { it.id to it.name }, { choosing = null }) {
+        ChoiceSheet("Сервис", choices.map { it.id to it.name }, { choosing = null }) {
             serviceId = it
             choosing = null
         }
         return
     }
-    val service = services.firstOrNull { it.id == serviceId } ?: services.firstOrNull()
+    val service = choices.firstOrNull { it.id == serviceId } ?: choices.firstOrNull()
     val readings = history.filter { service != null && it.serviceId == service.id && it.probeUrl == service.probeUrl &&
         (networkId.isEmpty() || it.network.id == networkId) }.groupBy { it.profileId }
     ExpertFormDialog(onDismissRequest = onBack, title = { Text("Статистика Boost") }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            InstrumentAuxKey({ choosing = "service" }, Modifier.fillMaxWidth(), enabled = service != null) { Text(service?.name ?: "Сервисы не заданы") }
+            InstrumentAuxKey({ choosing = "service" }, Modifier.fillMaxWidth(), enabled = service != null) { Text(service?.name ?: "Пока нет доменов с замерами") }
             InstrumentAuxKey({ choosing = "network" }, Modifier.fillMaxWidth()) { Text(networks.firstOrNull { it.id == networkId }?.label ?: "Все сети") }
             Text("HTTPS · последние 24 часа", color = LightGuide.muted, style = MaterialTheme.typography.labelMedium)
             InstrumentPlate {
@@ -255,11 +276,13 @@ private fun BoostReport(
 }
 
 private fun boostPhaseText(phase: BoostPhase): String = when (phase) {
+    BoostPhase.OBSERVING -> "Наблюдаем"
     BoostPhase.CHECKING -> "Проверяем"
     BoostPhase.ONLINE -> "На линии"
     BoostPhase.RESERVE -> "Резерв"
     BoostPhase.DEGRADED -> "Проверяем сбой"
     BoostPhase.BLOCKED -> "Выходы недоступны"
+    BoostPhase.NO_RESERVE -> "Резерв не ответил"
     BoostPhase.SWITCH_ERROR -> "Смена не подтверждена"
     BoostPhase.PAUSED -> "Выключен"
 }

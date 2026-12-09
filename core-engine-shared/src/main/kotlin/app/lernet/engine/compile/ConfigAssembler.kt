@@ -163,7 +163,7 @@ object ConfigAssembler {
                 if (appProxy != null) add(localListener(LocalListeners.APP_PROXY_TAG, appProxy))
             })
             put("outbounds", outboundArray(tagged, clones.map { it.outbound } + standbyOutbounds.map { it.second } + boostConfig.outbounds))
-            put("route", routeBlock(rules, finalTag, dns, ruleSets.entries))
+            put("route", routeBlock(rules, finalTag, dns, ruleSets.entries + boostConfig.ruleSets))
         }
         val notes = buildList {
             val inactiveCount = (compiledRoute.inactiveNodeIds + unsupported.map { it.nodeId }).size
@@ -343,7 +343,7 @@ object ConfigAssembler {
         when (mode) {
             RunMode.FULL_VPN -> buildJsonObject {
                 put("type", "tun")
-                put("tag", "tun-in")
+                put("tag", LocalListeners.USER_TUN_TAG)
                 // Android supplies an existing fd; Windows needs sing-box to create the adapter.
                 if (platform == EnginePlatform.WINDOWS) put("interface_name", WINDOWS_TUN_INTERFACE)
                 put(

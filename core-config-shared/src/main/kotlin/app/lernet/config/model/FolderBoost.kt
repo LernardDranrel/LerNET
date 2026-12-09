@@ -10,9 +10,12 @@ data class FolderBoost(
     val enabled: Boolean = false,
     val preferSameCountry: Boolean = true,
     val services: List<BoostService> = emptyList(),
+    // Existing folders with named services keep their former scope until enabled explicitly.
+    val discoverOtherDomains: Boolean = services.isEmpty(),
 ) {
+    val discoversDomains: Boolean get() = services.isEmpty() || discoverOtherDomains
+
     fun validationError(): String? {
-        if (enabled && services.isEmpty()) return "Добавьте хотя бы один сервис."
         if (services.size > MAX_SERVICES) return "В папке можно настроить до $MAX_SERVICES сервисов."
         val ids = HashSet<String>()
         val domains = HashSet<String>()
@@ -38,6 +41,12 @@ data class BoostService(
     fun valid(): Boolean = draft(id, name, domains.joinToString("\n"), probeUrl) == this
 
     companion object {
+        private val localSuffixes = setOf("local", "localhost", "internal", "lan", "home", "arpa", "onion")
+
+        fun observedDomain(value: String): String? = domain(value)?.takeUnless {
+            it.substringAfterLast('.') in localSuffixes
+        }
+
         fun draft(id: String, name: String, domains: String, probeUrl: String): BoostService? {
             val label = name.trim().takeIf { it.isNotEmpty() && it.length <= 80 && it.none(Char::isISOControl) } ?: return null
             if (id.isBlank() || id.length > 80 || id.any(Char::isISOControl) || domains.length > 4096) return null

@@ -37,10 +37,10 @@ class LiveConnTracker(private val maxTracked: Int = MAX_TRACKED) {
     }
 
     /** CLOSED without a row: the known row marked closed; null for a connection never seen in full. */
-    fun onClosed(id: String): LiveConn? {
+    fun onClosed(id: String, closedAt: Long? = null): LiveConn? {
         val known = rows.remove(id) ?: return null
         val status = if (known.uplink > 0L && known.downlink == 0L) LiveConnStatus.UNFINISHED else LiveConnStatus.CLOSED
-        return known.copy(status = status)
+        return known.copy(status = status, closedAt = closedAt)
     }
 
     companion object {

@@ -119,11 +119,13 @@ internal class LibboxStatusClient(
                 // so a connection that stalls half-way is visible before it closes.
                 val row = when {
                     connection != null -> tracker.onRow(
-                        LiveConnMapper.from(connection),
+                        LiveConnMapper.from(connection).let { row ->
+                            row.copy(closedAt = row.closedAt ?: event.closedAt.takeIf { it > 0L })
+                        },
                         closed = connection.closedAt > 0L || event.type.toLong() == Libbox.ConnectionEventClosed,
                     )
                     event.type.toLong() == Libbox.ConnectionEventUpdate -> tracker.onUpdate(id, event.uplinkDelta, event.downlinkDelta)
-                    event.type.toLong() == Libbox.ConnectionEventClosed -> tracker.onClosed(id)
+                    event.type.toLong() == Libbox.ConnectionEventClosed -> tracker.onClosed(id, event.closedAt.takeIf { it > 0L })
                     else -> null
                 } ?: continue
                 rows += row
