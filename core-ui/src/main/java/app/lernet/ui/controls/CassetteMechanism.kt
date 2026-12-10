@@ -35,7 +35,7 @@ fun CassetteMechanismButton(modifier: Modifier = Modifier, compact: Boolean = fa
 }
 
 @Composable
-private fun CassetteMechanism(onClose: () -> Unit) {
+internal fun CassetteMechanism(onClose: () -> Unit) {
     var split by rememberSaveable { mutableStateOf(false) }
     var yaw by rememberSaveable { mutableFloatStateOf(-.15f) }
     var pitch by rememberSaveable { mutableFloatStateOf(-.55f) }

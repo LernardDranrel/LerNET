@@ -2,16 +2,27 @@ package app.lernet.desktop
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.lernet.ui.controls.SiteReserveDrop
 import com.google.common.truth.Truth.assertThat
 import java.nio.file.Files
 import org.junit.Test
@@ -83,6 +94,44 @@ class ConfigListDragTest {
     @Test fun `mouse drag moves a config into another folder`() = dropIntoHome(compact = false)
 
     @Test fun `drag works in the narrow column too`() = dropIntoHome(compact = true)
+
+    @Test
+    fun `measurement socket that appeared after opening the shelf receives the mouse drop`() {
+        val directory = Files.createTempDirectory("lernet-measure-drag")
+        val store = DesktopStore(directory).also { it.save(sample()) }
+        val controller = DesktopController(store)
+        val activeSocket = mutableStateOf<SiteReserveDrop?>(null)
+        var mounted: String? = null
+        val socket = SiteReserveDrop().also { it.bind(setOf("de")) { id -> mounted = id } }
+        val scene = ImageComposeScene(680, 700, Density(1f)) {
+            MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                Surface(color = desktopColors.background) {
+                    Row {
+                        Box(Modifier.width(310.dp).fillMaxHeight()) {
+                            ConfigList(controller.state.value.saved, TunnelSnapshot(), false, emptyMap(), controller,
+                                onImport = {}, onGroupRoutes = {}, onExportGroup = {}, onSelect = {},
+                                siteDrop = activeSocket.value) {}
+                        }
+                        if (activeSocket.value != null) {
+                            Box(Modifier.size(200.dp).onGloballyPositioned { socket.bounds = it.boundsInWindow() })
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            scene.render(0).close()
+            activeSocket.value = socket
+            scene.render(16_000_000L).close()
+            val target = requireNotNull(socket.bounds).center
+            drag(scene, bounds(scene, "Германия").center, target)
+            assertThat(mounted).isEqualTo("de")
+            assertThat(controller.state.value.saved.selectedProfileId).isEqualTo("nl")
+        } finally {
+            scene.close()
+            controller.close()
+        }
+    }
 
     @Test
     fun `a click without movement does not move anything`() {

@@ -126,6 +126,9 @@ object AppModule {
             }
         },
         boostEnabled = { id -> id in enabledFolders.get() },
+        siteNetworkRevision = { DefaultNetworkMonitor.changes.value.takeIf { DefaultNetworkMonitor.underlyingNetwork() != null } },
+        siteUnderlay = { DefaultNetworkMonitor.inventory.value.current.takeIf { it.transport.isNotBlank() } },
+        sitePackageName = context.packageName,
         boostNetwork = {
             DefaultNetworkMonitor.underlyingNetwork()?.let { network ->
                 val facts = DefaultNetworkMonitor.inventory.value.current

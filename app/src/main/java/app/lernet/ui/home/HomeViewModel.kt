@@ -209,6 +209,10 @@ class HomeViewModel @Inject constructor(
     private val subscriptions: SubscriptionAutoRefresh,
 ) : ViewModel() {
     val boostRuntime get() = controller.boostRuntime
+    val siteRows get() = controller.liveFeed.rows
+    fun siteContext() = controller.siteContext()
+    fun siteExitNames() = controller.siteExitNames(state.value.profiles)
+    suspend fun siteProbeSession() = controller.siteProbeSession { state.value.profiles }
     val events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 4)
     val transferMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
 

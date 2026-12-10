@@ -53,7 +53,7 @@ interface BoxEngine {
 
     suspend fun selectBoost(selector: String, tag: String): Boolean = false
 
-    suspend fun validateBoostConfig(compiledJson: String): Boolean = true
+    suspend fun validateCompiledConfig(compiledJson: String): Boolean = true
 
     suspend fun stop()
 

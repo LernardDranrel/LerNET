@@ -19,6 +19,7 @@ import app.lernet.config.net.LocalProxyAccess
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.DnsBlock
 import app.lernet.engine.compile.EngineDefaults
+import app.lernet.engine.compile.LocalListeners
 import app.lernet.engine.compile.SniffRematch
 import app.lernet.engine.live.ChannelHealth
 import app.lernet.engine.live.ChannelWatch
@@ -58,7 +59,9 @@ import app.lernet.config.redact.DiagnosticJournal
 import app.lernet.config.redact.DiagnosticLevels
 import app.lernet.engine.policy.ReconnectSettings
 import app.lernet.engine.redact.LerNetLog
+import app.lernet.engine.site.SiteProbeTraffic
 import app.lernet.routing.RouteCompiler
+import app.lernet.routing.ConnectionNetworkFacts
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.RuleNode
 import java.util.concurrent.atomic.AtomicInteger
@@ -119,10 +122,15 @@ class ConnectionController(
     private val boostForProfile: suspend (String) -> BoostRequest? = { null },
     private val boostEnabled: (String) -> Boolean = { false },
     private val boostNetwork: () -> BoostNetwork? = { null },
+    private val siteNetworkRevision: () -> Long? = { null },
+    private val siteUnderlay: () -> ConnectionNetworkFacts? = { null },
+    private val sitePackageName: String? = null,
 ) {
     private val mutex = Mutex()
     @Volatile private var engineReady = false
-    private var pendingBoost: BoostPlan? = null
+    @Volatile private var startedIntent: Long? = null
+    private val siteLaunch = AtomicLong()
+    @Volatile private var pendingBoost: BoostPlan? = null
     private var pendingBoostPause: BoostPause? = null
     private var machineState = MachineState.idle()
     private var context = machineContext(ReconnectSettings(), app.lernet.engine.policy.FailoverSettings(), null)
@@ -157,6 +165,53 @@ class ConnectionController(
 
     fun folderMeasurements(): Map<String, app.lernet.config.model.MemberMeasurement> = memberHealth.toMap()
 
+    fun siteContext(): app.lernet.engine.site.SiteContext? {
+        val current = snapshot.value
+        val running = startedIntent ?: return null
+        if (!engineReady || running != intentEpoch || current.cleanup != EngineCleanup.NONE ||
+            current.state != ConnectionState.CONNECTED || current.waitingForNetwork) return null
+        val network = boostNetwork() ?: return null
+        val revision = siteNetworkRevision() ?: return null
+        val underlay = siteUnderlay()
+        if (siteNetworkRevision() != revision) return null
+        return app.lernet.engine.site.SiteContext(siteLaunch.get(), network, revision, underlay)
+    }
+
+    fun siteExitNames(profiles: List<Profile>): app.lernet.engine.site.SiteExitNames? {
+        val current = snapshot.value
+        val launched = current.runningSinceEpochMs ?: return null
+        val id = current.activeProfileId ?: return null
+        val mainTag = pendingProxyTag ?: return null
+        if (current.state != ConnectionState.CONNECTED || startedIntent != intentEpoch) return null
+        val byId = profiles.associateBy(Profile::id)
+        val mainName = profileNames[id] ?: byId[id]?.name ?: return null
+        val boostNames = pendingBoost?.candidates.orEmpty().mapNotNull { candidate ->
+            byId[candidate.profileId]?.takeIf { candidate.matches(it.selectedOutbound()) }?.let { candidate.tag to it.name }
+        }.toMap()
+        return app.lernet.engine.site.SiteExitNames(launched, mainTag, mainName, boostNames)
+    }
+
+    suspend fun siteProbeSession(profiles: () -> List<Profile>): app.lernet.engine.site.SiteProbeSession? = mutex.withLock {
+        val current = snapshot.value
+        val context = siteContext() ?: return@withLock null
+        val config = current.compiledJson ?: return@withLock null
+        val tag = pendingProxyTag ?: return@withLock null
+        val primaryId = current.activeProfileId ?: return@withLock null
+        val plan = pendingBoost?.takeIf { boostEnabled(it.folderId) }
+        val byId = profiles().associateBy(Profile::id)
+        val primary = app.lernet.engine.site.SiteExit(primaryId, profileNames[primaryId] ?: byId[primaryId]?.name ?: "Конфиг VPN")
+        val labels = plan?.candidates.orEmpty().mapNotNull { candidate ->
+            byId[candidate.profileId]?.takeIf { candidate.matches(it.selectedOutbound()) }?.let { it.id to it.name }
+        }.toMap()
+        val candidates = plan?.candidates.orEmpty().associateBy { it.profileId }
+        app.lernet.engine.site.SiteProbeSession.installed(config, current.mode, tag, context, primary, pendingBoost, labels,
+            isStillCurrent = { id ->
+                siteContext() == context && (id == primaryId ||
+                    plan != null && boostEnabled(plan.folderId) &&
+                    candidates[id]?.matches(profiles().firstOrNull { it.id == id }?.selectedOutbound()) == true)
+            }, takeBudget = ::takeBudget, packageName = sitePackageName)
+    }
+
     private fun recordMember(outboundId: String, latency: Long?) {
         memberHealth.compute(outboundId) { _, last ->
             val streak = if (latency == null) 0 else (last?.consecutiveSuccesses ?: 0) + 1
@@ -182,7 +237,7 @@ class ConnectionController(
     /** Names of profiles this session ran, so «Что пробовали» can name the config that failed first. */
     private val profileNames = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var onFailoverSelected: (suspend (String) -> Unit)? = null
-    private var pendingProxyTag: String? = null
+    @Volatile private var pendingProxyTag: String? = null
     private var pendingDnsPolicy: DnsPolicy = DnsPolicy.UNDERLAY
     private val userIntentEpoch = AtomicLong(0)
     private val intentLock = Any()
@@ -311,6 +366,8 @@ class ConnectionController(
     private fun onEngineEventLocked(event: EngineEvent) {
         when (event) {
             EngineEvent.Started -> {
+                siteLaunch.incrementAndGet()
+                startedIntent = intentEpoch
                 engineReady = true
                 dispatchLocked(PolicyEvent.EngineStarted)
                 startBoost()
@@ -331,6 +388,7 @@ class ConnectionController(
             }
             is EngineEvent.LogLine -> {
                 LerNetLog.i(TAG, event.line)
+                if (SiteProbeTraffic.isLogLine(event.line)) return
                 SniffRematch.fromLibboxLine(event.line)?.let { LerNetLog.i(TAG, it) }
                 noteBlocking(blockingDetector.onLogLine(healthClockMs, event.line))
                 when {
@@ -342,13 +400,14 @@ class ConnectionController(
             is EngineEvent.DnsAlive -> markDnsOk("dns path alive answers=${event.answers}")
             is EngineEvent.Connections -> {
                 connectionFeedSeen = true
-                proxiedReplies.observe(event.reset, event.rows)
-                liveFeed.apply(event.reset, event.rows)
-                noteTunnelSilence(event.rows)
+                val traffic = event.rows.filterNot { SiteProbeTraffic.isConnection(it.inbound, it.outbound, it.routeChain) }
+                proxiedReplies.observe(event.reset, traffic)
+                liveFeed.apply(event.reset, traffic)
+                noteTunnelSilence(traffic)
                 noteBlocking(
                     blockingDetector.onFlows(
                         healthClockMs,
-                        event.rows.map {
+                        traffic.map {
                             FlowSample(it.id, it.via == LiveVia.PROXY, it.uplink, it.downlink, it.status == LiveConnStatus.OPEN)
                         },
                         complete = event.reset,
@@ -480,10 +539,9 @@ class ConnectionController(
             )
             val proposed = assemble(boostForProfile(profile.id), standby)
             val auto = proposed.boost?.takeIf { it.automatic != null }
-            proposed.checkOptionalBoost({
-                val prepared = auto == null || withContext(Dispatchers.IO) { auto.prepareAutomaticRoutes() }
-                prepared && engine.validateBoostConfig(it)
-            }) {
+            proposed.checkOptionalRoutes({
+                auto == null || withContext(Dispatchers.IO) { auto.prepareAutomaticRoutes() }
+            }, { engine.validateCompiledConfig(it) }) {
                 assemble(null, emptyList())
             }
         } catch (error: Throwable) {
@@ -530,7 +588,7 @@ class ConnectionController(
             assembled.notes.forEach { LerNetLog.i(TAG, it) }
             assembled.boostNote?.let { LerNetLog.i(TAG, it) }
             CrashTrail.mark("controller.connect profile=${profile.id} mode=$mode l7Gate=$l7UrlTestEnabled")
-            if (assembled.boost == null) LerNetLog.i(TAG, "assembled json: ${assembled.json}")
+            if (assembled.boost == null) LerNetLog.i(TAG, "assembled config mode=$mode outbounds=${assembled.standbyTags.size + 1}")
             LerNetLog.i(TAG, "L7 probe tag=${pendingProxyTag ?: "?"} tcp=${pendingEndpoint?.label() ?: "missing"} log=$effectiveLog")
             dispatchLocked(
                 PolicyEvent.StartRequested(

@@ -78,9 +78,9 @@ class WindowsBoxProcess internal constructor(
         start(WindowsLaunchSnapshot(executable, config))
     }
 
-    internal fun acceptsBoostConfig(executable: Path, config: String): Boolean = runCatching {
+    internal fun acceptsCompiledConfig(executable: Path, config: String): Boolean = runCatching {
         Files.createDirectories(directory)
-        val file = Files.createTempFile(directory, "boost-check-", ".json")
+        val file = Files.createTempFile(directory, "route-check-", ".json")
         try {
             Files.writeString(file, config)
             checkConfig(executable, file)

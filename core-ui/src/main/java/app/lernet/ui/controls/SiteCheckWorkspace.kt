@@ -1,0 +1,293 @@
+package app.lernet.ui.controls
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.lernet.engine.site.SiteAddress
+import app.lernet.engine.site.SiteCheck
+import app.lernet.engine.site.SiteCheckPhase
+import app.lernet.engine.site.SiteCheckSession
+import app.lernet.engine.site.SiteCheckUnavailable
+import app.lernet.engine.site.SiteContext
+import app.lernet.engine.site.SiteObservation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun SiteCheckKey(onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    InstrumentAuxKey(onOpen, modifier.heightIn(min = 45.dp).testTag("site_check_open")) {
+        SiteSocketPicture(Modifier.size(21.dp))
+        Text("Проверка сайта", Modifier.padding(start = 6.dp))
+    }
+}
+
+/** This screen belongs to its caller's navigation and cancels its own work when that screen leaves. */
+@Composable
+fun SiteCheckWorkspace(
+    firstObservation: SiteObservation?,
+    recent: List<SiteObservation>,
+    readContext: () -> SiteContext?,
+    readSession: suspend () -> SiteCheckSession?,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    sourceVersion: Any? = null,
+    onOpenJournal: (() -> Unit)? = null,
+    onOpenRules: (() -> Unit)? = null,
+    reserveDrop: SiteReserveDrop? = null,
+    retainedCheck: SiteCheck? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val check = retainedCheck ?: remember(firstObservation?.id) { SiteCheck(scope, firstObservation) }
+    DisposableEffect(check) { onDispose(check::stop) }
+    val state by check.state.collectAsState()
+    if (reserveDrop != null) {
+        DisposableEffect(reserveDrop) { onDispose(reserveDrop::clear) }
+        SideEffect {
+            reserveDrop.bind(if (state.address == null) emptySet() else state.session?.reserves.orEmpty().mapTo(mutableSetOf()) { it.id }) { id ->
+                check.state.value.session?.reserves?.firstOrNull { it.id == id }?.let(check::chooseReserve)
+            }
+        }
+    }
+    val contextReader by rememberUpdatedState(readContext)
+    val sessionReader by rememberUpdatedState(readSession)
+    LaunchedEffect(check, sourceVersion) {
+        var bound: SiteContext? = null
+        var first = true
+        while (isActive) {
+            val current = contextReader()
+            if (first || current != bound) {
+                val next = if (current == null) null else withContext(Dispatchers.IO) { sessionReader() }
+                check.useSession(next)
+                bound = next?.context ?: current
+                first = false
+            }
+            delay(250)
+        }
+    }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val scroll = rememberScrollState()
+    val reduced = LocalInstrumentMotionReduced.current
+    fun finishEntry() {
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+    }
+    fun useEntry(observation: SiteObservation) {
+        finishEntry()
+        check.chooseObservation(observation)
+        scope.launch {
+            if (reduced) scroll.scrollTo(0) else scroll.animateScrollTo(0)
+        }
+    }
+    fun applyAddress(): Boolean {
+        if (!check.applyAddress()) return false
+        finishEntry()
+        return true
+    }
+    var stage by remember { mutableStateOf(SiteEvidenceStage.RESPONSE) }
+    var showEvidence by remember { mutableStateOf(false) }
+    var showReserves by remember { mutableStateOf(false) }
+    var showRecent by remember { mutableStateOf(false) }
+    val entries = remember(recent) { recent.distinctBy { it.address.host }.take(5) }
+    val measure = {
+        if (state.measured?.phase == SiteCheckPhase.RUNNING) {
+            check.stop()
+        } else if (applyAddress()) {
+            check.start()
+        }
+    }
+    val validDraft = remember(state.draft) { SiteAddress.parse(state.draft) != null }
+    val showMeasure = state.address != null && when (state.restriction) {
+        SiteCheckUnavailable.DIRECT, SiteCheckUnavailable.BLOCK, SiteCheckUnavailable.LOCAL_NAME,
+        SiteCheckUnavailable.ADDRESS_WITHOUT_DOMAIN -> false
+        else -> true
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize().instrumentDesk().imePadding(), contentAlignment = Alignment.TopCenter) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val pinMeasure = maxHeight < 645.dp * scale
+        val shortField = maxWidth < 350.dp * scale
+        val chooseRecent = state.address != null && !state.enteringAddress && entries.isNotEmpty()
+        Column(Modifier.widthIn(max = 1024.dp).fillMaxWidth().fillMaxHeight()) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    InstrumentIconKey({ finishEntry(); check.stop(); onBack() }, Modifier.size(46.dp).testTag("site_check_back")) {
+                        KeyIcon(KeyGlyph.Next, Modifier.rotate(180f), description = "Назад")
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Проверка сайта", style = MaterialTheme.typography.headlineSmall, color = LightGuide.ink)
+                        Text(state.session?.context?.network?.label ?: "Сведения о сети недоступны",
+                            style = MaterialTheme.typography.labelSmall, color = LightGuide.muted, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                val addressLabel: (@Composable () -> Unit)? = if (shortField) null else ({
+                    Text("Адрес", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+                })
+                InstrumentField(state.draft, check::edit, Modifier.fillMaxWidth().testTag("site_check_address").semantics {
+                    contentDescription = "Адрес сайта"
+                }, leadingIcon = addressLabel, placeholder = { Text("Домен или ссылка") },
+                    wellHeight = 50.dp, singleLine = true, isError = state.invalid,
+                    supportingText = if (state.invalid) ({ Text("Укажите домен или ссылку на сайт.") }) else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { applyAddress() }),
+                    trailingIcon = {
+                        InstrumentIconKey({
+                            if (chooseRecent) { finishEntry(); showRecent = true } else applyAddress()
+                        }, Modifier.size(44.dp), enabled = state.draft.isNotBlank()) {
+                            KeyIcon(KeyGlyph.Next, Modifier.rotate(if (chooseRecent) 90f else 0f),
+                                description = if (chooseRecent) "Выбрать недавний адрес" else "Использовать адрес")
+                        }
+                    })
+
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val wide = maxWidth >= 730.dp * scale
+                    val body: @Composable () -> Unit = {
+                        InstrumentPlate(fasteners = true) {
+                            SiteStatusDisplay(state)
+                            if (state.address != null) {
+                                SiteEvidenceRail(state.observation, stage) { chosen ->
+                                    finishEntry()
+                                    stage = chosen
+                                    if (!wide) showEvidence = true
+                                }
+                            }
+                            if (showMeasure) {
+                                SiteCheckHardware(state, { finishEntry(); showReserves = true }, reserveDrop)
+                                if (!pinMeasure) SiteMeasureKey(state, measure, validDraft)
+                            }
+                        }
+                    }
+                    val evidence: @Composable () -> Unit = {
+                        SiteEvidenceDetails(state, stage, onOpenRules?.let { open -> { finishEntry(); check.stop(); open() } })
+                    }
+                    if (wide && state.address != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.weight(1f)) { body() }
+                            Box(Modifier.weight(.54f)) { evidence() }
+                        }
+                    } else body()
+                    if (!wide && showEvidence) InstrumentDialog(onDismissRequest = { showEvidence = false },
+                        title = { Text(stage.label) }, text = { evidence() },
+                        confirmButton = { InstrumentCommand({ showEvidence = false }) { Text("Закрыть") } })
+                }
+                if (state.address == null && entries.isNotEmpty()) {
+                    SiteRecentList(entries, ::useEntry, onOpenJournal?.let { open -> { finishEntry(); check.stop(); open() } })
+                }
+            }
+            if (pinMeasure && showMeasure) {
+                Column(Modifier.fillMaxWidth().instrumentPlate().padding(10.dp)) { SiteMeasureKey(state, measure, validDraft) }
+            }
+        }
+    }
+    if (showReserves) {
+        SiteReservePicker(state.session?.reserves.orEmpty(), state.reserve,
+            onDismiss = { showReserves = false }, onChoose = { check.chooseReserve(it); showReserves = false })
+    }
+    if (showRecent) {
+        InstrumentDialog(onDismissRequest = { showRecent = false }, title = { Text("Недавние соединения") },
+            text = {
+                SiteRecentRows(entries, Modifier.verticalScroll(rememberScrollState())) {
+                    useEntry(it)
+                    showRecent = false
+                }
+            }, confirmButton = { InstrumentCommand({ showRecent = false }) { Text("Закрыть") } },
+            dismissButton = onOpenJournal?.let { open ->
+                { InstrumentAuxKey({ showRecent = false; check.stop(); open() }) { Text("Журнал") } }
+            })
+    }
+}
+
+/** Supplies the desktop library with the current B socket, independent of the VPN's live cassette. */
+class SiteReserveDrop {
+    var bounds by mutableStateOf<Rect?>(null)
+        internal set
+    var highlighted by mutableStateOf(false)
+    private var allowed by mutableStateOf(emptySet<String>())
+    private var mount: (String) -> Unit = {}
+
+    fun accepts(id: String) = id in allowed
+
+    fun drop(id: String) {
+        if (accepts(id)) mount(id)
+    }
+
+    internal fun bind(ids: Set<String>, mount: (String) -> Unit) {
+        allowed = ids
+        if (ids.isEmpty()) highlighted = false
+        this.mount = mount
+    }
+
+    internal fun clear() {
+        bounds = null
+        highlighted = false
+        allowed = emptySet()
+        mount = {}
+    }
+}
+
+@Composable
+private fun SiteRecentList(entries: List<SiteObservation>, choose: (SiteObservation) -> Unit, onOpenJournal: (() -> Unit)?) {
+    InstrumentPlate {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Недавние соединения", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = LightGuide.ink)
+            if (onOpenJournal != null) InstrumentAuxKey(onOpenJournal, Modifier.heightIn(min = 44.dp)) { Text("Журнал") }
+        }
+        SiteRecentRows(entries, choose = choose)
+    }
+}
+
+@Composable
+private fun SiteRecentRows(entries: List<SiteObservation>, modifier: Modifier = Modifier, choose: (SiteObservation) -> Unit) {
+    Column(modifier) {
+        entries.forEach { entry ->
+            InstrumentJackRow(entry.address.host, siteObservedResponse(entry), "", { choose(entry) },
+                Modifier.heightIn(min = 48.dp).testTag("site_recent_${entry.id}"))
+        }
+    }
+}

@@ -62,7 +62,10 @@ class ConnectionControllerTest {
             persistSessionIntent = { stored = it })
         controller.connect(profile, catchAllNodes(), RunMode.FULL_VPN)
         runCurrent()
-        assertThat(engine.checkedBoostJson.single()).contains("mail.example")
+        assertThat(engine.checkedBoostJson).hasSize(3)
+        assertThat(engine.checkedBoostJson[0]).contains("mail.example")
+        assertThat(engine.checkedBoostJson[1]).contains("mail.example")
+        assertThat(engine.checkedBoostJson[2]).doesNotContain("mail.example")
         assertThat(engine.startedConfigs.single()).doesNotContain("mail.example")
         assertThat(stored?.compiledJson).isEqualTo(engine.startedConfigs.single())
         assertThat(stored?.boostPause?.folderId).isEqualTo(request.folderId)
@@ -531,6 +534,19 @@ class ConnectionControllerTest {
         engine.emit(EngineEvent.DnsAlive(answers = 1))
         runCurrent()
         assertThat(controller.snapshot.value.state).isEqualTo(ConnectionState.CONNECTED)
+        repeat(3) {
+            engine.emit(EngineEvent.LogLine("ERROR connection: open connection to example.org:443 using outbound/selector[lernet-site-probe-1]: tls handshake: connection reset by peer"))
+            runCurrent()
+        }
+        val ordinary = proxyRow("normal", 80)
+        val diagnostic = proxyRow("diagnostic", 70).copy(
+            inbound = "mixed/app-in", routeChain = listOf("proxy", "lernet-site-probe-1"),
+        )
+        engine.emit(EngineEvent.Connections(true, listOf(ordinary, diagnostic)))
+        runCurrent()
+        assertThat(controller.liveFeed.rows.value.map { it.id }).containsExactly("normal")
+        assertThat(controller.snapshot.value.hold).isNull()
+        assertThat(checks).isEqualTo(0)
         repeat(3) {
             engine.emit(EngineEvent.LogLine("ERROR outbound/vless[proxy]: tls handshake: read: connection reset by peer"))
             runCurrent()
@@ -1667,7 +1683,7 @@ private class RecordingBoxEngine(
     var lastIntent = 0L
         private set
 
-    override suspend fun validateBoostConfig(compiledJson: String): Boolean {
+    override suspend fun validateCompiledConfig(compiledJson: String): Boolean {
         checkedBoostJson += compiledJson
         return acceptBoost
     }

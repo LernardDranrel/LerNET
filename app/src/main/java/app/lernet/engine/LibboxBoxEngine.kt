@@ -234,7 +234,7 @@ class LibboxBoxEngine @Inject constructor(
         }
     }
 
-    override suspend fun validateBoostConfig(compiledJson: String): Boolean = mutex.withLock {
+    override suspend fun validateCompiledConfig(compiledJson: String): Boolean = mutex.withLock {
         withContext(Dispatchers.IO) {
             try {
                 setupIfNeeded()
@@ -243,7 +243,7 @@ class LibboxBoxEngine @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (rejected: Exception) {
-                LerNetLog.w(TAG, "Boost configuration check rejected (${rejected.javaClass.simpleName})")
+                LerNetLog.w(TAG, "Optional routes rejected (${rejected.javaClass.simpleName})")
                 false
             }
         }
@@ -266,7 +266,6 @@ class LibboxBoxEngine @Inject constructor(
             "before checkConfig ${compiledJson.length} bytes mode=$mode stack=${ConfigAssembler.TUN_STACK} dns_mode=omit",
         )
         LerNetLog.i(TAG, "checkConfig ${compiledJson.length} bytes mode=$mode")
-        LerNetLog.i(TAG, "assembled json: $compiledJson")
         nativeCall("checkConfig") { Libbox.checkConfig(compiledJson) }
         CrashTrail.mark("after checkConfig")
         closeStatusClient()

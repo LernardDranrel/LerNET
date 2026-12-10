@@ -23,6 +23,9 @@ object LocalListeners {
 
     fun appProxy(config: String?): LocalProxyAccess? = read(config)[APP_PROXY_TAG]
 
+    /** Native status uses either a bare tag or a listener type followed by its tag. */
+    fun isAppTraffic(inbound: String): Boolean = inbound.substringAfterLast('/') == APP_PROXY_TAG
+
     /**
      * True when a config would open a local proxy without a password, as configs saved by versions
      * before the password existed did (open 2080, open probe listener). Such a config must not be

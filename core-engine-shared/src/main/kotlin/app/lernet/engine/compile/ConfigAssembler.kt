@@ -33,7 +33,7 @@ data class AssembledConfig(
     val notes: List<String> = emptyList(),
     /** Proxy mode: the only login/password the 127.0.0.1:2080 listener accepts. */
     val userProxy: LocalProxyAccess? = null,
-    /** LerNET's own requests: the only login/password the internal app-in listener accepts. */
+    /** The main login/password for LerNET's own requests through the internal app-in listener. */
     val appProxy: LocalProxyAccess? = null,
     /** Folder backups carried only to be checked through this core: outbound id → tag. No rule routes to them. */
     val standbyTags: Map<String, String> = emptyMap(),
@@ -41,6 +41,7 @@ data class AssembledConfig(
     val boost: BoostPlan? = null,
     val boostNote: String? = null,
     val boostPause: BoostPause? = null,
+    val guardedSiteJson: String? = null,
 ) {
     val isValid: Boolean get() = errors.isEmpty()
 
@@ -53,6 +54,26 @@ data class AssembledConfig(
         val reason = "Ядро не приняло конфигурацию с резервами. Для этого сеанса используется основной конфиг."
         return ordinary().copy(boostNote = "Boost приостановлен. $reason", boostPause = BoostPause(plan.folderId, reason))
     }
+
+    inline fun checkOptionalSite(accept: (String) -> Boolean): AssembledConfig {
+        val candidate = guardedSiteJson ?: return this
+        return if (isValid && accept(candidate)) copy(json = candidate, guardedSiteJson = null)
+        else copy(guardedSiteJson = null)
+    }
+
+    inline fun checkOptionalRoutes(
+        prepareBoost: () -> Boolean,
+        accept: (String) -> Boolean,
+        ordinary: () -> AssembledConfig,
+    ): AssembledConfig {
+        if (!isValid) return this
+        if (boost == null) return checkOptionalSite(accept)
+        val prepared = prepareBoost()
+        val preferred = if (prepared) checkOptionalSite(accept) else this
+        return preferred.checkOptionalBoost({ prepared && (preferred.json != json || accept(it)) }) {
+            ordinary().checkOptionalSite(accept)
+        }
+    }
 }
 
 object ConfigAssembler {
@@ -63,6 +84,9 @@ object ConfigAssembler {
     const val TUN_STACK = "gvisor"
     /** Internal listener for LerNET's own requests (updates, subscriptions, checks). Never without a password. */
     const val APP_PROXY_PORT = 2081
+    internal const val STANDARD_ACTION_COUNT = 3
+    // Keep an unusually expensive diagnostic graph out of ordinary VPN startup.
+    private const val SITE_GUARD_LIMIT = 512 * 1024
     const val ANDROID_PROBE_URL = "https://cp.cloudflare.com/generate_204"
     const val TUN_ADDRESS_V6 = "fdfe:dcba:9876::1/126"
 
@@ -142,16 +166,16 @@ object ConfigAssembler {
         val userRules = RouteCompiler.toSingBoxRules(activeRoute, outbound.tag, pipeTags)
         val networkAware = userRules.any(ConnectionNetworkDns::usesUplink)
         val dns = if (networkAware) ConnectionNetworkDns.apply(preparedDns.dns, userRules, activeRoute.finalAction) else preparedDns.dns
-        val prefix = appRules(appProxy, outbound.tag) + platformRules(mode, networkAware) + bypassRules(mode, platform, defaults)
-        val rules = prefix +
-            boostConfig.route(userRules, outbound.tag, activeRoute.finalAction) +
-            finalReject(activeRoute)
+        val system = platformRules(mode, networkAware) + bypassRules(mode, platform, defaults)
+        val prefix = listOfNotNull(appProxy?.let { SiteProbeAccounts.route(outbound.tag) }) + system
+        val userRoutes = boostConfig.route(userRules, outbound.tag, activeRoute.finalAction) + finalReject(activeRoute)
         val finalTag = when (activeRoute.finalAction) {
             RouteAction.PROXY -> outbound.tag
             RouteAction.DIRECT,
             RouteAction.BLOCK,
             -> "direct"
         }
+        val outbounds = outboundArray(tagged, clones.map { it.outbound } + standbyOutbounds.map { it.second } + boostConfig.outbounds)
         val root = buildJsonObject {
             putJsonObject("log") {
                 put("level", logLevel)
@@ -162,8 +186,21 @@ object ConfigAssembler {
                 add(inbound)
                 if (appProxy != null) add(localListener(LocalListeners.APP_PROXY_TAG, appProxy))
             })
-            put("outbounds", outboundArray(tagged, clones.map { it.outbound } + standbyOutbounds.map { it.second } + boostConfig.outbounds))
-            put("route", routeBlock(rules, finalTag, dns, ruleSets.entries + boostConfig.ruleSets))
+            put("outbounds", outbounds)
+            put("route", routeBlock(prefix + userRoutes, finalTag, dns, ruleSets.entries + boostConfig.ruleSets))
+        }
+        val siteConfig = appProxy?.takeIf { app.lernet.engine.policy.HandshakeKey.fromOutbound(tagged) != null }?.let { access ->
+            val platformConditions = system.drop(STANDARD_ACTION_COUNT)
+            val guard = SiteProbeGate.rejectRule(platformConditions + userRules, activeRoute.finalAction == RouteAction.PROXY)
+            if (guard != null && guard.toString().length > SITE_GUARD_LIMIT) return@let null
+            val accounts = SiteProbeAccounts.create(access, outbound.tag, boostConfig.plan, outbounds)
+            val augmented = listOf(SiteProbeAccounts.route(outbound.tag, access.username)) + system.take(STANDARD_ACTION_COUNT) +
+                accounts.routes(guard) + platformConditions + userRoutes
+            JsonObject(root + mapOf(
+                "inbounds" to JsonArray(listOf(inbound, localListener(LocalListeners.APP_PROXY_TAG, access, accounts.users))),
+                "outbounds" to JsonArray(outbounds + accounts.outbounds),
+                "route" to routeBlock(augmented, finalTag, dns, ruleSets.entries + boostConfig.ruleSets),
+            )).toString()
         }
         val notes = buildList {
             val inactiveCount = (compiledRoute.inactiveNodeIds + unsupported.map { it.nodeId }).size
@@ -190,6 +227,7 @@ object ConfigAssembler {
             boostPause = boost?.takeIf { boostConfig.plan == null }?.let { request ->
                 boostConfig.note?.let { BoostPause(request.folderId, it) }
             },
+            guardedSiteJson = siteConfig,
         )
     }
 
@@ -305,13 +343,6 @@ object ConfigAssembler {
         defaults.bypassApps.map { it.trim() }.filter { it.isNotEmpty() && it.length <= 255 && it.none(Char::isISOControl) }
             .distinct().sorted()
 
-    /** First rule: everything LerNET itself sends goes to the VPN server, before sniffing or user rules. */
-    private fun appRules(appProxy: LocalProxyAccess?, proxyTag: String): List<JsonObject> =
-        if (appProxy == null) emptyList() else listOf(buildJsonObject {
-            put("inbound", buildJsonArray { add(JsonPrimitive(LocalListeners.APP_PROXY_TAG)) })
-            put("outbound", proxyTag)
-        })
-
     private fun finalReject(compiledRoute: CompiledRoute): List<JsonObject> =
         if (compiledRoute.finalAction == RouteAction.BLOCK) {
             listOf(buildJsonObject { put("action", "reject") })
@@ -372,16 +403,22 @@ object ConfigAssembler {
         }
 
     /** Loopback SOCKS/HTTP listener that refuses everyone without the login and password. */
-    private fun localListener(tag: String, access: LocalProxyAccess): JsonObject = buildJsonObject {
+    private fun localListener(
+        tag: String,
+        access: LocalProxyAccess,
+        additionalUsers: Collection<LocalProxyAccess> = emptyList(),
+    ): JsonObject = buildJsonObject {
         put("type", "mixed")
         put("tag", tag)
         put("listen", LocalProxyAccess.HOST)
         put("listen_port", access.port)
         put("users", buildJsonArray {
-            add(buildJsonObject {
-                put("username", access.username)
-                put("password", access.password)
-            })
+            (listOf(access) + additionalUsers).forEach { user ->
+                add(buildJsonObject {
+                    put("username", user.username)
+                    put("password", user.password)
+                })
+            }
         })
     }
 

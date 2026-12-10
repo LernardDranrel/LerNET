@@ -1,0 +1,130 @@
+package app.lernet.engine.site
+
+import app.lernet.engine.boost.BoostNetwork
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SiteCheckTest {
+    private val video = checkNotNull(SiteAddress.parse("video.example"))
+    private val timedOut = SiteReading(SiteProbeOutcome.TIMEOUT)
+    private val reply = SiteReading(SiteProbeOutcome.REPLY, 35, 403)
+
+    @Test fun oneComparisonReturnsBothReadingsAndRetainsTheirNetwork() = runTest {
+        val source = Session()
+        val instrument = SiteCheck(this, now = { 10L })
+        instrument.useSession(source)
+        instrument.edit("https://video.example/watch?token=made-up")
+        assertTrue(instrument.applyAddress())
+        instrument.start()
+        instrument.start()
+        runCurrent()
+        assertEquals(listOf("main" to video), source.requests)
+        source.release("main", timedOut)
+        runCurrent()
+        source.release("spare", reply)
+        advanceUntilIdle()
+        val receipt = checkNotNull(instrument.state.value.measured)
+        assertEquals(SiteCheckPhase.COMPLETE, receipt.phase)
+        assertEquals(mapOf("main" to timedOut, "spare" to reply), receipt.readings)
+        assertEquals("video.example", instrument.state.value.draft)
+        assertEquals(10L, receipt.startedAtMs)
+        assertEquals(listOf("main" to video, "spare" to video), source.requests)
+        instrument.useSession(Session(launch = 2L))
+        assertEquals(receipt, instrument.state.value.measured)
+        assertFalse(receipt.context == instrument.state.value.session?.context)
+    }
+
+    @Test fun oldResultsCannotMakeItIntoANewAddressOrSession() = runTest {
+        val source = Session()
+        val instrument = SiteCheck(this, observation(video))
+        instrument.useSession(source)
+        instrument.start()
+        runCurrent()
+        source.release("main", timedOut)
+        runCurrent()
+        instrument.useSession(Session(launch = 1L, revision = 2L))
+        source.release("spare", reply)
+        advanceUntilIdle()
+        assertEquals(SiteCheckPhase.CONTEXT_CHANGED, instrument.state.value.measured?.phase)
+        assertEquals(mapOf("main" to timedOut), instrument.state.value.measured?.readings)
+
+        instrument.edit("new.example")
+        assertTrue(instrument.applyAddress())
+        assertNull(instrument.state.value.measured)
+        assertNull(instrument.state.value.observation)
+        assertEquals("new.example", instrument.state.value.address?.host)
+    }
+
+    @Test fun stopAndReserveChangesLeaveNoQueuedSecondRequest() = runTest {
+        val source = Session()
+        val instrument = SiteCheck(this, observation(video))
+        instrument.useSession(source)
+        instrument.start()
+        runCurrent()
+        instrument.stop()
+        source.release("main", timedOut)
+        advanceUntilIdle()
+        assertEquals(SiteCheckPhase.STOPPED, instrument.state.value.measured?.phase)
+        assertEquals(listOf("main" to video), source.requests)
+        instrument.chooseReserve(null)
+        instrument.start()
+        advanceUntilIdle()
+        assertEquals(SiteCheckPhase.COMPLETE, instrument.state.value.measured?.phase)
+        assertEquals(listOf("main" to video, "main" to video), source.requests)
+    }
+
+    @Test fun directBlockAndAddressWithoutDomainNeverRequestEvenWhenVpnIsAvailable() = runTest {
+        val source = Session()
+        val instrument = SiteCheck(this)
+        instrument.useSession(source)
+        for ((target, reason) in listOf(
+            observation(video).copy(route = SiteRoute.DIRECT) to SiteCheckUnavailable.DIRECT,
+            observation(video).copy(route = SiteRoute.BLOCK) to SiteCheckUnavailable.BLOCK,
+            observation(checkNotNull(SiteAddress.parse("192.0.2.7"))) to SiteCheckUnavailable.ADDRESS_WITHOUT_DOMAIN,
+        )) {
+            instrument.chooseObservation(target)
+            assertEquals(reason, instrument.state.value.restriction)
+            instrument.start()
+        }
+        advanceUntilIdle()
+        assertTrue(source.requests.isEmpty())
+    }
+
+    @Test fun malformedInputIsNeverForwardedAndIdnIsNormalized() {
+        val address = checkNotNull(SiteAddress.parse("HTTP://ПРИМЕР.РФ:80/path#fragment"))
+        assertEquals("https://xn--e1afmkfd.xn--p1ai/", address.httpsUrl)
+        for (invalid in listOf("user@example.org", "https://user:pass@example.org/", "ftp://example.org", "example.org:8080",
+            "https://example.org%2fother", "example.org\nother.org", "https://evil\\@example.org")) {
+            assertNull(invalid, SiteAddress.parse(invalid))
+        }
+        for (local in listOf("127.0.0.1", "[2001:db8::1]", "host.local", "device.home.arpa", "intranet")) {
+            assertNull(checkNotNull(SiteAddress.parse(local)).httpsUrl)
+        }
+    }
+
+    private fun observation(address: SiteAddress) = SiteObservation("1", address, SiteRoute.VPN, "vpn", null, 2L, 3, 0, false)
+
+    private class Session(launch: Long = 1L, revision: Long = 1L) : SiteCheckSession {
+        override val context = SiteContext(launch, BoostNetwork("wifi", "Тестовая сеть"), revision)
+        override val primary = SiteExit("main", "Работа")
+        override val reserves = listOf(SiteExit("spare", "Резерв"))
+        val requests = mutableListOf<Pair<String, SiteAddress>>()
+        private val responses = (listOf(primary) + reserves).associate { it.id to CompletableDeferred<SiteReading>() }
+        override fun route(address: SiteAddress) = SiteRoute.VPN
+        override fun current(exitId: String) = exitId in responses
+        override suspend fun measure(exitId: String, address: SiteAddress): SiteReading {
+            requests += exitId to address
+            return responses.getValue(exitId).await()
+        }
+        fun release(id: String, reading: SiteReading) { responses.getValue(id).complete(reading) }
+    }
+}

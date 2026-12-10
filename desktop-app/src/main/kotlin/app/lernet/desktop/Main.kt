@@ -656,7 +656,7 @@ private fun DesktopNetworkWorkspace(controller: DesktopController, onClose: (() 
 }
 
 private enum class Tab(val label: String) {
-    PROFILES("Пульт"), ROUTES("Схема"), DIAGNOSTICS("Диагностика"), NETWORK("Сеть"), TRACE("Трасса"), SETTINGS("Настройки")
+    PROFILES("Пульт"), ROUTES("Схема"), DIAGNOSTICS("Диагностика"), NETWORK("Сеть"), TRACE("Трасса"), SITE("Проверка сайта"), SETTINGS("Настройки")
 }
 /** Fixed state for screenshot tests: [page] is a page name (PROFILES, ROUTES, DIAGNOSTICS, SETTINGS). */
 internal data class DesktopScreenPreview(
@@ -664,7 +664,10 @@ internal data class DesktopScreenPreview(
     val ui: ((DesktopUiState) -> DesktopUiState)? = null,
     val page: String? = null,
     val runningProfileId: String? = null,
+    val site: DesktopSitePreview? = null,
 )
+internal data class DesktopSitePreview(val session: app.lernet.engine.site.SiteCheckSession,
+    val recent: List<app.lernet.engine.site.SiteObservation>)
 private data class ExportSelection(val groupId: String?, val suggestedName: String)
 
 
@@ -783,6 +786,16 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     val commands = remember { DesktopLibraryCommands() }
     var routeOwnerId by rememberSaveable { mutableStateOf<String?>(null) }
     var beforeTrace by remember { mutableStateOf(Tab.DIAGNOSTICS) }
+    var beforeSite by remember { mutableStateOf(Tab.PROFILES) }
+    val siteScope = rememberCoroutineScope()
+    var siteCheck by remember { mutableStateOf<app.lernet.engine.site.SiteCheck?>(null) }
+    val siteNavigationState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    fun openSite(observation: app.lernet.engine.site.SiteObservation? = null) = navigate {
+        if (tab != Tab.SITE) beforeSite = tab
+        siteCheck?.stop()
+        siteCheck = app.lernet.engine.site.SiteCheck(siteScope, observation?.let { controller.siteExitNames()?.apply(it) ?: it })
+        tab = Tab.SITE
+    }
     fun openTrace() = navigate {
         if (tab != Tab.TRACE) beforeTrace = tab
         tab = Tab.TRACE
@@ -807,6 +820,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     var inspectorOpen by rememberSaveable { mutableStateOf(false) }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var dockTarget by remember { mutableStateOf(false) }
+    val siteDrop = remember { app.lernet.ui.controls.SiteReserveDrop() }
     val paneSettings = LocalWorkspacePanes.current ?: remember { WorkspacePaneSettings() }
     val inspectorHost = remember(paneSettings) { DesktopInspectorHost { paneSettings.inspectorHidden = false; inspectorOpen = true } }
     CompositionLocalProvider(LocalDesktopInspector provides inspectorHost.takeIf { ui.saved.profiles.isNotEmpty() }) {
@@ -821,7 +835,8 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 choosing = choosingCassette, onEndSelection = { choosingCassette = false; libraryOpen = false },
                 onFolderSelected = { id -> libraryOpen = false; choosingCassette = false; navigate { controller.selectFolder(id); tab = Tab.PROFILES } },
                 onEditor = { profile -> libraryOpen = false; navigate { editorId = profile.id; tab = Tab.PROFILES } },
-                dockBounds = { dockBounds }, onDockHover = { dockTarget = it },
+                dockBounds = { dockBounds.takeIf { tab == Tab.PROFILES && editorId == null } }, onDockHover = { dockTarget = it },
+                siteDrop = siteDrop.takeIf { tab == Tab.SITE },
                 onImport = { groupId -> commands.openImport(groupId) },
                 onGroupRoutes = { groupId -> libraryOpen = false; navigate { routeOwnerId = "grp_$groupId"; tab = Tab.ROUTES } },
                 onExportGroup = commands::exportGroup,
@@ -875,7 +890,8 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                         onOpenConfig = { profile -> navigate { editorId = profile; tab = Tab.PROFILES } },
                         connectionError = ui.connectionError, reducedMotion = reducedMotion, onOpenTrace = ::openTrace,
                         onNetworkReport = { tab = Tab.NETWORK },
-                        onInspectPath = { paneSettings.inspectorHidden = false; if (!dockInspector) inspectorOpen = true })
+                        onInspectPath = { paneSettings.inspectorHidden = false; if (!dockInspector) inspectorOpen = true },
+                        onCheckSite = { openSite() })
                     Tab.NETWORK -> DesktopNetworkWorkspace(controller)
                     Tab.ROUTES -> DesktopRoutes(ui.saved, controller, routeOwnerId)
                     Tab.DIAGNOSTICS -> {
@@ -884,12 +900,41 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                                 InstrumentAuxKey(::openTrace, Modifier.testTag("diagnostics_trace")) { Text("Трасса") }
                                 InstrumentAuxKey({ tab = Tab.NETWORK }, Modifier.testTag("diagnostics_network")) { Text("Сеть устройства") }
                             }
-                            Box(Modifier.weight(1f).fillMaxWidth()) { Diagnostics(tunnel, diagnostics, connectionHistory, controller) }
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                siteNavigationState.SaveableStateProvider("journal") {
+                                    Diagnostics(tunnel, diagnostics, connectionHistory, controller, onCheckSite = { openSite(it) })
+                                }
+                            }
                         }
                     }
                     Tab.TRACE -> DesktopTracePage(ui.saved.traceHost(runningId.takeIf { ui.vpnStatus(tunnel).action != VpnAction.CONNECT }),
                         trace, controller, onBack = { tab = beforeTrace },
                         onJournal = { tab = Tab.DIAGNOSTICS })
+                    Tab.SITE -> {
+                        val sitePreview = preview?.site
+                        val underlay by rememberUpdatedState(
+                            if (sitePreview == null) app.lernet.ui.controls.connectionNetworkInventory().current.takeIf { it.transport.isNotBlank() }
+                            else null,
+                        )
+                        val recent = sitePreview?.recent ?: remember(diagnostics.connections, connectionHistory, tunnel.attemptId) {
+                            val labels = controller.siteExitNames()
+                            (diagnostics.connections + connectionHistory).distinctBy { it.id }.mapNotNull {
+                                it.siteObservation()?.let { entry -> labels?.apply(entry) ?: entry }
+                            }
+                        }
+                        val owner = ui.saved.profiles.firstOrNull { it.id == runningId }?.let { profile ->
+                            profile.groupId?.let { "grp_$it" } ?: profile.id
+                        }
+                        app.lernet.ui.controls.SiteCheckWorkspace(null, recent,
+                            readContext = { sitePreview?.session?.context ?: controller.siteContext(underlay) },
+                            retainedCheck = siteCheck,
+                            readSession = { sitePreview?.session ?: controller.siteProbeSession { underlay } },
+                            onBack = { tab = beforeSite }, sourceVersion = ui.saved,
+                            reserveDrop = siteDrop,
+                            onOpenJournal = { tab = Tab.DIAGNOSTICS }, onOpenRules = owner?.let { routeOwner ->
+                                { routeOwnerId = routeOwner; tab = Tab.ROUTES }
+                            })
+                    }
                     Tab.SETTINGS -> Settings(ui.saved, controller, onRequestElevation, onOpenNetwork = onOpenNetwork,
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         locked = ui.busy || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RECONNECTING))
@@ -898,7 +943,11 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
               DesktopNotices(ui, tunnel, holding, tab, controller, Modifier.align(Alignment.BottomCenter))
             }
             val primary = listOf(Tab.PROFILES, Tab.ROUTES, Tab.DIAGNOSTICS)
-            val active = if (tab in setOf(Tab.NETWORK, Tab.TRACE)) Tab.DIAGNOSTICS else tab
+            val active = when (tab) {
+                Tab.NETWORK, Tab.TRACE -> Tab.DIAGNOSTICS
+                Tab.SITE -> beforeSite
+                else -> tab
+            }
             WorkspaceSectionKeys(primary, active, { it.label }, { next -> navigate { tab = next } },
                 glyph = { when (it) {
                     Tab.PROFILES -> KeyGlyph.Deck
@@ -921,6 +970,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 Tab.DIAGNOSTICS -> "Текущий сеанс"
                 Tab.NETWORK -> "Источник наблюдений"
                 Tab.TRACE -> "Проверка пути"
+                Tab.SITE -> "Текущий сеанс"
                 Tab.SETTINGS -> "Настройки клиента"
             }
             val details = when (tab) {
@@ -995,6 +1045,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     controller: DesktopController, compact: Boolean = false, onImport: (String?) -> Unit, onGroupRoutes: (String) -> Unit,
     onExportGroup: (StoredGroup) -> Unit, onSelect: (String) -> Unit, onProfileRoutes: (String) -> Unit = {},
     dockBounds: () -> Rect? = { null }, onDockHover: (Boolean) -> Unit = {}, onEditor: ((StoredProfile) -> Unit)? = null,
+    siteDrop: app.lernet.ui.controls.SiteReserveDrop? = null,
     choosing: Boolean = false, onEndSelection: () -> Unit = {}, shelfView: DesktopShelfView = remember { DesktopShelfView() },
     inspect: ((String, Boolean) -> Unit)? = null, onFolderSelected: (String) -> Unit = controller::selectFolder, addAction: @Composable () -> Unit) {
     // Сознательная смена конфига всегда разрешена (решения 23.10 п.1): спрашиваем, не блокируем.
@@ -1069,12 +1120,16 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     val hoveredGroup = target?.zone?.takeIf { it.kind == LibraryZoneKind.FOLDER }?.groupId
     val hoveredRoot = target?.zone?.kind == LibraryZoneKind.UNGROUPED
     val overDock = grip != null && dockBounds()?.contains(pointer) == true
+    val overProbeSlot = draggingId?.let { siteDrop?.accepts(it) == true } == true && siteDrop?.bounds?.contains(pointer) == true
+    val activeSiteDrop by rememberUpdatedState(siteDrop)
     LaunchedEffect(overDock) { onDockHover(overDock) }
+    LaunchedEffect(siteDrop, overProbeSlot) { siteDrop?.highlighted = overProbeSlot }
     fun folderNeighbour(point: Offset, id: String) = groupBounds.entries.firstOrNull {
         listBounds?.contains(point) == true && it.key != id && it.value.contains(point)
     }
     val hoveredGroupOrder = draggingGroupId?.let { folderNeighbour(pointer, it) }
     val hint = when {
+        overProbeSlot -> "Резерв для замера"
         overDock -> "В слот VPN"
         hoveredGroup != null -> "В папку «${groupsById[hoveredGroup]?.name}»"
         hoveredRoot -> "Без папки"
@@ -1103,7 +1158,10 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
     fun drop(local: Offset) {
         val source = grip ?: return
         val point = windowPoint(local)
-        if (dockBounds()?.contains(point) == true) {
+        val probeSlot = activeSiteDrop
+        if (probeSlot?.bounds?.contains(point) == true && !source.folder) {
+            probeSlot.drop(source.id)
+        } else if (dockBounds()?.contains(point) == true) {
             if (!source.folder) selectProfile(source.id)
             else if (!grouped[source.id].isNullOrEmpty()) selectFolder(source.id)
         } else if (source.folder) {
@@ -1163,7 +1221,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                         else -> null
                     }
                 }, begin = { source, local -> origin = windowPoint(local); pointer = origin; grip = source },
-                    move = { pointer = windowPoint(it) }, finish = ::drop, cancel = { grip = null }),
+                    move = { pointer = windowPoint(it) }, finish = { drop(it) }, cancel = { grip = null }),
                 verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 saved.groups.forEach { group ->
                     val folderMatches = group.name.contains(search, ignoreCase = true)
@@ -1343,7 +1401,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     onFirstImport: ((String) -> Unit)? = null, onFirstFolder: ((String) -> Unit)? = null, onRestore: (() -> Unit)? = null,
     onOpenLibrary: ((FocusRequester) -> Unit)? = null, cassetteFocus: FocusRequester = remember { FocusRequester() },
     onOpenTrace: (() -> Unit)? = null, onNetworkReport: (() -> Unit)? = null, onInspectPath: (() -> Unit)? = null,
-    onOpenConfig: ((String) -> Unit)? = null) {
+    onOpenConfig: ((String) -> Unit)? = null, onCheckSite: (() -> Unit)? = null) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     if (selected == null) {
         val folder = saved.groups.firstOrNull { it.id == saved.selectedFolderId && it.subscriptionUrl == null }
@@ -1380,7 +1438,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     val traceAnchor = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 826.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            app.lernet.ui.controls.HomeConsoleHeading("Пульт", traceAnchor.takeIf { traceHost.isNotBlank() })
+            app.lernet.ui.controls.HomeConsoleHeading("Пульт", traceAnchor.takeIf { traceHost.isNotBlank() }, onCheckSite)
             val hint = detail?.takeIf { it.isNotBlank() && it != statusTitle && !failed }
                 ?: when (vpn) {
                     VpnStatus.ONLINE -> "Туннель активен"
@@ -2021,6 +2079,7 @@ internal fun Diagnostics(
     history: List<LiveConnection>,
     controller: DesktopController,
     initialSelectedId: String? = null,
+    onCheckSite: ((app.lernet.engine.site.SiteObservation) -> Unit)? = null,
 ) {
     var display by rememberSaveable { mutableStateOf("requests") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -2093,10 +2152,12 @@ internal fun Diagnostics(
         val inspector = LocalDesktopInspector.current
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val selected = rows.firstOrNull { it.id == selectedId }
+            val site = selected?.siteObservation()
+            val openSite = if (site != null && onCheckSite != null) ({ onCheckSite(site) }) else null
             if (selected != null && inspector != null) BindDesktopInspector({ selectedId = null }, journalModeFocus) { area, dismissal ->
-                JournalDetails(selected, area, dismissal.selection)
+                JournalDetails(selected, area, dismissal.selection, openSite)
             } else if (selected != null && maxWidth < 680.dp) {
-                JournalDetails(selected, Modifier.fillMaxWidth()) { selectedId = null }
+                JournalDetails(selected, Modifier.fillMaxWidth(), { selectedId = null }, openSite)
                 return@BoxWithConstraints
             }
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -2132,7 +2193,7 @@ internal fun Diagnostics(
                     }
                 }
             }
-                if (inspector == null && selected != null) JournalDetails(selected, Modifier.width(320.dp)) { selectedId = null }
+                if (inspector == null && selected != null) JournalDetails(selected, Modifier.width(320.dp), { selectedId = null }, openSite)
             }
         }
     }
@@ -2152,7 +2213,7 @@ private fun JournalBadge(route: JournalRoute) {
 
 /** Audit J8: details in a side panel, the same words as the phone's bottom sheet. */
 @Composable
-private fun JournalDetails(row: LiveConnection, modifier: Modifier, onClose: (() -> Unit)?) {
+private fun JournalDetails(row: LiveConnection, modifier: Modifier, onClose: (() -> Unit)?, onCheckSite: (() -> Unit)?) {
     val process = remember(row.process) { WindowsProcessIdentity.resolve(row.process) }
     Panel(modifier.fillMaxHeight().testTag("journal_details")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2163,6 +2224,7 @@ private fun JournalDetails(row: LiveConnection, modifier: Modifier, onClose: (()
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             JournalDetail(JournalWords.WHERE, row.destination)
             if (row.host.isNotBlank()) JournalDetail(JournalWords.SITE, row.host)
+            if (onCheckSite != null) app.lernet.ui.controls.SiteCheckKey(onCheckSite, Modifier.fillMaxWidth())
             JournalDetail(JournalWords.HOW, when (journalRoute(row)) {
                 JournalRoute.VPN -> JournalWords.VIA_VPN
                 JournalRoute.DIRECT -> JournalWords.VIA_DIRECT

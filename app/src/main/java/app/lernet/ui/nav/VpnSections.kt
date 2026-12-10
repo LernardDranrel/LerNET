@@ -24,8 +24,11 @@ internal val vpnSections = listOf(Dest.Home, Dest.Routes, Dest.Diag)
 @Composable
 internal fun VpnSections(nav: NavHostController, entry: NavBackStackEntry, home: HomeUiState) {
     val route = entry.destination.route
-    val selected = vpnSections.firstOrNull { it.route == route }
-        ?: Dest.Diag.takeIf { route == Dest.Network.route || route == Dest.Trace.route }
+    val selected = vpnSections.firstOrNull { it.route == route } ?: when (route) {
+        Dest.Network.route, Dest.Trace.route -> Dest.Diag
+        Dest.SiteCheck.route -> if (nav.previousBackStackEntry?.destination?.route == Dest.Diag.route) Dest.Diag else Dest.Home
+        else -> null
+    }
     val editor = if (selected == Dest.Routes) hiltViewModel<RouteEditorViewModel>(entry).state.collectAsStateWithLifecycle().value else null
     var pending by remember(entry) { mutableStateOf<Dest?>(null) }
     fun open(dest: Dest) {
@@ -34,7 +37,7 @@ internal fun VpnSections(nav: NavHostController, entry: NavBackStackEntry, home:
         else if (dest == Dest.Home) nav.popBackStack(Dest.Home.route, false)
         else nav.navigate(route) { popUpTo(Dest.Home.route); launchSingleTop = true }
     }
-    val secondary = selected == Dest.Diag && route != Dest.Diag.route
+    val secondary = route == Dest.SiteCheck.route || selected == Dest.Diag && route != Dest.Diag.route
     VpnSectionBar(selected, canOpenRules = selected == Dest.Routes || homeRouteOwnerId(home) != null,
         reactivate = secondary) { dest ->
         if ((dest != selected || secondary) && editor?.saving != true) {

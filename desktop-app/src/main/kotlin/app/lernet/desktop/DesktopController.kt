@@ -38,6 +38,7 @@ import app.lernet.engine.policy.BackupHealth
 import app.lernet.engine.policy.BackupReach
 import app.lernet.engine.policy.BackupRotation
 import app.lernet.engine.policy.BlockingDetector
+import app.lernet.engine.site.SiteProbeTraffic
 import app.lernet.engine.policy.BlockingSign
 import app.lernet.engine.policy.ConfigPenalties
 import app.lernet.engine.policy.FlowSample
@@ -101,7 +102,9 @@ internal class WindowsSimpleConnection(
     val nativeAttempt: Long,
     val boost: BoostPlan? = null,
     val boostPause: BoostPause? = null,
-)
+) {
+    val launchedAtMs = System.currentTimeMillis()
+}
 
 internal class WindowsSimpleRestoreLease private constructor(
     val connection: WindowsSimpleConnection,
@@ -192,8 +195,10 @@ class DesktopController internal constructor(
 
     val tunnel = process.also { process ->
         process.lineListener = { line ->
-            synchronized(blockingDetector) { blockingDetector.onLogLine(System.currentTimeMillis(), line) }
-                ?.let { pendingBlockingSign.set(it) }
+            if (!SiteProbeTraffic.isLogLine(line)) {
+                synchronized(blockingDetector) { blockingDetector.onLogLine(System.currentTimeMillis(), line) }
+                    ?.let { pendingBlockingSign.set(it) }
+            }
         }
         process.lifecycle = object : TunnelLifecycle {
             override fun coreRunning() {
@@ -254,6 +259,58 @@ class DesktopController internal constructor(
     @Volatile private var boostNetwork: BoostNetwork? = null
     private var pendingQuick: QuickAttempt? = null
     private var activeSimpleConnection: WindowsSimpleConnection? = null
+    private val siteProcessName by lazy {
+        runCatching { ProcessHandle.current().info().command().orElse(null)?.let { Path.of(it).fileName.toString() } }.getOrNull()
+    }
+
+    internal fun siteContext(underlay: app.lernet.routing.ConnectionNetworkFacts?): app.lernet.engine.site.SiteContext? = synchronized(connectLock) {
+        val running = activeSimpleConnection ?: return@synchronized null
+        val state = tunnel.state.value
+        if (state.status != TunnelStatus.RUNNING || state.attemptId != running.nativeAttempt ||
+            !wantsSession(running.intentGeneration)) return@synchronized null
+        val network = boostNetwork ?: return@synchronized null
+        val label = underlay?.asSelector()?.caption()?.takeIf(String::isNotBlank)
+        app.lernet.engine.site.SiteContext(running.nativeAttempt, label?.let { network.copy(label = it) } ?: network, networkChangedAt, underlay)
+    }
+
+    internal fun siteProbeSession(underlay: () -> app.lernet.routing.ConnectionNetworkFacts?): app.lernet.engine.site.SiteProbeSession? {
+        val (running, context) = synchronized(connectLock) {
+            val active = activeSimpleConnection ?: return null
+            active to (siteContext(underlay()) ?: return null)
+        }
+        val primary = running.desiredSnapshot.profiles.firstOrNull { it.id == running.profileId } ?: return null
+        val tag = primary.selectedOutbound?.tag ?: return null
+        val activePlan = running.boost
+        val saved = state.value.saved
+        val enabled = activePlan?.takeIf { plan ->
+            saved.selectedFolderId == plan.folderId && saved.groups.any { it.id == plan.folderId && it.connection.boost.enabled }
+        }
+        val labels = enabled?.candidates.orEmpty().mapNotNull { candidate ->
+            saved.profiles.firstOrNull { it.id == candidate.profileId && it.groupId == enabled?.folderId }
+                ?.takeIf { candidate.matches(it.selectedOutbound) }?.let { it.id to it.name }
+        }.toMap()
+        val candidates = enabled?.candidates.orEmpty().associateBy { it.profileId }
+        val primaryExit = app.lernet.engine.site.SiteExit(primary.id, primary.name)
+        return app.lernet.engine.site.SiteProbeSession.installed(running.launch.config, running.mode, tag, context, primaryExit,
+            activePlan, labels, isStillCurrent = { id ->
+                siteContext(underlay()) == context && (id == primary.id || enabled != null && state.value.saved.let { current ->
+                    current.selectedFolderId == enabled.folderId && current.groups.any { it.id == enabled.folderId && it.connection.boost.enabled } &&
+                        candidates[id]?.matches(current.profiles.firstOrNull { it.id == id && it.groupId == enabled.folderId }?.selectedOutbound) == true
+                })
+            }, takeBudget = { key -> handshakeBudget.tryTake(key, System.currentTimeMillis()) }, processName = siteProcessName)
+    }
+
+    internal fun siteExitNames(): app.lernet.engine.site.SiteExitNames? = synchronized(connectLock) {
+        val running = activeSimpleConnection ?: return@synchronized null
+        if (tunnel.state.value.attemptId != running.nativeAttempt || !wantsSession(running.intentGeneration)) return@synchronized null
+        val profiles = running.desiredSnapshot.profiles.associateBy { it.id }
+        val main = profiles[running.profileId] ?: return@synchronized null
+        val tag = main.selectedOutbound?.tag ?: return@synchronized null
+        val names = running.boost?.candidates.orEmpty().mapNotNull { candidate ->
+            profiles[candidate.profileId]?.name?.let { candidate.tag to it }
+        }.toMap()
+        app.lernet.engine.site.SiteExitNames(running.launchedAtMs, tag, main.name, names)
+    }
     private var simpleRestoreLease: WindowsSimpleRestoreLease? = null
     @Volatile private var monitorOpen = true
     /** When the physical network last changed; a fresh network gets a few seconds to settle. */
@@ -303,7 +360,10 @@ class DesktopController internal constructor(
                 }
             }
             if (status == TunnelStatus.RUNNING && sample != null) {
-                mutableDiagnostics.value = runCatching { readDiagnostics() }
+                mutableDiagnostics.value = runCatching {
+                    val received = readDiagnostics()
+                    received.copy(connections = received.connections.filterNot { SiteProbeTraffic.isConnection(it.inbound, chain = it.chains) })
+                }
                     .getOrElse { previous -> CoreDiagnostics(error = previous.message ?: "Нет данных от ядра") }
                 if (mutableDiagnostics.value.error.isEmpty()) recordConnections(mutableDiagnostics.value.connections)
                 val saved = sample.desiredSnapshot
@@ -1376,7 +1436,8 @@ class DesktopController internal constructor(
             appProxy = appProxy,
             boost = boost,
         )
-        return if (assembled.isValid) assembled.copy(json = coreApi.inject(assembled.json)) else assembled
+        return if (assembled.isValid) assembled.copy(json = coreApi.inject(assembled.json),
+            guardedSiteJson = assembled.guardedSiteJson?.let(coreApi::inject)) else assembled
     }
 
     private fun ruleMatch(rule: StoredRule) = RuleMatch(
@@ -1519,9 +1580,9 @@ class DesktopController internal constructor(
                 prepareRuleSets()
                 tunnel.journalMaxMb = savedAtStart.journalMaxMb
                 val path = synchronized(coreInstallLock) { coreExecutable(store.workDirectory()) }
-                val assembled = proposed.checkOptionalBoost({
-                    proposed.boost?.prepareAutomaticRoutes() != false && tunnel.acceptsBoostConfig(path, it)
-                }) { assemble(false) }
+                val assembled = proposed.checkOptionalRoutes({
+                    proposed.boost?.prepareAutomaticRoutes() != false
+                }, { tunnel.acceptsCompiledConfig(path, it) }) { assemble(false) }
                 check(assembled.isValid) { assembled.errors.joinToString("; ") }
                 assembled.notes.forEach(tunnel::logDiagnostic)
                 assembled.boostNote?.let(tunnel::logDiagnostic)

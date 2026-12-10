@@ -118,6 +118,7 @@ fun DiagScreen(
     onOpenNetwork: () -> Unit = {},
     readSessionJournal: suspend () -> List<String> = { emptyList() },
     onOpenTrace: (() -> Unit)? = null,
+    onCheckSite: ((app.lernet.engine.site.SiteObservation) -> Unit)? = null,
 ) {
     val metrics = rememberCompactMetrics()
     val context = LocalContext.current
@@ -248,9 +249,10 @@ fun DiagScreen(
         val selected = rows.firstOrNull { it.id == selectedId }
         if (selected != null) {
             InstrumentSheet(onDismissRequest = { selectedId = null }) {
-                JournalDetails(selected, title(selected), if (state.pingId == selected.id) state.pingText else null) {
-                    onIntent(DiagIntent.Ping(selected))
-                }
+                val observation = selected.siteObservation()
+                JournalDetails(selected, title(selected), if (state.pingId == selected.id) state.pingText else null,
+                    onCheckSite = if (observation != null && onCheckSite != null) ({ selectedId = null; onCheckSite(observation) }) else null,
+                    onPing = { onIntent(DiagIntent.Ping(selected)) })
             }
         }
     }
@@ -294,7 +296,7 @@ private fun JournalBadge(tone: RouteTone) {
 
 /** Audit J5/J8: plain words and one bottom sheet, the same facts as before. */
 @Composable
-private fun JournalDetails(row: LiveConn, title: String, ping: String?, onPing: () -> Unit) {
+private fun JournalDetails(row: LiveConn, title: String, ping: String?, onCheckSite: (() -> Unit)?, onPing: () -> Unit) {
     val model = DiagSnapshot.of(row)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var contentOpen by remember(row.id) { mutableStateOf(false) }
@@ -343,6 +345,7 @@ private fun JournalDetails(row: LiveConn, title: String, ping: String?, onPing: 
             Text(stringResource(if (model.wire == DiagSnapshot.Wire.TLS) R.string.diag_payload_encrypted else R.string.diag_payload_unavailable),
                 style = MaterialTheme.typography.bodySmall, color = muted)
         }
+        if (onCheckSite != null) app.lernet.ui.controls.SiteCheckKey(onCheckSite, Modifier.fillMaxWidth())
         InstrumentKey(onClick = onPing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("journal_ping")) {
             Text(stringResource(R.string.journal_check))
         }

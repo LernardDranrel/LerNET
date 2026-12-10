@@ -113,6 +113,7 @@ fun HomeScreen(
     onOpenNetwork: (() -> Unit)? = null,
     onCancelHop: (() -> Unit)? = null,
     onOpenConfig: ((String) -> Unit)? = null,
+    onCheckSite: (() -> Unit)? = null,
 ) {
     val snapshot = state.snapshot
     var confirmExit by remember { mutableStateOf(false) }
@@ -157,6 +158,7 @@ fun HomeScreen(
             modifier = Modifier.padding(padding),
             onAddConfig = onAddConfig,
             onFirstImport = onFirstImport, onRestore = onRestore,
+            onCheckSite = onCheckSite,
         )
     }
 }
@@ -164,6 +166,7 @@ fun HomeScreen(
 @Composable
 private fun HomeBody(
     state: HomeUiState,
+    onCheckSite: (() -> Unit)?,
     onIntent: (HomeIntent) -> Unit,
     onOpenDrawer: () -> Unit,
     onRefreshHop: () -> Unit,
@@ -221,7 +224,7 @@ private fun HomeBody(
             .padding(horizontal = metrics.gutter, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
-        app.lernet.ui.controls.HomeConsoleHeading(stringResource(R.string.svetovod_console), traceAnchor.takeIf { targetTrace != null })
+        app.lernet.ui.controls.HomeConsoleHeading(stringResource(R.string.svetovod_console), traceAnchor.takeIf { targetTrace != null }, onCheckSite)
         ConnectionHero(
             vpn = vpn,
             status = when (vpn) {

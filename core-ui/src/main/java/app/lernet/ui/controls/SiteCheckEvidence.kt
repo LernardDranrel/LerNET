@@ -1,0 +1,272 @@
+package app.lernet.ui.controls
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.lernet.engine.text.TrafficUnits
+import app.lernet.engine.site.SiteCheckPhase
+import app.lernet.engine.site.SiteCheckState
+import app.lernet.engine.site.SiteCheckUnavailable
+import app.lernet.engine.site.SiteMeasurement
+import app.lernet.engine.site.SiteObservation
+import app.lernet.engine.site.SiteProbeOutcome
+import app.lernet.engine.site.SiteReading
+import app.lernet.engine.site.SiteRoute
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+internal enum class SiteEvidenceStage(val label: String) { DNS("DNS"), RULE("Правило"), EXIT("Выход"), RESPONSE("Ответ") }
+
+private data class SiteDisplay(val source: String, val title: String, val help: String, val ink: Color = LightGuide.phosphor)
+
+@Composable
+internal fun SiteStatusDisplay(state: SiteCheckState) {
+    val display = siteDisplay(state)
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 111.dp * scale).phosphorDisplay().padding(11.dp)
+        .testTag("site_status_lcd").semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.CenterStart) {
+        val showTrace = maxWidth >= 425.dp * scale && state.address != null && (state.restriction == null || state.measured != null)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(display.source, color = LightGuide.muted, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SiteLamp(display.ink)
+                    Text(display.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        color = display.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("site_status_title"))
+                }
+                Text(display.help, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+            }
+            if (showTrace) {
+                SiteTraceDisplay(state.measured, Modifier.weight(.64f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SiteTraceDisplay(measured: SiteMeasurement?, modifier: Modifier) {
+    val shape = InstrumentShapes.small
+    Column(modifier.clip(shape).background(LightGuide.well).border(1.dp, LightGuide.rim, shape).padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            listOf("CONNECT", "TLS", "HTTP").forEach { label ->
+                Text(label, color = LightGuide.muted, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        repeat(2) { index ->
+            val channel = if (index == 0) "A" else "B"
+            val reading = measured?.exits?.getOrNull(index)?.id?.let { measured.readings[it] }
+            SiteTraceChannel(channel, reading)
+        }
+    }
+}
+
+@Composable
+private fun SiteTraceChannel(channel: String, reading: SiteReading?) {
+    val color = when (reading?.outcome) {
+        SiteProbeOutcome.REPLY -> if ((reading.statusCode ?: 0) >= 400) LightGuide.warning else LightGuide.success
+        SiteProbeOutcome.ERROR, SiteProbeOutcome.TIMEOUT -> LightGuide.warning
+        else -> LightGuide.accent
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(channel, color = LightGuide.muted, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+        Canvas(Modifier.weight(1f).height(14.dp)) {
+            val begin = Offset(3.dp.toPx(), center.y)
+            val stageStops = listOf(.17f, .5f, .83f).map { Offset(it * size.width, center.y) }
+            drawLine(LightGuide.rim, begin, Offset(size.width - begin.x, center.y), 1.dp.toPx(), StrokeCap.Round)
+            val reached = reading?.reached?.ordinal
+            if (reached != null) drawLine(color, begin, stageStops[reached], 1.dp.toPx(), StrokeCap.Round)
+            stageStops.forEachIndexed { index, contact ->
+                drawCircle(if (reached != null && index <= reached) color else LightGuide.rim, 2.5.dp.toPx(), contact)
+            }
+        }
+    }
+}
+
+private fun siteDisplay(state: SiteCheckState): SiteDisplay {
+    val run = state.measured
+    val record = state.observation
+    if (state.enteringAddress) return SiteDisplay("НОВЫЙ АДРЕС", "Адрес изменён", "Подтвердите адрес или запустите проверку.", LightGuide.muted)
+    if (run != null) {
+        val source = "HTTPS · ${siteTime(run.startedAtMs)}"
+        return when {
+            run.phase == SiteCheckPhase.RUNNING -> SiteDisplay(source, "Проверяем выход ${if (run.readings.isEmpty()) "A" else "B"}",
+                "Контрольный запрос выполняется через выбранную кассету.", LightGuide.warning)
+            run.phase == SiteCheckPhase.CONTEXT_CHANGED -> SiteDisplay(source, "Сеть или сеанс изменились",
+                "Замер остановлен. Доступные результаты относятся к прежнему подключению.", LightGuide.warning)
+            run.phase == SiteCheckPhase.STOPPED -> SiteDisplay(source, "Проверка остановлена", "Можно повторить замер.", LightGuide.muted)
+            run.context != state.session?.context -> SiteDisplay(source, "Замер из прошлого сеанса", run.context.network.label, LightGuide.muted)
+            else -> siteResultDisplay(source, run)
+        }
+    }
+    val restriction = state.restriction
+    val source = record?.startedAtMs?.let { "ЖУРНАЛ · ${siteTime(it)}" } ?: "ПРОВЕРКА ОДНОГО АДРЕСА"
+    return when (restriction) {
+        SiteCheckUnavailable.NO_TARGET -> SiteDisplay(source, "Выберите сайт", "Введите адрес или выберите соединение ниже.", LightGuide.muted)
+        SiteCheckUnavailable.ADDRESS_WITHOUT_DOMAIN -> SiteDisplay(source, "Нужно имя сайта", "Проверка HTTPS доступна для доменного имени.", LightGuide.muted)
+        SiteCheckUnavailable.LOCAL_NAME -> SiteDisplay(source, "Локальное имя", "Для этого адреса доступны сведения из журнала.", LightGuide.muted)
+        SiteCheckUnavailable.DIRECT -> SiteDisplay(source, "Маршрут напрямую", "Контрольный запрос через VPN для этого пути недоступен.", LightGuide.muted)
+        SiteCheckUnavailable.BLOCK -> SiteDisplay(source, "Путь заблокирован", "Контрольный запрос через VPN для этого пути недоступен.", LightGuide.problem)
+        else -> {
+            val help = when (restriction) {
+                SiteCheckUnavailable.NOT_CONNECTED -> "Для нового замера нужен активный сеанс VPN."
+                SiteCheckUnavailable.PROBE_NOT_READY -> "Контрольные выходы недоступны в этом сеансе VPN."
+                SiteCheckUnavailable.POLICY_UNKNOWN -> "Требуются дополнительные данные, чтобы проверить разрешение правила."
+                else -> "Перед замером ядро проверит действующие правила."
+            }
+            SiteDisplay(source, record?.let(::siteObservedResponse) ?: "Данные по адресу ещё не записаны", help,
+                when { record == null -> LightGuide.muted; record.download > 0 -> LightGuide.success; !record.open -> LightGuide.warning; else -> LightGuide.phosphor })
+        }
+    }
+}
+
+private fun siteResultDisplay(source: String, run: SiteMeasurement): SiteDisplay {
+    val main = run.readings[run.exits.first().id]?.outcome
+    val reserve = run.exits.getOrNull(1)?.let { run.readings[it.id]?.outcome }
+    val httpErrors = run.readings.values.mapNotNull { it.statusCode?.takeIf { code -> code >= 400 } }.distinct()
+    val help = when {
+        httpErrors.isNotEmpty() -> "Сервер ответил с кодом HTTP ${httpErrors.joinToString(" и ")}."
+        SiteProbeOutcome.DEFERRED in listOf(main, reserve) -> "Достигнут лимит запросов. Можно повторить позже."
+        else -> "Замер относится к этой сети и контрольному HTTPS-запросу."
+    }
+    return when {
+        main == SiteProbeOutcome.REPLY && reserve == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Ответили оба выхода", help, LightGuide.success)
+        main == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Основной выход ответил", help, LightGuide.success)
+        reserve == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Через резерв есть ответ", help, LightGuide.success)
+        SiteProbeOutcome.DEFERRED in listOf(main, reserve) -> SiteDisplay(source, "Лимит контрольных запросов", help, LightGuide.warning)
+        else -> SiteDisplay(source, "Ответ HTTPS не получен", help, LightGuide.warning)
+    }
+}
+
+internal fun siteObservedResponse(record: SiteObservation): String = when {
+    record.download > 0 -> "Получены данные"
+    record.open -> "Соединение открыто"
+    record.upload > 0 -> "Входящих данных нет"
+    else -> "Данных о передаче нет"
+}
+
+@Composable
+internal fun SiteEvidenceRail(record: SiteObservation?, selected: SiteEvidenceStage, onSelect: (SiteEvidenceStage) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(InstrumentShapes.small).instrumentDesk().border(1.dp, LightGuide.rim,
+        InstrumentShapes.small).padding(5.dp)) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val count = if (maxWidth >= 500.dp * scale) 4 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("Из журнала соединений", Modifier.padding(start = 4.dp), color = LightGuide.muted,
+                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+            SiteEvidenceStage.entries.chunked(count).forEach { group ->
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    group.forEach { stage ->
+                        val detail = when (stage) {
+                            SiteEvidenceStage.DNS -> if (record?.address?.isDomainName == true) "Имя известно" else "Нет записи"
+                            SiteEvidenceStage.RULE -> record?.rule ?: "Нет записи"
+                            SiteEvidenceStage.EXIT -> if (record?.route == SiteRoute.DIRECT) "Напрямую" else record?.exit ?: "Нет записи"
+                            SiteEvidenceStage.RESPONSE -> when {
+                                record == null -> "Нет записи"
+                                record.download > 0 -> "Есть данные"
+                                !record.open && record.upload > 0 -> "Без данных"
+                                else -> siteObservedResponse(record)
+                            }
+                        }
+                        val ink = if (detail == "Нет записи") LightGuide.muted else if (stage == SiteEvidenceStage.RESPONSE && record?.download == 0L) LightGuide.warning else LightGuide.phosphor
+                        val picked = stage == selected
+                        Column(Modifier.weight(1f).heightIn(min = 49.dp * scale).clip(InstrumentShapes.small)
+                            .selectable(picked, role = Role.Tab) { onSelect(stage) }
+                            .background(Brush.verticalGradient(listOf(if (picked) LightGuide.selection else LightGuide.elevated, LightGuide.surface)))
+                            .border(1.dp, if (picked) LightGuide.bevel else LightGuide.rim, InstrumentShapes.small)
+                            .padding(horizontal = 7.dp, vertical = 5.dp).testTag("site_fact_${stage.name.lowercase()}"),
+                            verticalArrangement = Arrangement.Center) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                SiteLamp(ink, Modifier.size(7.dp))
+                                Text(stage.label, color = LightGuide.ink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Text(detail, color = ink, style = MaterialTheme.typography.labelSmall,
+                                minLines = if (scale >= 1.3f) 2 else 1, maxLines = if (scale >= 1.3f) 2 else 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SiteEvidenceDetails(state: SiteCheckState, stage: SiteEvidenceStage, onOpenRules: (() -> Unit)?) {
+    val row = state.observation
+    val estimate = remember(state.session, state.address, state.enteringAddress) {
+        state.address?.takeUnless { state.enteringAddress }?.let { state.session?.route(it) }
+    }
+    InstrumentPlate {
+        Text(stage.label, style = MaterialTheme.typography.titleMedium, color = LightGuide.ink)
+        val detail = when (stage) {
+            SiteEvidenceStage.DNS -> if (row?.address?.isDomainName == true) "В записи указано имя ${row.address.host}. Ответ DNS этому потоку не сопоставлен."
+                else "В журнале нет связанной записи об имени сайта."
+            SiteEvidenceStage.RULE -> row?.rule ?: "Ядро не передало метку правила для этой строки."
+            SiteEvidenceStage.EXIT -> row?.exit ?: "Ядро не передало имя выхода для этой строки."
+            SiteEvidenceStage.RESPONSE -> row?.let {
+                "${siteObservedResponse(it)}. Отправлено ${TrafficUnits.bytes(it.upload)}, получено ${TrafficUnits.bytes(it.download)}."
+            } ?: "Запись соединения не выбрана."
+        }
+        Text(detail, style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted)
+        row?.startedAtMs?.let { Text("Записано в ${siteTime(it)}", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted) }
+        if (stage == SiteEvidenceStage.RULE && state.address != null && state.session != null && !state.enteringAddress) {
+            PrintedDivider()
+            Text("Расчёт действующей схемы", style = MaterialTheme.typography.labelMedium, color = LightGuide.accent)
+            Text(when (estimate) {
+                SiteRoute.VPN -> "HTTPS разрешён через VPN."
+                SiteRoute.DIRECT -> "HTTPS идёт напрямую."
+                SiteRoute.BLOCK -> "HTTPS заблокирован."
+                else -> "Условий недостаточно для расчёта."
+            }, style = MaterialTheme.typography.bodyMedium, color = LightGuide.ink)
+            if (onOpenRules != null) InstrumentAuxKey(onOpenRules, Modifier.heightIn(min = 44.dp)) { Text("Открыть правила") }
+        }
+    }
+}
+
+@Composable
+internal fun SiteLamp(glow: Color, modifier: Modifier = Modifier.size(9.dp)) {
+    Canvas(modifier) {
+        drawCircle(glow.copy(alpha = .24f), size.minDimension * .5f)
+        drawCircle(glow, size.minDimension * .32f)
+        drawCircle(Color.White.copy(alpha = .52f), size.minDimension * .10f, center.copy(x = center.x - size.width * .1f))
+    }
+}
+
+private val siteClock = DateTimeFormatter.ofPattern("HH:mm:ss")
+private fun siteTime(at: Long): String = siteClock.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))

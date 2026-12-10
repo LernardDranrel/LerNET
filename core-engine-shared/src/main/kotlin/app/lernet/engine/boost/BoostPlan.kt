@@ -34,7 +34,10 @@ data class BoostCandidate(
     val country: String?,
     val fingerprint: String,
     val handshake: HandshakeKey?,
-)
+) {
+    fun matches(outbound: NormalizedOutbound?): Boolean =
+        outbound != null && boostFingerprint(outbound.singBoxJson) == fingerprint
+}
 
 @Serializable
 data class BoostServiceRoute(val service: BoostService, val selector: String)

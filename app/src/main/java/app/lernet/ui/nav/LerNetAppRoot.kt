@@ -4,6 +4,7 @@ import app.lernet.ui.controls.InspectorReading
 import app.lernet.ui.controls.InstrumentAppearance
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.SiteCheckWorkspace
 
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBars
@@ -62,6 +63,8 @@ import app.lernet.R
 import app.lernet.config.repo.RouteOwners
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.log.CrashTrail
+import app.lernet.engine.site.SiteObservation
+import app.lernet.engine.site.SiteCheck
 import app.lernet.log.LogShare
 import app.lernet.ui.config.ConfigEditorScreen
 import app.lernet.ui.config.ConfigEditorViewModel
@@ -71,6 +74,7 @@ import app.lernet.engine.policy.ExpertSessionPhase
 import app.lernet.ui.diag.DiagScreen
 import app.lernet.ui.network.NetworkObservationRoute
 import app.lernet.ui.diag.DiagViewModel
+import app.lernet.ui.diag.siteObservation
 import app.lernet.ui.home.ConfigDrawer
 import app.lernet.ui.home.DrawerActions
 import app.lernet.ui.home.HomeEvent
@@ -78,6 +82,7 @@ import app.lernet.ui.home.HomeIntent
 import app.lernet.ui.home.HomeScreen
 import app.lernet.ui.home.HomeUiState
 import app.lernet.ui.home.HomeViewModel
+import app.lernet.ui.home.homeRouteOwnerId
 import app.lernet.ui.home.selectedPathEvidence
 import app.lernet.ui.importcfg.ImportScreen
 import app.lernet.ui.importcfg.ImportViewModel
@@ -484,6 +489,13 @@ private fun AppNavHost(
     val reduceMotion = rememberReduceMotion()
     val expertViewModel: ExpertViewModel = hiltViewModel()
     var pendingInput by remember { mutableStateOf("") }
+    val siteScope = rememberCoroutineScope()
+    var siteCheck by remember { mutableStateOf<SiteCheck?>(null) }
+    fun openSite(observation: SiteObservation? = null) {
+        siteCheck?.stop()
+        siteCheck = SiteCheck(siteScope, observation?.let { homeViewModel.siteExitNames()?.apply(it) ?: it })
+        navController.navigate(Dest.SiteCheck.route) { launchSingleTop = true }
+    }
     val expertState by expertViewModel.state.collectAsStateWithLifecycle()
     val enter = if (reduceMotion) {
         fadeIn(motionTween(true, 0))
@@ -527,6 +539,7 @@ private fun AppNavHost(
                 onOpenConfig = { profile -> navController.navigate(Dest.Config.of(profile)) { launchSingleTop = true } },
                 onOpenNetwork = { navController.navigate(Dest.Network.route) { launchSingleTop = true } },
                 onOpenExpert = { navController.navigate(Dest.Expert.route) { launchSingleTop = true } },
+                onCheckSite = { openSite() },
                 expertActive = expertActive,
                 showCrashBanner = showCrashBanner,
                 onAddConfig = onAddConfig,
@@ -548,8 +561,25 @@ private fun AppNavHost(
                 onBack = { navController.popBackStack() },
                 onJournal = { navController.navigate(Dest.Diag.route) { launchSingleTop = true } })
         }
+        composable(Dest.SiteCheck.route) {
+            val rows by homeViewModel.siteRows.collectAsStateWithLifecycle()
+            val recent = remember(rows, homeState.snapshot.runningSinceEpochMs, homeState.profiles) {
+                val labels = homeViewModel.siteExitNames()
+                rows.asReversed().mapNotNull { it.siteObservation()?.let { entry -> labels?.apply(entry) ?: entry } }
+            }
+            val owner = homeRouteOwnerId(homeState)
+            SiteCheckWorkspace(null, recent, homeViewModel::siteContext, homeViewModel::siteProbeSession,
+                retainedCheck = siteCheck,
+                onBack = { navController.popBackStack() }, sourceVersion = homeState.profiles to homeState.groups,
+                onOpenJournal = {
+                    if (navController.previousBackStackEntry?.destination?.route == Dest.Diag.route) navController.popBackStack()
+                    else navController.navigate(Dest.Diag.route) { launchSingleTop = true }
+                }, onOpenRules = owner?.let { routeOwner ->
+                    { navController.navigate(Dest.Routes.of(routeOwner)) { launchSingleTop = true } }
+                })
+        }
         secondaryDestinations(navController, homeViewModel, onShareLogs, onImported, isExpert,
-            takeInput = { pendingInput.also { pendingInput = "" } })
+            takeInput = { pendingInput.also { pendingInput = "" } }, onCheckSite = { openSite(it) })
     }
 }
 
@@ -560,6 +590,7 @@ private fun NavGraphBuilder.secondaryDestinations(
     onImported: (List<String>) -> Unit,
     isExpert: () -> Boolean,
     takeInput: () -> String,
+    onCheckSite: (SiteObservation) -> Unit,
 ) {
     composable(Dest.Import.route) {
         val vm: ImportViewModel = hiltViewModel()
@@ -610,6 +641,7 @@ private fun NavGraphBuilder.secondaryDestinations(
             onOpenNetwork = { navController.navigate(Dest.Network.route) },
             readSessionJournal = vm::sessionJournal,
             onOpenTrace = { navController.navigate(Dest.Trace.route) { launchSingleTop = true } },
+            onCheckSite = onCheckSite,
         )
     }
     composable(Dest.Network.route) {
