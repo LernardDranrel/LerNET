@@ -1,0 +1,130 @@
+name: Verify LerNET 1.5.1 candidate
+on:
+  push:
+    branches: [codex/verify-1.5.1]
+  workflow_dispatch:
+
+concurrency: lernet-stable-verification
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+          persist-credentials: false
+      - name: Confirm the source and build result
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for script in release-1.5.1/*.sh; do bash -n "$script"; done
+          source=$(jq -er .source release-1.5.1/build.json)
+          run=$(jq -er .run_id release-1.5.1/build.json)
+          git merge-base --is-ancestor "$source" HEAD
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg source "$source" \
+            '.head_sha==$source and .path==".github/workflows/test-packages.yml"' >/dev/null
+          gh run watch "$run" --repo "$GITHUB_REPOSITORY" --exit-status --interval 20
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg source "$source" \
+            '.head_sha==$source and .conclusion=="success" and .path==".github/workflows/test-packages.yml"' >/dev/null
+          printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: packages
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+      - name: Verify the exact package bytes and Android identity
+        run: |
+          set -euo pipefail
+          apk=LerNET-1.5.1-android.apk
+          cp "release-1.5.1/$apk" "packages/$apk"
+          cd packages
+          spec=../release-1.5.1/build.json
+          echo "$(jq -er .apk_sha256 "$spec")  $apk" | sha256sum --strict -c -
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          cert=$("$bt/apksigner" verify --print-certs "$apk" | sed -nE 's/^.*certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p')
+          test "$cert" = "$(jq -er .certificate "$spec")"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/package-identity.txt"
+          grep -Eq "^package: name='app.lernet' versionCode='147' versionName='1.5.1'" "$RUNNER_TEMP/package-identity.txt"
+          grep -Eq "^native-code: 'arm64-v8a'[[:space:]]*$" "$RUNNER_TEMP/package-identity.txt"
+          unzip -tq LerNET-1.5.1-windows-portable.zip
+          test -s LerNET-1.5.1-install.exe
+          python3 ../release-1.5.1/verify-instrument.py "$apk" LerNET-1.5.1-windows-portable.zip
+          sha256sum "$apk" LerNET-1.5.1-install.exe LerNET-1.5.1-windows-portable.zip > SHA256SUMS-1.5.1.txt
+          cat SHA256SUMS-1.5.1.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate-1.5.1
+          path: packages/
+          compression-level: 0
+          if-no-files-found: error
+
+  android-upgrade:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate-1.5.1
+          path: packages
+      - name: Upgrade and exercise the signed Android VPN in an isolated guest
+        run: bash release-1.5.1/android-upgrade.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-vpn-cold-start
+          path: ${{ runner.temp }}/cold-vpn.json
+          if-no-files-found: error
+
+  android-arm:
+    needs: packages
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate-1.5.1
+          path: packages
+      - name: Open the exact signed APK on ARM64 and check the saved configuration
+        run: bash release-1.5.1/arm-upgrade.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: signed-android-arm64-screens
+          path: ${{ runner.temp }}/installed-screens/
+          if-no-files-found: ignore
+
+  windows-upgrade:
+    needs: packages
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate-1.5.1
+          path: packages
+      - name: Verify that the new installer preserves Windows profiles
+        shell: pwsh
+        run: ./release-1.5.1/windows-upgrade.ps1
