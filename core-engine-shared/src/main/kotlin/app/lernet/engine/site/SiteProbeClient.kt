@@ -31,9 +31,9 @@ internal class SiteProbeClient(
     private val base: OkHttpClient = OkHttpClient.Builder().build(),
     private val timeoutMs: Long = 15_000,
 ) {
-    suspend fun measure(access: LocalProxyAccess, address: SiteAddress): SiteReading {
+    suspend fun measure(access: LocalProxyAccess, address: SiteAddress, onStage: (SiteProbeStage) -> Unit): SiteReading {
         val url = address.httpsUrl ?: return SiteReading(SiteProbeOutcome.UNAVAILABLE)
-        val progress = Progress()
+        val progress = Progress(onStage)
         val client = LocalProxyHttp.via(base.newBuilder(), access)
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
             .eventListener(progress)
@@ -61,17 +61,22 @@ internal class SiteProbeClient(
         }
     }
 
-    private class Progress : EventListener() {
+    private class Progress(private val onStage: (SiteProbeStage) -> Unit) : EventListener() {
         @Volatile var reached: SiteProbeStage? = null
             private set
 
         // For HTTPS over the fixed HTTP proxy, TLS starts after a successful CONNECT response.
         override fun secureConnectStart(call: Call) {
-            reached = SiteProbeStage.CONNECT
+            advance(SiteProbeStage.CONNECT)
         }
 
         override fun secureConnectEnd(call: Call, handshake: Handshake?) {
-            if (handshake != null) reached = SiteProbeStage.TLS
+            if (handshake != null) advance(SiteProbeStage.TLS)
+        }
+
+        private fun advance(stage: SiteProbeStage) {
+            reached = stage
+            onStage(stage)
         }
     }
 }

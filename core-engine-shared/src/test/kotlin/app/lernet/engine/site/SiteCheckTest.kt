@@ -64,6 +64,36 @@ class SiteCheckTest {
         assertEquals("new.example", instrument.state.value.address?.host)
     }
 
+    @Test fun liveStagesBelongToTheActiveExitAndLateStagesCannotReviveAStoppedCheck() = runTest {
+        val source = Session()
+        val instrument = SiteCheck(this, observation(video))
+        instrument.useSession(source)
+        instrument.start()
+        runCurrent()
+        source.stage("main", SiteProbeStage.CONNECT)
+        runCurrent()
+        assertEquals(SiteProbeStage.CONNECT, instrument.state.value.measured?.liveStage)
+        source.stage("main", SiteProbeStage.TLS)
+        runCurrent()
+        assertEquals(SiteProbeStage.TLS, instrument.state.value.measured?.liveStage)
+        source.release("main", timedOut.copy(reached = SiteProbeStage.TLS))
+        runCurrent()
+        assertNull(instrument.state.value.measured?.liveStage)
+        assertEquals(listOf("main" to video, "spare" to video), source.requests)
+        source.stage("main", SiteProbeStage.TLS)
+        source.stage("spare", SiteProbeStage.CONNECT)
+        runCurrent()
+        assertEquals(SiteProbeStage.CONNECT, instrument.state.value.measured?.liveStage)
+        instrument.stop()
+        source.stage("spare", SiteProbeStage.TLS)
+        source.release("spare", reply)
+        advanceUntilIdle()
+        val measurement = checkNotNull(instrument.state.value.measured)
+        assertEquals(SiteCheckPhase.STOPPED, measurement.phase)
+        assertEquals(setOf("main"), measurement.readings.keys)
+        assertNull(measurement.liveStage)
+    }
+
     @Test fun stopAndReserveChangesLeaveNoQueuedSecondRequest() = runTest {
         val source = Session()
         val instrument = SiteCheck(this, observation(video))
@@ -119,12 +149,15 @@ class SiteCheckTest {
         override val reserves = listOf(SiteExit("spare", "Резерв"))
         val requests = mutableListOf<Pair<String, SiteAddress>>()
         private val responses = (listOf(primary) + reserves).associate { it.id to CompletableDeferred<SiteReading>() }
+        private val listeners = mutableMapOf<String, (SiteProbeStage) -> Unit>()
         override fun route(address: SiteAddress) = SiteRoute.VPN
         override fun current(exitId: String) = exitId in responses
-        override suspend fun measure(exitId: String, address: SiteAddress): SiteReading {
+        override suspend fun measure(exitId: String, address: SiteAddress, onStage: (SiteProbeStage) -> Unit): SiteReading {
             requests += exitId to address
+            listeners[exitId] = onStage
             return responses.getValue(exitId).await()
         }
+        fun stage(id: String, stage: SiteProbeStage) { listeners.getValue(id)(stage) }
         fun release(id: String, reading: SiteReading) { responses.getValue(id).complete(reading) }
     }
 }

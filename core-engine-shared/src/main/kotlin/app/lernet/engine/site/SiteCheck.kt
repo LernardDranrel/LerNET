@@ -4,8 +4,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /** A selected journal entry. Its timestamp and route are about the recorded flow. */
@@ -50,6 +52,7 @@ data class SiteMeasurement(
     val readings: Map<String, SiteReading> = emptyMap(),
     val phase: SiteCheckPhase = SiteCheckPhase.RUNNING,
     val startedAtMs: Long,
+    val liveStage: SiteProbeStage? = null,
 )
 
 data class SiteCheckState(
@@ -103,7 +106,7 @@ class SiteCheck(
             cancelJob()
         }
         val updatedMeasurement = if (measurement?.phase == SiteCheckPhase.RUNNING && active == null) {
-            measurement.copy(phase = SiteCheckPhase.CONTEXT_CHANGED)
+            measurement.copy(phase = SiteCheckPhase.CONTEXT_CHANGED, liveStage = null)
         } else {
             measurement
         }
@@ -169,7 +172,7 @@ class SiteCheck(
         val measurement = state.value.measured ?: return
         if (measurement.phase != SiteCheckPhase.RUNNING) return
         cancelJob()
-        mutable.value = state.value.copy(measured = measurement.copy(phase = SiteCheckPhase.STOPPED))
+        mutable.value = state.value.copy(measured = measurement.copy(phase = SiteCheckPhase.STOPPED, liveStage = null))
     }
 
     private suspend fun read(turn: Long, session: SiteCheckSession, initial: SiteMeasurement) {
@@ -177,7 +180,7 @@ class SiteCheck(
         try {
             for (exit in measured.exits) {
                 val reading = try {
-                    session.measure(exit.id, measured.address)
+                    readExit(turn, session, exit, measured)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -194,6 +197,20 @@ class SiteCheck(
             if (turn == epoch) mutable.value = state.value.copy(measured = measured.copy(phase = SiteCheckPhase.COMPLETE))
         } finally {
             if (turn == epoch) active = null
+        }
+    }
+
+    private suspend fun readExit(turn: Long, session: SiteCheckSession, exit: SiteExit, measurement: SiteMeasurement): SiteReading = coroutineScope {
+        val progress = MutableStateFlow<SiteProbeStage?>(null)
+        val listener = launch {
+            progress.filterNotNull().collect { stage ->
+                if (turn == epoch) mutable.value = state.value.copy(measured = measurement.copy(liveStage = stage))
+            }
+        }
+        try {
+            session.measure(exit.id, measurement.address) { progress.value = it }
+        } finally {
+            listener.cancel()
         }
     }
 

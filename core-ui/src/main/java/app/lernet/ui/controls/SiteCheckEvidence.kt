@@ -41,6 +41,7 @@ import app.lernet.engine.site.SiteCheckUnavailable
 import app.lernet.engine.site.SiteMeasurement
 import app.lernet.engine.site.SiteObservation
 import app.lernet.engine.site.SiteProbeOutcome
+import app.lernet.engine.site.SiteProbeStage
 import app.lernet.engine.site.SiteReading
 import app.lernet.engine.site.SiteRoute
 import java.time.Instant
@@ -90,15 +91,17 @@ private fun SiteTraceDisplay(measured: SiteMeasurement?, modifier: Modifier) {
         }
         repeat(2) { index ->
             val channel = if (index == 0) "A" else "B"
-            val reading = measured?.exits?.getOrNull(index)?.id?.let { measured.readings[it] }
-            SiteTraceChannel(channel, reading)
+            val id = measured?.exits?.getOrNull(index)?.id
+            val reading = measured?.readings?.get(id)
+            val live = measured?.takeIf { id != null && it.readings.size == index }?.liveStage
+            SiteTraceChannel(channel, reading, live)
         }
     }
 }
 
 @Composable
-private fun SiteTraceChannel(channel: String, reading: SiteReading?) {
-    val color = when (reading?.outcome) {
+private fun SiteTraceChannel(channel: String, reading: SiteReading?, liveStage: SiteProbeStage?) {
+    val color = if (liveStage != null) LightGuide.warning else when (reading?.outcome) {
         SiteProbeOutcome.REPLY -> if ((reading.statusCode ?: 0) >= 400) LightGuide.warning else LightGuide.success
         SiteProbeOutcome.ERROR, SiteProbeOutcome.TIMEOUT -> LightGuide.warning
         else -> LightGuide.accent
@@ -109,7 +112,7 @@ private fun SiteTraceChannel(channel: String, reading: SiteReading?) {
             val begin = Offset(3.dp.toPx(), center.y)
             val stageStops = listOf(.17f, .5f, .83f).map { Offset(it * size.width, center.y) }
             drawLine(LightGuide.rim, begin, Offset(size.width - begin.x, center.y), 1.dp.toPx(), StrokeCap.Round)
-            val reached = reading?.reached?.ordinal
+            val reached = (reading?.reached ?: liveStage)?.ordinal
             if (reached != null) drawLine(color, begin, stageStops[reached], 1.dp.toPx(), StrokeCap.Round)
             stageStops.forEachIndexed { index, contact ->
                 drawCircle(if (reached != null && index <= reached) color else LightGuide.rim, 2.5.dp.toPx(), contact)
@@ -126,7 +129,11 @@ private fun siteDisplay(state: SiteCheckState): SiteDisplay {
         val source = "HTTPS · ${siteTime(run.startedAtMs)}"
         return when {
             run.phase == SiteCheckPhase.RUNNING -> SiteDisplay(source, "Проверяем выход ${if (run.readings.isEmpty()) "A" else "B"}",
-                "Контрольный запрос выполняется через выбранную кассету.", LightGuide.warning)
+                when (run.liveStage) {
+                    SiteProbeStage.CONNECT -> "Прокси принял CONNECT. Устанавливаем TLS."
+                    SiteProbeStage.TLS -> "TLS установлен. Ждём HTTP-ответ."
+                    else -> "Открываем соединение с сайтом."
+                }, LightGuide.warning)
             run.phase == SiteCheckPhase.CONTEXT_CHANGED -> SiteDisplay(source, "Сеть или сеанс изменились",
                 "Замер остановлен. Доступные результаты относятся к прежнему подключению.", LightGuide.warning)
             run.phase == SiteCheckPhase.STOPPED -> SiteDisplay(source, "Проверка остановлена", "Можно повторить замер.", LightGuide.muted)
@@ -158,19 +165,36 @@ private fun siteDisplay(state: SiteCheckState): SiteDisplay {
 private fun siteResultDisplay(source: String, run: SiteMeasurement): SiteDisplay {
     val main = run.readings[run.exits.first().id]?.outcome
     val reserve = run.exits.getOrNull(1)?.let { run.readings[it.id]?.outcome }
-    val httpErrors = run.readings.values.mapNotNull { it.statusCode?.takeIf { code -> code >= 400 } }.distinct()
+    val httpCodes = run.readings.values.mapNotNull(SiteReading::statusCode).distinct()
+    val httpErrors = httpCodes.filter { it >= 400 }
+    val redirect = httpCodes.singleOrNull()?.takeIf { it in listOf(301, 302, 303, 307, 308) }
+    val responseTone = if (httpCodes.any { it in 200..399 }) LightGuide.success else LightGuide.warning
     val help = when {
-        httpErrors.isNotEmpty() -> "Сервер ответил с кодом HTTP ${httpErrors.joinToString(" и ")}."
+        httpErrors.size > 1 -> "Получены ответы HTTP ${httpErrors.joinToString(" и ")}."
+        httpErrors.size == 1 -> httpErrorHint(httpErrors.single())
+        redirect != null -> "HTTP $redirect · сервер предложил другой адрес."
         SiteProbeOutcome.DEFERRED in listOf(main, reserve) -> "Достигнут лимит запросов. Можно повторить позже."
         else -> "Замер относится к этой сети и контрольному HTTPS-запросу."
     }
     return when {
-        main == SiteProbeOutcome.REPLY && reserve == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Ответили оба выхода", help, LightGuide.success)
-        main == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Основной выход ответил", help, LightGuide.success)
-        reserve == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Через резерв есть ответ", help, LightGuide.success)
+        main == SiteProbeOutcome.REPLY && reserve == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Ответили оба выхода", help, responseTone)
+        main == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Основной выход ответил", help, responseTone)
+        reserve == SiteProbeOutcome.REPLY -> SiteDisplay(source, "Через резерв есть ответ", help, responseTone)
         SiteProbeOutcome.DEFERRED in listOf(main, reserve) -> SiteDisplay(source, "Лимит контрольных запросов", help, LightGuide.warning)
         else -> SiteDisplay(source, "Ответ HTTPS не получен", help, LightGuide.warning)
     }
+}
+
+private fun httpErrorHint(code: Int): String {
+    val detail = when (code) {
+        401 -> "сервер требует авторизацию"
+        403 -> "доступ запрещён"
+        405, 501 -> "сервер отклонил запрос HEAD"
+        429 -> "сервер ограничил частоту запросов"
+        in 500..599 -> "ошибка сервера"
+        else -> "сервер отклонил запрос"
+    }
+    return "HTTP $code · $detail."
 }
 
 internal fun siteObservedResponse(record: SiteObservation): String = when {

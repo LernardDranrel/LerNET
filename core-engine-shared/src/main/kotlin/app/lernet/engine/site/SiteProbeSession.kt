@@ -33,7 +33,8 @@ interface SiteCheckSession {
     fun route(address: SiteAddress): SiteRoute
     fun canMeasure(address: SiteAddress, projected: SiteRoute = route(address)): Boolean = projected == SiteRoute.VPN
     fun current(exitId: String): Boolean
-    suspend fun measure(exitId: String, address: SiteAddress): SiteReading
+    /** Stage callbacks can arrive on the HTTP client's worker thread. */
+    suspend fun measure(exitId: String, address: SiteAddress, onStage: (SiteProbeStage) -> Unit = {}): SiteReading
 }
 
 /** Supplies capabilities tied to the installed config and its underlying network. */
@@ -57,14 +58,14 @@ class SiteProbeSession private constructor(
     override fun canMeasure(address: SiteAddress, projected: SiteRoute): Boolean =
         primary.id in paths && address.httpsUrl != null && current(primary.id) && projected == SiteRoute.VPN
 
-    override suspend fun measure(exitId: String, address: SiteAddress): SiteReading = coroutineScope {
+    override suspend fun measure(exitId: String, address: SiteAddress, onStage: (SiteProbeStage) -> Unit): SiteReading = coroutineScope {
         val path = paths[exitId]
         if (path == null || !current(exitId) || !canMeasure(address)) {
             return@coroutineScope SiteReading(SiteProbeOutcome.UNAVAILABLE)
         }
         if (!takeBudget(path.server)) return@coroutineScope SiteReading(SiteProbeOutcome.DEFERRED)
         val request = async {
-            if (current(exitId)) client.measure(path.access, address) else SiteReading(SiteProbeOutcome.UNAVAILABLE)
+            if (current(exitId)) client.measure(path.access, address, onStage) else SiteReading(SiteProbeOutcome.UNAVAILABLE)
         }
         val invalidated = async {
             while (current(exitId)) delay(100)
