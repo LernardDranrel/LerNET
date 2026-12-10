@@ -1,0 +1,41 @@
+name: Publish LerNET 1.5.0
+on:
+  push:
+    branches: [codex/publish-1.5.0]
+  workflow_dispatch:
+concurrency: lernet-stable-publisher
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'LernardDranrel/LerNET' && github.ref == 'refs/heads/codex/publish-1.5.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm the accepted release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 46948ff3cba00f2ce030682ffc60354d1bdd2c6d HEAD
+          git merge-base --is-ancestor d19c9fe0cdb70d84e78a0c2feec65bc3b0cc4344 HEAD
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48451082506" |
+            jq -e --arg sha 'd19c9fe0cdb70d84e78a0c2feec65bc3b0cc4344' '.head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/verify-v1.5.0.yml"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate-1.5.0
+          path: packages
+          github-token: ${{ github.token }}
+          run-id: 48451082506
+      - name: Publish and download back the verified packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash release-1.5.0/publish.sh
