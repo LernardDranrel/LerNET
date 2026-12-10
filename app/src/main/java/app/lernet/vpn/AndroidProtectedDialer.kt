@@ -36,6 +36,9 @@ class AndroidProtectedDialer : OutboundDialer {
         val network = DefaultNetworkMonitor.underlyingNetwork()
         val socket = Socket()
         try {
+            // Socket() allocates its Android descriptor lazily. protect() needs it even
+            // when the underlay callback has not yet supplied a Network to bind the socket.
+            socket.bind(null)
             if (network != null) {
                 network.bindSocket(socket)
                 LerNetLog.i(TAG, "probe bindSocket underlay=$network")
