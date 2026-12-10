@@ -126,6 +126,7 @@ elif sys.argv[1] == "site":
 
         tap(find(named("Проверка сайта"), "site instrument on the main console"))
         find(named("Выберите сайт"), "the empty address instrument")
+        find(named("Введите домен или вставьте ссылку."), "the entry hint without a connection history")
         assert field(0).get("focused") != "true", "The site instrument stole input focus"
         await_keyboard(False, "android-ime-at-open")
 
@@ -141,10 +142,17 @@ elif sys.argv[1] == "site":
         await_keyboard(True, "android-ime-during-input")
         capture("android-site-input-339dp")
         tap(find(named("Использовать адрес"), "the address key with the IME open"))
-        find(named("Для нового замера нужен активный сеанс VPN."), "honest offline state after choosing a site")
+        def compact_offline(rows):
+            if named("Выходы замера")(rows) or named("Проверить сайт")(rows):
+                return None
+            return named("Для нового замера нужен активный сеанс VPN.")(rows)
+
+        find(compact_offline, "the offline result without unavailable controls")
         assert field(0).get("focused") != "true", "The address key kept input focus"
-        capture("android-site-offline-339dp")
-        await_keyboard(False, "android-ime-after-confirm")
+        try:
+            await_keyboard(False, "android-ime-after-confirm")
+        finally:
+            capture("android-site-offline-339dp")
         tap(find(named("Назад"), "return from the site instrument"))
         find(named("Проверка сайта"), "return to the console")
         print("Signed Android ARM64 opened the instrument, accepted an address and restored the console on a 339 dp window.")

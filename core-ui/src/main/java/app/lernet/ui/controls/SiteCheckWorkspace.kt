@@ -113,8 +113,8 @@ fun SiteCheckWorkspace(
     val scroll = rememberScrollState()
     val reduced = LocalInstrumentMotionReduced.current
     fun finishEntry() {
-        focus.clearFocus(force = true)
         keyboard?.hide()
+        focus.clearFocus(force = true)
     }
     fun useEntry(observation: SiteObservation) {
         finishEntry()
@@ -141,7 +141,8 @@ fun SiteCheckWorkspace(
         }
     }
     val validDraft = remember(state.draft) { SiteAddress.parse(state.draft) != null }
-    val showMeasure = state.address != null && when (state.restriction) {
+    val showEvidenceRail = state.address != null && (state.observation != null || state.session != null)
+    val showMeasure = state.address != null && (state.session != null || state.measured != null) && when (state.restriction) {
         SiteCheckUnavailable.DIRECT, SiteCheckUnavailable.BLOCK, SiteCheckUnavailable.LOCAL_NAME,
         SiteCheckUnavailable.ADDRESS_WITHOUT_DOMAIN -> false
         else -> true
@@ -174,7 +175,7 @@ fun SiteCheckWorkspace(
                 }, leadingIcon = addressLabel, placeholder = { Text("Домен или ссылка") },
                     wellHeight = 50.dp, singleLine = true, isError = state.invalid,
                     supportingText = if (state.invalid) ({ Text("Укажите домен или ссылку на сайт.") }) else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
                     keyboardActions = KeyboardActions(onDone = { applyAddress() }),
                     trailingIcon = {
                         InstrumentIconKey({
@@ -189,8 +190,8 @@ fun SiteCheckWorkspace(
                     val wide = maxWidth >= 730.dp * scale
                     val body: @Composable () -> Unit = {
                         InstrumentPlate(fasteners = true) {
-                            SiteStatusDisplay(state)
-                            if (state.address != null) {
+                            SiteStatusDisplay(state, entries.isNotEmpty())
+                            if (showEvidenceRail) {
                                 SiteEvidenceRail(state.observation, stage) { chosen ->
                                     finishEntry()
                                     stage = chosen
@@ -206,13 +207,13 @@ fun SiteCheckWorkspace(
                     val evidence: @Composable () -> Unit = {
                         SiteEvidenceDetails(state, stage, onOpenRules?.let { open -> { finishEntry(); check.stop(); open() } })
                     }
-                    if (wide && state.address != null) {
+                    if (wide && showEvidenceRail) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.weight(1f)) { body() }
                             Box(Modifier.weight(.54f)) { evidence() }
                         }
                     } else body()
-                    if (!wide && showEvidence) InstrumentDialog(onDismissRequest = { showEvidence = false },
+                    if (!wide && showEvidence && showEvidenceRail) InstrumentDialog(onDismissRequest = { showEvidence = false },
                         title = { Text(stage.label) }, text = { evidence() },
                         confirmButton = { InstrumentCommand({ showEvidence = false }) { Text("Закрыть") } })
                 }

@@ -53,8 +53,8 @@ internal enum class SiteEvidenceStage(val label: String) { DNS("DNS"), RULE("П�
 private data class SiteDisplay(val source: String, val title: String, val help: String, val ink: Color = LightGuide.phosphor)
 
 @Composable
-internal fun SiteStatusDisplay(state: SiteCheckState) {
-    val display = siteDisplay(state)
+internal fun SiteStatusDisplay(state: SiteCheckState, hasRecent: Boolean) {
+    val display = siteDisplay(state, hasRecent)
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 111.dp * scale).phosphorDisplay().padding(11.dp)
         .testTag("site_status_lcd").semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -121,7 +121,7 @@ private fun SiteTraceChannel(channel: String, reading: SiteReading?, liveStage: 
     }
 }
 
-private fun siteDisplay(state: SiteCheckState): SiteDisplay {
+private fun siteDisplay(state: SiteCheckState, hasRecent: Boolean): SiteDisplay {
     val run = state.measured
     val record = state.observation
     if (state.enteringAddress) return SiteDisplay("НОВЫЙ АДРЕС", "Адрес изменён", "Подтвердите адрес или запустите проверку.", LightGuide.muted)
@@ -144,7 +144,8 @@ private fun siteDisplay(state: SiteCheckState): SiteDisplay {
     val restriction = state.restriction
     val source = record?.startedAtMs?.let { "ЖУРНАЛ · ${siteTime(it)}" } ?: "ПРОВЕРКА ОДНОГО АДРЕСА"
     return when (restriction) {
-        SiteCheckUnavailable.NO_TARGET -> SiteDisplay(source, "Выберите сайт", "Введите адрес или выберите соединение ниже.", LightGuide.muted)
+        SiteCheckUnavailable.NO_TARGET -> SiteDisplay(source, "Выберите сайт", if (hasRecent) "Введите адрес или выберите соединение ниже."
+            else "Введите домен или вставьте ссылку.", LightGuide.muted)
         SiteCheckUnavailable.ADDRESS_WITHOUT_DOMAIN -> SiteDisplay(source, "Нужно имя сайта", "Проверка HTTPS доступна для доменного имени.", LightGuide.muted)
         SiteCheckUnavailable.LOCAL_NAME -> SiteDisplay(source, "Локальное имя", "Для этого адреса доступны сведения из журнала.", LightGuide.muted)
         SiteCheckUnavailable.DIRECT -> SiteDisplay(source, "Маршрут напрямую", "Контрольный запрос через VPN для этого пути недоступен.", LightGuide.muted)

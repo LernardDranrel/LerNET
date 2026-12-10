@@ -1,8 +1,8 @@
 {
-  "source": "a407ece4faa413dfb30a6726b3f180622e457884",
-  "run_id": 48446845408,
+  "source": "46948ff3cba00f2ce030682ffc60354d1bdd2c6d",
+  "run_id": 48450576298,
   "certificate": "c88f64c062fe213f6350743aecde9e8fdad255789c9c08a1edc7468537dbc8cd",
-  "apk_sha256": "3b9033236966e77ce329a962537ae304e133d53e9428aeace9dd9c9b38f64aec",
+  "apk_sha256": "fec4392d8ad87a06488b59628965194fabda1a5ef692e5e8a986bd7419475e89",
   "previous_assets": {
     "LerNET-1.4.1-android.apk": {
       "digest": "sha256:f7ff0ffdc15334d63f28cbc2661395f70753c3432887ae37be6a13acf92cfbb6",
