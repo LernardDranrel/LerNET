@@ -1,0 +1,74 @@
+name: Verify LerNET 1.5.1 candidate
+on:
+  push:
+    branches: [codex/verify-1.5.1-r5]
+  workflow_dispatch:
+
+concurrency: lernet-stable-verification
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm the accepted Windows, Android and package checks on these bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=48537317632
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$base" | jq -e '.head_sha=="17a8068b9a2a3e69899061a620205057206245d4" and .path==".github/workflows/verify-v1.5.1.yml"' >/dev/null
+          for attempt in $(seq 1 36); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$base/jobs" | jq '[.jobs[] | select(.name=="packages" or .name=="windows-upgrade" or .name=="android-arm" or .name=="android-upgrade")]' > "$RUNNER_TEMP/accepted-jobs.json"
+            if jq -e 'length==4 and all(.status=="completed")' "$RUNNER_TEMP/accepted-jobs.json" >/dev/null; then break; fi
+            sleep 8
+          done
+          jq -e 'length==4 and all(.conclusion=="success")' "$RUNNER_TEMP/accepted-jobs.json" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48530929726" | jq -e '.head_sha=="58153433641462c318ec3760b0c61184e6256d8e" and .conclusion=="success"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate-1.5.1
+          path: packages
+          github-token: ${{ github.token }}
+          run-id: 48537317632
+      - name: Match the new device test to the exact previously checked candidate
+        run: |
+          set -euo pipefail
+          cmp packages/LerNET-1.5.1-android.apk release-1.5.1/LerNET-1.5.1-android.apk
+          cd packages
+          test "$(wc -l < SHA256SUMS-1.5.1.txt)" = 3
+          sha256sum --strict -c SHA256SUMS-1.5.1.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate-1.5.1
+          path: packages/
+          compression-level: 0
+          if-no-files-found: error
+
+  android-vpn:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cold start the exact signed APK on native ARM64 and verify a VPN response
+        env:
+          LERNET_COLD_ONLY: '1'
+        run: |
+          mkdir packages
+          cp release-1.5.1/LerNET-1.5.1-android.apk packages/
+          test "$(sha256sum packages/LerNET-1.5.1-android.apk | cut -d' ' -f1)" = "$(jq -er .apk_sha256 release-1.5.1/build.json)"
+          bash release-1.5.1/arm-upgrade.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-vpn-cold-start
+          path: ${{ runner.temp }}/cold-vpn.json
+          if-no-files-found: error
+
