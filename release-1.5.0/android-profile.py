@@ -101,14 +101,33 @@ elif sys.argv[1] == "site":
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     adb("shell", "wm", "size", "720x1600")
     try:
-        def keyboard_open():
-            state = adb("shell", "dumpsys", "input_method")
-            return any(flag + "=true" in state for flag in ("mInputShown", "mIsInputViewShown"))
+        def keyboard_state():
+            display = adb("shell", "dumpsys", "window", "displays")
+            method = adb("shell", "dumpsys", "input_method")
+            locations = [line.strip() for line in display.splitlines() if re.search(
+                r'InsetsSource.*\b(?:mType|type)=(?:ITYPE_)?ime\b', line, re.I)]
+            actual = next((value for line in locations if (value := re.search(
+                r'\b(?:mVisible|visible)=(true|false)\b', line, re.I))), None)
+            report = [line.strip() for line in method.splitlines() if re.search(r'\b(?:mInputShown|mIsInputViewShown)=', line)]
+            return (actual.group(1).lower() == 'true' if actual else None), locations + report
+
+        def await_keyboard(visible, label):
+            timeline = []
+            deadline = time.monotonic() + 2.5
+            while time.monotonic() < deadline:
+                opened, notes = keyboard_state()
+                timeline.append((opened, notes))
+                if opened is visible:
+                    break
+                time.sleep(.15)
+            (output / (label + '.txt')).write_text(repr(timeline), encoding='utf-8')
+            print(f"{label}: {timeline[-1]}")
+            assert opened is visible, f"Keyboard window visibility failed to reach {visible} during {label}"
 
         tap(find(named("Проверка сайта"), "site instrument on the main console"))
         find(named("Выберите сайт"), "the empty address instrument")
         assert field(0).get("focused") != "true", "The site instrument stole input focus"
-        assert not keyboard_open(), "The site instrument opened the keyboard without a tap"
+        await_keyboard(False, "android-ime-at-open")
 
         def capture(label):
             png = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=20)
@@ -119,17 +138,17 @@ elif sys.argv[1] == "site":
         tap(field(0))
         adb("shell", "input", "text", "media.example")
         assert field(0).get("focused") == "true", "The address input did not accept focus"
-        opened_for_input = keyboard_open()
+        await_keyboard(True, "android-ime-during-input")
         capture("android-site-input-339dp")
         tap(find(named("Использовать адрес"), "the address key with the IME open"))
         find(named("Для нового замера нужен активный сеанс VPN."), "honest offline state after choosing a site")
         assert field(0).get("focused") != "true", "The address key kept input focus"
-        assert not keyboard_open(), "The keyboard did not close when the address was applied"
         capture("android-site-offline-339dp")
+        await_keyboard(False, "android-ime-after-confirm")
         tap(find(named("Назад"), "return from the site instrument"))
         find(named("Проверка сайта"), "return to the console")
         print("Signed Android ARM64 opened the instrument, accepted an address and restored the console on a 339 dp window.")
-        print(f"Signed Android ARM64 IME open only if requested: shown for typing={opened_for_input}.")
+        print("Signed Android ARM64 displayed the IME for input and restored the full viewport after applying the address.")
     finally:
         adb("shell", "wm", "size", "1080x2340")
 elif sys.argv[1] == "mechanism":
