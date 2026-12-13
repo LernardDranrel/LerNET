@@ -26,6 +26,7 @@ import app.lernet.routing.policy.*
 import app.lernet.ui.controls.*
 import androidx.compose.ui.semantics.SemanticsActions
 import java.io.File
+import javax.imageio.ImageIO
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Assert.*
 import org.junit.Test
@@ -72,6 +73,20 @@ class StudioInteractionTest {
     private fun ImageComposeScene.label(name: String) =
         tag(name).config[SemanticsProperties.Text].joinToString { it.text }
 
+    private fun ImageComposeScene.pulseHeads(frame: String): Pair<Int?, Int?> {
+        val strip = tag("traffic_conductors").boundsInRoot
+        val image = ImageIO.read(dir.resolve("$frame.png"))
+        // Only the moving heads are white. The copper and the resting LEDs stay tinted.
+        fun head(top: Int, bottom: Int) = (strip.left.toInt() until strip.right.toInt()).firstOrNull { x ->
+            (top until bottom).any { y ->
+                val rgb = image.getRGB(x, y)
+                (rgb shr 16 and 255) > 238 && (rgb shr 8 and 255) > 238 && (rgb and 255) > 238
+            }
+        }
+        val mid = strip.center.y.toInt()
+        return head(strip.top.toInt(), mid) to head(mid, strip.bottom.toInt())
+    }
+
     @Test fun pulseScrubberFreezesMeasurementsAndCanFindTheLastInterruption() {
         var clock = 1_712_345_000_000L
         val trail = SessionTrail { clock }
@@ -113,13 +128,23 @@ class StudioInteractionTest {
             clock += 600
             trail.record(VpnStatus.ONLINE, "b", 2L, sent + 54_000L, received + 800_000L)
             assertEquals(833_333L, trail.latest.value?.downBps)
+            // Render through the interval. A single render after a jump may still present
+            // the cached layer while Compose processes that frame's invalidation.
+            repeat(9) { scene.frame(ms = 19) }
+            scene.frame("pulse-a", 19)
+            repeat(9) { scene.frame(ms = 19) }
+            scene.frame("pulse-b", 19)
+            val (upA, downA) = scene.pulseHeads("pulse-a")
+            val (upB, downB) = scene.pulseHeads("pulse-b")
+            assertTrue("Expected upload to move right, observed $upA then $upB",
+                upA != null && upB != null && upB > upA + 80)
+            assertTrue("Expected download to move left, observed $downA then $downB",
+                downA != null && downB != null && downB < downA - 80)
+            repeat(12) { scene.frame() }
+            scene.frame("pulse-ended")
             repeat(3) { scene.frame() }
-            scene.frame("pulse-a")
-            scene.frame("pulse-b", 190)
-            assertFalse("Positive traffic must move the pulse between frames",
-                dir.resolve("pulse-a.png").readBytes().contentEquals(dir.resolve("pulse-b.png").readBytes()))
-            scene.frame("pulse-ended", 1_000)
-            scene.frame("pulse-idle", 190)
+            scene.frame("pulse-idle")
+            assertEquals(null to null, scene.pulseHeads("pulse-ended"))
             assertTrue("No new sample should leave the conductors still after a pulse",
                 dir.resolve("pulse-ended.png").readBytes().contentEquals(dir.resolve("pulse-idle.png").readBytes()))
             scene.press("session_meter")

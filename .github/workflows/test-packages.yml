@@ -21,7 +21,7 @@ jobs:
         shell: pwsh
         run: |
           $env:GRADLE_USER_HOME = Join-Path $PWD '.gradle-local'
-          .\gradlew.bat :desktop-app:test :core-routing:test :core-config-shared:test :core-engine-shared:test :desktop-app:createDistributable '-PlernetNativeIntegration=true' --continue --configure-on-demand --max-workers=3 --console=plain
+          .\gradlew.bat :desktop-app:test :core-routing:test :core-config-shared:test :core-engine-shared:test :desktop-app:createDistributable '-PlernetNativeIntegration=true' --continue --configure-on-demand --no-parallel --max-workers=3 --console=plain
           $result = $LASTEXITCODE
           $total = 0
           $skipped = 0

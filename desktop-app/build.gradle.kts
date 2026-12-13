@@ -38,6 +38,8 @@ sourceSets.main {
 tasks.withType<Test>().configureEach {
     // Native integration tests must run in an isolated Windows guest, never as an implicit unit-test side effect.
     systemProperty("lernet.nativeIntegration", providers.gradleProperty("lernetNativeIntegration").orNull == "true")
+    // Release native Skia and window resources between test classes on the Windows runner.
+    if (providers.environmentVariable("GITHUB_ACTIONS").orNull == "true") forkEvery = 1
 }
 
 dependencies {
