@@ -25,6 +25,9 @@ class SessionTrail(private val clock: () -> Long = System::currentTimeMillis) {
     private val signal = MutableStateFlow<Point?>(null)
     val latest = signal.asStateFlow()
 
+    /** Use the recording clock for expiry too. Negative age means the clock moved back. */
+    fun ageMs(point: Point): Long = clock() - point.timeMs
+
     @Synchronized
     fun record(status: VpnStatus, exitId: String?, generation: Long? = null, up: Long? = null, down: Long? = null) {
         val now = clock()

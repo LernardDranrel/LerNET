@@ -7,6 +7,16 @@ class SessionTrailTest {
     private var now = 100_000L
     private val history = SessionTrail { now }
 
+    @Test fun ageUsesTheSampleClockAndDetectsRollback() {
+        history.record(VpnStatus.ONLINE, "a")
+        val point = history.snapshot().single()
+        assertEquals(0L, history.ageMs(point))
+        now += 1_501
+        assertEquals(1_501L, history.ageMs(point))
+        now -= 1_502
+        assertEquals(-1L, history.ageMs(point))
+    }
+
     @Test fun timeDeltaAndBothDirectionsUseRealSamplesOnly() {
         history.record(VpnStatus.OFF, null)
         assertTrue(history.snapshot().isEmpty())

@@ -73,7 +73,7 @@ class StudioInteractionTest {
         tag(name).config[SemanticsProperties.Text].joinToString { it.text }
 
     @Test fun pulseScrubberFreezesMeasurementsAndCanFindTheLastInterruption() {
-        var clock = System.currentTimeMillis() - 112_000
+        var clock = 1_712_345_000_000L
         val trail = SessionTrail { clock }
         var sent = 0L
         var received = 0L
@@ -107,14 +107,21 @@ class StudioInteractionTest {
         }
         try {
             repeat(4) { scene.frame() }
-            clock = System.currentTimeMillis() - 600
+            // Advance the same clock that records the samples. Image encoding can take
+            // longer than a pulse on a busy runner and must not age the measurement.
             trail.record(VpnStatus.ONLINE, "b", 2L, sent + 14_000L, received + 300_000L)
             clock += 600
             trail.record(VpnStatus.ONLINE, "b", 2L, sent + 54_000L, received + 800_000L)
+            assertEquals(833_333L, trail.latest.value?.downBps)
             repeat(3) { scene.frame() }
             scene.frame("pulse-a")
             scene.frame("pulse-b", 190)
-            assertFalse(dir.resolve("pulse-a.png").readBytes().contentEquals(dir.resolve("pulse-b.png").readBytes()))
+            assertFalse("Positive traffic must move the pulse between frames",
+                dir.resolve("pulse-a.png").readBytes().contentEquals(dir.resolve("pulse-b.png").readBytes()))
+            scene.frame("pulse-ended", 1_000)
+            scene.frame("pulse-idle", 190)
+            assertTrue("No new sample should leave the conductors still after a pulse",
+                dir.resolve("pulse-ended.png").readBytes().contentEquals(dir.resolve("pulse-idle.png").readBytes()))
             scene.press("session_meter")
             scene.frame("history-latest")
             assertEquals(VpnStatus.ONLINE.text, scene.label("session_status"))

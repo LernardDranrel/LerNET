@@ -45,13 +45,13 @@ fun sessionMeterSlot(trail: SessionTrail?, exitName: (String) -> String?, openJo
 private fun SessionMeter(trail: SessionTrail, latest: SessionTrail.Point?, exitName: (String) -> String?, openJournal: (() -> Unit)?) {
     var open by remember(trail) { mutableStateOf(false) }
     val point = latest ?: return
-    var fresh by remember(point) { mutableStateOf(System.currentTimeMillis() - point.timeMs in 0..SessionTrail.MAX_MS) }
-    LaunchedEffect(point) {
-        val elapsed = System.currentTimeMillis() - point.timeMs
+    var fresh by remember(trail, point) { mutableStateOf(trail.ageMs(point) in 0..SessionTrail.MAX_MS) }
+    LaunchedEffect(trail, point) {
+        val elapsed = trail.ageMs(point)
         if (elapsed in 0..SessionTrail.MAX_MS) delay(SessionTrail.MAX_MS - elapsed)
         fresh = false
         if (point.status == VpnStatus.OFF) {
-            delay((point.timeMs + SessionTrail.HISTORY_MS + 1 - System.currentTimeMillis()).coerceAtLeast(0))
+            delay((SessionTrail.HISTORY_MS + 1 - trail.ageMs(point)).coerceAtLeast(0))
             trail.snapshot()
         }
     }
@@ -78,7 +78,7 @@ private fun SessionMeter(trail: SessionTrail, latest: SessionTrail.Point?, exitN
                 } else Text("Последний сеанс", Modifier.weight(1f), color = LightGuide.muted, style = MaterialTheme.typography.labelMedium)
                 if (!split) history()
             }
-            TrafficConductors(up, down, point.timeMs)
+            TrafficConductors(up, down, trail, point)
             if (split) history()
         }
     }
@@ -87,12 +87,12 @@ private fun SessionMeter(trail: SessionTrail, latest: SessionTrail.Point?, exitN
 
 /** Each positive delta launches one pulse. An idle, reset, expired or unmeasured counter cannot animate. */
 @Composable
-internal fun TrafficConductors(up: Long?, down: Long?, sampleMs: Long) {
+private fun TrafficConductors(up: Long?, down: Long?, trail: SessionTrail, point: SessionTrail.Point) {
     val reduced = LocalInstrumentMotionReduced.current
     val phase = remember { Animatable(1f) }
     val active = maxOf(up ?: 0L, down ?: 0L)
-    LaunchedEffect(sampleMs, reduced, active) {
-        if (!reduced && active > 0L && System.currentTimeMillis() - sampleMs in 0L..1_500L) {
+    LaunchedEffect(trail, point, reduced, active) {
+        if (!reduced && active > 0L && trail.ageMs(point) in 0L..1_500L) {
             phase.snapTo(0f)
             phase.animateTo(1f, tween((940 - ln(active.toDouble() + 1.0) * 29).toInt().coerceIn(380, 930), easing = LinearEasing))
         } else phase.snapTo(1f)
