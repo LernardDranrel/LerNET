@@ -129,14 +129,32 @@ class SvetovodRenderTest {
         try {
             scene.render(0).close()
             click(scene, "cassette_cutaway")
-            capture(scene, "windows-cassette-assembled", 70)
+            // Opening the dialog creates a new semantics owner on a subsequent frame.
+            val assembledAt = awaitPosition(scene, split = false, fromMs = 0)
+            capture(scene, "windows-cassette-assembled", assembledAt + 16)
             click(scene, "cassette_explode_true")
-            scene.render(180_000_000L).close()
-            capture(scene, "windows-cassette-cutaway", 550)
+            val splitAt = awaitPosition(scene, split = true, fromMs = assembledAt + 16)
+            // Walk through the whole 300 ms transition before recording the second view.
+            for (step in 1..22) scene.render((splitAt + step * 16) * 1_000_000L).close()
+            capture(scene, "windows-cassette-cutaway", splitAt + 368)
             assertTrue(node(scene, "cassette_explode_true").config[SemanticsProperties.Selected])
         } finally {
             scene.close()
         }
+    }
+
+    private fun awaitPosition(scene: ImageComposeScene, split: Boolean, fromMs: Long): Long {
+        val selected = "cassette_explode_$split"
+        for (frame in 1..30) {
+            val now = fromMs + 16L * frame
+            scene.render(now * 1_000_000L).close()
+            val controls = nodes(scene).associateBy { it.config.getOrNull(SemanticsProperties.TestTag) }
+            if (controls["cassette_mesh"]?.boundsInRoot?.isEmpty == false &&
+                controls[selected]?.config?.getOrNull(SemanticsProperties.Selected) == true &&
+                controls["cassette_explode_${!split}"]?.config?.getOrNull(SemanticsProperties.Selected) == false
+            ) return now
+        }
+        error("Cassette mechanism did not reach $selected within 30 frames")
     }
 
     private fun nodes(scene: ImageComposeScene): List<SemanticsNode> {
