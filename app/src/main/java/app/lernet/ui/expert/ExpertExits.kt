@@ -89,6 +89,7 @@ internal fun ExpertExits(
     onRenameFolder: (suspend (String, String) -> Unit)? = null,
     onDeleteFolder: (suspend (String) -> Unit)? = null,
     onRefreshSubscription: (suspend (String) -> String)? = null,
+    openLibrary: (() -> Unit)? = null,
 ) {
     val jobs = rememberCoroutineScope()
     var editingChannel by rememberSaveable(stateSaver = ExpertOptionalJsonSaver<PolicyChannel>()) { mutableStateOf<PolicyChannel?>(null) }
@@ -120,10 +121,9 @@ internal fun ExpertExits(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (bundle.profiles.isEmpty()) {
-            PanelCard(Modifier.testTag("expert_exits_empty")) {
-                Text(stringResource(R.string.expert_exits_empty_title), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.expert_exits_empty_body), style = MaterialTheme.typography.bodyMedium)
-            }
+            app.lernet.ui.controls.EmptySignalPanel(stringResource(R.string.expert_exits_empty_title),
+                stringResource(R.string.expert_exits_empty_body), Modifier.testTag("expert_exits_empty"),
+                action = "Открыть библиотеку", onAction = openLibrary, media = true)
         }
         ExpertDraftActions(runtime, onIntent)
 

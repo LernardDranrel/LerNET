@@ -10,30 +10,44 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
 @Composable
 fun InstrumentNumberField(label: String, value: String, set: (String) -> Unit, range: IntRange,
     modifier: Modifier = Modifier, unit: String = "", error: String? = null, hint: String? = null,
-    initial: Int = range.first, trailingKeys: Boolean = false, onCommit: ((String) -> Unit)? = null) {
+    initial: Int = range.first, trailingKeys: Boolean = false, blankUsesDefault: Boolean = false,
+    blankIsUnknown: Boolean = false, onCommit: ((String) -> Unit)? = null) {
     val number = value.toIntOrNull()
     val bounded = (number ?: initial).coerceIn(range)
-    fun step(next: Int) {
+    val valid = number != null && number in range
+    val inherited = (blankUsesDefault || blankIsUnknown) && value.isEmpty()
+    val feedback = error ?: if (valid || inherited) null else "Введите число от " + range.first + " до " + range.last
+    val fraction = (bounded.toLong() - range.first).toFloat() / (range.last.toLong() - range.first).coerceAtLeast(1L)
+    fun step(direction: Int) {
+        val next = if (!valid && (!inherited || blankIsUnknown)) bounded
+            else (bounded.toLong() + direction).coerceIn(range.first.toLong(), range.last.toLong()).toInt()
         val raw = next.toString()
+        if (raw == value) return
         set(raw)
         onCommit?.invoke(raw)
     }
     val focus = if (onCommit == null) Modifier else {
         var editing by remember { mutableStateOf(false) }
         Modifier.onFocusChanged { state ->
-            if (editing && !state.isFocused) onCommit(value)
+            if (editing && !state.isFocused && feedback == null) onCommit(value)
             editing = state.isFocused
         }
     }
@@ -41,19 +55,41 @@ fun InstrumentNumberField(label: String, value: String, set: (String) -> Unit, r
         Text(label, style = MaterialTheme.typography.labelLarge, color = LightGuide.muted)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             val decrease: @Composable () -> Unit = {
-                InstrumentIconKey({ step(if (number != null && number > range.last) range.last else (bounded - 1).coerceIn(range)) },
-                    Modifier.semantics { contentDescription = "Уменьшить — $label" }, enabled = (number ?: initial) > range.first) { KeyIcon(KeyGlyph.Remove) }
+                InstrumentIconKey({ step(-1) },
+                    Modifier.semantics { contentDescription = "Уменьшить — $label" }, enabled = number == null || number > range.first) {
+                    KeyIcon(KeyGlyph.Remove)
+                }
             }
             if (!trailingKeys) decrease()
             InstrumentField(value, { next -> if (next.length <= range.last.toString().length && next.all { it in '0'..'9' }) set(next) },
-                Modifier.weight(1f).then(focus).semantics { contentDescription = label }, singleLine = true,
-                suffix = if (unit.isEmpty()) null else { { Text(unit) } }, isError = error != null,
+                Modifier.weight(1f).then(focus).onPreviewKeyEvent { key ->
+                    if (key.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (key.key) {
+                        Key.DirectionUp -> if (number == null || number < range.last) step(1)
+                        Key.DirectionDown -> if (number == null || number > range.first) step(-1)
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                }.semantics {
+                    contentDescription = label
+                    stateDescription = if (inherited && blankIsUnknown) "Неизвестно" else if (inherited) "По умолчанию " + initial
+                        else "От " + range.first + " до " + range.last + if (unit.isBlank()) "" else " " + unit
+                }, singleLine = true,
+                placeholder = if (blankIsUnknown) ({ Text("Неизвестно") }) else if (blankUsesDefault) ({ Text(initial.toString()) }) else null,
+                suffix = if (unit.isEmpty()) null else { { Text(unit) } }, isError = feedback != null,
+                validationMessage = feedback, fraction = fraction.takeIf { valid },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = if (onCommit == null) ImeAction.Default else ImeAction.Done),
-                keyboardActions = if (onCommit == null) KeyboardActions.Default else KeyboardActions(onDone = { onCommit(value) }))
+                keyboardActions = if (onCommit == null) KeyboardActions.Default else KeyboardActions(onDone = {
+                    if (feedback == null) onCommit(value)
+                }))
             if (trailingKeys) decrease()
-            InstrumentIconKey({ step(if (number != null && number < range.first) range.first else (bounded + 1).coerceIn(range)) },
-                Modifier.semantics { contentDescription = "Увеличить — $label" }, enabled = (number ?: initial) < range.last) { KeyIcon(KeyGlyph.Add) }
+            InstrumentIconKey({ step(1) },
+                Modifier.semantics { contentDescription = "Увеличить — $label" }, enabled = number == null || number < range.last) {
+                KeyIcon(KeyGlyph.Add)
+            }
         }
-        (error ?: hint)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (error == null) LightGuide.muted else LightGuide.problem) }
+        (feedback ?: hint)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = if (feedback == null) LightGuide.muted else LightGuide.problem)
+        }
     }
 }

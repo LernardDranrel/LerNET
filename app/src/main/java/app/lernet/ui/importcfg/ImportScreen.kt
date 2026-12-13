@@ -55,10 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.config.parse.FieldError
-import app.lernet.config.parse.GuessedMode
-import app.lernet.config.parse.ImportGuess
 import app.lernet.config.parse.ImportHint
-import app.lernet.config.parse.SoftHint
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberCompactMetrics
 import app.lernet.ui.layout.rememberThumbZoneBottomPadding
@@ -157,7 +154,7 @@ private fun ObserveImportSaved(
             when (event) {
                 is ImportEvent.Saved -> {
                     onSaved(event.profileIds)
-                    val result = snackbar.showSnackbar(message = added, actionLabel = openRoutes)
+                    val result = snackbar.showSnackbar(message = added, actionLabel = openRoutes.takeIf { event.firstProfileId != null })
                     if (result == SnackbarResult.ActionPerformed && event.firstProfileId != null) {
                         onOpenRoutes(event.firstProfileId)
                     }
@@ -183,11 +180,18 @@ private fun ImportTopBar(onBack: () -> Unit) {
 
 @Composable
 private fun ImportSubmitBar(state: ImportUiState, onIntent: (ImportIntent) -> Unit) {
-    val label = stringResource(if (state.busy) R.string.importing else R.string.import_action)
+    val archive = state.inspection?.takeIf { it.archive }
+    val label = when {
+        state.busy -> stringResource(R.string.importing)
+        archive != null -> "Восстановить архив"
+        state.inspection?.remote == true -> "Загрузить и сохранить"
+        else -> stringResource(R.string.import_action)
+    }
     val bottomGap = rememberThumbZoneBottomPadding()
     InstrumentCommand(
         onClick = { onIntent(ImportIntent.Submit) },
-        enabled = !state.busy && state.input.isNotBlank() && state.effectiveMode != null,
+        enabled = !state.busy && state.input.isNotBlank() && archive?.warning != true &&
+            (state.effectiveMode != null || state.guess.needsFetch || archive != null),
         modifier = Modifier
             .padding(start = LerNetDimens.screenPadding, end = LerNetDimens.screenPadding, top = LerNetDimens.screenPadding)
             .padding(bottom = bottomGap)
@@ -220,17 +224,16 @@ private fun ImportForm(
             .padding(metrics.gutter),
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
-        Text(stringResource(R.string.import_hint), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ImportFields(state, metrics.compact, onIntent, onPaste)
-        ImportSourceButtons(state, onIntent)
-        ImportGuessLine(state.guess)
-        Text(
-            stringResource(R.string.import_override),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        ImportModeChips(state, onIntent)
+        app.lernet.ui.controls.InstrumentPlate(fasteners = true) {
+            Text(stringResource(R.string.import_hint), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ImportFields(state, metrics.compact, onIntent, onPaste)
+            ImportSourceButtons(state, onIntent)
+        }
+        app.lernet.ui.controls.ImportReadout(state.inspection, state.input, !state.busy) {
+            onIntent(ImportIntent.SetInput(it))
+        }
+        if (state.inspection?.archive != true) ImportModeChips(state, onIntent)
         ImportFeedback(state, clipOffer, onClearOffer, onIntent)
         ImportSubmitBar(state, onIntent)
     }
@@ -259,7 +262,8 @@ private fun ImportFields(
     InstrumentField(
         value = state.input,
         onValueChange = { onIntent(ImportIntent.SetInput(it)) },
-        modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 120.dp else 160.dp),
+        modifier = Modifier.fillMaxWidth().testTag("import_input"),
+        minLines = if (compact) 2 else 3, maxLines = 6,
         label = { Text(modePlaceholder(state.effectiveMode)) },
         enabled = !state.busy,
         isError = state.errors.isNotEmpty(),
@@ -309,9 +313,12 @@ private fun ImportModeChips(state: ImportUiState, onIntent: (ImportIntent) -> Un
         horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
+        InstrumentChoice(selected = state.modeOverride == null, enabled = !state.busy,
+            onClick = { onIntent(ImportIntent.SetMode(null)) }, label = { Text("Авто") },
+            modifier = Modifier.testTag("import_auto"))
         ImportMode.entries.forEach { mode ->
             InstrumentChoice(
-                selected = state.effectiveMode == mode,
+                selected = state.modeOverride == mode,
                 enabled = !state.busy,
                 onClick = { onIntent(ImportIntent.SetMode(mode)) },
                 label = { Text(modeLabel(mode)) },
@@ -321,28 +328,6 @@ private fun ImportModeChips(state: ImportUiState, onIntent: (ImportIntent) -> Un
     }
 }
 
-@Composable
-private fun ImportGuessLine(guess: ImportGuess) {
-    val text = guessLabel(guess)
-    if (text.isEmpty()) return
-    Text(
-        text,
-        color = MaterialTheme.colorScheme.onSurface,
-        style = MaterialTheme.typography.bodyMedium,
-    )
-}
-
-@Composable
-private fun guessLabel(guess: ImportGuess): String = when {
-    guess.needsFetch && guess.mode == null -> stringResource(R.string.import_guess_checking)
-    guess.soft == SoftHint.MAYBE_SUBSCRIPTION -> stringResource(R.string.import_guess_maybe)
-    guess.mode == GuessedMode.VLESS -> stringResource(R.string.import_guess_vless)
-    guess.mode == GuessedMode.JSON_PASTE -> stringResource(R.string.import_guess_json)
-    guess.mode == GuessedMode.JSON_URL -> stringResource(R.string.import_guess_json_url)
-    guess.mode == GuessedMode.SUBSCRIPTION && guess.document -> stringResource(R.string.import_guess_doc)
-    guess.mode == GuessedMode.SUBSCRIPTION -> stringResource(R.string.import_guess_sub)
-    else -> ""
-}
 
 @Composable
 private fun modeLabel(mode: ImportMode): String =

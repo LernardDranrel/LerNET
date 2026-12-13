@@ -110,11 +110,13 @@ internal fun ExpertActivity(
     bundle: TransferBundle,
     onSimulate: (ExpertConnectionObservation, Boolean) -> Unit = { _, _ -> },
     onClear: () -> Unit = {},
+    openPreview: (() -> Unit)? = null,
     header: @Composable (FlowTrafficRate?) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ExpertActivityFilter.ALL) }
     var detail by remember { mutableStateOf<ExpertConnectionObservation?>(null) }
+    val summary = app.lernet.ui.controls.rememberTrafficSummary<ExpertConnectionObservation> { detail = it }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(runtime.tun, runtime.connections.any { it.active == true }) {
         now = System.currentTimeMillis()
@@ -145,8 +147,24 @@ internal fun ExpertActivity(
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { header(totalRate) }
+            if (runtime.connections.isEmpty() && query.isEmpty() && filter == ExpertActivityFilter.ALL) {
+                item {
+                    app.lernet.ui.controls.EmptySignalPanel("Соединений пока нет",
+                        stringResource(R.string.expert_activity_empty), action = "Проверить путь на примере", onAction = openPreview)
+                }
+                return@LazyColumn
+            }
             item {
-                InstrumentSearch(query, { query = it }, stringResource(R.string.expert_activity_search), Modifier.fillMaxWidth(), wellHeight = 46.dp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    InstrumentSearch(query, { query = it }, stringResource(R.string.expert_activity_search),
+                        Modifier.weight(1f), wellHeight = 46.dp)
+                    app.lernet.ui.controls.TrafficSummaryKey(summary, connections, { row ->
+                        app.lernet.engine.site.TrafficEntry(row.id, row.application ?: row.processName.orEmpty(),
+                            row.domain?.takeIf { it.isNotBlank() } ?: row.destinationIp ?: row.destination, row.decision,
+                            row.uploadedBytes, row.downloadedBytes, row.active, row.startedAtMs)
+                    }, partial = runtime.connectionHistoryTruncated)
+                }
             }
             item {
                 Row(
@@ -157,6 +175,9 @@ internal fun ExpertActivity(
                         InstrumentChoice(filter == option, { filter = option }, label = { Text(stringResource(option.label)) })
                     }
                 }
+            }
+            if (connections.isEmpty() && (query.isNotBlank() || filter != ExpertActivityFilter.ALL)) item {
+                InstrumentAuxKey({ query = ""; filter = ExpertActivityFilter.ALL }, Modifier.fillMaxWidth()) { Text("Сбросить фильтры") }
             }
             if (runtime.connectionHistoryTruncated) item {
                 Text(

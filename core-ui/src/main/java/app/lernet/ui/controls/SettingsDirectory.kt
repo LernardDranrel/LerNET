@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -41,31 +43,57 @@ enum class SettingPanel(val screenId: String, val title: String, val description
 }
 
 @Composable
-fun SettingsDirectory(reading: (SettingPanel) -> String, open: (SettingPanel) -> Unit, modifier: Modifier = Modifier) {
+fun SettingsDirectory(reading: (SettingPanel) -> String, open: (SettingPanel) -> Unit,
+    platform: SettingsPlatform, query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier) {
+    val hits = remember(query, platform) { settingHits(query, platform).associateBy { it.panel } }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val searching = query.isNotBlank()
     val sections = listOf(
         "Подключение" to listOf(SettingPanel.RUNTIME, SettingPanel.DEFAULTS, SettingPanel.PROXY, SettingPanel.APPS),
         "Надёжность" to listOf(SettingPanel.PROTECTION, SettingPanel.RECOVERY, SettingPanel.LOGGING),
         "Клиент" to listOf(SettingPanel.INTEGRATION, SettingPanel.APPEARANCE, SettingPanel.UPDATES))
-    InstrumentPlate(modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        InstrumentSearch(query, { onQuery(it.take(128)) }, "Найти настройку", Modifier.fillMaxWidth()
+            .testTag("settings_search"), wellHeight = 46.dp)
+        if (hits.isEmpty()) {
+            InstrumentPlate(fasteners = true) {
+                Text("Настройка не найдена", style = MaterialTheme.typography.titleMedium, color = LightGuide.ink)
+                Text("Попробуйте «пароль», «шрифт» или «MTU».", color = LightGuide.muted,
+                    style = MaterialTheme.typography.bodyMedium)
+                InstrumentKey({ onQuery("") }, Modifier.fillMaxWidth().testTag("settings_show_all")) {
+                    Text("Показать все настройки")
+                }
+            }
+            return@Column
+        }
+        InstrumentPlate {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val columns = if (maxWidth >= 600.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) 2 else 1
+            val columns = if (!searching && maxWidth >= 600.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) 2 else 1
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 sections.forEach { (title, panels) ->
+                    val matching = panels.filter { it in hits }
+                    if (matching.isEmpty()) return@forEach
                     Column {
                         GroupLegend(title)
-                        panels.chunked(columns).forEachIndexed { index, row ->
+                        matching.chunked(columns).forEachIndexed { index, row ->
                             if (index > 0) HorizontalDivider(color = LightGuide.outlineMuted)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 row.forEach { panel ->
-                                    InstrumentJackRow(panel.title, panel.description, reading(panel), { open(panel) },
+                                    val hint = if (searching) hits.getValue(panel).matches else panel.description
+                                    InstrumentJackRow(panel.title, hint, reading(panel), {
+                                        focus.clearFocus()
+                                        keyboard?.hide()
+                                        open(panel)
+                                    },
                                         Modifier.weight(1f).testTag("settings_open_" + panel.screenId))
                                 }
-                                if (row.size < columns) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
                 }
             }
+        }
         }
     }
 }
@@ -79,17 +107,20 @@ fun InstrumentJackRow(title: String, hint: String, value: String, onOpen: () -> 
     val hover by interaction.collectIsHoveredAsState()
     val travel by androidx.compose.animation.core.animateFloatAsState(if (pressed) 1f else 0f,
         androidx.compose.animation.core.tween(if (LocalInstrumentMotionReduced.current) 0 else 85), label = "index-key")
-    Row(modifier.fillMaxWidth().heightIn(min = 45.dp).clip(InstrumentShapes.small).hoverable(interaction, enabled)
+    BoxWithConstraints(modifier.fillMaxWidth().heightIn(min = 48.dp).clip(InstrumentShapes.small).hoverable(interaction, enabled)
         .then(if (focused) Modifier.border(1.dp, LightGuide.accent, InstrumentShapes.small) else Modifier)
         .then(if (hover && enabled) Modifier.background(LightGuide.selection.copy(alpha = .46f)) else Modifier)
         .then(if (enabled) Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onOpen) else Modifier)
-        .padding(horizontal = 5.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+        .padding(horizontal = 5.dp, vertical = 6.dp)) {
+        val stacked = maxWidth < 254.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, color = LightGuide.ink, fontWeight = FontWeight.SemiBold)
             if (hint.isNotBlank()) Text(hint, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
+            if (stacked && value.isNotBlank()) Text(value, style = MaterialTheme.typography.labelMedium, color = LightGuide.phosphor)
         }
-        if (value.isNotBlank()) Box(Modifier.widthIn(max = 100.dp).background(LightGuide.well,InstrumentShapes.extraSmall)
+        if (!stacked && value.isNotBlank()) Box(Modifier.widthIn(max = 104.dp).background(LightGuide.well,InstrumentShapes.extraSmall)
             .border(1.dp, LightGuide.rim, InstrumentShapes.extraSmall).padding(horizontal = 5.dp, vertical = 3.dp)) {
             Text(value, style = MaterialTheme.typography.labelSmall, color = LightGuide.phosphor, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
@@ -101,6 +132,7 @@ fun InstrumentJackRow(title: String, hint: String, value: String, onOpen: () -> 
                 contentAlignment = Alignment.Center) {
                 KeyIcon(KeyGlyph.Next, Modifier.size(12.dp), tint = LightGuide.ink)
             }
+        }
         }
     }
 }

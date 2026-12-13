@@ -16,9 +16,9 @@
     <string name="state_reconnecting">Переподключаемся…</string>
     <string name="state_waiting_network">Нет сети · VPN держим, ждём, когда сеть вернётся</string>
     <!-- Same text as LinkJudge.holdMessage (Windows). Nothing restarts while these are shown. -->
-    <string name="state_hold_jammed">Связь глушат · держим подключение</string>
-    <string name="state_hold_all_silent">Сеть есть, но серверы не отвечают · похоже, открыты только разрешённые сайты · проверяем изредка</string>
-    <string name="state_hold_all_silent_next">Сеть есть, но серверы не отвечают · похоже, открыты только разрешённые сайты · проверим снова через %1$s</string>
+    <string name="state_hold_jammed">Ответы задерживаются · держим подключение</string>
+    <string name="state_hold_all_silent">Сеть есть, но серверы не отвечают · проверяем изредка</string>
+    <string name="state_hold_all_silent_next">Сеть есть, но серверы не отвечают · проверим снова через %1$s</string>
     <string name="state_failed">Не удалось подключиться</string>
     <string name="no_profile">Конфиг не выбран</string>
     <string name="choose_profile">Выбрать конфиг</string>

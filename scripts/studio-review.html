@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: file:; media-src data: file:; base-uri 'none'; form-action 'none'">
+<title>LerNET · Студия</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--base:#11191c;--panel:#1b2527;--glass:#0b1417;--text:#f4f3e9;--hint:#b5c6c6;--line:#394849;--warm:#f6cb90;--mint:#92eace;--copper:#b27d52;font:15px/1.48 "Segoe UI",Roboto,Arial,sans-serif;background:var(--base);color:var(--text)}
+body{margin:0;background:radial-gradient(ellipse at 75% -40%,#29383a,transparent 55%),var(--base);min-height:100vh}
+button,a,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button,input,select{border-radius:7px;border:1px solid var(--line);background:#243032;min-height:39px;padding:7px 12px}
+button{transition:background .12s,transform .12s}button:active{transform:translateY(1px)}button:hover,select:hover{background:#324142}button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--warm);outline-offset:3px}input::placeholder{color:#9db1b4}
+[hidden]{display:none!important}.frame{max-width:1760px;margin:auto;padding:0 clamp(14px,3.8vw,62px)}
+.top,.brand,.controls,.focusbar,.titlebar,.row,.counts,.meta,.foot,.switch{display:flex;align-items:center;gap:12px}
+.top{justify-content:space-between;padding:20px 0 18px;border-bottom:1px solid #3d4c4a}
+.brand b{font-size:23px;letter-spacing:-.7px}.brand b span{color:var(--warm);font-weight:500}.build,.mono,.number,.size{font:12px/1.4 Consolas,monospace;letter-spacing:.04em}
+.logo{width:53px;height:40px;color:var(--warm)}.build{color:var(--hint);border-left:1px solid var(--line);padding-left:12px}
+.counts{font-size:13px;color:var(--hint);gap:20px}.counts b{display:inline-block;color:var(--mint);font-size:16px;margin-right:5px;font-weight:600}
+.controls{margin:17px 0;flex-wrap:wrap;justify-content:space-between}.switch{padding:3px;border-radius:8px;gap:3px;background:#0b1113;box-shadow:0 1px 0 #475150}
+.switch button{font-size:14px;background:none;border-color:transparent;border-radius:5px;color:var(--hint);min-height:35px;padding:6px 13px}
+.switch button:hover{color:white;background:#202d2d}.switch button[aria-pressed=true]{color:#2c281d;background:linear-gradient(115deg,#f9dfb1,#d4bd96);box-shadow:inset 0 2px 0 #faebcd,0 2px 4px #01040290;font-weight:600}
+.controls .row{flex-wrap:wrap;gap:8px}#query{background:#0b1417;width:clamp(195px,22vw,380px)}.tools select{max-width:205px;color:#dfede6}
+.work{display:grid;grid-template-columns:clamp(245px,23vw,358px) minmax(0,1fr);gap:21px;align-items:start}
+.rail{display:flex;flex-direction:column;max-height:calc(100vh - 163px);min-height:490px;border:1px solid var(--line);border-radius:13px;background:linear-gradient(135deg,#223032,#172124);overflow:hidden}
+.rail .meta{padding:13px 15px 12px;justify-content:space-between;color:var(--hint);font-size:13px;border-bottom:1px solid var(--line)}
+#list{overflow:auto;scrollbar-color:#506766 transparent;overscroll-behavior:contain;padding:7px}
+#list button{display:grid;grid-template-columns:28px 1fr auto;align-items:start;gap:9px;text-align:left;width:100%;margin-bottom:3px;padding:12px 9px;border:1px solid transparent;background:transparent;line-height:1.3}
+#list button:hover{background:#2b383a}#list button[aria-current=true]{border-color:#40655c;background:linear-gradient(125deg,#203f3c,#192d2e);box-shadow:inset 3px 0 0 var(--mint)}
+#list button[aria-current=true] .number{color:var(--mint)}#list button:focus-visible{outline-offset:-2px}
+#list b{display:block;font-weight:600;font-size:14px;overflow-wrap:anywhere}#list small{display:block;margin-top:5px;font-size:12px;color:var(--hint)}
+.number{color:#a7b0aa;padding-top:1px;text-align:right}.dot{display:block;width:7px;height:7px;background:var(--copper);border:1px solid #c99467;border-radius:50%;margin:7px 3px}
+#content{min-width:0}.panel{position:relative;overflow:hidden;border-radius:14px;border:1px solid #435355;box-shadow:inset 0 1px 0 #75868133,0 15px 40px #0002;background:linear-gradient(140deg,#253133,#1c292a 70%)}
+.caption{padding:20px 24px 18px}.titlebar{justify-content:space-between}.kicker{color:var(--mint);font-size:13px;font-weight:600}.headline{margin:6px 0 7px;font-size:clamp(23px,2.1vw,36px);letter-spacing:-.035em;font-weight:620;line-height:1.15;overflow-wrap:anywhere}
+.caption p{margin:0;max-width:81ch;color:#d4dfdc;font-size:15px}.prevnext{display:flex;gap:6px}.prevnext button{background:#182426;padding:4px;width:40px;font-size:20px;line-height:1}
+.focusbar{padding:10px 19px;justify-content:space-between;flex-wrap:wrap;border-top:1px solid #475654;background:#1a2526}.size{color:var(--hint)}
+#photo{display:flex;justify-content:center;align-items:center;gap:20px;position:relative;padding:16px;background:radial-gradient(#9fbfb914 1px,transparent 1px) 2px 2px/20px 20px,radial-gradient(ellipse at 50% 20%,#172425,#0a1215);border-top:1px solid #050a0d;box-shadow:inset 0 12px 30px #04080a50}
+.picture{width:100%;min-width:0;display:grid;gap:9px;justify-items:center;align-content:center;margin:0}
+.picture img{display:block;max-height:max(430px,calc(100svh - 470px));max-width:100%;height:auto;width:auto;border-radius:5px;object-fit:contain;filter:drop-shadow(0 10px 18px #0005)}
+#photo[data-portrait=true] .picture img{max-height:max(495px,calc(100svh - 445px))}
+#photo[data-pulse=true] .picture{max-height:170px;overflow:hidden;align-content:start}
+#photo[data-pulse=true] img{width:100%;max-height:none;object-fit:cover;object-position:top}
+.picture figcaption{color:var(--warm);font-size:12px;letter-spacing:.04em}
+#full{display:block;font-size:13px;background:#253536;min-width:125px}#photo img{cursor:zoom-in}
+.foot{font-size:12px;justify-content:space-between;flex-wrap:wrap;gap:5px;color:var(--hint);padding:11px 3px;overflow-wrap:anywhere}
+footer{padding:19px 0 24px;margin-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--hint);display:grid;gap:5px}footer b{font-weight:600;color:var(--text)}footer p{margin:0}footer a{color:var(--mint);text-decoration:none;margin-right:12px}
+#empty{text-align:center;padding:56px 10px}#mobileSelect{display:none}#viewer{position:fixed;inset:0;max-width:none;max-height:none;width:100vw;height:100dvh;background:#091215f5;border:0;padding:0;overflow:auto}
+#viewer .top{padding:10px 16px;position:sticky;top:0;background:#1d2829;z-index:2}#viewer img{display:block;margin:auto;cursor:zoom-out;max-width:none;max-height:none}#viewer .titlebar{overflow-wrap:anywhere}
+@media(min-width:1450px){#photo[data-portrait=true]{min-height:52vh}.picture img{max-height:max(500px,calc(100svh - 470px))}}
+@media(max-width:1050px){.top{flex-wrap:wrap}.work{gap:12px;grid-template-columns:236px minmax(0,1fr)}.caption{padding:16px}.controls{gap:9px}.counts{gap:12px}.tools select{max-width:160px}.controls .switch button{padding:6px 9px}}
+@media(max-width:830px){.frame{padding:0 12px}.work{display:block}.rail{display:none}#mobileSelect{display:block;width:100%;margin:0 0 10px;height:auto;padding:10px}.top{padding:14px 0 10px}.controls{margin:12px 0 8px;gap:9px}.controls .row{width:100%}.controls .switch{flex-grow:1}.controls .switch button{flex-grow:1;min-height:40px}.tools select{max-width:none;flex:1;min-width:0}#query{min-width:0;width:40%;flex-grow:1}.focusbar{gap:8px;padding:9px 12px}.caption{padding:13px}.caption p{font-size:14px}#photo{padding:10px;gap:8px}#photo:not([data-portrait=true]){flex-direction:column}.picture img{max-height:72svh}#photo[data-pulse=true] .picture{max-height:23vw}.size{display:none}.counts{font-size:12px}.brand b{font-size:21px}}
+@media(max-width:485px){.controls .row{gap:5px}.switch button{padding:6px 8px}.counts{gap:9px}.counts b{font-size:14px}.top{gap:6px}.build{font-size:11px}.brand{gap:8px}.focusbar .switch{width:100%;justify-content:stretch}.focusbar .switch button{flex-grow:1}#full{width:100%}.caption{padding:12px}.headline{font-size:22px}.controls .switch button{font-size:13px;padding:4px 5px}#photo[data-portrait=true] .picture img{max-height:68svh}}
+@media(max-width:485px){.tools select{flex:0 0 42%;min-width:132px;padding-inline:6px}#query{min-width:108px;padding-inline:8px}}
+@media(min-width:831px){#photo[data-pulse=true] .picture{max-height:210px}}
+#photo[data-peers=true]{display:grid;grid-template-columns:minmax(0,2.95fr) minmax(0,1fr)}
+#photo[data-peers=true] .picture img{width:100%;max-height:max(465px,calc(100svh - 452px))}
+#peers[aria-pressed=true]{color:var(--mint);background:#193932;border-color:#48776a}
+@media(max-width:710px){#photo[data-peers=true]{grid-template-columns:minmax(0,1fr)}#photo[data-peers=true] .picture img{max-height:62svh}}
+#openLab{background:linear-gradient(#2c4844,#1d3635);color:var(--mint);border-color:#50756d;font-weight:600;white-space:nowrap}
+#openClip{color:var(--warm);background:#262a27;display:flex;align-items:center;gap:8px;white-space:nowrap}
+#openClip svg{width:13px;height:13px}
+#clip{padding:0;border:1px solid #536462;border-radius:14px;width:min(460px,94vw);max-height:94svh;color:var(--text);background:var(--panel);box-shadow:0 18px 75px #0009}
+#clip::backdrop{background:#04090cd9}
+#clip h2{margin:0;font-size:18px}#clip .top{padding:10px 15px}
+#clip video{display:block;width:100%;height:min(68svh,880px);object-fit:contain;background:#080e10}
+#clip p{margin:0;font-size:14px;padding:12px 16px;color:var(--hint)}
+#strip{display:flex;gap:14px;padding:6px 20px;align-items:center;background:var(--glass);border-bottom:1px solid var(--line);font-size:14px}
+#strip label{white-space:nowrap}#strip output{color:var(--mint);padding-left:6px;font-variant-numeric:tabular-nums}
+#scrub{flex:1;min-width:0;margin:0;padding:0;accent-color:var(--warm);cursor:ew-resize}
+#lab{width:min(700px,94vw);max-height:92svh;padding:0;color:var(--text);background:linear-gradient(140deg,#253133,#192326);border:1px solid #536462;border-radius:14px;box-shadow:0 18px 75px #0009;overscroll-behavior:contain}
+#lab::backdrop{background:#04090cd9}
+#lab .top{padding:14px 20px;position:sticky;top:0;background:#1a2629;z-index:2}
+#lab h2,#lab p,#lab h3{margin:0}#lab h2{font-size:21px}#lab h3{font-size:18px}
+.labBody{display:grid;gap:14px;padding:20px}.labBody label{color:var(--hint);display:grid;gap:5px;font-size:14px;min-width:0}
+.labBody select{width:100%;min-width:0;max-width:100%;background:#102022;color:var(--text)}
+.labBody input[type=range]{margin:0;padding:0;width:100%;accent-color:var(--warm);cursor:ew-resize}
+.labBody .meter{display:flex;justify-content:space-between;align-items:center;color:var(--hint);gap:10px}
+.labBody output{font:600 19px Consolas,monospace;color:var(--warm)}
+.labLine{display:grid;grid-template-columns:repeat(13,1fr);gap:4px;padding-block:4px}
+.labLine i{height:8px;background:#354849;box-shadow:inset 0 2px 3px #01030580;border-radius:2px}
+.labLine i.active{background:#eebd81;box-shadow:0 0 8px #dca16124}
+.labLine i.reply{background:var(--mint)}
+.labVerdict{padding:16px;border:1px solid #435c57;border-radius:7px;box-shadow:inset 0 3px 8px #01080a8a;background:repeating-linear-gradient(#132924 0,#132924 2px,#132723 2px,#132723 4px);display:grid;gap:6px}
+.labVerdict strong{color:var(--mint);font-size:18px}.labBody small{color:var(--hint);font-size:13px}
+.labBody hr{width:100%;height:1px;background:var(--line);border:0}
+.labChoices{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:600px){.labBody{padding:13px}.labChoices{grid-template-columns:1fr}.labBody select{padding-inline:7px}#lab .top{padding:10px 12px;flex-wrap:nowrap}#lab h2{font-size:18px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head>
+<body><div class="frame"><header class="top">
+<div class="brand"><svg class="logo" viewBox="0 0 54 40" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+<rect x="1" y="1" width="52" height="38" rx="6"/><path d="M7 39l4-9h32l4 9"/><rect x="7" y="7" width="40" height="17" rx="8.5" stroke="#68827d"/>
+<g stroke="#93e9cc"><circle cx="16" cy="15.5" r="5"/><circle cx="38" cy="15.5" r="5"/><path d="M16 8v3m22 9v3M9 15h3m30 0h3"/></g></svg>
+<b>LerNET <span>Студия</span></b><span class="build">1.5.1 · studio.1</span></div>
+<div class="counts" id="counts"></div></header>
+<div class="controls"><div class="row"><div class="switch" id="source"><button data-s="picks">Обзор</button><button data-s="screens">Атлас</button><button data-s="phases">Движение</button></div>
+<div class="switch" id="platform"><button data-p="">Обе</button><button data-p="Windows">Windows</button><button data-p="Android">Android</button></div><button id="openLab">Что будет в лифте?</button>
+<button id="openClip" hidden><svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3 1L15 8L3 15Z"/></svg>Запись Android</button></div>
+<div class="row tools"><select id="area" aria-label="Область"><option value="">Все разделы</option></select><input id="query" type="search" placeholder="Найти экран" aria-label="Поиск по названию и сценарию"></div></div>
+<main class="work"><aside class="rail"><div class="meta"><span id="listname">Сценарии</span><span class="mono" id="count"></span></div><nav id="list" aria-label="Выбрать сценарий"></nav></aside>
+<div id="content"><select id="mobileSelect" aria-label="Выберите экран"></select>
+<section id="empty" class="panel" hidden><h2>Подходящих кадров нет</h2><button id="reset">Сбросить фильтры</button></section>
+<section class="panel" id="card">
+<div class="caption"><div class="titlebar"><span class="kicker" id="topic"></span><div class="prevnext"><button id="prev" aria-label="Предыдущий кадр">←</button><button id="next" aria-label="Следующий кадр">→</button></div></div>
+<h1 class="headline" id="title" aria-live="polite"></h1><p id="tip"></p></div>
+<div class="focusbar"><div class="switch" id="display"><button data-mode="new">Сейчас</button><button data-mode="old">Раньше</button><button data-mode="both">Рядом</button></div>
+<div class="switch" id="motion" hidden><button data-mode="new">Кадр 1</button><button data-mode="phase">+190 мс</button></div>
+<button id="peers" hidden aria-pressed="false">Windows + Android</button>
+<span id="pixels" class="size"></span><button id="full">Открыть 1:1</button></div>
+<div id="strip" hidden><label for="scrub"><span id="unit"></span><output id="position" for="scrub"></output></label>
+<input id="scrub" type="range" min="1" step="1"></div><div id="photo"></div></section>
+<div class="foot"><span id="evidence"></span><span id="key" class="mono"></span></div></div></main>
+<footer><p><b>О проверке.</b> Кадры Compose сняты локально с тестовыми данными. Сценарии эмулятора отмечены отдельно. Они не подтверждают скорость, доступность внешних сервисов и работу туннеля в конкретной сети.</p>
+<p>«Раньше» показывает сохранённый кадр до доработки. За время разработки могли измениться размеры окна, прокрутка, показания часов и состав тестовых данных. На большом экране выбирай кадр стрелками. Для увеличения нажми на снимок.</p>
+<p id="links"><a href="audit/screens.csv">Снимки</a><a href="audit/panels.csv">Экраны по разделам</a><a href="audit/fields.csv">Поля и диалоги</a><a href="audit/controls.csv">Все элементы</a><a href="audit/navigation.csv">Навигация</a><a href="audit/tests.csv">Результаты тестов</a></p></footer>
+</div>
+<dialog id="viewer"><div class="top"><div id="viewerTitle"></div><button id="close">Закрыть</button></div><img id="zoom" alt=""></dialog>
+<dialog id="clip" aria-labelledby="clipTitle">
+<div class="top"><h2 id="clipTitle">LerNET на Android 13</h2><button id="closeClip">Закрыть</button></div>
+<video id="film" controls muted playsinline preload="none" aria-describedby="clipDescription"></video>
+<p id="clipDescription">Демо в авиарежиме. Перематываем «Ленту связи», находим DNS через поиск, меняем последнюю цифру адреса и возвращаем её обратным движением.</p>
+</dialog>
+<dialog id="lab" aria-labelledby="labTitle">
+<div class="top"><h2 id="labTitle">Что сделает LerNET?</h2><button id="closeLab">Закрыть</button></div>
+<div class="labBody">
+<small>Офлайн-стенд обзора. Ответы рассчитаны библиотекой из сборки. Твои настройки и подключения не меняются.</small>
+<h3>01　Лифт и запасная кассета</h3>
+<div class="labChoices">
+<label>Исходная сеть<select id="age"><option value="-1">Сеть пропала</option><option value="2">Вернулась 2 с назад</option><option value="20">Доступна 20 с</option></select></label>
+<label>План Б<select id="reserve"><option value="1">Есть запасной выход</option><option value="0">Только текущий</option></select></label>
+</div>
+<label>Что известно о соединении<select id="fault"><option value="failed">Две проверки без ответа</option><option value="unproven">Есть только признак задержки</option><option value="core">Ядро остановилось впервые</option><option value="again">Ядро остановилось повторно</option></select></label>
+<div class="labVerdict" aria-live="polite"><strong id="action"></strong><p id="word"></p><small id="why"></small></div>
+<hr>
+<h3>02　После минуты простоя</h3>
+<label>Что передали приложения<select id="pattern"><option value="silent">2 КБ без ответа</option><option value="replied">2 КБ с ответом на третьей секунде</option><option value="small">Только 120 байт</option><option value="idle">Ничего</option></select></label>
+<div><div class="meter"><label for="elapsed">Время с начала примера</label><output id="seconds" for="elapsed"></output></div>
+<div class="labLine" id="labLine" aria-hidden="true"></div>
+<input id="elapsed" type="range" min="0" max="12" value="5" step="1"></div>
+<div class="labVerdict" aria-live="polite"><strong id="check"></strong><p id="explain"></p></div>
+<small>Это два отдельных опыта. Во втором показана дополнительная проверка молчания при стандартных порогах, без других проверок и ограничений на их частоту. Время настоящего переключения зависит от сети, разрешений и ответа запасного выхода.</small>
+</div></dialog>
+<script>
+const data=/*DATA*/null;
+const el=id=>document.getElementById(id);
+if(data.clip){
+ const viewer=el('clip'), film=el('film');
+ el('openClip').hidden=false;
+ el('openClip').onclick=()=>{
+  viewer.showModal();
+  if(!film.hasAttribute('src'))film.src=data.clip;
+  else film.currentTime=0;
+  film.play().catch(()=>{});
+ };
+ el('closeClip').onclick=()=>viewer.close();
+ viewer.onclose=()=>film.pause();
+}
+function decide(){
+ const age=el('age').value, reserve=el('reserve').value, fault=el('fault').value;
+ const item=data.cases.find(x=>x.kind==='decision'&&x.seconds===age&&x.alternative===reserve&&x.sample===fault);
+ const labels={WAIT_FOR_NETWORK:'Дождаться сети',HOLD:'Оставить текущий выход',SWITCH_NOW:'Проверить запасной выход',RETRY_SAME:'Повторить запуск с той же кассетой'};
+ el('action').textContent=labels[item.result];
+ el('word').textContent=item.message;
+ el('why').textContent=item.result==='WAIT_FOR_NETWORK'?'Без исходной сети неудачный запрос ничего не говорит о кассете.':
+ item.result==='SWITCH_NOW'?'Новая кассета должна ответить на проверку. До этого подтверждённой замены нет.':
+ fault==='unproven'?'Одной задержки недостаточно для смены выхода.':
+ age==='2'?'Сеть только что вернулась. Ей даётся время на восстановление.':
+ reserve==='0'?'Другой выход не выбран.':'При первом сбое ядра сначала повторяется запуск.';
+ const sample=el('pattern').value,t=el('elapsed').value;
+ const tick=data.cases.find(x=>x.kind==='timer'&&x.seconds===t&&x.sample===sample);
+ const reply=tick.message.endsWith('/ 1');
+ el('seconds').textContent=t+' с';
+ el('labLine').replaceChildren(...Array.from({length:13},(_,j)=>{
+  const lamp=document.createElement('i');if(j<=+t)lamp.className=reply&&j>=3?'reply':'active';return lamp
+ }));
+ el('check').textContent=tick.result==='SILENCE'?'Пора проверить выход':reply?'Ответ получен':'Дополнительная проверка не нужна';
+ el('explain').textContent=tick.result==='SILENCE'?'Есть 2 КБ отправки и восемь секунд ожидания. Начинается проверка. Автоматической смены на этом шаге нет.':
+ reply?'Ответ сбросил ожидание. Если снова передать данные, время будет отсчитываться заново.':
+ sample==='idle'?'Когда приложения ничего не отправляют, тишина ожидаема.':sample==='small'?'120 байт ниже порога 1 500 байт. Короткий служебный обмен не запускает эту проверку.':
+ 'Считается время после отправки. Минута простоя не прибавляется. Порог ожидания в этом примере — восемь секунд.';
+}
+el('openLab').onclick=()=>{decide();el('lab').showModal();el('lab').scrollTo(0,0)};
+el('closeLab').onclick=()=>el('lab').close();
+el('lab').addEventListener('input',decide);
+const testData=data.tests, items=data.items;
+const state={s:'picks',p:'',mode:'new',index:0,listing:[]};
+const frames=i=>/\/tape\/(?:all|radio)-\d+$|edge-\d+$|\/pulse-[ab]$|\/cassette-touch\/|\/radio-motion\/\d+$|\/light-guide-preview\/.*-\d+$/i.test(i.key);
+const fmt=x=>String(x).padStart(2,'0');
+const keyText=s=>s.toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/[-_\/]+/g,' ');
+const count=(n,label)=>{const a=document.createElement('span'),b=document.createElement('b');b.textContent=n;a.append(b,document.createTextNode(label));el('counts').append(a)};
+if(data.draft)count('Черновик','');
+count(items.filter(i=>i.tip).length,'в обзоре');
+count(items.filter(i=>i.old).length,'пар кадров');
+if(!data.draft)count(testData.passed.toLocaleString('ru-RU'),'тестов прошли');
+if(data.compact){el('source').hidden=true;el('links').hidden=true}
+const selectedGroup=(id,attr,val)=>el(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[attr]===val)));
+for(const name of [...new Set(items.map(i=>i.area))].sort((a,b)=>a.localeCompare(b,'ru')))el('area').add(new Option(name,name));
+function pickMode(m){
+ const i=state.listing[state.index];if(!i)return;
+ const peer=i.peer&&items.find(other=>other.key===i.peer);
+ if((m==='both'||m==='old')&&!i.old||m==='phase'&&!i.phase||m==='peers'&&!peer)m='new';
+ el('peers').hidden=!peer;el('peers').setAttribute('aria-pressed',String(m==='peers'));
+ state.mode=m;selectedGroup('display','mode',m);selectedGroup('motion','mode',m);
+ el('display').hidden=!i.old;el('motion').hidden=!i.phase;
+ el('strip').hidden=!i.strip||m!=='new';
+ el('key').textContent=i.key;
+ const plate=el('photo');plate.dataset.portrait=String(i.height>i.width);plate.dataset.pulse=String(!!i.phase);plate.replaceChildren();
+ plate.dataset.peers=String(m==='peers');
+ function add(src,caption,title=i.title){
+  const fig=document.createElement('figure');fig.className='picture';
+  if(m==='both'||m==='peers'){const tag=document.createElement('figcaption');tag.textContent=caption;fig.append(tag)}
+  const img=new Image();img.alt=title+' · '+caption;img.src=src;img.decoding='async';img.onclick=()=>openFull(img);
+  img.tabIndex=0;img.setAttribute('role','button');img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openFull(img)}};
+  fig.append(img);plate.append(fig)
+ }
+ if(m==='peers'){
+  const duo=i.platform==='Windows'?[i,peer]:[peer,i];
+  for(const member of duo)add(member.image,member.platform,member.title);
+  el('pixels').textContent='';el('evidence').textContent='Compose Desktop и Android · тестовые данные';return
+ }
+ if(m==='old'||m==='both')add(i.old,'Раньше');
+ if(m!=='old')add(m==='phase'?i.phase:i.image,m==='phase'?'Вторая фаза':'Сейчас');
+ if(!el('strip').hidden){
+  const scrub=el('scrub'),picture=plate.querySelector('img');
+  el('unit').textContent=i.stripName;
+  scrub.max=i.strip.length;scrub.value=i.initial+1;
+  scrub.oninput=()=>{
+   const [src,key]=i.strip[Number(scrub.value)-1];
+   const value=scrub.value+' / '+scrub.max;
+   picture.src=src;picture.alt=i.title+' · '+value;
+   el('key').textContent=key;el('position').textContent=value;
+   scrub.setAttribute('aria-valuetext',i.stripName+' '+value);
+  };
+  scrub.oninput()
+ }
+ el('pixels').textContent=m==='old'?i.oldsize:i.width+' × '+i.height;
+ el('evidence').textContent=i.device?'Запуск в эмуляторе Android':m==='old'?'Сохранённый исходный кадр':i.platform==='Android'?'Compose · Robolectric · тестовые данные':i.packaged?'Библиотеки из ZIP · тестовые данные':'Compose Desktop · тестовые данные';
+}
+function openFull(img){
+ if(!img)return;
+ el('zoom').src=img.src;el('zoom').alt=img.alt;el('viewerTitle').textContent=img.alt;
+ el('viewer').showModal();el('viewer').scrollTo(0,0)
+}
+function select(index,scroll=true){
+ const len=state.listing.length;if(!len)return;
+ state.index=(index+len)%len;const i=state.listing[state.index];
+ el('mobileSelect').value=String(state.index);
+ for(const b of el('list').children)b.setAttribute('aria-current',String(+b.dataset.i===state.index));
+ const button=el('list').children[state.index];
+ if(scroll&&button){
+  const list=el('list'),r=list.getBoundingClientRect(),b=button.getBoundingClientRect();
+  if(b.top<r.top)list.scrollTop-=r.top-b.top+8;else if(b.bottom>r.bottom)list.scrollTop+=b.bottom-r.bottom+8
+ }
+ el('topic').textContent=fmt(state.index+1)+' / '+fmt(len)+'    ·    '+i.platform+'    /    '+i.area;
+ el('title').textContent=i.title;
+ el('tip').textContent=i.tip||(i.device?'Экран приложения на изолированном Android.':'');
+ el('key').textContent=i.key;
+ el('prev').disabled=el('next').disabled=len<2;
+ pickMode(!i.strip&&['both','peers'].includes(state.mode)?state.mode:'new');
+}
+function list(){
+ const words=keyText(el('query').value).split(/\s+/).filter(Boolean);
+ selectedGroup('source','s',state.s);selectedGroup('platform','p',state.p);
+ state.listing=items.filter(i=>(data.compact||(state.s==='picks'?i.tip:frames(i)===(state.s==='phases')))&&(!state.p||i.platform===state.p)
+  &&(!el('area').value||el('area').value===i.area)&&words.every(w=>keyText([i.title,i.platform,i.area,i.tip,i.key].join(' ')).includes(w)));
+ if(state.s!=='picks')state.listing.sort((a,b)=>(a.area+a.key).localeCompare(b.area+b.key,'ru',{numeric:true}));
+ const n=state.listing.length;el('count').textContent=String(n);
+ el('listname').textContent=state.s==='picks'?'Сценарии':state.s==='phases'?'Кадры движения':'Экраны и состояния';
+ el('card').hidden=el('mobileSelect').hidden=!n;el('empty').hidden=!!n;
+ el('evidence').textContent=el('key').textContent='';
+ el('list').replaceChildren();el('mobileSelect').replaceChildren();
+ for(const [j,i] of state.listing.entries()){
+  const b=document.createElement('button');b.dataset.i=j;b.onclick=()=>select(j,false);
+  const number=document.createElement('span');number.className='number';number.textContent=fmt(j+1);
+  const text=document.createElement('div'),name=document.createElement('b'),sub=document.createElement('small');name.textContent=i.title;sub.textContent=i.platform+' · '+i.area;
+  text.append(name,sub);b.append(number,text);if(i.old){const pin=document.createElement('span');pin.className='dot';pin.title='Есть исходный кадр';b.append(pin)}
+  el('list').append(b);
+  el('mobileSelect').add(new Option(fmt(j+1)+' · '+i.platform+' · '+i.title,j));
+ }
+ el('list').scrollTop=0;select(0,false)
+}
+el('area').onchange=el('query').oninput=list;
+el('peers').onclick=()=>pickMode(state.mode==='peers'?'new':'peers');
+el('mobileSelect').onchange=()=>select(+el('mobileSelect').value);
+document.querySelectorAll('button[data-mode]').forEach(b=>b.onclick=()=>pickMode(b.dataset.mode));
+document.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>{state.p=b.dataset.p;list()});
+document.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{state.s=b.dataset.s;el('area').value='';el('query').value='';list()});
+el('reset').onclick=()=>{state.p='';el('area').value=el('query').value='';list()};
+el('prev').onclick=()=>select(state.index-1);el('next').onclick=()=>select(state.index+1);
+el('full').onclick=()=>openFull(el('photo').querySelector(state.mode==='peers'&&state.listing[state.index].platform==='Windows'?'figure:first-child img':'figure:last-child img'));
+el('close').onclick=el('zoom').onclick=()=>el('viewer').close();
+document.addEventListener('keydown',e=>{if(el('viewer').open||el('lab').open||el('clip').open||e.altKey||e.ctrlKey||e.metaKey||e.target.matches('input,select'))return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();select(state.index+(e.key==='ArrowRight'?1:-1))}});
+list();if(innerWidth>710)pickMode('peers')
+</script></body></html>

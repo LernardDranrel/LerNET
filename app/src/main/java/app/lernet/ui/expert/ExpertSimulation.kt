@@ -212,7 +212,9 @@ internal fun ExpertSimulation(
                 networkObserved = true
             }
             SimulationField(domain, { domain = it }, R.string.expert_simulation_domain, inputLocked)
-            SimulationField(address, { address = it }, R.string.expert_simulation_ip, inputLocked)
+            if (inputLocked) SimulationField(address, {}, R.string.expert_simulation_ip, true)
+            else app.lernet.ui.controls.NetworkHostField(stringResource(R.string.expert_simulation_ip),
+                address, { address = it }, numericOnly = true)
             SimulationField(packageName, { packageName = it }, R.string.expert_simulation_package, inputLocked)
             SimulationField(processName, { processName = it }, R.string.expert_simulation_process, inputLocked)
             if (!inputLocked) {
@@ -222,17 +224,21 @@ internal fun ExpertSimulation(
                 val countryTitle = country.ifBlank { stringResource(R.string.expert_value_unknown) }
                 Text(stringResource(R.string.expert_simulation_country) + ": " + countryTitle)
             }
-            SimulationField(sourceIp, { sourceIp = it }, R.string.expert_simulation_source_ip, inputLocked)
-            SimulationField(sourcePort, { sourcePort = it }, R.string.expert_simulation_source_port, inputLocked)
-            if (!validSourcePort) ExpertHint(R.string.expert_invalid_port)
-            if (!validAddresses) Text(stringResource(R.string.expert_simulation_invalid_ip), color = MaterialTheme.colorScheme.error)
+            if (inputLocked) {
+                SimulationField(sourceIp, {}, R.string.expert_simulation_source_ip, true)
+                SimulationField(sourcePort, {}, R.string.expert_simulation_source_port, true)
+            } else {
+                app.lernet.ui.controls.NetworkHostField(stringResource(R.string.expert_simulation_source_ip),
+                    sourceIp, { sourceIp = it }, numericOnly = true)
+                app.lernet.ui.controls.InstrumentNumberField(stringResource(R.string.expert_simulation_source_port),
+                    sourcePort, { sourcePort = it }, 1..65535, blankIsUnknown = true)
+            }
             SimulationChoice(protocol, { protocol = it }, R.string.expert_simulation_protocol,
                 listOf(null, "tls", "http", "quic", "dns", "ssh", "bittorrent"), inputLocked)
             ExpertHint(R.string.expert_simulation_country_hint)
-            InstrumentField(
-                port, { port = it }, label = { Text(stringResource(R.string.expert_simulation_port)) },
-                singleLine = true, isError = !validPort, enabled = !inputLocked, modifier = Modifier.fillMaxWidth()
-            )
+            if (inputLocked) SimulationField(port, {}, R.string.expert_simulation_port, true)
+            else app.lernet.ui.controls.InstrumentNumberField(stringResource(R.string.expert_simulation_port),
+                port, { port = it }, 1..65535, blankIsUnknown = true)
             SimulationChoice(network, { network = it }, R.string.expert_flow_transport_label, listOf(null, "tcp", "udp", "icmp"), inputLocked)
         }
         if (!editorOpen && (!validPort || !validSourcePort || !validAddresses)) Text(

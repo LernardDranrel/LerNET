@@ -14,6 +14,8 @@ object JournalWords {
     const val BADGE_VPN = "VPN"
     const val BADGE_DIRECT = "напрямую"
     const val BADGE_BLOCK = "запрет"
+    const val BADGE_UNKNOWN = "неизвестно"
+    const val UNKNOWN_ROUTE = "Нет данных о маршруте"
     const val WHERE = "Куда"
     const val SITE = "Сайт"
     const val HOW = "Как"

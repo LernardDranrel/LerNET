@@ -36,7 +36,7 @@ class ProxiedReplies {
             }
             val sentBefore = sent[row.id] ?: 0L
             if (row.uplink > sentBefore) uplinkTotal += row.uplink - sentBefore
-            if (row.status == LiveConnStatus.CLOSED) {
+            if (row.status != LiveConnStatus.OPEN) {
                 seen.remove(row.id)
                 sent.remove(row.id)
             } else {

@@ -30,10 +30,12 @@ import java.util.prefs.Preferences
 internal var desktopDiagnostic: (String) -> Unit = {}
 
 internal object DesktopUpdates {
-    private val preferences by lazy { Preferences.userRoot().node("app/lernet/updates") }
+    internal fun preferencesKey(studio: Boolean): String =
+        if (studio) "app/lernet/studio/updates" else "app/lernet/updates"
+    private val preferences by lazy { Preferences.userRoot().node(preferencesKey(DesktopStore.studioPreview)) }
     private val version by lazy { DesktopUpdates::class.java.getResourceAsStream("/lernet-version.txt")!!.bufferedReader().use { it.readText().trim() } }
     val monitor by lazy { UpdateMonitor(version,
-        { preferences.getBoolean("automatic", true) }, { preferences.putBoolean("automatic", it) },
+        { preferences.getBoolean("automatic", !DesktopStore.studioPreview) }, { preferences.putBoolean("automatic", it) },
         { preferences.getLong("lastCheck", 0) }, { preferences.putLong("lastCheck", it) },
         note = { desktopDiagnostic(it) }) }
     val installed: Boolean by lazy {
@@ -112,7 +114,9 @@ internal fun DesktopUpdatePrompt() {
         InstrumentDialog(onDismissRequest = { dismissed = release.version },
             title = { Text("Доступен LerNET v${release.version}") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (DesktopUpdates.installed)
+                Text(if (DesktopStore.studioPreview)
+                    "Это выпуск основной версии. У Студии отдельная библиотека. Обновить её основным выпуском нельзя."
+                else if (DesktopUpdates.installed)
                     "Установщик обновит приложение и сохранит ваши конфиги. При обновлении VPN временно отключится."
                     else "Вы используете портативную версию. Скачайте новый ZIP на странице релиза, выйдите из LerNET через меню в трее и замените файлы. Конфиги сохранятся.")
                 DesktopUpdateActions(release)
@@ -128,6 +132,8 @@ internal fun DesktopUpdateCard() {
     val scope = rememberCoroutineScope()
     // The phone's two rows: the daily check as a switch, then the status with «Проверить сейчас».
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (DesktopStore.studioPreview) Text("Студия хранит настройки отдельно. Проверка показывает выпуски основной версии.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         SettingsSwitch(app.lernet.engine.text.SettingsWords.UPDATES, "", state.automatic, monitor::automatic)
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(state.message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -147,7 +153,7 @@ private fun DesktopUpdateActions(release: ClientRelease) {
     var message by remember { mutableStateOf("") }
     val asset = release.windowsInstaller()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (asset != null && DesktopUpdates.installed) InstrumentCommand(enabled = !downloading, onClick = {
+        if (asset != null && !DesktopStore.studioPreview && DesktopUpdates.installed) InstrumentCommand(enabled = !downloading, onClick = {
             downloading = true; message = ""
             scope.launch {
                 try {

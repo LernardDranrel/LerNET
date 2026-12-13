@@ -37,7 +37,8 @@ class TunnelProbeSchedule(
 
     private var trafficSeen = false
     private var lastReplyCounter = 0L
-    private var lastReplyAt = 0L
+    private var waitingSince: Long? = null
+    private var lastUplink = 0L
     private var upAtLastReply = 0L
 
     val failureCount: Int get() = failures
@@ -93,17 +94,25 @@ class TunnelProbeSchedule(
      * (proxied reply count, or the tunnel's received bytes when per-connection data is missing).
      */
     fun onTraffic(nowMs: Long, uplinkTotal: Long, replyCounter: Long) {
-        if (!trafficSeen || replyCounter > lastReplyCounter || uplinkTotal < upAtLastReply) {
+        val reset = !trafficSeen || replyCounter != lastReplyCounter || uplinkTotal < lastUplink
+        lastUplink = uplinkTotal
+        if (reset) {
             trafficSeen = true
             lastReplyCounter = replyCounter
-            lastReplyAt = nowMs
+            waitingSince = null
             upAtLastReply = uplinkTotal
+            // A budget-deferred silence check has lost its premise. Other reasons still stand.
+            if (nextReason == Reason.SILENCE && nextAt != null) {
+                nextAt = null
+                nextReason = null
+            }
             return
         }
         val unanswered = uplinkTotal - upAtLastReply
-        if (unanswered >= minUnansweredUpBytes && nowMs - lastReplyAt >= silenceMs &&
-            nowMs >= cooldownUntil && !inFlight && nextAt == null
-        ) {
+        if (unanswered < minUnansweredUpBytes) return
+        // Do not bill time spent idle to the first upload after a quiet interval.
+        val since = waitingSince?.takeIf { it <= nowMs } ?: nowMs.also { waitingSince = it }
+        if (nowMs - since >= silenceMs && nowMs >= cooldownUntil && !inFlight && nextAt == null) {
             plan(nowMs, Reason.SILENCE)
         }
     }

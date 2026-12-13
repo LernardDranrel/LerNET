@@ -34,7 +34,7 @@ android {
         manifestPlaceholders["lernetAppLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 147
+        versionCode = 148
         versionName = buildLabel
         buildConfigField("String", "GIT_SHA", "\"${gitHeadSha()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -66,15 +66,24 @@ android {
             isMinifyEnabled = false
             val isolatedPreview = providers.gradleProperty("lernetIsolatedPreview").orNull == "true"
             val cassettePreview = isolatedPreview && providers.gradleProperty("lernetPreviewChannel").orNull == "cassette"
-            if (cassettePreview && providers.gradleProperty("lernetUniversalPreview").orNull == "true") {
+            val tapePreview = isolatedPreview && providers.gradleProperty("lernetPreviewChannel").orNull == "tape"
+            val studioPreview = isolatedPreview && providers.gradleProperty("lernetPreviewChannel").orNull == "studio"
+            if ((cassettePreview || tapePreview || studioPreview) && providers.gradleProperty("lernetUniversalPreview").orNull == "true") {
                 ndk.abiFilters += listOf("arm64-v8a", "x86_64")
             }
             applicationIdSuffix = when {
+                studioPreview -> ".preview.studio"
+                tapePreview -> ".preview.tape"
                 cassettePreview -> ".preview.cassette"
                 isolatedPreview -> ".preview.network"
                 else -> ".debug"
             }
-            if (isolatedPreview) manifestPlaceholders["lernetAppLabel"] = if (cassettePreview) "LerNET Кассеты" else "LerNET Preview"
+            if (isolatedPreview) manifestPlaceholders["lernetAppLabel"] = when {
+                studioPreview -> "LerNET Студия"
+                tapePreview -> "LerNET Лента"
+                cassettePreview -> "LerNET Кассеты"
+                else -> "LerNET Preview"
+            }
         }
         release {
             isMinifyEnabled = false

@@ -180,14 +180,20 @@ class DesktopStore(private val directory: Path = defaultDirectory()) {
     companion object {
         internal val cassettePreview: Boolean get() = java.lang.Boolean.getBoolean("lernet.preview") &&
             System.getProperty("lernet.preview.channel") == "cassette"
+        internal val tapePreview: Boolean get() = java.lang.Boolean.getBoolean("lernet.preview") &&
+            System.getProperty("lernet.preview.channel") == "tape"
+        internal val studioPreview: Boolean get() = java.lang.Boolean.getBoolean("lernet.preview") &&
+            System.getProperty("lernet.preview.channel") == "studio"
 
         internal fun initialState(): StoredState =
-            if (cassettePreview) StoredState(mode = "PROXY", autostart = false) else StoredState()
+            if (cassettePreview || tapePreview || studioPreview) StoredState(mode = "PROXY", autostart = false) else StoredState()
 
         fun defaultDirectory(): Path = Path.of(
             System.getenv("APPDATA")?.takeIf { it.isNotBlank() }
                 ?: Path.of(System.getProperty("user.home"), "AppData", "Roaming").toString(),
             when {
+                studioPreview -> "LerNET Studio Preview"
+                tapePreview -> "LerNET Tape Preview"
                 cassettePreview -> "LerNET Cassette Preview"
                 java.lang.Boolean.getBoolean("lernet.preview") -> "LerNET Preview"
                 else -> "LerNET"

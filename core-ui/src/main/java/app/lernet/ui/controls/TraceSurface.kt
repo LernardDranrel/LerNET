@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,6 +67,7 @@ fun TraceSurface(onBack: () -> Unit, onJournal: () -> Unit, content: @Composable
 @Composable
 private fun ServerTrace(hops: List<RouteMapHop>, revision: Int, onJournal: () -> Unit, loaded: (List<RouteMapHop>) -> Unit) {
     var importing by remember { mutableStateOf(false) }
+    var guide by rememberSaveable { mutableStateOf(false) }
     val commands = listOf(
         InstrumentAction(if (hops.isEmpty()) "Вставить трассу" else "Заменить трассу", { importing = true }, tag = "trace_import"),
         InstrumentAction("Журнал трафика", onJournal, tag = "trace_exit_journal"),
@@ -76,9 +78,31 @@ private fun ServerTrace(hops: List<RouteMapHop>, revision: Int, onJournal: () ->
             Text("Вставьте результат traceroute или tracert, выполненного на VPN-сервере.",
                 style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted)
             InstrumentActions(commands)
+            InstrumentJackRow("Как читать трассу", "Номер перехода, адрес и время ответа", if (guide) "Свернуть" else "Пример",
+                { guide = !guide }, Modifier.testTag("trace_guide"))
+            if (guide) {
+                Column(Modifier.fillMaxWidth().phosphorDisplay().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("ПРИМЕР", color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
+                    for ((number, address, delay) in listOf(Triple("1", "192.0.2.1", "2 мс"),
+                        Triple("2", "∗   ∗   ∗", "—"), Triple("3", "192.0.2.42", "18 мс"))) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(number, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
+                            Text(address, Modifier.weight(1f), color = LightGuide.phosphor,
+                                style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                            Text(delay, style = MaterialTheme.typography.bodySmall, color = LightGuide.ink)
+                        }
+                    }
+                }
+                Text("Второй узел не ответил, а третий доступен. Звёздочки сами по себе не доказывают обрыв пути. Время указано от начала трассы.",
+                    style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted)
+            }
         }
     } else {
-        key(revision) { RouteWorldMap(hops, target = "Трасса с сервера", origin = "Измерение на выходе VPN") }
+        val addresses = hops.count { it.ip != null }
+        Text("Переходов · " + hops.size + "     С адресом · " + addresses + "     Без ответа · " + (hops.size - addresses),
+            Modifier.testTag("trace_hops_summary"), style = MaterialTheme.typography.labelLarge, color = LightGuide.phosphor)
+        key(revision) { RouteWorldMap(hops, target = "Трасса с сервера", origin = "Из вставленной трассы") }
         InstrumentActions(commands)
     }
     if (importing) {

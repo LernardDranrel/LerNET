@@ -26,6 +26,7 @@ data class DrawerActions(
     val onSelectFolder: (String) -> Unit = {},
     val onFolderSettings: (String, Boolean, app.lernet.config.model.FolderConnection) -> Unit = { _, _, _ -> },
     val boostRuntime: app.lernet.engine.boost.BoostRuntime? = null,
+    val subscriptionEntry: (String) -> app.lernet.config.subscription.SubscriptionEntry? = { null },
 ) {
     fun openProfile(id: String) {
         if (managementOnly) onConfig(id) else onSelect(id)

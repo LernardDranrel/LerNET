@@ -39,7 +39,7 @@ class LinkJudgeTest {
 
     @Test fun holdTextsArePlainAndPolite() {
         val jammed = LinkJudge.holdMessage(LinkHold.JAMMED)
-        assertTrue(jammed.startsWith("Связь глушат"))
+        assertTrue(jammed.startsWith("Ответы задерживаются"))
         val silent = LinkJudge.holdMessage(LinkHold.ALL_SILENT, "2 мин")
         assertTrue(silent.contains("Сеть есть, но серверы не отвечают"))
         assertTrue(silent.endsWith("проверим снова через 2\u00A0мин"))

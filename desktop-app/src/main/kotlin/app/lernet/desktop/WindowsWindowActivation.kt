@@ -14,8 +14,11 @@ internal object WindowsWindowActivation {
     }
     private val windows get() = System.getProperty("os.name").startsWith("Windows")
 
+    internal fun instanceRoot(local: String?, profile: Path): Path =
+        local?.takeIf { it.isNotBlank() }?.let { Path.of(it).resolve(profile.fileName) } ?: profile
+
     fun directory(): Path {
-        val local = System.getenv("LOCALAPPDATA")?.let { Path.of(it, "LerNET") } ?: DesktopStore.defaultDirectory()
+        val local = instanceRoot(System.getenv("LOCALAPPDATA"), DesktopStore.defaultDirectory())
         val session = IntByReference()
         if (windows) {
             check(Native.load("kernel32", SessionApi::class.java).ProcessIdToSessionId(ProcessHandle.current().pid().toInt(), session)) {

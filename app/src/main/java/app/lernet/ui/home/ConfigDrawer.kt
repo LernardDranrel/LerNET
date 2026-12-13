@@ -50,7 +50,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import app.lernet.ui.controls.InstrumentField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -82,7 +82,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -101,7 +100,8 @@ import app.lernet.R
 import app.lernet.config.subscription.SubscriptionFolders
 import app.lernet.config.model.Group
 import app.lernet.config.model.Profile
-import app.lernet.ui.components.LerNetLogo
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.theme.LerNetDimens
 import kotlinx.coroutines.delay
@@ -136,6 +136,23 @@ fun ConfigDrawer(
     header: @Composable () -> Unit = {},
 ) {
     var editingId by remember { mutableStateOf<String?>(null) }
+    var comparing by remember { mutableStateOf<String?>(null) }
+    val compare: ((String) -> Unit)? = if (profiles.size > 1) ({ comparing = it }) else null
+    comparing?.let { origin ->
+        val slots = remember(profiles, groups) {
+            val folders = groups.flatMap { group -> group.profileIds.map { it to group.name } }.toMap()
+            profiles.map { profile ->
+                val outbound = profile.selectedOutbound()
+                app.lernet.ui.controls.ComparisonSlot(profile.id, profile.name, folders[profile.id] ?: "Без папки",
+                    outbound?.type?.uppercase().orEmpty()) {
+                    app.lernet.config.model.ProfileFacts.of(outbound, profile.outbounds.size, profile.modeOverride,
+                        profile.dnsPolicy.name, !profile.dnsJson.isNullOrBlank(), !profile.extensionsJson.isNullOrBlank(),
+                        SubscriptionFolders.owned(profile.subscriptionUrl))
+                }
+            }
+        }
+        app.lernet.ui.controls.CompareProfiles(origin, slots) { comparing = null }
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var requestSearchFocus by remember { mutableStateOf(false) }
@@ -429,16 +446,17 @@ fun ConfigDrawer(
             }
             HorizontalDivider(color = LightGuide.outlineMuted)
             if (profiles.isEmpty() && groups.isEmpty()) {
-                EmptyProfiles(Modifier.weight(1f))
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(LerNetDimens.screenPadding)) {
+                    app.lernet.ui.controls.EmptySignalPanel(stringResource(R.string.empty_profiles),
+                        stringResource(R.string.empty_profiles_body), Modifier.testTag("library_empty"),
+                        stringResource(R.string.drawer_new_profile), actions.onImport, media = true)
+                }
             } else if (filteredProfiles.isEmpty() && groups.none { it.name.contains(query, ignoreCase = true) }) {
-                Text(
-                    stringResource(R.string.search_profiles_empty),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(LerNetDimens.screenPadding),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(LerNetDimens.screenPadding)) {
+                    app.lernet.ui.controls.EmptySignalPanel(stringResource(R.string.search_profiles_empty),
+                        "Попробуй часть названия кассеты или папки.", Modifier.testTag("library_empty_filter"),
+                        "Сбросить поиск", ::finishSearch, media = true)
+                }
             } else {
                 val grouped = groups.flatMap { it.profileIds }.toSet()
                 val ungrouped = filteredProfiles.filter { it.id !in grouped }
@@ -542,7 +560,7 @@ fun ConfigDrawer(
                                     Box(Modifier.animateItem().padding(start = 48.dp)) {
                                         ProfileDrawerItem(
                                             profile, group.name, activeFolderId == null && profile.id == activeProfileId, actions,
-                                            siblings = group.profileIds, folderId = group.id,
+                                            siblings = group.profileIds, folderId = group.id, compare = compare,
                                             assignedCountry = group.connection.countries[profile.id],
                                             rename = RenameHooks(
                                                 editing = profile.id == editingId,
@@ -623,7 +641,7 @@ fun ConfigDrawer(
                         Box(Modifier.animateItem()) {
                             ProfileDrawerItem(
                                 profile = profile,
-                                siblings = ungroupedOrder, folderId = null,
+                                siblings = ungroupedOrder, folderId = null, compare = compare,
                                 selected = activeFolderId == null && profile.id == activeProfileId,
                                 actions = actions,
                                 rename = RenameHooks(
@@ -754,6 +772,11 @@ private fun FolderHeader(
     choosingSource: Boolean,
 ) {
     var menu by remember { mutableStateOf(false) }
+    var subscriptionInfo by remember(group.id) { mutableStateOf(false) }
+    if (subscriptionInfo) group.subscriptionUrl?.let { url ->
+        app.lernet.ui.controls.SubscriptionDetails(group.name, url, group.profileIds.size, actions.subscriptionEntry,
+            actions.onRefreshSubscription) { subscriptionInfo = false }
+    }
     LibraryObjectRow(
         modifier = Modifier.fillMaxWidth().onGloballyPositioned { onBounds(it.boundsInRoot()) }.testTag("library_folder_" + group.id)
             .clickable(enabled = !choosingSource || group.profileIds.isNotEmpty(), onClick = onActivate),
@@ -803,6 +826,10 @@ private fun FolderHeader(
                                 onClick = { menu = false; actions.onProbe(group.profileIds) })
                         }
                         if (SubscriptionFolders.owned(group.subscriptionUrl)) {
+                            InstrumentMenuItem(text = { Text("Сведения о подписке") }, onClick = {
+                                menu = false
+                                subscriptionInfo = true
+                            })
                             InstrumentMenuItem(text = { Text(stringResource(R.string.expert_subscription_refresh)) }, onClick = {
                                 menu = false
                                 group.subscriptionUrl?.let(actions.onRefreshSubscription)
@@ -886,25 +913,6 @@ private fun BoxScope.DropGuide(visible: Boolean, after: Boolean) {
 }
 
 @Composable
-private fun EmptyProfiles(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        LerNetLogo(size = 48.dp)
-        Text(stringResource(R.string.empty_profiles), style = MaterialTheme.typography.titleMedium)
-        Text(
-            stringResource(R.string.empty_profiles_body),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
-}
-
-@Composable
 private fun ProfileDrawerItem(
     profile: Profile,
     location: String = "Без папки",
@@ -912,6 +920,7 @@ private fun ProfileDrawerItem(
     actions: DrawerActions,
     siblings: List<String>,
     folderId: String?,
+    compare: ((String) -> Unit)?,
     rename: RenameHooks,
     assignedCountry: String? = null,
     probe: ProfileProbe?,
@@ -950,7 +959,7 @@ private fun ProfileDrawerItem(
             ProfileActionBlock(profile, selected, assignedCountry, check, probe?.budgetWaitMs != null, moving, onClick) {
                 if (!choosingSource) {
                     val index = if (menu) siblings.indexOf(profile.id) else -1
-                    ProfileOverflow(profile, location, actions, probe?.running == true, check?.text, selected,
+                    ProfileOverflow(profile, location, actions, probe?.running == true, check?.text, selected, compare,
                         earlier = if (index > 0) ({ actions.onMoveProfile(profile.id, folderId, index - 1) }) else null,
                         later = if (index >= 0 && index < siblings.lastIndex) ({ actions.onMoveProfile(profile.id, folderId, index + 1) }) else null,
                         onMoveRequested = onMoveRequested, expanded = menu, onExpanded = {
@@ -1046,7 +1055,7 @@ private fun ActiveMark(selected: Boolean) {
 
 @Composable
 private fun ProfileOverflow(profile: Profile, location: String, actions: DrawerActions, probing: Boolean,
-    measurement: String?, selected: Boolean, earlier: (() -> Unit)?, later: (() -> Unit)?,
+    measurement: String?, selected: Boolean, compare: ((String) -> Unit)?, earlier: (() -> Unit)?, later: (() -> Unit)?,
     onMoveRequested: () -> Unit, expanded: Boolean, onExpanded: (Boolean) -> Unit) {
     InstrumentIconKey(onClick = { onExpanded(true) }) {
         KeyIcon(KeyGlyph.MoreVertical, description = stringResource(R.string.more))
@@ -1060,6 +1069,7 @@ private fun ProfileOverflow(profile: Profile, location: String, actions: DrawerA
         measurement ?: "Нет измерения", probing,
         close = { onExpanded(false) }, probe = { actions.onProbe(listOf(profile.id)) },
         copy = { onExpanded(false); actions.onDuplicate(profile.id) },
+        compare = compare?.let { open -> { onExpanded(false); open(profile.id) } },
         edit = if (owned) null else ({ onExpanded(false); actions.onConfig(profile.id) }),
         rules = if (owned) null else ({ onExpanded(false); actions.onRoutes(profile.id) }),
         rename = if (owned) null else ({ name -> actions.onRename(profile.id, name) }),
@@ -1079,20 +1089,23 @@ private fun RowScope.InlineRenameRow(current: String, rename: RenameHooks) {
         val value = draft.trim()
         if (value.isNotEmpty()) rename.onCommit(value) else rename.onCancel()
     }
-    BasicTextField(
+    InstrumentField(
         value = draft,
         onValueChange = { draft = it },
         singleLine = true,
-        textStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        isError = draft.isBlank(),
+        validationMessage = "Введите название",
+        placeholder = { Text("Название") },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { commit() }),
         modifier = Modifier
             .weight(1f)
             .padding(horizontal = 12.dp)
+            .testTag("library_rename_input")
+            .semantics { contentDescription = "Новое название" }
             .focusRequester(focus),
     )
-    InstrumentAuxKey(onClick = { commit() }) {
+    InstrumentAuxKey(onClick = { commit() }, enabled = draft.isNotBlank()) {
         Text(stringResource(R.string.done))
     }
 }

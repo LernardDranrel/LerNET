@@ -29,6 +29,9 @@ data class XhttpNormalizeResult(
  * xmux allows only one of `max_connections` and `max_concurrency`, so the stamp sets connections only.
  */
 object XhttpMode {
+    /** Keep an imported or legacy spelling selectable, even if it is absent from the normal menu. */
+    fun choices(current: String) = (listOf("", "auto", "packet-up", "stream-up", "stream-one") + current).distinct()
+
     const val DEFAULT_CHANNELS = 2
     const val SINGLE_CHANNEL = 1
     const val MUX_REQUESTS = "600-900"

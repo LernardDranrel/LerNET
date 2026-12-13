@@ -1,6 +1,5 @@
 package app.lernet.ui.controls
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -16,8 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -29,6 +26,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -42,15 +40,19 @@ fun InstrumentField(value: String, onValueChange: (String) -> Unit, modifier: Mo
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions.Default,
     singleLine: Boolean = false, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE, minLines: Int = 1,
     leadingIcon: (@Composable () -> Unit)? = null, wellHeight: Dp = 40.dp,
-    wellPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp)) {
+    wellPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+    fraction: Float? = null, validationMessage: String? = null) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val rim = when { isError -> LightGuide.problem; focused -> LightGuide.accent; else -> LightGuide.rim }
     val ink = if (enabled) LightGuide.ink else LightGuide.muted
     val shape = InstrumentShapes.small
-    BasicTextField(value, onValueChange, modifier.then(if (isError) Modifier.semantics { error("Проверьте значение") } else Modifier),
+    val type = MaterialTheme.typography.bodyMedium
+    val feedback = if (isError) Modifier.semantics { error(validationMessage ?: "Проверьте значение") } else Modifier
+    BasicTextField(value, onValueChange, modifier.then(feedback),
         enabled = enabled, readOnly = readOnly, singleLine = singleLine, minLines = minLines, maxLines = maxLines,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = ink), visualTransformation = visualTransformation,
+        textStyle = if (fraction != null) type.copy(color = ink, fontFamily = FontFamily.Monospace)
+            else type.copy(color = ink), visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, interactionSource = interaction,
         cursorBrush = SolidColor(LightGuide.accent), decorationBox = { input ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -59,7 +61,7 @@ fun InstrumentField(value: String, onValueChange: (String) -> Unit, modifier: Mo
                 } }
                 Row(Modifier.fillMaxWidth().heightIn(min = wellHeight)
                     .border(if (focused || isError) 2.dp else 1.dp, rim, shape).clip(shape)
-                    .background(Brush.verticalGradient(listOf(Color(0xff0a161c),Color(0xff0d2028),Color(0xff10252c))))
+                    .entryWell(enabled, readOnly, focused, isError, fraction)
                     .padding(wellPadding), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     leadingIcon?.invoke()

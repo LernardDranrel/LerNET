@@ -146,8 +146,14 @@ class DesktopHomeV3RenderTest {
             assertThat(texts(scene)).contains(SettingsWords.MODE_PROXY)
             clickTag(scene, "settings_back")
             clickTag(scene, "settings_open_proxy")
-            listOf("127.0.0.1:2080", "lernet-a1b2", "Копировать").forEach { assertThat(texts(scene)).contains(it) }
+            listOf("127.0.0.1:2080", SettingsWords.LOGIN + " · lernet-a1b2", "Копировать адрес",
+                "Копировать ссылку с паролем").forEach { assertThat(texts(scene)).contains(it) }
+            assertThat(texts(scene).any { it.contains("Xk29-fixture-password-7") }).isFalse()
             shot(scene, "windows-v3-settings-proxy-detail")
+            clickTag(scene, "proxy_reveal")
+            assertThat(texts(scene).any { it.contains("Xk29-fixture-password-7") }).isTrue()
+            clickTag(scene, "proxy_reveal")
+            assertThat(texts(scene).any { it.contains("Xk29-fixture-password-7") }).isFalse()
         } finally { scene.close(); controller.close() }
     }
 

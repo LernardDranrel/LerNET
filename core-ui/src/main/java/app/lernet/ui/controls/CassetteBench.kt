@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
@@ -20,7 +21,8 @@ fun CassetteBench(name: String, protocol: String, location: String, measurement:
     probing: Boolean, close: () -> Unit, probe: () -> Unit, copy: () -> Unit,
     edit: (() -> Unit)?, rules: (() -> Unit)?, rename: ((String) -> Unit)?,
     move: (() -> Unit)?, remove: (() -> Unit)?, select: (() -> Unit)? = null,
-    earlier: (() -> Unit)? = null, later: (() -> Unit)? = null, measurementDetail: String? = null) {
+    earlier: (() -> Unit)? = null, later: (() -> Unit)? = null, measurementDetail: String? = null,
+    compare: (() -> Unit)? = null) {
     var naming by remember(name) { mutableStateOf(false) }
     if (naming && rename != null) {
         NameplateDialog("Имя конфига", name, "Сохранить", { naming = false }) {
@@ -53,6 +55,8 @@ fun CassetteBench(name: String, protocol: String, location: String, measurement:
                 Text("Проверить связь", style = MaterialTheme.typography.labelMedium, color = LightGuide.accent)
             }
             GroupLegend("Настройка")
+            compare?.let { InstrumentJackRow("Сравнить с другим", "Выход и настройки", "А / Б", it,
+                Modifier.testTag("profile_compare")) }
             edit?.let { InstrumentJackRow("Изменить конфиг", "Сервер и транспорт", "", it) }
             rules?.let { InstrumentJackRow("Правила", "Порядок и выходы", "", it) }
             GroupLegend("Библиотека")

@@ -19,6 +19,8 @@ fun FirstProfilePanel(
     // Imported connection strings may contain credentials. Keep drafts in memory.
     var input by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
+    val demo = remember { app.lernet.engine.site.ConnectionTape.demonstration() }
+    val deck = remember { JournalTape() }
     Box(modifier.fillMaxSize().instrumentDesk().verticalScroll(rememberScrollState()).padding(16.dp), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 680.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             InstrumentHeading(folderName?.let { "Добавить в папку «$it»" } ?: "Первый конфиг",
@@ -48,6 +50,15 @@ fun FirstProfilePanel(
                 InstrumentAction("Создать папку", { creating = true }, true, "first_folder"),
                 InstrumentAction("Восстановить из архива", onRestore, true, "first_restore"),
             ))
+            if (folderName == null && input.isEmpty()) TapeKey(demo, { deck.open(demo) })
+        }
+    }
+    deck.position?.let { position ->
+        androidx.compose.ui.window.Dialog(deck::close,
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.widthIn(max = 920.dp).heightIn(max = 850.dp)) {
+                ConnectionTapePanel(position, deck::close, null)
+            }
         }
     }
     if (creating) NameplateDialog("Новая папка", "", "Создать", { creating = false }) {

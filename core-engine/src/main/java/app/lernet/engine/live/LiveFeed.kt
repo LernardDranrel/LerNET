@@ -15,7 +15,9 @@ class LiveFeed(
     val recording: StateFlow<Boolean> = _recording.asStateFlow()
 
     fun apply(reset: Boolean, incoming: List<LiveConn>) {
-        val next = if (reset) incoming else merge(_rows.value, incoming)
+        // A reset may contain NEW and UPDATE/CLOSED for one id in the same batch.
+        // Keep only its final observation, including the first frame of the journal.
+        val next = merge(if (reset) emptyList() else _rows.value, incoming)
         val chronological = if (next.isNotEmpty() && next.all { it.createdAt > 0L }) {
             next.sortedBy { it.createdAt }
         } else {

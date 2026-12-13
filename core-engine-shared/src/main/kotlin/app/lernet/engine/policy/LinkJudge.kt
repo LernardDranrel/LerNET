@@ -92,9 +92,9 @@ object LinkJudge {
 
     /** Plain mode, «вы»: what the user sees while the connection is held without a restart. */
     fun holdMessage(hold: LinkHold, nextCheckLabel: String? = null): String = when (hold) {
-        LinkHold.JAMMED -> "Связь глушат · держим подключение"
+        LinkHold.JAMMED -> "Ответы задерживаются · держим подключение"
         LinkHold.ALL_SILENT ->
-            "Сеть есть, но серверы не отвечают · похоже, открыты только разрешённые сайты" +
+            "Сеть есть, но серверы не отвечают" +
                 // A no-break space keeps «1 мин 35 с» on one line.
                 (nextCheckLabel?.let { " · проверим снова через ${it.replace(' ', '\u00A0')}" } ?: " · проверяем изредка")
     }

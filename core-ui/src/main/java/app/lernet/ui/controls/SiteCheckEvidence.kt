@@ -124,7 +124,10 @@ private fun SiteTraceChannel(channel: String, reading: SiteReading?, liveStage: 
 private fun siteDisplay(state: SiteCheckState, hasRecent: Boolean): SiteDisplay {
     val run = state.measured
     val record = state.observation
-    if (state.enteringAddress) return SiteDisplay("НОВЫЙ АДРЕС", "Адрес изменён", "Подтвердите адрес или запустите проверку.", LightGuide.muted)
+    if (state.invalid) return SiteDisplay("ПРОВЕРКА АДРЕСА", "Не удалось прочитать адрес",
+        "Проверьте имя сайта и уберите лишние пробелы. Запрос не отправлен.", LightGuide.warning)
+    if (state.draft.isNotBlank() && state.draft != state.address?.host) return SiteDisplay("НОВЫЙ АДРЕС", "Подтвердите адрес",
+        "Нажмите стрелку справа. Из ссылки возьмём только имя сайта. Запрос к сайту запускается отдельно.", LightGuide.muted)
     if (run != null) {
         val source = "HTTPS · ${siteTime(run.startedAtMs)}"
         return when {

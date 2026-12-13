@@ -69,6 +69,7 @@ class DesktopStatesRenderTest {
         }
     }
 
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     private fun render(
         name: String,
         width: Int,
@@ -76,6 +77,7 @@ class DesktopStatesRenderTest {
         state: StoredState = sample(),
         preview: DesktopScreenPreview,
         expectedPower: VpnStatus? = null,
+        revealFailure: Boolean = false,
         setup: (DesktopController) -> Unit = {},
     ) {
         // An administrator window: VPN mode, as on the phone (on Linux the token check says «not elevated»).
@@ -96,6 +98,29 @@ class DesktopStatesRenderTest {
         try {
             var t = 0L
             repeat(4) { scene.render(t).close(); t += 500_000_000L }
+            if (name in setOf("win-connected-wide", "win-connected-1024")) {
+                controller.sessionTrail.record(VpnStatus.ONLINE, "nl", 1L, 120_000L, 2_400_000L)
+                repeat(4) { scene.render(t).close(); t += 40_000_000L }
+                val meter = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "session_meter" }.boundsInRoot
+                assertThat(meter.height).isAtLeast(48f)
+                assertThat(meter.width).isAtLeast(145f)
+                assertThat(meter.bottom).isAtMost(height - 76f)
+            }
+            if (revealFailure) {
+                fun tag(key: String) = nodes(scene).first { it.config.getOrNull(SemanticsProperties.TestTag) == key }
+                val spot = tag("home_problem").boundsInRoot.center
+                fun frame() { t += 32_000_000L; scene.render(t).close() }
+                fun send(type: androidx.compose.ui.input.pointer.PointerEventType, down: Boolean) {
+                    scene.sendPointerEvent(type, spot, timeMillis = t / 1_000_000,
+                        buttons = androidx.compose.ui.input.pointer.PointerButtons(isPrimaryPressed = down))
+                    frame()
+                }
+                send(androidx.compose.ui.input.pointer.PointerEventType.Move, false)
+                send(androidx.compose.ui.input.pointer.PointerEventType.Press, true)
+                send(androidx.compose.ui.input.pointer.PointerEventType.Release, false)
+                repeat(30) { frame() }
+                assertThat(tag("connection_error_card").boundsInRoot.height).isGreaterThan(65f)
+            }
             scene.render(t).use { image ->
                 val bytes = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes }
                 File("build/ux-states").apply { mkdirs() }.resolve("$name.png").writeBytes(bytes)
@@ -268,6 +293,17 @@ class DesktopStatesRenderTest {
     @Test fun holdingNarrow() = render("win-holding-1024", 1024, 720, withSkipped(), holding())
     @Test fun failedWide() = render("win-error-wide", 1440, 900, preview = failed)
     @Test fun failedNarrow() = render("win-error-1024", 1024, 720, preview = failed)
+    @Test fun laptopShelfFitsTheDefaultNamesAndKeepsManualResizing() {
+        val settings = WorkspacePaneSettings()
+        val laptop = DesktopPaneWidths(1024.dp, settings)
+        assertThat(laptop.library.value).isAtLeast(250f)
+        assertThat((1024.dp - laptop.library - 10.dp - laptop.contentPadding * 2).value).isAtLeast(566f)
+        laptop.resize(left = true, proposed = 218.dp)
+        assertThat(DesktopPaneWidths(1024.dp, settings).library.value).isEqualTo(218f)
+        assertThat(DesktopPaneWidths(1440.dp, settings).library.value).isEqualTo(218f)
+    }
+    @Test fun jumpToFailureOnSmallLaptop() =
+        render("win-error-explained", 1024, 720, preview = failed, revealFailure = true)
     /** The pair of the phone's proxy-connected-full: the same note under the config line. */
     @Test fun proxyConnected() = render("win-proxy-connected-wide", 1440, 900, sample().copy(mode = "PROXY"), connected)
     @Test fun noConfigs() = render("win-no-configs", 1280, 800, StoredState(), off)

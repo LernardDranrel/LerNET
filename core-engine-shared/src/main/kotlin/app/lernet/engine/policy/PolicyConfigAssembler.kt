@@ -890,7 +890,7 @@ object PolicyConfigAssembler {
         is JsonPrimitive -> false
     }
 
-    private fun validProbeUrl(raw: String): Boolean = runCatching {
+    fun validProbeUrl(raw: String): Boolean = runCatching {
         val uri = URI(raw)
         uri.scheme == "https" &&
             !uri.host.isNullOrBlank() &&

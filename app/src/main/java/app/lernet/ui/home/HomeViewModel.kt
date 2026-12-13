@@ -210,6 +210,8 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
     val boostRuntime get() = controller.boostRuntime
     val siteRows get() = controller.liveFeed.rows
+    val sessionTrail get() = controller.sessionTrail
+    fun subscriptionEntry(url: String) = subscriptions.entry(url)
     fun siteContext() = controller.siteContext()
     fun siteExitNames() = controller.siteExitNames(state.value.profiles)
     suspend fun siteProbeSession() = controller.siteProbeSession { state.value.profiles }

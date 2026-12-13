@@ -88,6 +88,7 @@ class NetworkObservationRenderTest {
             pumpFrames(scene)
             val row = "network-source-fixture-38"
             val before = allNodes(scene).single { tag(it) == row }.boundsInRoot.top
+            saveFrame(scene, File("build/observation-previews/network-all.png"))
             clickTag(scene, row)
             clickText(scene, "К источникам раздела")
             val after = allNodes(scene).single { tag(it) == row }.boundsInRoot.top
@@ -173,6 +174,7 @@ class NetworkObservationRenderTest {
                     val list = allNodes(scene).first { tag(it) == "report_pages" }
                     if (list.config[SemanticsProperties.IndexForKey]("source:$source") >= 0)
                         clickTag(scene, "network-source-$source", scroll = true)
+                    saveFrame(scene, File(destination, "network-$width-section-$page.png"))
                     clickTag(scene, "network-guide-$source", scroll = true)
                     assertText(scene, "На что смотрим")
                     clickText(scene, "К записям")

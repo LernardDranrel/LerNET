@@ -21,15 +21,25 @@ data class NetworkParamSection(val title: String, val rows: List<NetworkParam>)
 object NetworkTable {
     fun build(snapshot: NetworkSnapshot): List<NetworkParamSection> {
         val physical = snapshot.adapters.filter { !it.virtual }
-        val defaultRoutes = snapshot.routes.filter { it.prefix == "0.0.0.0/0" || it.prefix == "::/0" }
-        val main = physical.firstOrNull { adapter -> defaultRoutes.any { it.adapterId == adapter.id } } ?: physical.firstOrNull()
         val android = snapshot.platform.equals("Android", ignoreCase = true)
+        val defaultRoutes = snapshot.routes.filter {
+            (it.prefix == "0.0.0.0/0" || it.prefix == "::/0") &&
+                (android || it.store.equals("ActiveStore", true) && it.compartment in setOf("", "1"))
+        }.sortedWith(compareBy<ObservedRoute> { !it.metricsKnown }.thenBy { it.metric.toLong() + it.interfaceMetric })
+        val connected = physical.filter { it.up }
+        val active = if (android) snapshot.sources.firstOrNull { it.id == "adapters" }?.rows?.firstOrNull {
+            it.fields["Путь приложений"] == "Сеть по умолчанию для LerNET"
+        }?.id else null
+        val main = connected.firstOrNull { it.id == active }
+            ?: defaultRoutes.firstNotNullOfOrNull { route -> connected.firstOrNull { it.id == route.adapterId } }
+            ?: connected.firstOrNull()
         fun field(sourceId: String, name: String): String? = snapshot.sources.firstOrNull { it.id == sourceId }
             ?.rows?.firstOrNull { it.id == main?.id }?.fields?.get(name)
 
         val connection = buildList {
-            add(NetworkParam("Сеть по умолчанию", main?.let { listOf(it.description, it.name).filter(String::isNotBlank).joinToString(" · ") } ?: "Не видна",
-                "Wi-Fi, мобильная сеть или Ethernet", unusual = main == null))
+            add(NetworkParam(if (active != null && active == main?.id) "Сеть LerNET по умолчанию" else "Интерфейс в таблице",
+                main?.let { listOf(it.description, it.name).filter(String::isNotBlank).joinToString(" · ") } ?: "Нет активного физического интерфейса в снимке",
+                "Wi-Fi, мобильная сеть или Ethernet", collected = if (main == null) Collected.HIDDEN else Collected.YES))
             field("adapters", "Системная проверка интернета")?.let { value ->
                 add(NetworkParam("Система подтвердила интернет", value, "Да", unusual = "не подтвердил" in value || "недоступн" in value))
             }
@@ -40,8 +50,8 @@ object NetworkTable {
             val list = main?.addresses.orEmpty()
             val v4 = list.filter { ':' !in it }
             val v6 = list.filter { ':' in it }
-            add(NetworkParam("IPv4", v4.joinToString().ifBlank { "Нет" }, "Есть", unusual = main != null && v4.isEmpty()))
-            add(NetworkParam("IPv6", v6.joinToString().ifBlank { "Нет" }, "Есть или нет: оба варианта обычны"))
+            add(NetworkParam("IPv4", v4.joinToString().ifBlank { "Не виден" }, "В сети IPv6 может отсутствовать"))
+            add(NetworkParam("IPv6", v6.joinToString().ifBlank { "Не виден" }, "Зависит от сети"))
             defaultRoutes.firstOrNull { it.adapterId == main?.id && it.prefix == "0.0.0.0/0" }?.let {
                 add(NetworkParam("Шлюз IPv4", it.nextHop, "В своей подсети"))
             }

@@ -41,6 +41,7 @@ internal fun ExpertExits(
     onRefreshSubscription: ((String) -> Unit)? = null,
     inspectObject: LibraryObject? = null,
     onInspected: () -> Unit = {},
+    onAddProfile: (() -> Unit)? = null,
 ) {
     var selected by remember { mutableStateOf<String?>(null) }
     var sleepingOnly by remember { mutableStateOf(false) }
@@ -115,9 +116,10 @@ internal fun ExpertExits(
             }
             if (state.profiles.isEmpty()) {
                 item {
-                    ExpertEmpty(
+                    app.lernet.ui.controls.EmptySignalPanel(
                         app.lernet.engine.text.ExpertWords.EXITS_EMPTY,
-                        "Добавь конфиг в режиме VPN — ссылкой, QR-кодом или файлом — и он появится здесь.",
+                        "Добавьте кассету из ссылки, файла или QR-кода. Вы сможете назначить её выходом для отдельного правила.",
+                        action = "Добавить конфиг", onAction = onAddProfile, media = true,
                     )
                 }
             } else {
@@ -198,10 +200,11 @@ internal fun ExpertExits(
                 item { ExpertExitTableHeader() }
             } else if (sleepingOnly) {
                 item {
-                    ExpertEmpty(
+                    app.lernet.ui.controls.EmptySignalPanel(
                         app.lernet.engine.text.ExpertWords.SLEEPING_NONE.substringBefore(". "),
                         "Все конфиги сейчас на связи или ждут проверки. " +
                             app.lernet.engine.text.ExpertWords.SLEEPING_NONE.substringAfter(". "),
+                        action = "Показать все", onAction = { sleepingOnly = false },
                     )
                 }
             }
@@ -357,6 +360,7 @@ internal fun ExpertEvents(
     modifier: Modifier,
     simulate: (ExpertConnection) -> Unit = {},
     showPath: (ExpertConnection) -> Unit = {},
+    openPreview: (() -> Unit)? = null,
 ) {
     // «События»: connections (search, filters, history) moved here from the pult, plus what LerNET did.
     var tab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -371,7 +375,7 @@ internal fun ExpertEvents(
             }
         }
         if (tab == 0) {
-            ExpertLiveStreams(state, Modifier.weight(1f), simulate, showPath)
+            ExpertLiveStreams(state, Modifier.weight(1f), simulate, showPath, openPreview)
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -384,9 +388,10 @@ internal fun ExpertEvents(
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (state.events.isEmpty()) {
                 item {
-                    ExpertEmpty(
+                    app.lernet.ui.controls.EmptySignalPanel(
                         "Событий пока нет",
-                        "После сетевых операций здесь появится последовательность решений."
+                        "После сетевых операций здесь появится последовательность решений.",
+                        action = "К соединениям", onAction = { tab = 0 },
                     )
                 }
             }

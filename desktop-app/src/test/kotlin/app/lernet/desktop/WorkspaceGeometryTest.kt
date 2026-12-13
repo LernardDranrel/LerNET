@@ -78,7 +78,11 @@ class WorkspaceGeometryTest {
         val controller = DesktopController(store, SimpleTunnelGuard({ error("Unexpected firewall access") },
             { error("Unexpected adapter access") }, { error("Unexpected DHCP access") }))
         try {
-            for (width in listOf(690, 760, 761, 1024, 1139, 1140, 1280, 1440)) {
+            // Independent layout examples cover both docking boundaries, the roomier default shelf
+            // for nested profiles, the proportional range and the upper bound.
+            val shelves = listOf(690 to 0f, 760 to 0f, 761 to 254f, 1024 to 254f, 1139 to 254f,
+                1140 to 254f, 1280 to 254f, 1440 to 254f, 1480 to 258.26f, 1600 to 260f)
+            for ((width, expectedLeft) in shelves) {
                 for (scale in listOf(1f, 1.5f)) {
                     val scene = ImageComposeScene(width, 840, Density(1f, scale), content = {
                         MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
@@ -100,7 +104,6 @@ class WorkspaceGeometryTest {
                         val settings = requireNotNull(bounds("top_settings"))
                         val library = bounds("workspace_library")
                         val inspector = bounds("workspace_inspector")
-                        val expectedLeft = if (width > 760) (width * .1745f).coerceIn(218f, 260f) else 0f
                         val expectedRight = if (width >= 1140) (width * .19f).coerceIn(228f, 280f) else 0f
                         assertEquals("$width left", expectedLeft, library?.width ?: 0f, 1f)
                         assertEquals("$width right", expectedRight, inspector?.width ?: 0f, 1f)

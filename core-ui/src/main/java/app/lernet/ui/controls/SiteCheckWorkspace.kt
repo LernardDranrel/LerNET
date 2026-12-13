@@ -102,8 +102,11 @@ fun SiteCheckWorkspace(
             if (first || current != bound) {
                 val next = if (current == null) null else withContext(Dispatchers.IO) { sessionReader() }
                 check.useSession(next)
-                bound = next?.context ?: current
+                // The engine can expose its context before the listeners are installed.
+                // A missing session is not an acknowledgement of that context.
+                bound = next?.context
                 first = false
+                if (current != null && next == null) delay(750)
             }
             delay(250)
         }
@@ -140,8 +143,11 @@ fun SiteCheckWorkspace(
             check.start()
         }
     }
-    val validDraft = remember(state.draft) { SiteAddress.parse(state.draft) != null }
-    val showEvidenceRail = state.address != null && (state.observation != null || state.session != null)
+    val draftAddress = remember(state.draft) { SiteAddress.parse(state.draft) }
+    val validDraft = draftAddress != null
+    // Never leave an old rule or a previous exit next to a different address mid-edit.
+    val showEvidenceRail = state.address != null && !state.enteringAddress && (state.observation != null || state.session != null)
+    val matchingRecord = remember(recent, draftAddress) { recent.firstOrNull { it.address == draftAddress } }
     val showMeasure = state.address != null && (state.session != null || state.measured != null) && when (state.restriction) {
         SiteCheckUnavailable.DIRECT, SiteCheckUnavailable.BLOCK, SiteCheckUnavailable.LOCAL_NAME,
         SiteCheckUnavailable.ADDRESS_WITHOUT_DOMAIN -> false
@@ -174,13 +180,13 @@ fun SiteCheckWorkspace(
                     contentDescription = "Адрес сайта"
                 }, leadingIcon = addressLabel, placeholder = { Text("Домен или ссылка") },
                     wellHeight = 50.dp, singleLine = true, isError = state.invalid,
-                    supportingText = if (state.invalid) ({ Text("Укажите домен или ссылку на сайт.") }) else null,
+                    supportingText = if (state.invalid) ({ Text("Например, example.org или https://example.org без логина и пароля.") }) else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
                     keyboardActions = KeyboardActions(onDone = { applyAddress() }),
                     trailingIcon = {
                         InstrumentIconKey({
                             if (chooseRecent) { finishEntry(); showRecent = true } else applyAddress()
-                        }, Modifier.size(44.dp), enabled = state.draft.isNotBlank()) {
+                        }, Modifier.size(44.dp).testTag("site_check_apply"), enabled = state.draft.isNotBlank()) {
                             KeyIcon(KeyGlyph.Next, Modifier.rotate(if (chooseRecent) 90f else 0f),
                                 description = if (chooseRecent) "Выбрать недавний адрес" else "Использовать адрес")
                         }
@@ -217,8 +223,13 @@ fun SiteCheckWorkspace(
                         title = { Text(stage.label) }, text = { evidence() },
                         confirmButton = { InstrumentCommand({ showEvidence = false }) { Text("Закрыть") } })
                 }
-                if (state.address == null && entries.isNotEmpty()) {
-                    SiteRecentList(entries, ::useEntry, onOpenJournal?.let { open -> { finishEntry(); check.stop(); open() } })
+                val suggestions = when {
+                    state.draft.isBlank() -> entries
+                    matchingRecord != null && state.observation == null && state.measured == null -> listOf(matchingRecord)
+                    else -> emptyList()
+                }
+                if (suggestions.isNotEmpty()) {
+                    SiteRecentList(suggestions, ::useEntry, onOpenJournal?.let { open -> { finishEntry(); check.stop(); open() } })
                 }
             }
             if (pinMeasure && showMeasure) {

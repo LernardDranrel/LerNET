@@ -38,6 +38,39 @@ class TunnelProbeScheduleTest {
     }
 
     @Test
+    fun idleTimeDoesNotCountAsWaitingForTheFirstUpload() {
+        val s = schedule()
+        s.onStart(0)
+        s.takeDue(5_000)
+        s.onResult(5_200, ok = true)
+        s.onTraffic(6_000, 10_000, 2)
+        s.onTraffic(600_000, 10_080, 2)
+        s.onTraffic(601_000, 15_000, 2)
+        assertNull(s.takeDue(601_000))
+        s.onTraffic(608_999, 15_000, 2)
+        assertNull(s.takeDue(608_999))
+        s.onTraffic(609_000, 15_000, 2)
+        assertEquals(TunnelProbeSchedule.Reason.SILENCE, s.takeDue(609_000))
+    }
+
+    @Test
+    fun repliesAndCounterResetsWithdrawDeferredSilenceButKeepIndependentChecks() {
+        for ((upload, replies) in listOf(10_000L to 3L, 10_000L to 0L, 7_000L to 2L)) {
+            val s = schedule()
+            s.onTraffic(0, 1_000, 2)
+            s.onTraffic(1_000, 10_000, 2)
+            s.onTraffic(9_000, 10_000, 2)
+            val reason = requireNotNull(s.takeDue(9_000))
+            s.defer(reason, 10_000)
+            s.onTraffic(9_300, upload, replies)
+            assertNull(s.takeDue(10_000))
+            s.onNetworkChanged(11_000)
+            s.onTraffic(12_000, 11_000, 4)
+            assertEquals(TunnelProbeSchedule.Reason.NETWORK, s.takeDue(16_000))
+        }
+    }
+
+    @Test
     fun idleTunnelIsNeverChecked() {
         val s = schedule()
         s.onStart(0)

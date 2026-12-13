@@ -375,7 +375,7 @@ class ConfigEditorViewModel @Inject constructor(
 
     private fun validate(state: ConfigEditorUiState): ConfigFieldError? {
         if (runCatching { app.lernet.config.model.ProfileExtensions.parse(state.extensions) }.isFailure) return ConfigFieldError.EXTENSIONS
-        if (state.server.isBlank()) return ConfigFieldError.SERVER
+        if (app.lernet.routing.policy.PolicyDestinationAddress.normalize(state.server.trim()) == null) return ConfigFieldError.SERVER
         val port = state.port.toIntOrNull()
         if (port == null || port !in 1..65535) return ConfigFieldError.PORT
         val missingDns = state.dnsPolicy == DnsPolicy.PROFILE &&
@@ -388,7 +388,8 @@ class ConfigEditorViewModel @Inject constructor(
         val base = baseline ?: return state
         if (state.loading || state.missing) return state
         val port = state.port.toIntOrNull()
-        if (state.server.isBlank() || port == null || port !in 1..65535) {
+        if (app.lernet.routing.policy.PolicyDestinationAddress.normalize(state.server.trim()) == null ||
+            port == null || port !in 1..65535) {
             return state.copy(
                 engineJson = "", fullEngineJson = "",
                 assembleError = "Укажите сервер и порт от 1 до 65535"

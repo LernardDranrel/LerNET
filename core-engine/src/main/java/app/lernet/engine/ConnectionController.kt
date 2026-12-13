@@ -298,6 +298,7 @@ class ConnectionController(
 
     private val _snapshot = MutableStateFlow(machineState.snapshot)
     val snapshot: StateFlow<ConnectionSnapshot> = _snapshot.asStateFlow()
+    val sessionTrail = app.lernet.engine.policy.SessionTrail()
 
     val engineAvailable: Boolean get() = engine.isNativeAvailable
 
@@ -305,6 +306,13 @@ class ConnectionController(
     val ruleSetDirectoryPath: String get() = ruleSetDirectory
 
     init {
+        scope.launch {
+            snapshot.collect {
+                // State changes can arrive while the core has stopped emitting counters.
+                val current = snapshot.value
+                sessionTrail.record(current.vpnStatus, current.activeProfileId)
+            }
+        }
         scope.launch {
             engine.events.collect { signal ->
                 runCatching {
@@ -483,6 +491,9 @@ class ConnectionController(
                 proxiedReplies = if (connectionFeedSeen) proxiedReplies.total else null,
             ),
         )
+        val current = snapshot.value
+        sessionTrail.record(current.vpnStatus, current.activeProfileId, current.runningSinceEpochMs,
+            event.uplinkTotal, event.downlinkTotal)
     }
 
     suspend fun connect(

@@ -30,6 +30,20 @@ enum class VpnStatus(val text: String, val tone: VpnTone, val action: VpnAction)
     val isAwaitingResult: Boolean
         get() = tone == VpnTone.PROGRESS || this == CHECKING || this == RETRYING
 
+    /** The exit strip describes the current state, even with a proxy profile selected. */
+    fun exitLabel(proxy: Boolean): String = when (this) {
+        OFF -> "Отключён"
+        STARTING -> "Запуск"
+        RECONNECTING -> "Перезапуск"
+        CHECKING, RETRYING -> "Проверка"
+        ONLINE -> if (proxy) "Через прокси" else "Через VPN"
+        NO_REPLY -> "Нет ответа"
+        WAITING_NETWORK -> "Нет сети"
+        NO_CONFIG, JAMMED, ALL_SILENT -> "Удержание"
+        STOPPING -> "Остановка"
+        STOP_FAILED, FAILED -> "Ошибка"
+    }
+
     fun withHold(hold: LinkHold?, tried: Boolean, waitingForNetwork: Boolean = false): VpnStatus = when {
         action != VpnAction.DISCONNECT || this == STOP_FAILED -> this
         waitingForNetwork -> WAITING_NETWORK

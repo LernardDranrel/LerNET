@@ -18,6 +18,21 @@ class SiteCheckTest {
     private val timedOut = SiteReading(SiteProbeOutcome.TIMEOUT)
     private val reply = SiteReading(SiteProbeOutcome.REPLY, 35, 403)
 
+    @Test fun anIndependentlyCancelledProbeLeavesNoPhantomMeasurement() = runTest {
+        val source = Session()
+        val instrument = SiteCheck(this, observation(video))
+        instrument.useSession(source)
+        instrument.start()
+        runCurrent()
+        source.stage("main", SiteProbeStage.TLS)
+        runCurrent()
+        source.cancel("main")
+        advanceUntilIdle()
+        assertEquals(SiteCheckPhase.STOPPED, instrument.state.value.measured?.phase)
+        assertNull(instrument.state.value.measured?.liveStage)
+        assertEquals(listOf("main" to video), source.requests)
+    }
+
     @Test fun oneComparisonReturnsBothReadingsAndRetainsTheirNetwork() = runTest {
         val source = Session()
         val instrument = SiteCheck(this, now = { 10L })
@@ -158,6 +173,7 @@ class SiteCheckTest {
             return responses.getValue(exitId).await()
         }
         fun stage(id: String, stage: SiteProbeStage) { listeners.getValue(id)(stage) }
+        fun cancel(id: String) { responses.getValue(id).cancel() }
         fun release(id: String, reading: SiteReading) { responses.getValue(id).complete(reading) }
     }
 }

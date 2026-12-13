@@ -185,7 +185,9 @@ internal fun ExpertRoutePreview(
                 }
                 InstrumentField(example.domain.orEmpty(), { example = example.copy(domain = it.known()) }, Modifier.fillMaxWidth(),
                     label = { Text(app.lernet.engine.text.PathCheckWords.DOMAIN) }, singleLine = true, enabled = editable)
-                InstrumentField(example.destinationIp.orEmpty(), { example = example.copy(destinationIp = it.known()) }, Modifier.fillMaxWidth(),
+                if (editable) app.lernet.ui.controls.NetworkHostField("IP назначения, если известен",
+                    example.destinationIp.orEmpty(), { example = example.copy(destinationIp = it.known()) }, numericOnly = true)
+                else InstrumentField(example.destinationIp.orEmpty(), { example = example.copy(destinationIp = it.known()) }, Modifier.fillMaxWidth(),
                     label = { Text("IP назначения, если известен") }, singleLine = true, enabled = editable,
                     isError = !validPreviewIp(example.destinationIp))
                 InstrumentField(example.processName.orEmpty(), { example = example.copy(processName = it.known()) }, Modifier.fillMaxWidth(),
@@ -195,7 +197,9 @@ internal fun ExpertRoutePreview(
                 else Text("Транспорт: ${example.network ?: "неизвестен"}", color = ExpertColors.muted)
                 InstrumentAuxKey(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть дополнительные данные" else "Дополнительные данные") }
                 if (advanced) {
-                    InstrumentField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text(app.lernet.engine.text.PathCheckWords.PORT) },
+                    if (editable) app.lernet.ui.controls.InstrumentNumberField(app.lernet.engine.text.PathCheckWords.PORT,
+                        port, { port = it }, 0..65535, blankIsUnknown = true)
+                    else InstrumentField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text(app.lernet.engine.text.PathCheckWords.PORT) },
                         singleLine = true, isError = invalidPort, enabled = editable)
                     if (editable) {
                         val protocols = listOf(null to "Неизвестен", "tls" to "TLS", "http" to "HTTP", "quic" to "QUIC", "dns" to "DNS")
@@ -209,10 +213,14 @@ internal fun ExpertRoutePreview(
                         Text("${app.lernet.engine.text.PathCheckWords.PROTOCOL}: ${example.protocol ?: app.lernet.engine.text.PathCheckWords.UNKNOWN.lowercase()}", color = ExpertColors.muted)
                         Text("Страна IP: ${example.geoCountry ?: "неизвестна"}", color = ExpertColors.muted)
                     }
-                    InstrumentField(example.sourceIp.orEmpty(), { example = example.copy(sourceIp = it.known()) }, Modifier.fillMaxWidth(),
+                    if (editable) app.lernet.ui.controls.NetworkHostField("IP источника, если известен",
+                        example.sourceIp.orEmpty(), { example = example.copy(sourceIp = it.known()) }, numericOnly = true)
+                    else InstrumentField(example.sourceIp.orEmpty(), { example = example.copy(sourceIp = it.known()) }, Modifier.fillMaxWidth(),
                         label = { Text("IP источника, если известен") }, singleLine = true, enabled = editable,
                         isError = !validPreviewIp(example.sourceIp))
-                    InstrumentField(sourcePort, { sourcePort = it }, Modifier.fillMaxWidth(), label = { Text(app.lernet.engine.text.PathCheckWords.SOURCE_PORT) },
+                    if (editable) app.lernet.ui.controls.InstrumentNumberField(app.lernet.engine.text.PathCheckWords.SOURCE_PORT,
+                        sourcePort, { sourcePort = it }, 0..65535, blankIsUnknown = true)
+                    else InstrumentField(sourcePort, { sourcePort = it }, Modifier.fillMaxWidth(), label = { Text(app.lernet.engine.text.PathCheckWords.SOURCE_PORT) },
                         singleLine = true, isError = invalidSourcePort, enabled = editable)
                 }
             }

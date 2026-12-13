@@ -32,7 +32,17 @@ private val shellMetal = listOf(Color(0xff303b3e), Color(0xff242d30), Color(0xff
 private val panelMetal = listOf(Color(0xff3d4648), Color(0xff2e3538), Color(0xff252c30))
 private val darkGlass = listOf(Color(0xff233a32), Color(0xff1b2f2a), Color(0xff152326))
 
-fun Modifier.instrumentRail(): Modifier = background(Brush.linearGradient(shellMetal))
+fun Modifier.instrumentRail(): Modifier = drawWithCache {
+    val base = Brush.linearGradient(shellMetal)
+    val px = 1.dp.toPx()
+    val polish = Brush.verticalGradient(listOf(Color(0x18788277), Color.Transparent, Color(0x3504090b)))
+    onDrawBehind {
+        drawRect(base)
+        drawRect(polish)
+        drawLine(Color(0x568f9c91), Offset.Zero, Offset(size.width, 0f), px)
+        drawLine(Color(0x9905090b), Offset(0f, size.height), Offset(size.width, size.height), 2 * px)
+    }
+}
 
 /** One contour for the fill, focus edge and clipping of a library object on either platform. */
 fun Modifier.libraryObjectSurface(selected: Boolean, lifted: Boolean = false, target: Boolean = false): Modifier {
@@ -43,7 +53,7 @@ fun Modifier.libraryObjectSurface(selected: Boolean, lifted: Boolean = false, ta
 
 /** Etched traces stay on the chassis, anchored to its edges while the instruments scroll. */
 fun Modifier.instrumentDesk(): Modifier = drawWithCache {
-    val base = Brush.linearGradient(listOf(Color(0xff282f34), LightGuide.background, Color(0xff171f21)))
+    val base = Brush.linearGradient(listOf(Color(0xff253234), LightGuide.background, Color(0xff131c1e)))
     val unit = 1.dp.toPx()
     // At phone widths the reading surface has only a narrow margin. Extra copper belongs
     // in the open chassis beside the panel, never behind a heading or a soft key.
@@ -81,11 +91,27 @@ fun Modifier.instrumentDesk(): Modifier = drawWithCache {
             trace.moveTo(x, chip.y + chipHeight); trace.lineTo(x, chip.y + chipHeight + 3f * unit)
         }
     }
-    val copper = Color(0x267d9d89)
-    val via = Color(0x458ba698)
+    val copper = Color(0x387d9d89)
+    val via = Color(0x5c8ba698)
+    // Registration dots give large unoccupied areas a quiet backplane. Keep the paint batch bounded.
+    val grid = Path()
+    val step = maxOf(22 * unit, size.maxDimension / 90)
+    var y = step * .5f
+    while (y < size.height) {
+        var x = step * .5f
+        while (x < size.width) {
+            grid.moveTo(x, y)
+            grid.lineTo(x + unit, y)
+            x += step
+        }
+        y += step
+    }
+    val rail = Brush.verticalGradient(listOf(Color(0x8804090a), Color.Transparent), endY = 13 * unit)
     val pen = Stroke(unit)
     onDrawBehind {
         drawRect(base)
+        drawPath(grid, Color(0x297a9484), style = pen)
+        drawRect(rail)
         drawPath(trace, copper, style = pen)
         vias.forEach { drawCircle(via, 2.3f * unit, it, style = pen) }
         if (hasChip) {
@@ -114,6 +140,7 @@ fun Modifier.instrumentPlate(fasteners: Boolean = false): Modifier = drawWithCac
     val radius = (if (fasteners) 12.dp else 7.dp).toPx()
     val pixel = 1.dp.toPx()
     val base = Brush.linearGradient(panelMetal, Offset.Zero, Offset(size.width, size.height))
+    val band = Brush.verticalGradient(listOf(Color(0x1afbf2cd), Color.Transparent, Color(0x20041115)))
     val corner = CornerRadius(radius)
     val inset = pixel / 2f
     val inner = Size((size.width - pixel).coerceAtLeast(0f), (size.height - pixel).coerceAtLeast(0f))
@@ -127,6 +154,9 @@ fun Modifier.instrumentPlate(fasteners: Boolean = false): Modifier = drawWithCac
     } else emptyList()
     onDrawBehind {
         drawRoundRect(base, cornerRadius = corner)
+        drawRoundRect(band, cornerRadius = corner)
+        drawLine(Color(0x9006090a), Offset(radius, size.height - inset),
+            Offset((size.width - radius).coerceAtLeast(radius), size.height - inset), pixel)
         drawRoundRect(LightGuide.rim, Offset(inset, inset), inner, CornerRadius((radius - inset).coerceAtLeast(0f)), style = Stroke(pixel))
         if (hasFlange) {
             drawRoundRect(Color(0x485F6156), Offset(flange, flange), flangeSize, CornerRadius(radius - flange), style = Stroke(pixel))
@@ -144,8 +174,10 @@ fun Modifier.instrumentPlate(fasteners: Boolean = false): Modifier = drawWithCac
 
 @Composable
 fun InstrumentPlate(modifier: Modifier = Modifier, fasteners: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().instrumentPlate(fasteners).padding(if (fasteners) 16.dp else 13.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides LightGuide.ink) {
+        Column(modifier.fillMaxWidth().instrumentPlate(fasteners).padding(if (fasteners) 16.dp else 13.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
+    }
 }
 
 @Composable

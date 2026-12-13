@@ -18,7 +18,7 @@ object LiveConnMapper {
         val type = connection.outboundType.orEmpty()
         val uplink = connection.uplinkTotal.takeIf { it > 0 } ?: connection.uplink
         val downlink = connection.downlinkTotal.takeIf { it > 0 } ?: connection.downlink
-        val status = statusOf(connection.closedAt > 0L, uplink, downlink)
+        val status = LiveConnStatus.of(connection.closedAt > 0L, uplink, downlink)
         return LiveConn(
             id = connection.id.orEmpty().ifBlank { destRaw },
             app = packages.firstOrNull().orEmpty().ifBlank { process?.processPath.orEmpty().ifBlank { "?" } },
@@ -48,12 +48,6 @@ object LiveConnMapper {
         rawUid > 0 -> rawUid
         rawUid == 0 && pid != null -> 0
         else -> null
-    }
-
-    private fun statusOf(closed: Boolean, uplink: Long, downlink: Long): LiveConnStatus = when {
-        uplink > 0L && downlink == 0L -> LiveConnStatus.UNFINISHED
-        closed -> LiveConnStatus.CLOSED
-        else -> LiveConnStatus.OPEN
     }
 
     private fun parseDest(raw: String): Pair<String, Int> {

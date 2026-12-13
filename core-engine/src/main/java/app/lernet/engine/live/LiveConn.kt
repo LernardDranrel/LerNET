@@ -32,6 +32,16 @@ enum class LiveConnStatus {
     OPEN,
     CLOSED,
     UNFINISHED,
+    ;
+
+    companion object {
+        /** Silence during an open transfer is a signal for the watchdog, not a final outcome. */
+        fun of(closed: Boolean, up: Long, down: Long): LiveConnStatus = when {
+            !closed -> OPEN
+            up > 0L && down == 0L -> UNFINISHED
+            else -> CLOSED
+        }
+    }
 }
 
 data class LiveConn(

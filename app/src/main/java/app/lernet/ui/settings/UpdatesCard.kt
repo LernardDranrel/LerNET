@@ -24,12 +24,13 @@ import app.lernet.config.update.UpdateMonitor
 import kotlinx.coroutines.launch
 
 private object AndroidUpdates {
+    val studio = BuildConfig.APPLICATION_ID == "app.lernet.preview.studio"
     private var instance: UpdateMonitor? = null
     @Synchronized fun monitor(context: Context): UpdateMonitor {
         return instance ?: run {
             val prefs = context.applicationContext.getSharedPreferences("client-updates", Context.MODE_PRIVATE)
             UpdateMonitor(BuildConfig.VERSION_NAME,
-                { prefs.getBoolean("automatic", true) }, { prefs.edit().putBoolean("automatic", it).apply() },
+                { prefs.getBoolean("automatic", !studio) }, { prefs.edit().putBoolean("automatic", it).apply() },
                 { prefs.getLong("lastCheck", 0) }, { prefs.edit().putLong("lastCheck", it).apply() },
                 note = { LerNetLog.i("update", it) },
             )
@@ -50,7 +51,8 @@ fun AndroidUpdatePrompt() {
         InstrumentDialog(onDismissRequest = { dismissed = release.version },
             title = { Text("Доступен LerNET v${release.version}") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Откроется релиз на GitHub. Скачайте APK и подтвердите обновление в Android. Конфиги сохранятся.")
+                Text(if (AndroidUpdates.studio) "Это выпуск основной версии. У Студии отдельная библиотека. Обновить её основным выпуском нельзя."
+                    else "Откроется релиз на GitHub. Скачайте APK и подтвердите обновление в Android. Конфиги сохранятся.")
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             } },
             confirmButton = { InstrumentAuxKey(onClick = {
@@ -64,6 +66,8 @@ fun AndroidUpdatePrompt() {
 /** Settings «Приложение» group (mockup m2): the update check as list rows, same facts as the old card. */
 @Composable
 fun UpdatesRows() {
+    if (AndroidUpdates.studio) Text("Студия хранит настройки отдельно. Проверка показывает выпуски основной версии.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     val context = LocalContext.current
     val uri = LocalUriHandler.current
     val monitor = remember { AndroidUpdates.monitor(context) }

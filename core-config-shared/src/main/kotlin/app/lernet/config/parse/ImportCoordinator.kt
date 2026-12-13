@@ -18,9 +18,19 @@ class ImportCoordinator(
         return ImportResult.Failure(listOf(checked))
     }
 
-    fun classifyUrl(url: String): ImportGuess = when (val fetched = fetcher.fetch(url.trim())) {
-        is RemoteTextFetcher.Result.Ok -> ImportHint.classifyFetched(fetched.contentType, fetched.body)
-        is RemoteTextFetcher.Result.Err -> ImportGuess(mode = null, soft = SoftHint.MAYBE_SUBSCRIPTION)
+    /** Run only on an explicit import. Classify and parse the exact same response. */
+    fun importUrl(raw: String): ImportResult {
+        val url = raw.trim()
+        validateHttpUrl(url, field = "url")?.let { return ImportResult.Failure(listOf(it)) }
+        return when (val fetched = fetcher.fetch(url)) {
+            is RemoteTextFetcher.Result.Err -> ImportResult.Failure(listOf(FieldError("url", fetched.message)))
+            is RemoteTextFetcher.Result.Ok -> when (ImportHint.classifyFetched(fetched.contentType, fetched.body).mode) {
+                GuessedMode.JSON_URL -> JsonConfigParser.parse(fetched.body, ProfileSource.JSON_URL,
+                    defaultName = "JSON", subscriptionUrl = url)
+                else -> SubscriptionParser.parse(fetched.body, url,
+                    SubscriptionSchedule.headerHours(fetched.headers["profile-update-interval"]))
+            }
+        }
     }
 
     fun importSubscriptionDocument(raw: String): ImportResult = SubscriptionParser.parse(raw, subscriptionUrl = "")
@@ -38,7 +48,7 @@ class ImportCoordinator(
 
     private fun fetchAndParseJson(url: String): ImportResult = when (val fetched = fetcher.fetch(url)) {
         is RemoteTextFetcher.Result.Ok ->
-            JsonConfigParser.parse(fetched.body, ProfileSource.JSON_URL, defaultName = url, subscriptionUrl = url)
+            JsonConfigParser.parse(fetched.body, ProfileSource.JSON_URL, defaultName = "JSON", subscriptionUrl = url)
         is RemoteTextFetcher.Result.Err ->
             ImportResult.Failure(listOf(FieldError("jsonUrl", fetched.message)))
     }
@@ -48,7 +58,7 @@ class ImportCoordinator(
         if (name.isEmpty() || result !is ImportResult.Success || result.drafts.size != 1) {
             return result
         }
-        return ImportResult.Success(result.drafts.map { it.copy(name = name) })
+        return result.copy(drafts = result.drafts.map { it.copy(name = name) })
     }
 
     private fun validateHttpUrl(url: String, field: String): FieldError? {

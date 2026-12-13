@@ -64,7 +64,7 @@ import app.lernet.log.LogShare
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberCompactMetrics
 import app.lernet.ui.routes.ink
-import app.lernet.ui.routes.liveRouteTone
+import app.lernet.engine.site.SiteRoute
 import app.lernet.ui.status.silenceBanner
 import app.lernet.ui.status.silenceTitle
 import app.lernet.ui.theme.LerNetDimens
@@ -80,7 +80,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
-import app.lernet.ui.routes.RouteTone
 import app.lernet.ui.theme.LerNetOk
 import app.lernet.ui.theme.lernetButton
 import kotlinx.coroutines.flow.Flow
@@ -90,15 +89,12 @@ internal enum class JournalFilter(val label: Int) {
     ALL(R.string.journal_all), VPN(R.string.journal_vpn), DIRECT(R.string.journal_direct), SILENT(R.string.journal_silent),
 }
 
-internal fun journalTone(row: LiveConn): RouteTone = liveRouteTone(row.via, row.outbound, row.pipeLabel)
-
 internal fun journalMatches(row: LiveConn, title: String, query: String, filter: JournalFilter): Boolean {
-    val tone = journalTone(row)
     val kind = when (filter) {
         JournalFilter.ALL -> true
-        JournalFilter.VPN -> tone == RouteTone.VIA || tone == RouteTone.NAMED
-        JournalFilter.DIRECT -> tone == RouteTone.DIRECT
-        JournalFilter.SILENT -> row.status == LiveConnStatus.UNFINISHED
+        JournalFilter.VPN -> row.journalRoute() == SiteRoute.VPN
+        JournalFilter.DIRECT -> row.journalRoute() == SiteRoute.DIRECT
+        JournalFilter.SILENT -> row.journalSilent()
     }
     val q = query.trim()
     return kind && (q.isEmpty() || listOfNotNull(title, row.domain, row.dest, row.app, row.rule).any { it.contains(q, ignoreCase = true) })
@@ -119,6 +115,8 @@ fun DiagScreen(
     readSessionJournal: suspend () -> List<String> = { emptyList() },
     onOpenTrace: (() -> Unit)? = null,
     onCheckSite: ((app.lernet.engine.site.SiteObservation) -> Unit)? = null,
+    deck: app.lernet.ui.controls.JournalTape = remember { app.lernet.ui.controls.JournalTape() },
+    exitNames: () -> app.lernet.engine.site.SiteExitNames? = { null },
 ) {
     val metrics = rememberCompactMetrics()
     val context = LocalContext.current
@@ -126,10 +124,18 @@ fun DiagScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(JournalFilter.ALL) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var captured by remember { mutableStateOf<LiveConn?>(null) }
     var technical by rememberSaveable { mutableStateOf(false) }
     var refresh by remember { mutableStateOf(0) }
     androidx.activity.compose.BackHandler(enabled = technical) { technical = false }
     ObserveDiagEvents(events)
+    val listState = rememberLazyListState()
+    val position = deck.position
+    if (position != null) {
+        androidx.activity.compose.BackHandler(onBack = deck::close)
+        app.lernet.ui.controls.ConnectionTapePanel(position, deck::close, onCheckSite)
+        return
+    }
     Scaffold(
         modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
@@ -178,10 +184,10 @@ fun DiagScreen(
             return@Scaffold
         }
         val rows = debugSampleRows(state.rows)
+        val summary = app.lernet.ui.controls.rememberTrafficSummary<LiveConn> { captured = it; selectedId = it.id }
         val packages = context.packageManager
         val titles = remember(rows) { HashMap<String, String>() }
         val system = stringResource(R.string.diag_system)
-        val uidTitle = stringResource(R.string.diag_uid, 0)
         fun title(row: LiveConn): String = titles.getOrPut(row.id) {
             when (val face = resolveAppFace(packages, row.uid, row.pid, row.app)) {
                 is AppFace.Installed -> face.label
@@ -190,13 +196,22 @@ fun DiagScreen(
                 is AppFace.Pid -> "pid ${face.pid}"
             }
         }
-        val visible = rows.filter { journalMatches(it, title(it), query, filter) }
+        val visible = remember(rows, query, filter) {
+            rows.filter { journalMatches(it, if (query.isBlank()) "" else title(it), query, filter) }
+        }
+        val tape = remember(visible) {
+            val names = exitNames()
+            app.lernet.engine.site.ConnectionTape.capture(visible.mapNotNull { row ->
+                row.siteObservation()?.let { names?.apply(it) ?: it }
+            })
+        }
         val filtering = query.isNotEmpty() || filter != JournalFilter.ALL
         val showTools = rows.isNotEmpty() || filtering
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         LazyColumn(
             Modifier.padding(padding).fillMaxSize().padding(horizontal = metrics.gutter).testTag("journal_list"),
+            state = listState,
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -207,7 +222,14 @@ fun DiagScreen(
                 ))
             }
             if (showTools) item(key = "search") {
-                InstrumentSearch(query, { query = it }, stringResource(R.string.journal_search), Modifier.fillMaxWidth().testTag("journal_search"), wellHeight = 46.dp)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    InstrumentSearch(query, { query = it }, stringResource(R.string.journal_search),
+                        Modifier.weight(1f).testTag("journal_search"), wellHeight = 46.dp)
+                    app.lernet.ui.controls.TrafficSummaryKey(summary, visible, { row ->
+                        row.siteObservation()?.let { app.lernet.engine.site.TrafficEntry.from(it, title(row)) }
+                    })
+                }
             }
             if (showTools) item(key = "filter") {
                 // Scrolls sideways on a narrow phone instead of breaking «Без ответа» into letters.
@@ -220,6 +242,14 @@ fun DiagScreen(
                 }
             }
             item { SilenceNote(state) }
+            if (tape != null || !filtering && rows.isEmpty()) item(key = "connections-tape") {
+                val source = tape ?: remember { app.lernet.engine.site.ConnectionTape.demonstration() }
+                app.lernet.ui.controls.TapeKey(source, {
+                    focus.clearFocus()
+                    keyboard?.hide()
+                    deck.open(source)
+                }, Modifier.padding(vertical = 4.dp))
+            }
             if (state.recording) item {
                 Text(stringResource(R.string.journal_live_on), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.tertiary)
@@ -246,12 +276,13 @@ fun DiagScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }
         }
-        val selected = rows.firstOrNull { it.id == selectedId }
+        val selected = captured ?: rows.firstOrNull { it.id == selectedId }
         if (selected != null) {
-            InstrumentSheet(onDismissRequest = { selectedId = null }) {
+            fun dismiss() { captured = null; selectedId = null }
+            InstrumentSheet(onDismissRequest = { dismiss() }) {
                 val observation = selected.siteObservation()
                 JournalDetails(selected, title(selected), if (state.pingId == selected.id) state.pingText else null,
-                    onCheckSite = if (observation != null && onCheckSite != null) ({ selectedId = null; onCheckSite(observation) }) else null,
+                    onCheckSite = if (observation != null && onCheckSite != null) ({ dismiss(); onCheckSite(observation) }) else null,
                     onPing = { onIntent(DiagIntent.Ping(selected)) })
             }
         }
@@ -261,10 +292,10 @@ fun DiagScreen(
 @Composable
 private fun JournalRow(row: LiveConn, title: String, onClick: () -> Unit) {
     val face = rememberAppFace(row.uid, row.pid, row.app)
-    val tone = journalTone(row)
+    val tone = row.journalRoute()
     val host = row.domain?.takeIf { it.isNotBlank() } ?: row.dest
     val tail = when {
-        row.status == LiveConnStatus.UNFINISHED -> stringResource(R.string.journal_no_reply)
+        row.journalSilent() -> stringResource(R.string.journal_no_reply)
         !row.rule.isNullOrBlank() -> JournalWords.ruleLabeled(row.rule!!)
         else -> null
     }
@@ -284,11 +315,12 @@ private fun JournalRow(row: LiveConn, title: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun JournalBadge(tone: RouteTone) {
+private fun JournalBadge(tone: SiteRoute) {
     val (label, color) = when (tone) {
-        RouteTone.VIA, RouteTone.NAMED -> stringResource(R.string.journal_badge_vpn) to MaterialTheme.colorScheme.primary
-        RouteTone.DIRECT -> stringResource(R.string.journal_badge_direct) to MaterialTheme.colorScheme.tertiary
-        RouteTone.BLOCK -> stringResource(R.string.journal_badge_block) to MaterialTheme.colorScheme.error
+        SiteRoute.VPN -> stringResource(R.string.journal_badge_vpn) to MaterialTheme.colorScheme.primary
+        SiteRoute.DIRECT -> stringResource(R.string.journal_badge_direct) to MaterialTheme.colorScheme.tertiary
+        SiteRoute.BLOCK -> stringResource(R.string.journal_badge_block) to MaterialTheme.colorScheme.error
+        SiteRoute.UNKNOWN -> JournalWords.BADGE_UNKNOWN to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Text(label, style = MaterialTheme.typography.labelMedium, color = color,
         modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = .14f)).padding(horizontal = 8.dp, vertical = 3.dp))
@@ -307,21 +339,22 @@ private fun JournalDetails(row: LiveConn, title: String, ping: String?, onCheckS
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             DiagAppIcon(rememberAppFace(row.uid, row.pid, row.app))
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            JournalBadge(journalTone(row))
+            JournalBadge(row.journalRoute())
         }
         DetailLine(stringResource(R.string.journal_where), model.dest)
         model.domain?.let { DetailLine(stringResource(R.string.journal_site), it) }
-        DetailLine(stringResource(R.string.journal_how), when (journalTone(row)) {
-            RouteTone.DIRECT -> stringResource(R.string.journal_via_direct)
-            RouteTone.NAMED -> stringResource(R.string.journal_via_named, model.pipe)
-            RouteTone.BLOCK -> stringResource(R.string.journal_badge_block)
-            RouteTone.VIA -> stringResource(R.string.journal_via_vpn)
+        DetailLine(stringResource(R.string.journal_how), when (row.journalRoute()) {
+            SiteRoute.DIRECT -> stringResource(R.string.journal_via_direct)
+            SiteRoute.BLOCK -> stringResource(R.string.journal_badge_block)
+            SiteRoute.UNKNOWN -> JournalWords.UNKNOWN_ROUTE
+            SiteRoute.VPN -> if (model.pipe == "proxy" || row.outbound.isBlank()) stringResource(R.string.journal_via_vpn)
+                else stringResource(R.string.journal_via_named, model.pipe)
         })
         DetailLine(stringResource(R.string.journal_rule_title), model.rule?.let(JournalWords::kernel) ?: stringResource(R.string.diag_rule_unavailable))
         DetailLine(stringResource(R.string.journal_state), when (model.status) {
             LiveConnStatus.OPEN -> stringResource(R.string.diag_status_open)
             LiveConnStatus.CLOSED -> stringResource(R.string.diag_status_ok)
-            LiveConnStatus.UNFINISHED -> stringResource(R.string.diag_status_silent)
+            LiveConnStatus.UNFINISHED -> if (row.journalSilent()) stringResource(R.string.diag_status_silent) else JournalWords.STATE_DONE
         })
         DetailLine(stringResource(R.string.journal_bytes), "↑ ${TrafficDisplay.formatBytes(model.uplink)} · ↓ ${TrafficDisplay.formatBytes(model.downlink)}")
         val transport = listOfNotNull(model.transport, model.ipVersion?.let { "IPv$it" }).joinToString(" · ")

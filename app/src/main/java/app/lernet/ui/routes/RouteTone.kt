@@ -16,7 +16,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lernet.R
-import app.lernet.engine.live.LiveVia
 import app.lernet.ui.theme.LerNetOk
 import app.lernet.ui.theme.LerNetWarn
 
@@ -33,14 +32,6 @@ fun routeTone(action: String, pipeName: String): RouteTone = when (action.lowerc
     "block" -> RouteTone.BLOCK
     "proxy" -> if (pipeName.isBlank()) RouteTone.VIA else RouteTone.NAMED
     else -> RouteTone.VIA
-}
-
-fun liveRouteTone(via: LiveVia, outbound: String, pipeLabel: String): RouteTone = when {
-    outbound.equals("block", ignoreCase = true) || outbound.equals("reject", ignoreCase = true) -> RouteTone.BLOCK
-    via == LiveVia.DIRECT -> RouteTone.DIRECT
-    via == LiveVia.PROXY && pipeLabel != "proxy" -> RouteTone.NAMED
-    via == LiveVia.PROXY -> RouteTone.VIA
-    else -> RouteTone.DIRECT
 }
 
 fun RouteTone.ink(): Color = when (this) {

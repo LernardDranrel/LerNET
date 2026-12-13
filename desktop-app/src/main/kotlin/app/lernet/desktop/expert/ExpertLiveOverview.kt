@@ -2,6 +2,9 @@
 
 package app.lernet.desktop.expert
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.ui.platform.testTag
 
 import app.lernet.ui.controls.InstrumentAuxKey
@@ -139,18 +142,9 @@ private fun SummaryTile(
     detail: String? = null,
     onClick: () -> Unit,
 ) {
-    Surface(
-        modifier.fillMaxHeight().clickable(onClickLabel = "Открыть «$title»", onClick = onClick),
-        color = ExpertColors.panel, shape = RoundedCornerShape(8.dp),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = ExpertColors.muted)
-            Text("$value ›", style = MaterialTheme.typography.bodyMedium, color = valueColor, fontWeight = FontWeight.SemiBold)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = ExpertColors.muted)
-        }
-    }
+    app.lernet.ui.controls.ReadingKey(title, value, modifier.fillMaxHeight(),
+        ink = valueColor, detail = detail, onClick = onClick)
 }
-
 @Composable
 private fun TunControl(
     state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, confirm: (ExpertIntent) -> Unit, openExits: () -> Unit,
@@ -214,6 +208,7 @@ internal fun ExpertLiveStreams(
     modifier: Modifier,
     simulate: (ExpertConnection) -> Unit,
     showPath: (ExpertConnection) -> Unit,
+    openPreview: (() -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     // The phone's one-choice filter «Все · Активные · Длительные · Завершённые»; «С защитой» is an extra toggle (owner question).
@@ -222,13 +217,16 @@ internal fun ExpertLiveStreams(
     val finishedOnly = stateFilter == "CLOSED"
     val longOnly = stateFilter == "LONG"
     var protectedOnly by rememberSaveable { mutableStateOf(false) }
-    if (state.connections.isEmpty() && query.isEmpty() && stateFilter == "ALL" && !protectedOnly) {
-        Box(modifier.fillMaxWidth()) {
-            ExpertEmpty("Соединений пока нет", "Здесь появятся приложения, адреса и выбранные правила, когда через Эксперт пройдёт трафик.")
+    var selected by remember { mutableStateOf<ExpertConnection?>(null) }
+    val summary = app.lernet.ui.controls.rememberTrafficSummary<ExpertConnection> { selected = it }
+    if (selected == null && state.connections.isEmpty() && query.isEmpty() && stateFilter == "ALL" && !protectedOnly) {
+        Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            app.lernet.ui.controls.EmptySignalPanel("Соединений пока нет",
+                "Когда появится трафик, здесь будут видны приложения, адреса и сработавшие правила. Уже сейчас можно проверить путь на примере без подключения.",
+                action = "Проверить путь на примере", onAction = openPreview)
         }
         return
     }
-    var selected by remember { mutableStateOf<ExpertConnection?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val hasActive = state.connections.any { it.active == true }
     LaunchedEffect(hasActive) {
@@ -260,12 +258,24 @@ internal fun ExpertLiveStreams(
         .mapNotNull { freshFlowRate(it, rates[it.id], now) }
     val activeCount = state.connections.count { it.active == true }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        InstrumentSearch(query, { query = it }, app.lernet.engine.text.ExpertWords.ACTIVITY_SEARCH, Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            InstrumentSearch(query, { query = it }, app.lernet.engine.text.ExpertWords.ACTIVITY_SEARCH, Modifier.weight(1f))
+            app.lernet.ui.controls.TrafficSummaryKey(summary, all, { row ->
+                app.lernet.engine.site.TrafficEntry(row.id, row.application, row.domain?.takeIf { it.isNotBlank() }
+                    ?: row.destinationIp ?: row.destination, row.decision, row.uploadedBytes, row.downloadedBytes,
+                    row.active, row.startedAtMs)
+            }, partial = state.connectionHistoryTruncated)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val words = app.lernet.engine.text.ExpertWords
             listOf("ALL" to words.FILTER_ALL, "ACTIVE" to words.FILTER_ACTIVE, "LONG" to words.FILTER_LONG, "CLOSED" to words.FILTER_CLOSED)
                 .forEach { (value, label) -> InstrumentChoice(stateFilter == value, { stateFilter = value }, label = { Text(label) }) }
             InstrumentChoice(protectedOnly, { protectedOnly = !protectedOnly }, label = { Text("С защитой") })
+            if (all.isEmpty()) app.lernet.ui.controls.InstrumentAuxKey({
+                query = ""
+                stateFilter = "ALL"
+                protectedOnly = false
+            }) { Text("Сбросить фильтры") }
         }
         Text(
             buildString {

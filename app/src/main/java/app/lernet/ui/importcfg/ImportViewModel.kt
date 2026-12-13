@@ -48,12 +48,13 @@ data class ImportUiState(
     val unusedParts: List<String> = emptyList(),
     /** «Не удалось добавить N ссылок: …» — lines of a subscription or paste that were not added, never dropped silently. */
     val skipped: String? = null,
+    val inspection: app.lernet.config.parse.ImportInspection? = null,
 ) {
     val effectiveMode: ImportMode? get() = modeOverride ?: guess.mode?.toImportMode()
 }
 
 sealed class ImportIntent {
-    data class SetMode(val mode: ImportMode) : ImportIntent()
+    data class SetMode(val mode: ImportMode?) : ImportIntent()
 
     data class SetInput(val value: String) : ImportIntent()
 
@@ -90,18 +91,18 @@ class ImportViewModel @Inject constructor(
     }
 
     private fun onInput(value: String) {
-        _state.update { it.copy(input = value, guess = ImportGuess.EMPTY, errors = emptyList(), done = false, skipped = null) }
+        _state.update { it.copy(input = value, guess = ImportGuess.EMPTY, inspection = null,
+            errors = emptyList(), done = false, skipped = null) }
         classifyJob?.cancel()
         classifyJob = viewModelScope.launch {
             delay(IMPORT_CLASSIFY_DEBOUNCE_MS)
             try {
-                val guess = withContext(Dispatchers.Default) { ImportHint.detect(value) }
-                if (_state.value.input != value) return@launch
-                _state.update { it.copy(guess = guess) }
-                if (guess.needsFetch) {
-                    val refined = withContext(Dispatchers.IO) { coordinator.classifyUrl(value.trim()) }
-                    if (_state.value.input == value) _state.update { it.copy(guess = refined) }
+                val (guess, summary) = withContext(Dispatchers.Default) {
+                    val local = ImportHint.detect(value)
+                    local to app.lernet.config.parse.ImportInspection.read(value, local)
                 }
+                if (_state.value.input != value) return@launch
+                _state.update { it.copy(guess = guess, inspection = summary) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -113,12 +114,27 @@ class ImportViewModel @Inject constructor(
     private fun submit() {
         val current = _state.value
         if (current.busy) return
-        val mode = current.effectiveMode ?: return
+        val mode = current.effectiveMode
+        val archive = current.inspection?.takeIf { it.archive }
+        if (archive?.warning == true || (mode == null && !current.guess.needsFetch && archive == null)) return
         classifyJob?.cancel()
         _state.update { it.copy(busy = true, errors = emptyList(), done = false) }
         viewModelScope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { import(mode, current.input) }
+                if (archive != null) {
+                    val restored = withContext(Dispatchers.IO) {
+                        repository.importTransfer(current.input.trim(), settingsStore.settings.first().defaultDnsPolicy) { id, folder ->
+                            settingsStore.setActiveProfile(id, folder)
+                        }
+                    }
+                    _state.update { ImportUiState(done = true, savedCount = restored.profiles.size) }
+                    // The archive owns its folder structure. Source IDs must not be used as local IDs.
+                    events.emit(ImportEvent.Saved(restored.profiles.size, null, emptyList()))
+                    return@launch
+                }
+                val result = withContext(Dispatchers.IO) {
+                    if (mode == null) coordinator.importUrl(current.input) else import(mode, current.input.trim())
+                }
                 when (result) {
                     is ImportResult.Failure ->
                         _state.update { it.copy(errors = result.errors) }
@@ -161,6 +177,9 @@ class ImportViewModel @Inject constructor(
                 done = true,
                 input = "",
                 guess = ImportGuess.EMPTY,
+                inspection = null,
+                modeOverride = null,
+                displayName = "",
                 firstSavedId = ids.firstOrNull(),
                 unusedParts = if (ids.isNotEmpty()) named.unusedParts else emptyList(),
                 skipped = ImportReport.skipped(result.skipped),

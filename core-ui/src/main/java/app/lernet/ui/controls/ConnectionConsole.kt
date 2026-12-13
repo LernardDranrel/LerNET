@@ -1,6 +1,11 @@
 package app.lernet.ui.controls
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,6 +76,8 @@ fun ConnectionConsole(
     statusTag: String = "home_state",
     sourceLabel: String = "ИСТОЧНИК",
     sourceCaption: String = "УСТАНОВЛЕН",
+    problem: BringIntoViewRequester? = null,
+    meter: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().testTag("home_center").instrumentPlate(fasteners = true)) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -80,7 +87,7 @@ fun ConnectionConsole(
             else (maxWidth * .31f).coerceIn(91.dp, 128.dp)
         Column(Modifier.fillMaxWidth().padding(if (twoBays) 24.dp else 13.dp),
             verticalArrangement = Arrangement.spacedBy(if (twoBays) 21.dp else 9.dp)) {
-            SessionDisplay(status, hint, signal, elapsed, statusTag, twoBays)
+            SessionDisplay(status, hint, signal, elapsed, statusTag, twoBays, problem)
             if (twoBays) {
                 val powerWidth = diameter + 20.dp
                 Row(Modifier.fillMaxWidth().drawBehind {
@@ -88,7 +95,7 @@ fun ConnectionConsole(
                     drawLine(LightGuide.outlineMuted, Offset(x, 17.dp.toPx()),
                         Offset(x, size.height - 4.dp.toPx()), 1.dp.toPx())
                 }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PowerBay(diameter, controlLabel, actionLabel, Modifier.width(powerWidth), wide = true, power = power)
+                    PowerBay(diameter, controlLabel, actionLabel, Modifier.width(powerWidth), wide = true, power = power, meter = meter)
                     Spacer(Modifier.width(1.dp))
                     CassetteSourceBay(Modifier.weight(1f), sourceLabel, sourceCaption, source)
                 }
@@ -103,6 +110,7 @@ fun ConnectionConsole(
                 } else {
                     PowerBay(diameter, controlLabel, actionLabel, Modifier.fillMaxWidth(), wide = false, power = power)
                 }
+                meter?.invoke()
                 if (source != null) CassetteSourceBay(Modifier.fillMaxWidth(), sourceLabel, sourceCaption, source)
             }
         }
@@ -112,7 +120,13 @@ fun ConnectionConsole(
 @Composable
 private fun SessionDisplay(
     status: String, hint: String?, signal: Color, elapsed: String?, statusTag: String, wide: Boolean,
+    problem: BringIntoViewRequester?,
 ) {
+    val scope = rememberCoroutineScope()
+    val reveal = if (problem == null) Modifier else Modifier.testTag("home_problem")
+        .clickable(role = Role.Button, onClickLabel = "Показать причину и действия") {
+            scope.launch { problem.bringIntoView() }
+        }
     val lamp: @Composable () -> Unit = {
         Canvas(Modifier.size(if (wide) 12.dp else 9.dp)) {
             drawCircle(signal.copy(alpha = .14f), size.minDimension / 2)
@@ -127,17 +141,24 @@ private fun SessionDisplay(
                 color = signal, style = if (wide) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold, minLines = statusLines, maxLines = statusLines, overflow = TextOverflow.Ellipsis)
             Text(hint.orEmpty(), color = LightGuide.muted, style = MaterialTheme.typography.bodySmall,
-                minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                minLines = 1, maxLines = if (problem != null && !wide) 3 else 1, overflow = TextOverflow.Ellipsis)
         }
     }
     val timer: @Composable () -> Unit = {
-        Text(elapsed ?: "—", color = LightGuide.phosphor,
+        if (problem != null) Text("Что делать ↓", color = LightGuide.hold, fontWeight = FontWeight.SemiBold,
+            style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall)
+        else Text(elapsed ?: "—", color = LightGuide.phosphor,
             style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
-            fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            fontFamily = FontFamily.Monospace)
     }
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = if (wide) 81.dp else 68.dp).phosphorDisplay()
+        .then(reveal)
         .padding(horizontal = if (wide) 17.dp else 11.dp, vertical = 10.dp)) {
-        val stackClock = !wide && maxWidth < 225.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val characters = if (problem == null) elapsed?.length ?: 0 else 8
+        val timerWidth = if (wide) maxOf(132.dp, (characters * 14).dp) * scale
+            else maxOf(68.dp, (characters * 9).dp) * scale
+        val stackClock = maxWidth < timerWidth + (if (wide) 288.dp else 157.dp) * scale
         if (stackClock) {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -147,7 +168,7 @@ private fun SessionDisplay(
                 HorizontalDivider(color = LightGuide.rim)
                 Row(Modifier.fillMaxWidth().testTag("session_elapsed"), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    Engraving("СЕАНС", align = TextAlign.Start)
+                    if (problem == null) Engraving("СЕАНС", align = TextAlign.Start)
                     timer()
                 }
             }
@@ -157,8 +178,8 @@ private fun SessionDisplay(
                 lamp()
                 message(Modifier.weight(1f))
                 VerticalDivider(Modifier.height(32.dp), color = LightGuide.rim)
-                Column(Modifier.width(if (wide) 132.dp else 68.dp).testTag("session_elapsed")) {
-                    Engraving("СЕАНС", align = TextAlign.Start)
+                Column(Modifier.width(timerWidth).testTag("session_elapsed")) {
+                    if (problem == null) Engraving("СЕАНС", align = TextAlign.Start)
                     timer()
                 }
             }
@@ -169,12 +190,15 @@ private fun SessionDisplay(
 @Composable
 private fun PowerBay(
     diameter: Dp, controlLabel: String, actionLabel: String?, modifier: Modifier, wide: Boolean, power: @Composable (Dp) -> Unit,
+    meter: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Engraving(controlLabel)
         Box(Modifier.testTag("console_socket")) { power(diameter) }
-        PowerCaption(actionLabel)
-        if (wide) {
+        // The lever already carries its own caption. Preserve the baseline of the circular power key.
+        if (actionLabel != null) PowerCaption(actionLabel)
+        if (meter != null) meter()
+        else if (wide && actionLabel != null) {
             Canvas(Modifier.padding(top = 11.dp).size(73.dp, 20.dp)) {
                 repeat(9) {
                     val x = size.width * (it + 1) / 10f

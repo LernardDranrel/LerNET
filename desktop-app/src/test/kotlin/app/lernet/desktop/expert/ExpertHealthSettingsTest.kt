@@ -66,8 +66,9 @@ class ExpertHealthSettingsTest {
         }
         try {
             render(scene)
-            val field = nodes(scene).first {
-                texts(it).contains("Минимальный интервал, секунды") &&
+            assertThat(nodes(scene).any { texts(it).contains("Минимальный интервал, секунды") }).isTrue()
+            val field = nodes(scene).single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Минимальный интервал, секунды") == true &&
                     it.config.getOrNull(SemanticsActions.SetText) != null
             }
             field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("2,5"))

@@ -6,17 +6,25 @@ import android.content.pm.PackageInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.geometry.Offset
+import app.lernet.engine.policy.VpnStatus
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
@@ -99,10 +107,172 @@ class UiV3ScreensTest {
         }
     }
 
+    @Test fun siteOfflineAllowsEditingAndLeavingWithoutAProbe() {
+        var back = false
+        val source = app.lernet.engine.site.SiteObservation("local",
+            requireNotNull(app.lernet.engine.site.SiteAddress.parse("news.example")),
+            app.lernet.engine.site.SiteRoute.VPN, "Работа", "Новости", 1712345000000, 189, 29000, false)
+        show(app.lernet.ui.nav.Dest.SiteCheck) {
+            app.lernet.ui.controls.SiteCheckWorkspace(source, listOf(source), { null }, { error("Offline session opened") },
+                { back = true }, onOpenJournal = {})
+        }
+        shot("android-site-offline")
+        rule.onNodeWithTag("site_check_address").performTextReplacement("https://")
+        rule.onNodeWithTag("site_check_apply").performClick()
+        rule.onNodeWithText("Не удалось прочитать адрес").assertExists()
+        shot("android-site-invalid")
+        rule.onNodeWithTag("site_check_address").performTextReplacement("https://news.example/section?query=local")
+        rule.onNodeWithTag("site_recent_local").performScrollTo().performClick()
+        rule.onNodeWithText("Получены данные").assertExists()
+        rule.onNodeWithTag("site_check_back").performClick()
+        rule.runOnIdle { check(back) }
+    }
+
+    @Test fun traceImportKeepsBadTextForCorrectionAndReturnsToTheJournal() {
+        var journal = false
+        show(app.lernet.ui.nav.Dest.Trace) {
+            app.lernet.ui.controls.TraceSurface({}, { journal = true }) {}
+        }
+        rule.onNodeWithTag("trace_origin_server").performClick()
+        rule.onNodeWithTag("trace_guide").performClick()
+        shot("android-trace-inbox")
+        rule.onNodeWithTag("trace_exit_journal").performClick()
+        rule.runOnIdle { check(journal) }
+        rule.onNodeWithTag("trace_import").performClick()
+        rule.onNodeWithTag("trace_import_text").performTextReplacement("example.org")
+        rule.onNodeWithTag("trace_import_confirm").performClick()
+        rule.onNodeWithText("Переходы не найдены", substring = true).assertExists()
+        rule.onNodeWithText("example.org").assertExists()
+        shot("android-trace-invalid", dialog = true)
+        rule.onNodeWithTag("trace_import_text").performTextReplacement("1  192.0.2.1  2 ms\n2  * * *\n3  192.0.2.42  18 ms")
+        rule.onNodeWithTag("trace_import_confirm").performClick()
+        rule.onNodeWithText("Без ответа · 1", substring = true).assertExists()
+        shot("android-trace-open")
+    }
+
     @Test fun settingsBasic() {
         show(app.lernet.ui.nav.Dest.Settings) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
         rule.onNodeWithTag("settings_open_vpn-apps").assertExistsCompat()
         shot("android-settings-basic")
+    }
+
+    @Test fun settingsSearchSurvivesNavigationAndHasARecoverableEmptyState() {
+        show(app.lernet.ui.nav.Dest.Settings) { SettingsScreen(SettingsUiState(), {}, {}, {}) }
+        fun search(value: String) = rule.onNodeWithTag("settings_search").performScrollTo().performTextReplacement(value)
+        search("размер шрифта")
+        rule.onNodeWithTag("settings_open_proxy").assertDoesNotExist()
+        shot("android-settings-search")
+        rule.onNodeWithTag("settings_open_appearance").performScrollTo().performClick()
+        rule.onNodeWithText("Размер надписей").assertExists()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onNodeWithTag("settings_open_appearance").assertExists()
+        rule.onNodeWithTag("settings_open_defaults").assertDoesNotExist()
+        search("нет-такой-настройки")
+        shot("android-settings-search-empty")
+        rule.onNodeWithTag("settings_show_all").performScrollTo().performClick()
+        rule.onNodeWithTag("settings_open_proxy").assertExists()
+        rule.onNodeWithTag("settings_open_defaults").assertExists()
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test fun keyboardStepsRespectLimitsAndInheritedValues() {
+        val number = androidx.compose.runtime.mutableStateOf("")
+        val committed = mutableListOf<String>()
+        show(app.lernet.ui.nav.Dest.Settings) {
+            app.lernet.ui.controls.InstrumentNumberField("Порт DNS", number.value, { number.value = it },
+                1..65535, initial = 53, blankUsesDefault = true, onCommit = { committed += it })
+        }
+        val entry = rule.onNodeWithContentDescription("Порт DNS")
+        entry.performClick().performKeyInput { pressKey(Key.DirectionUp) }
+        rule.runOnIdle { check(number.value == "54" && committed.last() == "54") }
+        entry.performTextReplacement("65535")
+        entry.performKeyInput { pressKey(Key.DirectionUp) }
+        rule.runOnIdle { check(number.value == "65535") }
+        entry.performTextReplacement("0")
+        rule.onNodeWithText("Введите число от 1 до 65535").assertIsDisplayed()
+        entry.performKeyInput { pressKey(Key.DirectionUp) }
+        rule.runOnIdle { check(number.value == "1") }
+        entry.performTextReplacement("")
+        rule.onNodeWithText("Введите число от 1 до 65535").assertDoesNotExist()
+    }
+
+    @Test fun invalidCredentialsDoNotReplaceLastSavedPair() {
+        val pairs = mutableListOf<Pair<String, String>>()
+        show(app.lernet.ui.nav.Dest.Settings) {
+            app.lernet.ui.controls.ProxyCredentialsEditor("user", "old") { user, pass -> pairs += user to pass }
+        }
+        val field = rule.onNodeWithTag("proxy_password")
+        field.performTextReplacement("a".repeat(65))
+        rule.onNodeWithText("Не более 64", substring = true).assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(1_200)
+        rule.runOnIdle { check(pairs.isEmpty()) }
+        field.performTextReplacement("new")
+        rule.mainClock.advanceTimeBy(1_200)
+        rule.runOnIdle { check(pairs.single() == "user" to "new") }
+        field.performTextReplacement("old")
+        rule.mainClock.advanceTimeBy(1_200)
+        rule.runOnIdle { check(pairs.last() == "user" to "old") }
+    }
+
+    @Test fun historyKeepsOneMomentUnderTheFingerUntilRefresh() {
+        var clock = System.currentTimeMillis() - 90_000
+        val trail = app.lernet.engine.policy.SessionTrail { clock }
+        repeat(90) { i ->
+            val status = when (i) {
+                in 15..27 -> VpnStatus.WAITING_NETWORK
+                in 28..32 -> VpnStatus.CHECKING
+                in 60..66 -> VpnStatus.RETRYING
+                in 67..72 -> VpnStatus.RECONNECTING
+                else -> VpnStatus.ONLINE
+            }
+            trail.record(status, if (i < 73) "a" else "b", if (i < 73) 1L else 2L,
+                i * 12_000L + i % 4 * 3_900L, i * i * 4096L)
+            clock += 1_000
+        }
+        show(app.lernet.ui.nav.Dest.Home) {
+            app.lernet.ui.controls.sessionMeterSlot(trail, { if (it == "a") "Нидерланды" else "Германия" }, {})?.invoke()
+        }
+        rule.onNodeWithTag("session_meter").performClick()
+        rule.onNodeWithText(VpnStatus.ONLINE.text).assertIsDisplayed()
+        shot("android-history-live", dialog = true)
+        rule.runOnIdle { trail.record(VpnStatus.OFF, null) }
+        rule.onNodeWithTag("session_previous").performClick()
+        rule.onNodeWithText("Смена выхода · Нидерланды → Германия").assertIsDisplayed()
+        shot("android-history-switch", dialog = true)
+        rule.onNodeWithTag("session_chart").performTouchInput {
+            down(center)
+            moveTo(Offset(width * .24f, center.y))
+            advanceEventTime(70)
+            up()
+        }
+        rule.onNodeWithText(VpnStatus.WAITING_NETWORK.text).assertIsDisplayed()
+        rule.onNodeWithText("Состояние длилось · 13 с").assertIsDisplayed()
+        shot("android-history-wait", dialog = true)
+        rule.onNodeWithTag("session_clear").performScrollTo().performClick()
+        rule.onNodeWithTag("session_clear_cancel").performClick()
+        rule.onNodeWithText(VpnStatus.WAITING_NETWORK.text).assertIsDisplayed()
+        rule.onNodeWithTag("session_refresh").performClick()
+        rule.onNodeWithText(VpnStatus.OFF.text).assertIsDisplayed()
+        rule.onNodeWithTag("session_clear").performScrollTo().performClick()
+        rule.onNodeWithTag("session_clear_yes").performClick()
+        rule.runOnIdle { check(trail.snapshot().isEmpty()) }
+    }
+
+    @Test fun proxyDetailsStartHiddenAndTheTwoCopyCommandsHaveDifferentScope() {
+        val access = app.lernet.config.net.LocalProxyAccess(2080, "test", "example-visible-only-on-request")
+        var copy = ""
+        show(app.lernet.ui.nav.Dest.Settings) {
+            app.lernet.ui.controls.RunningProxyPanel(access) { copy = it }
+        }
+        rule.onNodeWithText(access.password, substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("proxy_copy_address").performClick()
+        rule.runOnIdle { check(copy == access.address) }
+        rule.onNodeWithTag("proxy_copy_url").performClick()
+        rule.runOnIdle { check(copy == access.url()) }
+        rule.onNodeWithTag("proxy_reveal").performClick()
+        rule.onNodeWithText(access.password, substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("proxy_reveal").performClick()
+        rule.onNodeWithText(access.password, substring = true).assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "w320dp-h700dp-mdpi")
@@ -220,10 +390,89 @@ class UiV3ScreensTest {
         filter.assertIsDisplayed()
     }
 
+    @Test fun summaryKeepsItsOwnRowsEvenWhenTheJournalDropsThem() {
+        val source = androidx.compose.runtime.mutableStateOf(rows)
+        show(app.lernet.ui.nav.Dest.Diag) {
+            DiagScreen(DiagUiState(rows = source.value), {}, {}, emptyFlow())
+        }
+        rule.onNodeWithTag("traffic_summary").performScrollTo().performClick()
+        rule.runOnIdle { source.value = emptyList() }
+        rule.onNodeWithTag("breakdown_DESTINATION").performClick()
+        shot("android-summary-addresses", dialog = true)
+        rule.onNodeWithTag("breakdown_group_0").performScrollTo().performClick()
+        shot("android-summary-drill", dialog = true)
+        rule.onNodeWithTag("breakdown_back").performClick()
+        rule.onNodeWithTag("breakdown_ROUTE").performScrollTo().performClick()
+        rule.onNodeWithTag("breakdown_group_0").performScrollTo().performClick()
+        rule.onNodeWithTag("breakdown_entry_0").performScrollTo().performClick()
+        rule.onNodeWithTag("journal_details").assertExistsCompat()
+    }
+
     @Test fun diagWithRows() {
         show(app.lernet.ui.nav.Dest.Diag) { DiagScreen(DiagUiState(rows = rows, vpnUp = true, dnsOk = true), {}, {}, emptyFlow()) }
         rule.onNodeWithTag("journal_search").assertExistsCompat()
         shot("android-diag-rows")
+    }
+
+    @Test fun connectionTapeStopsAtTheSameAddressAndReturnsToTheJournal() {
+        val deck = app.lernet.ui.controls.JournalTape()
+        val latest = rows[1].copy(id = "later", createdAt = 1_700_000_010_000)
+        val pending = latest.copy(id = "pending", createdAt = 1_700_000_009_000, downlink = 0, status = LiveConnStatus.OPEN)
+        val previous = pending.copy(id = "first", createdAt = 1_700_000_008_000, status = LiveConnStatus.UNFINISHED)
+        val source = androidx.compose.runtime.mutableStateOf(listOf(latest, pending, previous))
+        var checked: String? = null
+        show(app.lernet.ui.nav.Dest.Diag) {
+            DiagScreen(DiagUiState(rows = source.value), {}, { error("Back should close tape") }, emptyFlow(),
+                onCheckSite = { checked = it.id }, deck = deck)
+        }
+        fun press(tag: String) = rule.onNodeWithTag(tag).performScrollTo().performTouchInput { click(center) }
+        press("tape_open")
+        rule.runOnIdle {
+            check(deck.position?.item?.id == "first")
+            source.value = emptyList()
+        }
+        press("tape_after")
+        rule.onNodeWithText("Соединение открыто").assertIsDisplayed()
+        press("tape_next")
+        shot("android-tape-journal")
+        press("site_check_open")
+        rule.runOnIdle { check(checked == "later") }
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onNodeWithTag("journal_list").assertIsDisplayed()
+    }
+
+    @Test fun tapeDemoIsPlayableOnAnEmptyPhoneWithoutOpeningAnyService() {
+        val deck = app.lernet.ui.controls.JournalTape()
+        show(app.lernet.ui.nav.Dest.Diag) {
+            DiagScreen(DiagUiState(), {}, {}, emptyFlow(), deck = deck, onCheckSite = { error("Demo must stay offline") })
+        }
+        rule.onNodeWithTag("tape_open").performTouchInput { click(center) }
+        rule.onNodeWithTag("site_check_open").assertDoesNotExist()
+        rule.onNodeWithTag("tape_seek").assertIsDisplayed()
+        shot("android-tape-demo")
+        rule.onNodeWithTag("tape_focus").performTouchInput { click(center) }
+        rule.runOnIdle { check(deck.position?.item?.id == "demo-29") }
+        shot("android-tape-focus")
+        rule.onNodeWithTag("tape_after").performScrollTo().performTouchInput { click(center) }
+        rule.runOnIdle { check(deck.position?.item?.id == "demo-34") }
+        shot("android-tape-reply")
+        rule.onNodeWithTag("tape_seek").performScrollTo().performTouchInput { click(androidx.compose.ui.geometry.Offset(2f, center.y)) }
+        rule.runOnIdle { check(deck.position?.index == 0) }
+        rule.onNodeWithTag("tape_close").performClick()
+        rule.onNodeWithTag("journal_list").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w320dp-h570dp-xhdpi")
+    fun largePrintOnAShortScreenStillAllowsScrubbingAndReturning() {
+        show(app.lernet.ui.nav.Dest.Diag, 150) { DiagScreen(DiagUiState(), {}, {}, emptyFlow()) }
+        rule.onNodeWithTag("tape_open").performScrollTo().performClick()
+        rule.onNodeWithTag("tape_seek").assertIsDisplayed()
+        shot("android-tape-short")
+        rule.onNodeWithTag("tape_focus").performScrollTo().performClick()
+        rule.onNodeWithTag("tape_after").performScrollTo().assertIsDisplayed().performClick()
+        shot("android-tape-short-lower")
+        rule.onNodeWithTag("tape_close").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("journal_list").assertExists()
     }
 
     @Test fun diagFilteredDirect() {
@@ -237,6 +486,43 @@ class UiV3ScreensTest {
         rule.onNodeWithText("youtube.com · правило «YouTube»", substring = true).performClick()
         rule.onNodeWithTag("journal_details").assertExistsCompat()
         shot("android-diag-details", dialog = true)
+    }
+
+    @Test fun importPreviewKeepsDuplicatesUntilExplicitRemovalAndSupportsUndo() {
+        val line = "vless://11111111-1111-4111-8111-111111111111@demo.example:443#First"
+        val value = line + "\n" + line + "\n" + line.replace("First", "Second")
+        val text = androidx.compose.runtime.mutableStateOf(value)
+        show(app.lernet.ui.nav.Dest.Import) {
+            val current = text.value
+            ImportScreen(ImportUiState(input = current, guess = app.lernet.config.parse.ImportHint.detect(current),
+                inspection = app.lernet.config.parse.ImportInspection.read(current)), {
+                if (it is app.lernet.ui.importcfg.ImportIntent.SetInput) text.value = it.value
+            }, {}, emptyFlow(), {})
+        }
+        rule.onNodeWithTag("import_unique").performScrollTo().assertIsDisplayed()
+        shot("android-import-check")
+        rule.onNodeWithTag("import_unique").performClick()
+        rule.runOnIdle { check(text.value.lines().size == 2) }
+        rule.onNodeWithTag("import_undo_unique").performScrollTo().performClick()
+        rule.runOnIdle { check(text.value == value) }
+    }
+
+    @Test fun readingASubscriptionDoesNotRefreshItOrRevealItsUrl() {
+        var refresh = ""
+        val url = "https://source.example/sub/private-token?key=private-token"
+        val entry = app.lernet.config.subscription.SubscriptionEntry(url, intervalHours = 24, lastSuccessMs = 1_798_500_000_000L,
+            lastAttemptMs = 1_798_600_000_000L, failedSinceSuccess = true)
+        show(app.lernet.ui.nav.Dest.Home) {
+            app.lernet.ui.controls.SubscriptionDetails("Работа", url, 8, { entry }, { refresh = it }, {})
+        }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Последняя попытка не удалась").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("private-token", substring = true).assertDoesNotExist()
+        rule.runOnIdle { check(refresh.isEmpty()) }
+        shot("android-subscription-details", dialog = true)
+        rule.onNodeWithTag("subscription_refresh").performClick()
+        rule.runOnIdle { check(refresh == url) }
     }
 
     @Test fun importEmpty() {
@@ -319,6 +605,148 @@ class UiV3ScreensTest {
         show(app.lernet.ui.nav.Dest.Routes) { app.lernet.ui.routes.RouteEditorScreen(rulesState, {}, {}) }
         rule.onNodeWithTag("expert-branch-map").assertIsDisplayed()
         shot("android-rules-schema")
+    }
+
+    @Test fun testSeriesKeepsDraftAndShowsOnlyChangedPaths() {
+        val memory = app.lernet.ui.controls.PcbProbeMemory()
+        val visible = androidx.compose.runtime.mutableStateOf(true)
+        var blocking = false
+        val scope = app.lernet.routing.policy.PolicyScope.Device
+        var clicked: app.lernet.routing.policy.PolicyRoutePreview? = null
+        show(app.lernet.ui.nav.Dest.Routes) {
+            if (visible.value) app.lernet.ui.controls.PcbPacketDialog(emptyList(), {
+                val nodes = listOf(
+                    app.lernet.routing.RuleNode(id = "special", parentId = null, enabled = true, sortIndex = 0,
+                        action = if (blocking) app.lernet.routing.RouteAction.BLOCK else app.lernet.routing.RouteAction.PROXY,
+                        match = app.lernet.routing.RuleMatch(domains = listOf("chat.example"))),
+                    app.lernet.routing.RuleNode(id = "rest", parentId = null, enabled = true, sortIndex = 1,
+                        action = app.lernet.routing.RouteAction.DIRECT, match = app.lernet.routing.RuleMatch()),
+                )
+                app.lernet.routing.policy.BoardPacketPreview.vpn(nodes, scope, app.lernet.routing.RoutePlatform.ANDROID)
+            }, { clicked = it; visible.value = false }, { visible.value = false }, memory)
+        }
+        fun run() {
+            rule.onNodeWithTag("pcb-probe-run").assertIsEnabled().performClick()
+            rule.waitUntil(8000) { rule.onAllNodesWithTag("pcb-series-summary").fetchSemanticsNodes().isNotEmpty() }
+        }
+        val entry = rule.onNodeWithTag("pcb-probe-destination")
+        entry.performTextReplacement("docs.example\nchat.example:70000")
+        rule.onNodeWithTag("pcb-probe-run").assertIsNotEnabled()
+        entry.performTextReplacement("docs.example\nchat.example:443")
+        run()
+        rule.onNodeWithText("Адресов в тесте · 2").assertIsDisplayed()
+        rule.onNodeWithTag("pcb-series-new").assertDoesNotExist()
+        shot("android-series-first", dialog = true)
+        rule.onNodeWithTag("pcb-series-row-0").performClick()
+        rule.runOnIdle {
+            check(clicked?.target?.target == app.lernet.routing.policy.PolicyTarget.Direct)
+            blocking = true
+            visible.value = true
+        }
+        rule.onNodeWithTag("pcb-probe-destination").performTextReplacement("docs.example\nchat.example:443\nfirst.example")
+        run()
+        rule.onNodeWithText("Изменений · 1 из 2").assertIsDisplayed()
+        rule.onNodeWithText("Впервые в тесте · 1").assertIsDisplayed()
+        shot("android-series-change", dialog = true)
+        rule.onNodeWithTag("pcb-series-filter").performClick()
+        rule.onNodeWithTag("pcb-series-row-0").assertDoesNotExist()
+        rule.onNodeWithTag("pcb-series-row-2").assertDoesNotExist()
+        rule.onNodeWithTag("pcb-series-row-1").performClick()
+        rule.runOnIdle { check(clicked?.target?.target == app.lernet.routing.policy.PolicyTarget.Block) }
+    }
+
+    @Test fun switchingToDrumsCanBeCancelledAndAFullAddressCanBePasted() {
+        val host = androidx.compose.runtime.mutableStateOf("resolver.example")
+        show(app.lernet.ui.nav.Dest.Config) {
+            app.lernet.ui.controls.NetworkHostField("Сервер", host.value, { host.value = it })
+        }
+        rule.onNodeWithTag("host_dial").performClick()
+        rule.onNodeWithTag("host_dial_set").assertIsNotEnabled()
+        rule.onNodeWithTag("dns_ipv4_0").performTextReplacement("192.0.2.77")
+        rule.onNodeWithTag("host_dial_set").assertIsEnabled()
+        shot("android-address-draft", dialog = true)
+        rule.onNodeWithTag("host_dial_cancel").performClick()
+        rule.runOnIdle { check(host.value == "resolver.example") }
+        rule.onNodeWithTag("host_dial").performClick()
+        rule.onNodeWithTag("dns_ipv4_0").performTextReplacement("192.0.2.77")
+        rule.onNodeWithTag("host_dial_set").performClick()
+        rule.runOnIdle { check(host.value == "192.0.2.77") }
+        rule.onNodeWithTag("host_text").performClick()
+        rule.onNodeWithTag("host_address").performTextReplacement("example.test:443")
+        rule.onNodeWithText("Порт задаётся в отдельном поле").assertIsDisplayed()
+    }
+
+    @Test fun dnsSelectionDoesNotModifyExplicitPortsWithoutAsking() {
+        val rows = androidx.compose.runtime.mutableStateOf(listOf(
+            app.lernet.engine.compile.DnsServerDraft(0, "tls", "Первый", "dns.example", "", "5353"),
+            app.lernet.engine.compile.DnsServerDraft(1, "udp", "Второй", "other.example", "")))
+        show(app.lernet.ui.nav.Dest.Config) {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                app.lernet.ui.controls.DnsServersEditor(rows.value) { rows.value = it }
+            }
+        }
+        rule.onNodeWithTag("dns_primary_1").performScrollTo().performClick()
+        rule.runOnIdle {
+            check(app.lernet.engine.compile.DnsDraft.primary(rows.value)?.index == 1)
+            check(rows.value.first().port == "5353")
+        }
+        rule.onNodeWithTag("dns_inherit_0").performScrollTo().performClick()
+        rule.runOnIdle { check(rows.value.first().port.isEmpty()) }
+        shot("android-dns-primary")
+    }
+
+    @Test fun simplePropertyEntryDoesNotRequireJsonAndPreservesUnknownData() {
+        val draft = androidx.compose.runtime.mutableStateOf("""{"keep":{"nested":true}}""")
+        show(app.lernet.ui.nav.Dest.Config) {
+            app.lernet.ui.controls.ProfileExtensionsEditor(draft.value) { draft.value = it }
+        }
+        rule.onNodeWithTag("extension_add").performClick()
+        val key = rule.onNodeWithTag("extension_name")
+        key.performTextReplacement("dns")
+        rule.onNodeWithTag("extension_apply").assertIsNotEnabled()
+        key.performTextReplacement("note")
+        rule.onNodeWithTag("extension_value").performTextReplacement("Выход для работы")
+        shot("android-extension-add", dialog = true)
+        rule.onNodeWithTag("extension_apply").performClick()
+        rule.runOnIdle {
+            check(draft.value.contains("Выход для работы"))
+            check(draft.value.contains("\"nested\":true"))
+        }
+        rule.onNodeWithTag("extensions_mode").performClick()
+        rule.onNodeWithTag("profile_extensions_json").assertExists()
+        rule.onNodeWithTag("extensions_mode").performClick()
+        rule.onNodeWithTag("extension_row_1").performClick()
+        rule.onNodeWithTag("extension_remove").performScrollTo().performClick()
+        rule.onNodeWithTag("extension_remove_yes").performClick()
+        rule.runOnIdle { check(draft.value == """{"keep":{"nested":true}}""") }
+    }
+
+    @Test fun comparisonHandlesNoResultsSwapAndSameParameters() {
+        fun slot(id: String, name: String, host: String) = app.lernet.ui.controls.ComparisonSlot(id, name, "Работа", "VLESS") {
+            val json = """{"server":"$host","server_port":443,"type":"vless","uuid":"private","tls":{"enabled":true}}"""
+            app.lernet.config.model.ProfileFacts.of(app.lernet.config.model.NormalizedOutbound("id", "main", "vless", json),
+                1, null, "TUNNEL", false, false, false)
+        }
+        val slots = listOf(slot("nl", "Нидерланды", "nl.example"), slot("de", "Германия", "de.example"),
+            slot("de2", "Резерв", "nl.example"))
+        var closed = false
+        show(app.lernet.ui.nav.Dest.Home) { app.lernet.ui.controls.CompareProfiles("nl", slots) { closed = true } }
+        rule.onNodeWithTag("compare_search").performTextReplacement("нет")
+        rule.onNodeWithText("Сбросить поиск").performClick()
+        rule.onNodeWithTag("compare_pick_de").performClick()
+        rule.onNodeWithText("private", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("А    nl.example").assertIsDisplayed()
+        shot("android-compare-profiles", dialog = true)
+        rule.onNodeWithTag("compare_swap").performClick()
+        rule.onNodeWithText("А    de.example").assertIsDisplayed()
+        rule.onNodeWithTag("compare_toggle").performClick()
+        rule.onNodeWithText("Протокол").assertExists()
+        rule.onNodeWithTag("compare_toggle").performClick()
+        rule.onNodeWithTag("compare_back").performClick()
+        rule.onNodeWithTag("compare_pick_de2").performClick()
+        rule.onNodeWithText("По видимым параметрам конфиги совпадают.").assertIsDisplayed()
+        rule.onNodeWithTag("compare_close").performClick()
+        rule.runOnIdle { check(closed) }
     }
 
     @Test fun drawer() {

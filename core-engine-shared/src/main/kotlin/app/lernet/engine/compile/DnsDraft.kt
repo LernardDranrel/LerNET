@@ -17,6 +17,7 @@ data class DnsServerDraft(
     val detour: String,
     val port: String = "",
     val referenced: Boolean = false,
+    val primary: Boolean = false,
 )
 
 object DnsDraft {
@@ -25,7 +26,23 @@ object DnsDraft {
     fun needsAddress(draft: DnsServerDraft): Boolean = draft.type.lowercase() in needsAddress
 
     fun valid(draft: DnsServerDraft): Boolean = !needsAddress(draft) ||
-        draft.server.isNotBlank() && (draft.port.isEmpty() || draft.port.toIntOrNull() in 1..65535)
+        (app.lernet.routing.policy.PolicyDestinationAddress.normalize(draft.server.trim()) != null &&
+            (draft.port.isEmpty() || draft.port.toIntOrNull() in 1..65535))
+
+    fun primary(drafts: List<DnsServerDraft>): DnsServerDraft? =
+        drafts.firstOrNull { it.primary && it.tag.isNotBlank() } ?: drafts.firstOrNull { it.tag.isNotBlank() }
+
+    fun select(drafts: List<DnsServerDraft>, index: Int): List<DnsServerDraft> {
+        val selected = drafts.singleOrNull { it.index == index && it.tag.isNotBlank() } ?: return drafts
+        if (drafts.count { it.tag == selected.tag } != 1) return drafts
+        return drafts.map { it.copy(primary = it.index == index) }
+    }
+
+    fun defaultPort(type: String) = when (type.lowercase()) {
+        "https", "h3" -> 443
+        "tls", "quic" -> 853
+        else -> 53
+    }
 
     fun add(drafts: List<DnsServerDraft>): List<DnsServerDraft> {
         val tags = drafts.mapTo(mutableSetOf()) { it.tag }
@@ -56,6 +73,7 @@ object DnsDraft {
                 server = text(server, "server"),
                 detour = text(server, "detour"),
                 port = text(server, "server_port"),
+                primary = text(server, "tag").let { it.isNotBlank() && it == text(dns, "final") },
                 referenced = text(server, "tag").let { tag -> tag.isNotBlank() && (references(dns["rules"], tag) ||
                     servers.any { it !== server && references(it, tag) }) },
             )
@@ -86,7 +104,12 @@ object DnsDraft {
         return JsonObject(base.toMutableMap().apply {
             put("servers", JsonArray(servers))
             val final = (get("final") as? JsonPrimitive)?.contentOrNull
-            if (final !in tags && tags.isNotEmpty()) put("final", JsonPrimitive(tags.first()))
+            val chosen = drafts.singleOrNull { it.primary && it.tag.isNotBlank() }?.tag
+            when {
+                chosen != null && tags.count { it == chosen } == 1 -> put("final", JsonPrimitive(chosen))
+                final !in tags && tags.isNotEmpty() -> put("final", JsonPrimitive(tags.first()))
+                tags.isEmpty() -> remove("final")
+            }
         }).toString()
     }
 

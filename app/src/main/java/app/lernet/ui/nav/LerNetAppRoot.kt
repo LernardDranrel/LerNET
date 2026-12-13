@@ -468,6 +468,7 @@ private fun drawerActions(
     onMoveGroup = { id, index -> homeViewModel.onIntent(HomeIntent.MoveGroup(id, index)) },
     onReorderUngrouped = { id, beforeId -> homeViewModel.onIntent(HomeIntent.ReorderUngrouped(id, beforeId)) },
     onRefreshSubscription = { homeViewModel.onIntent(HomeIntent.RefreshSubscription(it)) },
+    subscriptionEntry = homeViewModel::subscriptionEntry,
 )
 
 @Composable
@@ -521,6 +522,7 @@ private fun AppNavHost(
             val expertActive = expertState.runtime?.phase in setOf(ExpertSessionPhase.RUNNING, ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)
             HomeScreen(
                 state = homeState,
+                sessionTrail = homeViewModel.sessionTrail,
                 onIntent = { intent ->
                     if (expertActive && intent == HomeIntent.ToggleConnect) {
                         navController.navigate(Dest.Expert.route) { launchSingleTop = true }
@@ -640,6 +642,8 @@ private fun NavGraphBuilder.secondaryDestinations(
             events = vm.events,
             onOpenNetwork = { navController.navigate(Dest.Network.route) },
             readSessionJournal = vm::sessionJournal,
+            deck = vm.tape,
+            exitNames = homeViewModel::siteExitNames,
             onOpenTrace = { navController.navigate(Dest.Trace.route) { launchSingleTop = true } },
             onCheckSite = onCheckSite,
         )

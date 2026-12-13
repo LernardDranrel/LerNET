@@ -22,6 +22,8 @@ data class SiteObservation(
     val download: Long,
     val open: Boolean,
     val outboundTags: List<String> = emptyList(),
+    val port: Int? = null,
+    val transport: String? = null,
 )
 
 /** Ordinary tags can be reused by the next launch. Boost candidate tags are scoped to their installed config. */
@@ -196,7 +198,14 @@ class SiteCheck(
             }
             if (turn == epoch) mutable.value = state.value.copy(measured = measured.copy(phase = SiteCheckPhase.COMPLETE))
         } finally {
-            if (turn == epoch) active = null
+            if (turn == epoch) {
+                active = null
+                // A cancelled backend can finish independently of the Stop button.
+                // Do not leave a flashing RUNNING stage with no job behind it.
+                if (state.value.measured?.phase == SiteCheckPhase.RUNNING) {
+                    mutable.value = state.value.copy(measured = measured.copy(phase = SiteCheckPhase.STOPPED, liveStage = null))
+                }
+            }
         }
     }
 

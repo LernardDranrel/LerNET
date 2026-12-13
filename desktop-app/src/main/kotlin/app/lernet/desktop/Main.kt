@@ -2,6 +2,9 @@
 
 package app.lernet.desktop
 
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+
+import app.lernet.engine.site.SiteRoute as JournalRoute
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
 
@@ -409,7 +412,10 @@ private fun desktopApplication(startupCheck: String?, startupFallbackMessage: St
                             if (showExpert && expert != null && expertUi != null) {
                                 val splash = rememberDesktopExpertSplash()
                                 Box(Modifier.fillMaxSize()) {
+                                val intakeCommands = remember { DesktopLibraryCommands() }
+                                intakeCommands.Dialogs(controller, ui.saved)
                                 DesktopExpert(expertUi, onTemplateChange = expert::changeTemplate,
+                                    onAddProfile = { intakeCommands.openImport(null) },
                                     libraryRail = { inspect -> ExpertConfigShelf(controller, shelfView, inspect) },
                                     topChrome = workspaceHeader,
                                     showSidebarBrand = false,
@@ -769,6 +775,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     val trace by controller.tracer.state.collectAsState()
     // v2: launch and every mode change open the basic home, not the last page.
     var tab by remember { mutableStateOf(preview?.page?.let { p -> Tab.entries.firstOrNull { it.name == p } } ?: Tab.PROFILES) }
+    var settingContext by remember { mutableStateOf<SettingPanel?>(null) }
     var editorId by rememberSaveable { mutableStateOf<String?>(null) }
     var editorDirty by remember { mutableStateOf(false) }
     var leaveEditor by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -790,6 +797,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
     val siteScope = rememberCoroutineScope()
     var siteCheck by remember { mutableStateOf<app.lernet.engine.site.SiteCheck?>(null) }
     val siteNavigationState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val journalTape = remember { app.lernet.ui.controls.JournalTape() }
     fun openSite(observation: app.lernet.engine.site.SiteObservation? = null) = navigate {
         if (tab != Tab.SITE) beforeSite = tab
         siteCheck?.stop()
@@ -886,6 +894,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                         onImport = { groupId -> commands.openImport(groupId) },
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         tried = ui.tried.takeIf { holding }, diagnostics = diagnostics,
+                        onJournal = { navigate { tab = Tab.DIAGNOSTICS } },
                         onOpenRules = { owner -> routeOwnerId = owner; tab = Tab.ROUTES },
                         onOpenConfig = { profile -> navigate { editorId = profile; tab = Tab.PROFILES } },
                         connectionError = ui.connectionError, reducedMotion = reducedMotion, onOpenTrace = ::openTrace,
@@ -896,13 +905,14 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                     Tab.ROUTES -> DesktopRoutes(ui.saved, controller, routeOwnerId)
                     Tab.DIAGNOSTICS -> {
                         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            if (journalTape.position == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 InstrumentAuxKey(::openTrace, Modifier.testTag("diagnostics_trace")) { Text("Трасса") }
                                 InstrumentAuxKey({ tab = Tab.NETWORK }, Modifier.testTag("diagnostics_network")) { Text("Сеть устройства") }
                             }
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 siteNavigationState.SaveableStateProvider("journal") {
-                                    Diagnostics(tunnel, diagnostics, connectionHistory, controller, onCheckSite = { openSite(it) })
+                                    Diagnostics(tunnel, diagnostics, connectionHistory, controller, onCheckSite = { openSite(it) },
+                                        deck = journalTape)
                                 }
                             }
                         }
@@ -936,6 +946,7 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                             })
                     }
                     Tab.SETTINGS -> Settings(ui.saved, controller, onRequestElevation, onOpenNetwork = onOpenNetwork,
+                        onContext = { settingContext = it },
                         localProxy = ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING },
                         locked = ui.busy || tunnel.status in setOf(TunnelStatus.STARTING, TunnelStatus.RECONNECTING))
                 }
@@ -971,14 +982,35 @@ internal fun DesktopScreen(controller: DesktopController, onRequestElevation: ()
                 Tab.NETWORK -> "Источник наблюдений"
                 Tab.TRACE -> "Проверка пути"
                 Tab.SITE -> "Текущий сеанс"
-                Tab.SETTINGS -> "Настройки клиента"
+                Tab.SETTINGS -> settingContext?.title ?: "Настройки клиента"
             }
             val details = when (tab) {
                 Tab.ROUTES -> listOf(InspectorReading("Владелец", ui.saved.profiles.firstOrNull { it.id == routeOwnerId }?.name
                     ?: ui.saved.groups.firstOrNull { "grp_" + it.id == routeOwnerId }?.name ?: "Текущий источник"),
                     InspectorReading("Правил в библиотеке", ui.saved.rules.size.toString()))
-                Tab.SETTINGS -> listOf(InspectorReading("Режим по умолчанию", if (ui.saved.mode == "PROXY") "Локальный прокси" else "VPN"),
-                    InspectorReading("Версия", APP_VERSION))
+                Tab.SETTINGS -> if (settingContext == null) ui.saved.settingEffects(
+                    ui.localProxy.takeIf { tunnel.status == TunnelStatus.RUNNING }).readings(null)
+                else buildList {
+                    val chosen = ui.saved.profiles.firstOrNull { it.id == ui.saved.selectedProfileId }
+                    val full = controller.effectiveMode(chosen) == RunMode.FULL_VPN
+                    add(InspectorReading("Сеанс", vpn.text))
+                    add(InspectorReading("Выбрана кассета", chosen?.name ?: "Нет выбранной кассеты"))
+                    if (chosen != null) {
+                        add(InspectorReading("При следующем запуске кассеты", if (full) "Полный VPN" else "Прокси"))
+                        if (!full && (chosen.modeOverride ?: ui.saved.mode) == RunMode.FULL_VPN.name) {
+                            add(InspectorReading("Для полного VPN", "Нужны права администратора", LightGuide.warning))
+                        } else add(InspectorReading("Источник режима", if (chosen.modeOverride == null) "Общие настройки" else "Свойства кассеты"))
+                    }
+                    when (settingContext) {
+                        SettingPanel.DEFAULTS, SettingPanel.RECOVERY ->
+                            add(InspectorReading("Собственный DNS", if (chosen?.dnsJson.isNullOrBlank()) "Не задан" else "Есть в кассете"))
+                        SettingPanel.PROXY -> if (tunnel.status == TunnelStatus.RUNNING)
+                            ui.localProxy?.let { add(InspectorReading("Действующий вход", it.address)) }
+                        SettingPanel.INTEGRATION, SettingPanel.APPEARANCE, SettingPanel.LOGGING, SettingPanel.UPDATES ->
+                            add(InspectorReading("Профили в библиотеке", ui.saved.profiles.size.toString()))
+                        else -> Unit
+                    }
+                }
                 Tab.NETWORK -> listOf(InspectorReading("Система", "Windows"),
                     InspectorReading("Сеанс", vpn.text))
                 else -> readings
@@ -1071,6 +1103,30 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
         }
     }
     var editProfile by remember { mutableStateOf<StoredProfile?>(null) }
+    var comparing by remember { mutableStateOf<String?>(null) }
+    var subscriptionInfo by remember { mutableStateOf<String?>(null) }
+    saved.groups.firstOrNull { it.id == subscriptionInfo }?.let { folder ->
+        folder.subscriptionUrl?.let { url ->
+            app.lernet.ui.controls.SubscriptionDetails(folder.name, url, saved.profiles.count { it.groupId == folder.id },
+                controller::subscriptionEntry, controller::refreshSubscription) { subscriptionInfo = null }
+        }
+    }
+    val compare: ((String) -> Unit)? = if (saved.profiles.size > 1) ({ comparing = it }) else null
+    comparing?.let { origin ->
+        val slots = remember(saved.profiles, saved.groups) {
+            val folders = saved.groups.associate { it.id to it.name }
+            saved.profiles.map { profile ->
+                val outbound = profile.selectedOutbound
+                app.lernet.ui.controls.ComparisonSlot(profile.id, profile.name, folders[profile.groupId] ?: "Без папки",
+                    outbound?.type?.uppercase().orEmpty()) {
+                    app.lernet.config.model.ProfileFacts.of(outbound, profile.outbounds.size, profile.modeOverride,
+                        profile.dnsPolicy, !profile.dnsJson.isNullOrBlank(), !profile.extensionsJson.isNullOrBlank(),
+                        SubscriptionFolders.owned(profile.subscriptionUrl))
+                }
+            }
+        }
+        app.lernet.ui.controls.CompareProfiles(origin, slots) { comparing = null }
+    }
     val openEditor: (StoredProfile) -> Unit = onEditor ?: { editProfile = it }
     var renameGroup by remember { mutableStateOf<StoredGroup?>(null) }
     var deleteGroup by remember { mutableStateOf<StoredGroup?>(null) }
@@ -1223,6 +1279,15 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                 }, begin = { source, local -> origin = windowPoint(local); pointer = origin; grip = source },
                     move = { pointer = windowPoint(it) }, finish = { drop(it) }, cancel = { grip = null }),
                 verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (saved.profiles.isEmpty() && saved.groups.isEmpty()) item {
+                    app.lernet.ui.controls.EmptySignalPanel("Библиотека пуста",
+                        "Добавь ссылку или выбери файл. Кассету можно будет перенести в папку и поставить в гнездо.",
+                        Modifier.testTag("library_empty"), "Импорт", { onImport(null) }, media = true)
+                } else if (search.isNotBlank() && saved.profiles.none { it.name.contains(search, true) } &&
+                    saved.groups.none { it.name.contains(search, true) }) item {
+                    app.lernet.ui.controls.EmptySignalPanel("Нет совпадений", "Попробуй часть названия кассеты или папки.",
+                        Modifier.testTag("library_empty_filter"), "Сбросить поиск", { shelfView.search = "" }, media = true)
+                }
                 saved.groups.forEach { group ->
                     val folderMatches = group.name.contains(search, ignoreCase = true)
                     val visible = grouped[group.id].orEmpty().filter { folderMatches || it.name.contains(search, true) }
@@ -1299,6 +1364,10 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                                     }
                                     InstrumentMenu(expanded = groupMenu == group.id, onDismissRequest = { groupMenu = null }) {
                                         if (subscription) {
+                                            InstrumentMenuItem(text = { Text("Сведения о подписке") }, onClick = {
+                                                groupMenu = null
+                                                subscriptionInfo = group.id
+                                            })
                                             InstrumentMenuItem(text = { Text("Обновить список") }, onClick = {
                                                 group.subscriptionUrl?.let(controller::refreshSubscription)
                                                 groupMenu = null
@@ -1326,7 +1395,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                         DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
                         ProfileRow(profile, saved.selectedFolderId == null && profile.id == saved.selectedProfileId, true, probes[profile.id],
                             canMoveEarlier = grouped[group.id]?.firstOrNull()?.id != profile.id, canMoveLater = grouped[group.id]?.lastOrNull()?.id != profile.id,
-                            onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
+                            onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) }, compare = compare,
                             onDuplicate = { controller.duplicateProfile(profile.id) }, onRename = { controller.rename(profile.id, it) },
                             groups = saved.groups.filter { !SubscriptionFolders.owned(it.subscriptionUrl) }, onSetGroup = { destination ->
                                 if (controller.setGroup(profile.id, destination) && destination != null) openFolder(destination)
@@ -1344,7 +1413,7 @@ internal fun ConfigList(saved: StoredState, tunnel: TunnelSnapshot, busy: Boolea
                     DisposableEffect(profile.id) { onDispose { profileBounds.remove(profile.id) } }
                     ProfileRow(profile, saved.selectedFolderId == null && profile.id == saved.selectedProfileId, true, probes[profile.id],
                         canMoveEarlier = grouped[null]?.firstOrNull()?.id != profile.id, canMoveLater = grouped[null]?.lastOrNull()?.id != profile.id,
-                        onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) },
+                        onProbe = { controller.probe(listOf(profile.id)) }, onMove = { controller.moveProfile(profile.id, it) }, compare = compare,
                         onDuplicate = { controller.duplicateProfile(profile.id) }, onRename = { controller.rename(profile.id, it) },
                         groups = saved.groups.filter { !SubscriptionFolders.owned(it.subscriptionUrl) }, onSetGroup = { destination ->
                             if (controller.setGroup(profile.id, destination) && destination != null) openFolder(destination)
@@ -1401,6 +1470,7 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     onFirstImport: ((String) -> Unit)? = null, onFirstFolder: ((String) -> Unit)? = null, onRestore: (() -> Unit)? = null,
     onOpenLibrary: ((FocusRequester) -> Unit)? = null, cassetteFocus: FocusRequester = remember { FocusRequester() },
     onOpenTrace: (() -> Unit)? = null, onNetworkReport: (() -> Unit)? = null, onInspectPath: (() -> Unit)? = null,
+    onJournal: (() -> Unit)? = null,
     onOpenConfig: ((String) -> Unit)? = null, onCheckSite: (() -> Unit)? = null) {
     val selected = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
     if (selected == null) {
@@ -1424,12 +1494,18 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
     val proxyMode = controller.effectiveMode(selected) == RunMode.PROXY
     val group = saved.groups.firstOrNull { it.id == selected.groupId }
     val failed = vpn == VpnStatus.FAILED
+    val failureAnchor = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        .takeIf { failed && !active && !holding }
     val statusTitle = if (vpn == VpnStatus.JAMMED || vpn == VpnStatus.ALL_SILENT) detail?.ifBlank { null } ?: vpn.text else vpn.text
     val statusTone = vpnColor(vpn.tone)
     // Audit H7: one attention zone, the most important note first and «Ещё N» for the rest.
     val attention = buildList<@Composable () -> Unit> {
         // Same order as the phone: the error card first, then the hold report with its buttons inside.
-        if (failed && !active && !holding) add { HomeFailedCard(connectionError, tunnel.message, selected, controller, onOpenRules, onOpenLibrary) }
+        if (failureAnchor != null) add {
+            Box(Modifier.bringIntoViewRequester(failureAnchor)) {
+                HomeFailedCard(connectionError, tunnel.message, selected, controller, onOpenRules, onOpenLibrary)
+            }
+        }
         tried?.let { report -> add { FailoverReportCard(report) { HoldActions(saved, selected, controller) } } }
         if (hasSkippedConditions(saved, selected)) add { HomeSkippedConditions(saved, selected) }
         if (proxyMode) add { HomeNote(HomeWords.PROXY_NOTE) }
@@ -1443,9 +1519,14 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                 ?: when (vpn) {
                     VpnStatus.ONLINE -> "Туннель активен"
                     VpnStatus.OFF -> "Кассета установлена"
+                    VpnStatus.FAILED -> connectionError?.message?.let { app.lernet.engine.text.UserText.clean(it, "") }
+                        ?.takeIf { it.isNotBlank() } ?: app.lernet.engine.text.CoreFailureWords.title(tunnel.message)
                     else -> null
                 }
             ConnectionConsole(statusTitle, hint, statusTone,
+                problem = failureAnchor,
+                meter = app.lernet.ui.controls.sessionMeterSlot(controller.sessionTrail,
+                    { id -> saved.profiles.firstOrNull { it.id == id }?.name }, onJournal),
                 actionLabel = if (holding || failed) null else when (vpn.action) {
                     VpnAction.CONNECT -> "Подключить"
                     VpnAction.DISCONNECT -> "Отключить"
@@ -1473,21 +1554,11 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
             app.lernet.ui.controls.ConnectionPathStrip(
                 network = if (vpn == VpnStatus.WAITING_NETWORK) "Нет связи" else "Исходная сеть",
                 scheme = group?.name ?: "Профиля",
-                exit = when {
-                    vpn == VpnStatus.OFF -> "Отключён"
-                    proxyMode -> "Через прокси"
-                    vpn == VpnStatus.ONLINE -> "Через VPN"
-                    else -> "Состояние сеанса"
-                },
+                exit = vpn.exitLabel(proxyMode),
                 openNetwork = onNetworkReport,
                 openScheme = { onOpenRules(routeOwner(selected)) },
                 openExit = onInspectPath,
             )
-            if (traceHost.isNotBlank()) app.lernet.ui.controls.HomeTracePanel(onOpenTrace, traceAnchor) {
-                HopJourney(trace.forHost(traceHost), traceHost, controller.tracer::cancel) { controller.traceServer(traceHost) }
-            }
-            ProfileDnsPanel(selected.dnsJson, selected.selectedOutbound?.tag ?: "proxy",
-                app.lernet.config.model.DnsPolicy.fromStorage(selected.dnsPolicy.takeUnless { it == "SYSTEM" } ?: saved.defaultDnsPolicy), saved.directDnsServer)
             if (attention.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().testTag("home_attention"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     attention.first()()
@@ -1499,6 +1570,11 @@ internal fun ProfileHome(saved: StoredState, tunnel: TunnelSnapshot, vpn: VpnSta
                     }
                 }
             }
+            if (traceHost.isNotBlank()) app.lernet.ui.controls.HomeTracePanel(onOpenTrace, traceAnchor) {
+                HopJourney(trace.forHost(traceHost), traceHost, controller.tracer::cancel) { controller.traceServer(traceHost) }
+            }
+            ProfileDnsPanel(selected.dnsJson, selected.selectedOutbound?.tag ?: "proxy",
+                app.lernet.config.model.DnsPolicy.fromStorage(selected.dnsPolicy.takeUnless { it == "SYSTEM" } ?: saved.defaultDnsPolicy), saved.directDnsServer)
             // While LerNET holds the tunnel the report says what was tried; the checks would only repeat it.
             if (!holding) HomeLinkPanel(selected, tunnel, vpn, probes[selected.id], tunnelLatencyMs, diagnostics, controller)
         }
@@ -1890,6 +1966,7 @@ internal fun ProfileGlyph() = LibraryMediaGlyph(folder = false)
 
 @Composable
 private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boolean, probe: ProbeResult?, onProbe: () -> Unit,
+    compare: ((String) -> Unit)?,
     canMoveEarlier: Boolean, canMoveLater: Boolean,
     onMove: (Int) -> Unit, onDuplicate: () -> Unit, onRename: (String) -> Unit, groups: List<StoredGroup>, onSetGroup: (String?) -> Unit,
     allowMount: Boolean, dragging: Boolean, insertionAfter: Boolean?, indent: Boolean, dragOffset: Offset,
@@ -1954,6 +2031,7 @@ private fun ProfileRow(profile: StoredProfile, selected: Boolean, enabled: Boole
                         groups.firstOrNull { it.id == profile.groupId }?.name ?: if (owned) "Подписка" else "Без папки",
                         configCheckLine(probe)?.text ?: "Нет измерения", probe?.checking == true,
                         close = { menu = false }, probe = onProbe, copy = { menu = false; onDuplicate() },
+                        compare = compare?.let { open -> { menu = false; open(profile.id) } },
                         edit = if (owned) null else ({ menu = false; onEdit() }),
                         rules = if (owned) null else ({ menu = false; onRules() }),
                         rename = onRename.takeUnless { owned },
@@ -2042,20 +2120,6 @@ internal enum class JournalKind(val label: String) {
     ALL(JournalWords.ALL), VPN(JournalWords.VPN), DIRECT(JournalWords.DIRECT), SILENT(JournalWords.SILENT)
 }
 
-internal enum class JournalRoute { VPN, DIRECT, BLOCK }
-
-internal fun journalRoute(row: LiveConnection): JournalRoute {
-    val chain = row.chains.joinToString(" ").lowercase()
-    return when {
-        "block" in chain || "reject" in chain -> JournalRoute.BLOCK
-        "direct" in chain -> JournalRoute.DIRECT
-        else -> JournalRoute.VPN
-    }
-}
-
-/** «Без ответа»: something was sent, nothing came back, and the connection is over. */
-internal fun journalSilent(row: LiveConnection): Boolean = !row.active && row.upload > 0 && row.download == 0L
-
 internal fun journalMatches(row: LiveConnection, appLabel: String, query: String, kind: JournalKind): Boolean {
     val route = journalRoute(row)
     val byKind = when (kind) {
@@ -2080,12 +2144,22 @@ internal fun Diagnostics(
     controller: DesktopController,
     initialSelectedId: String? = null,
     onCheckSite: ((app.lernet.engine.site.SiteObservation) -> Unit)? = null,
+    deck: app.lernet.ui.controls.JournalTape = remember { app.lernet.ui.controls.JournalTape() },
 ) {
     var display by rememberSaveable { mutableStateOf("requests") }
     var query by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(JournalKind.ALL) }
     var selectedId by rememberSaveable { mutableStateOf(initialSelectedId) }
+    var captured by remember { mutableStateOf<LiveConnection?>(null) }
+    fun closeDetails() { selectedId = null; captured = null }
+    val summary = app.lernet.ui.controls.rememberTrafficSummary<LiveConnection> { captured = it; selectedId = it.id }
     val journalModeFocus = remember { FocusRequester() }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val position = deck.position
+    if (position != null) {
+        app.lernet.ui.controls.ConnectionTapePanel(position, deck::close, onCheckSite)
+        return
+    }
     val rows = remember(history, diagnostics.connections) {
         (diagnostics.connections + history).distinctBy { it.id }.sortedByDescending { it.lastSeenAt.takeIf { t -> t > 0 } ?: Long.MAX_VALUE }
     }
@@ -2149,31 +2223,56 @@ internal fun Diagnostics(
         Spacer(Modifier.height(8.dp))
         val labels = remember(rows) { rows.associate { it.id to WindowsProcessIdentity.resolve(it.process) } }
         val visible = rows.filter { journalMatches(it, labels[it.id]?.label.orEmpty(), query, kind) }
+        val tape = remember(visible) {
+            val names = controller.siteExitNames()
+            app.lernet.engine.site.ConnectionTape.capture(visible.mapNotNull { row ->
+                row.siteObservation()?.let { names?.apply(it) ?: it }
+            })
+        }
+        if (tape != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                app.lernet.ui.controls.TapeKey(tape, { closeDetails(); deck.open(tape) }, Modifier.weight(1f))
+                app.lernet.ui.controls.TrafficSummaryKey(summary, visible, { row ->
+                    row.siteObservation()?.let { app.lernet.engine.site.TrafficEntry.from(it, labels[row.id]?.label.orEmpty()) }
+                })
+            }
+            Spacer(Modifier.height(6.dp))
+        }
         val inspector = LocalDesktopInspector.current
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val selected = rows.firstOrNull { it.id == selectedId }
+            val selected = captured ?: rows.firstOrNull { it.id == selectedId }
             val site = selected?.siteObservation()
             val openSite = if (site != null && onCheckSite != null) ({ onCheckSite(site) }) else null
-            if (selected != null && inspector != null) BindDesktopInspector({ selectedId = null }, journalModeFocus) { area, dismissal ->
+            if (selected != null && inspector != null) BindDesktopInspector(::closeDetails, journalModeFocus) { area, dismissal ->
                 JournalDetails(selected, area, dismissal.selection, openSite)
             } else if (selected != null && maxWidth < 680.dp) {
-                JournalDetails(selected, Modifier.fillMaxWidth(), { selectedId = null }, openSite)
+                JournalDetails(selected, Modifier.fillMaxWidth(), ::closeDetails, openSite)
                 return@BoxWithConstraints
             }
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            LazyColumn(Modifier.weight(1f).fillMaxHeight().testTag("journal_list"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxHeight().testTag("journal_list"), state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (visible.isEmpty()) item {
                     Text(when {
                         rows.isEmpty() && tunnel.status != TunnelStatus.RUNNING -> JournalWords.NEED_VPN
                         rows.isEmpty() -> JournalWords.EMPTY
                         else -> JournalWords.NOTHING_FOUND
                     }, color = muted, modifier = Modifier.padding(12.dp))
+                    if (query.isNotEmpty() || kind != JournalKind.ALL) InstrumentAuxKey({
+                        query = ""
+                        kind = JournalKind.ALL
+                    }, Modifier.testTag("journal_restore_all")) { Text("Показать все") }
+                    else if (rows.isEmpty()) {
+                        val demo = remember { app.lernet.engine.site.ConnectionTape.demonstration() }
+                        app.lernet.ui.controls.TapeKey(demo, { deck.open(demo) })
+                    }
                 }
                 items(visible, key = { it.id }) { row ->
                     val process = labels[row.id] ?: WindowsProcessIdentity.resolve(row.process)
                     val chosen = row.id == selectedId
                     Surface(color = if (chosen) desktopColors.secondaryContainer else panel, shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().inspectorOrigin().clickable {
+                            captured = null
                             selectedId = if (chosen) null else row.id
                             if (!chosen) inspector?.open?.invoke()
                         }) {
@@ -2193,7 +2292,7 @@ internal fun Diagnostics(
                     }
                 }
             }
-                if (inspector == null && selected != null) JournalDetails(selected, Modifier.width(320.dp), { selectedId = null }, openSite)
+                if (inspector == null && selected != null) JournalDetails(selected, Modifier.width(320.dp), ::closeDetails, openSite)
             }
         }
     }
@@ -2206,6 +2305,7 @@ private fun JournalBadge(route: JournalRoute) {
         JournalRoute.VPN -> JournalWords.BADGE_VPN to blue
         JournalRoute.DIRECT -> JournalWords.BADGE_DIRECT to desktopColors.tertiary
         JournalRoute.BLOCK -> JournalWords.BADGE_BLOCK to desktopColors.error
+        JournalRoute.UNKNOWN -> JournalWords.BADGE_UNKNOWN to muted
     }
     Text(label, color = tone, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(tone.copy(alpha = .14f)).padding(horizontal = 8.dp, vertical = 3.dp))
@@ -2229,6 +2329,7 @@ private fun JournalDetails(row: LiveConnection, modifier: Modifier, onClose: (()
                 JournalRoute.VPN -> JournalWords.VIA_VPN
                 JournalRoute.DIRECT -> JournalWords.VIA_DIRECT
                 JournalRoute.BLOCK -> JournalWords.BADGE_BLOCK
+                JournalRoute.UNKNOWN -> JournalWords.UNKNOWN_ROUTE
             })
             JournalDetail(JournalWords.RULE, row.rule.takeIf { it.isNotBlank() }?.let(JournalWords::kernel) ?: JournalWords.RULE_UNKNOWN)
             JournalDetail(JournalWords.STATE, when {
@@ -2342,38 +2443,63 @@ private fun bytesText(value: Long): String = app.lernet.engine.text.TrafficUnits
 /** S5: a field applies itself once it is valid and the person stopped typing; no separate «Сохранить». */
 @Composable
 private fun AutoApply(value: String, valid: Boolean, changed: Boolean, apply: () -> Unit) {
-    LaunchedEffect(value, valid, changed) {
-        if (valid && changed) {
-            delay(700)
+    var sent by remember { mutableStateOf<String?>(null) }
+    val flush by androidx.compose.runtime.rememberUpdatedState {
+        if (valid && changed && sent != value) {
+            sent = value
             apply()
         }
     }
+    LaunchedEffect(value, valid, changed) {
+        if (!changed) sent = null
+        delay(700)
+        flush()
+    }
+    DisposableEffect(Unit) { onDispose { flush() } }
 }
 
-/** S1/S7 order, the same on the phone: Подключение → Защита от утечек → Помощь → Приложение → Для опытных. */
+private fun StoredState.settingEffects(localProxy: LocalProxyAccess?) = app.lernet.ui.controls.SettingEffects(
+    mode == "PROXY", localProxy?.address, proxyUsername.isNotBlank(), defaultDnsPolicy, tunMtu, bypassApps.size,
+    journalMaxMb, logLevel, edgeAlert, interfaceScale, reduceMotion, APP_VERSION,
+    guard = crashGuard, strict = strictRoute, boot = autostart,
+    probeHost = runCatching { java.net.URI(healthUrl).host }.getOrNull(),
+    profileOverrides = profiles.count { it.modeOverride != null },
+)
+
 @Composable
 internal fun Settings(saved: StoredState, controller: DesktopController, onRequestElevation: () -> Unit,
     localProxy: LocalProxyAccess? = null, locked: Boolean = false, onOpenNetwork: (() -> Unit)? = null,
-    onOpenApps: (() -> Unit)? = null) {
+    onOpenApps: (() -> Unit)? = null, onContext: (SettingPanel?) -> Unit = {}) {
     var page by rememberSaveable { mutableStateOf<SettingPanel?>(null) }
+    var search by rememberSaveable { mutableStateOf("") }
+    val directoryScroll = rememberScrollState()
     val current = page
+    val open: (SettingPanel) -> Unit = { panel ->
+        if (panel == SettingPanel.APPS && onOpenApps != null) onOpenApps() else page = panel
+    }
+    LaunchedEffect(current) { onContext(current) }
     if (current == SettingPanel.APPS) {
         ProgramsThroughVpn(saved, controller) { page = null }
         return
     }
     androidx.compose.runtime.key(current) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(if (current == null) directoryScroll else rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (current == null) {
             InstrumentHeading("Настройки")
             SettingsDirectory({ panel -> when (panel) {
                 SettingPanel.RUNTIME -> if (saved.mode == "PROXY") "Прокси" else "VPN"
                 SettingPanel.DEFAULTS -> saved.directDnsServer
                 SettingPanel.APPS -> if (saved.bypassApps.isEmpty()) SettingsWords.APPS_ALL else SettingsWords.appsSome(saved.bypassApps.size)
-                SettingPanel.LOGGING -> saved.logLevel
+                SettingPanel.LOGGING -> saved.journalMaxMb.toString() + " МБ"
+                SettingPanel.PROXY -> if (saved.proxyUsername.isBlank()) "Случайный" else "Свой вход"
+                SettingPanel.PROTECTION -> listOf(saved.crashGuard, saved.strictRoute).count { it }.toString() + " из 2"
+                SettingPanel.RECOVERY -> if (app.lernet.engine.policy.PolicyConfigAssembler.validProbeUrl(saved.healthUrl)) "HTTPS" else "Адрес?"
+                SettingPanel.INTEGRATION -> if (saved.autostart) "Автостарт" else "Вручную"
                 SettingPanel.APPEARANCE -> "${saved.interfaceScale} %"
                 SettingPanel.UPDATES -> APP_VERSION
-                else -> ""
-            } }, { panel -> if (panel == SettingPanel.APPS && onOpenApps != null) onOpenApps() else page = panel })
+            } }, open,
+                app.lernet.ui.controls.SettingsPlatform.WINDOWS, search, { search = it })
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 InstrumentAuxKey({ page = null }, Modifier.testTag("settings_back")) { Text("‹ Настройки") }
@@ -2434,6 +2560,7 @@ internal fun Settings(saved: StoredState, controller: DesktopController, onReque
                 }
                 SettingPanel.APPS -> Unit
             }
+            app.lernet.ui.controls.ApplicationStrip(current, saved.settingEffects(localProxy), open)
         }
     }
     }
@@ -2533,23 +2660,21 @@ private fun ProgramsThroughVpn(saved: StoredState, controller: DesktopController
 /** «Для опытных»: the phone's page with the same cards in the same order; «Адрес проверки» is Windows' own, last. */
 @Composable
 private fun EngineSettingsPage(page: SettingPanel, saved: StoredState, controller: DesktopController) {
-    var healthUrl by remember(saved.healthUrl) { mutableStateOf(saved.healthUrl) }
+    var healthUrl by remember { mutableStateOf(saved.healthUrl) }
     var journalMb by remember(saved.journalMaxMb) { mutableStateOf(saved.journalMaxMb.toString()) }
     var confirmJournal by remember { mutableStateOf<Int?>(null) }
-    val healthValid = healthUrl.trim().startsWith("https://") && healthUrl.trim().length > 8
+    val healthValid = app.lernet.engine.policy.PolicyConfigAssembler.validProbeUrl(healthUrl.trim())
     val journalValid = journalMb.toIntOrNull()?.let { it in 1..500 } == true
     AutoApply(healthUrl, healthValid, healthUrl.trim() != saved.healthUrl) { controller.setHealthUrl(healthUrl) }
     Column(Modifier.fillMaxWidth().testTag("settings_experts"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (page == SettingPanel.LOGGING) Panel {
             SettingHeading("", SettingsWords.JOURNAL, SettingsWords.JOURNAL_HELP)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                InstrumentField(journalMb, { journalMb = it.filter(Char::isDigit).take(3) }, modifier = Modifier.width(260.dp),
-                    label = { Text(SettingsWords.JOURNAL_LIMIT) }, suffix = { Text(SettingsWords.MEGABYTES) }, singleLine = true,
-                    isError = journalMb.isNotEmpty() && !journalValid, supportingText = { Text("1–500") })
-                // As on the phone: the only setting with a button, because a smaller limit deletes old records.
-                InstrumentKey(onClick = { confirmJournal = journalMb.toInt() },
-                    enabled = journalValid && journalMb != saved.journalMaxMb.toString()) { Text(SettingsWords.APPLY) }
-            }
+            app.lernet.ui.controls.InstrumentNumberField(SettingsWords.JOURNAL_LIMIT, journalMb, { journalMb = it },
+                1..500, unit = SettingsWords.MEGABYTES, initial = saved.journalMaxMb)
+            // Reducing the limit can delete earlier records. Keep application explicit.
+            InstrumentKey(onClick = { confirmJournal = journalMb.toInt() },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = journalValid && journalMb.toIntOrNull() != saved.journalMaxMb) { Text(SettingsWords.APPLY) }
             Text(SettingsWords.LOG_LEVEL, fontWeight = FontWeight.SemiBold)
             // Same three levels and words as on Android (audit-fixes); «Предупреждения» by default on both.
             SegmentedChoice(listOf("warn" to SettingsWords.LOG_WARN, "info" to SettingsWords.LOG_INFO, "debug" to SettingsWords.LOG_DEBUG),
@@ -2563,9 +2688,15 @@ private fun EngineSettingsPage(page: SettingPanel, saved: StoredState, controlle
         if (page == SettingPanel.RECOVERY) Panel {
             SettingHeading("", "Адрес проверки связи",
                 "Через него проверяется интернет через выбранный конфиг: после подключения, после смены сети и когда ответов нет.")
-            InstrumentField(healthUrl, { healthUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Адрес проверки") },
+            InstrumentField(healthUrl, { healthUrl = it }, modifier = Modifier.fillMaxWidth().testTag("settings_health_url"), label = { Text("Адрес проверки") },
                 singleLine = true, isError = !healthValid,
-                supportingText = { Text(if (healthValid) "Небольшой HTTPS-ресурс, доступный через VPN" else "Адрес должен начинаться с https://") })
+                placeholder = { Text("https://example.org/check") },
+                supportingText = { Text(if (healthValid) "Небольшой HTTPS-ресурс, доступный через VPN"
+                    else "Нужен адрес https:// с именем сервера, без логина, пароля и #. Порт от 1 до 65535.") })
+            if (healthUrl != app.lernet.engine.compile.ConfigAssembler.ANDROID_PROBE_URL) {
+                InstrumentAuxKey({ healthUrl = app.lernet.engine.compile.ConfigAssembler.ANDROID_PROBE_URL },
+                    Modifier.fillMaxWidth().testTag("settings_health_reset")) { Text("Вернуть адрес по умолчанию") }
+            }
         }
     }
     confirmJournal?.let { mb ->
@@ -2617,50 +2748,15 @@ internal fun SettingsRunMode(saved: StoredState, controller: DesktopController, 
 
 @Composable
 private fun LocalProxyCard(access: LocalProxyAccess) {
-    Surface(color = desktopColors.background, shape = RoundedCornerShape(10.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, desktopColors.outline), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            SelectionContainer(Modifier.weight(1f)) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    ProxyLine(SecurityTexts.PROXY_ADDRESS, access.address)
-                    ProxyLine(SecurityTexts.PROXY_LOGIN, access.username)
-                    ProxyLine(SecurityTexts.PROXY_PASSWORD, access.password)
-                }
-            }
-            InstrumentKey(onClick = { copyToClipboard(access.url()) }) { Text(SecurityTexts.COPY) }
-        }
-    }
-}
-
-@Composable
-private fun ProxyLine(label: String, value: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, color = muted, fontSize = 13.sp, modifier = Modifier.width(110.dp))
-        Text(value, fontSize = 13.sp)
-    }
+    app.lernet.ui.controls.RunningProxyPanel(access) { copyToClipboard(it) }
 }
 
 @Composable
 private fun ProxyPasswordSettings(saved: StoredState, controller: DesktopController) {
-    var user by remember(saved.proxyUsername) { mutableStateOf(saved.proxyUsername) }
-    var password by remember(saved.proxyPassword) { mutableStateOf(saved.proxyPassword) }
-    val clearing = user.isBlank() && password.isEmpty()
-    val valid = clearing || (LocalProxyAccess.valid(user.trim()) && LocalProxyAccess.valid(password))
-    val changed = user.trim() != saved.proxyUsername || password != saved.proxyPassword
-    // S5, as on the phone: applied by itself once both fields are valid, no «Сохранить».
-    AutoApply(user + "\u0000" + password, valid, changed) { controller.setProxyCredentials(user, password) }
-    SettingHeading("", SettingsWords.PROXY_ACCESS, SettingsWords.PROXY_HELP)
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        InstrumentField(user, { user = it.take(64) }, modifier = Modifier.width(220.dp), singleLine = true,
-            label = { Text(SettingsWords.LOGIN) }, isError = user.isNotEmpty() && !LocalProxyAccess.valid(user.trim()))
-        InstrumentField(password, { password = it.take(64) }, modifier = Modifier.width(220.dp), singleLine = true,
-            label = { Text(SettingsWords.PASSWORD) }, isError = password.isNotEmpty() && !LocalProxyAccess.valid(password),
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+    app.lernet.ui.controls.ProxyCredentialsEditor(saved.proxyUsername, saved.proxyPassword) { user, password ->
+        controller.setProxyCredentials(user, password)
     }
-    Text(SettingsWords.PROXY_RULES, color = muted, fontSize = 12.sp)
 }
-
 @Composable
 private fun SecurityToggle(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2701,6 +2797,7 @@ internal fun ImportDialog(
     var displayName by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var forced by remember { mutableStateOf<app.lernet.config.parse.GuessedMode?>(null) }
+    val inspection = app.lernet.ui.controls.inspectImport(value)
     val chips = listOf(
         null to "Авто",
         app.lernet.config.parse.GuessedMode.VLESS to ImportWords.CHIP_VLESS,
@@ -2744,16 +2841,22 @@ internal fun ImportDialog(
                 }
                 InstrumentTabs(chips.map { it.first }, forced,
                     { selected -> chips.first { it.first == selected }.second }, { forced = it })
-                InstrumentField(value, { value = it }, modifier = Modifier.fillMaxWidth().height(170.dp),
+                InstrumentField(value, { value = it; error = "" }, modifier = Modifier.fillMaxWidth().testTag("import_input"),
+                    minLines = 3, maxLines = 7,
                     placeholder = { Text(ImportWords.INPUT_EXAMPLE) })
+                app.lernet.ui.controls.ImportReadout(inspection, value, true) { value = it }
                 if (error.isNotBlank()) Text(error, color = desktopColors.error, fontSize = 12.sp)
             }
         },
         confirmButton = {
             InstrumentAuxKey(
                 onClick = { onImport(value.trim(), displayName.trim().ifBlank { null }, forced) },
-                enabled = value.isNotBlank(),
-            ) { Text(ImportWords.ACTION) }
+                enabled = value.isNotBlank() && !(inspection?.archive == true && inspection.warning),
+            ) { Text(when {
+                inspection?.archive == true -> "Восстановить архив"
+                inspection?.remote == true -> "Загрузить и сохранить"
+                else -> ImportWords.ACTION
+            }) }
         },
         dismissButton = { InstrumentAuxKey(onClick = onDismiss) { Text("Отмена") } },
     )

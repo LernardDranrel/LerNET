@@ -139,6 +139,10 @@ internal fun ExpertExternalExitEditor(
     var username by remember { mutableStateOf(initial?.username.orEmpty()) }
     var password by remember { mutableStateOf(initial?.password.orEmpty()) }
     var revealPassword by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(revealPassword, auth) {
+        if (revealPassword && auth) kotlinx.coroutines.delay(12_000)
+        revealPassword = false
+    }
     var tls by remember { mutableStateOf(initial?.tls ?: false) }
     var binding by remember { mutableStateOf(initial?.binding) }
     var dns by remember { mutableStateOf(initial?.dnsServer.orEmpty()) }
@@ -264,12 +268,14 @@ internal fun ExpertExternalExitEditor(
                     "Дальше действует выбранное в ветке правило отказа."
             )
         } else {
-            InstrumentField(
+            if (editable) app.lernet.ui.controls.NetworkHostField("Сервер или IP", host, { host = it })
+            else InstrumentField(
                 host, { host = it }, Modifier.fillMaxWidth(), label = { Text("Сервер или IP") }, singleLine = true,
                 enabled = editable,
                 supportingText = { Text("Имя без https://, порта и пути. Для локального прокси можно указать 127.0.0.1.") }
             )
-            InstrumentField(
+            if (editable) app.lernet.ui.controls.InstrumentNumberField("Порт", port, { port = it }, 1..65535)
+            else InstrumentField(
                 port, { port = it }, Modifier.fillMaxWidth(), label = { Text("Порт") }, singleLine = true, enabled = editable,
                 isError = port.toIntOrNull()?.let { it in 1..65535 } != true
             )

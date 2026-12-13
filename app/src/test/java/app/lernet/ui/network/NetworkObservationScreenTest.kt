@@ -50,7 +50,7 @@ class NetworkObservationScreenTest {
     @Test fun tableShowsParametersAndDataTabKeepsEvidenceWithoutAnEngine() {
         rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot), {}, {}, {}, {}) } }
         rule.onNodeWithText("Анализ сети").assertIsDisplayed()
-        rule.onNodeWithText("Необычных значений нет").assertIsDisplayed()
+        rule.onNodeWithText("Параметры видимых сетей").assertIsDisplayed()
         rule.onNodeWithTag("report_pages").performScrollToNode(hasText("192.0.2.10/24"))
         rule.onNodeWithText("192.0.2.10/24").performScrollTo().assertIsDisplayed()
         capture("android-network-overview.png")
@@ -66,13 +66,26 @@ class NetworkObservationScreenTest {
         capture("android-network-changes.png")
     }
 
+    @Test fun lookupInLinkPropertiesDoesNotClaimAndroidWillUseTheObservedRoute() {
+        rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = snapshot), {}, {}, {}, {}) } }
+        openPage("source-routes")
+        val list = rule.onNodeWithTag("report_pages")
+        list.performScrollToNode(hasTestTag("snapshot_dns_example"))
+        rule.onNodeWithTag("snapshot_dns_example").performScrollTo().performClick()
+        rule.onNodeWithTag("snapshot_run").performScrollTo().performClick()
+        list.performScrollToNode(hasTestTag("path_reason_0"))
+        rule.onNodeWithText("Совпадение по адресу").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Приоритет по таблице").assertDoesNotExist()
+        capture("android-network-route-lookup.png")
+    }
+
     @Test fun unusualValuesAreCountedAndCopiedAsText() {
         val odd = AndroidNetworkCollector {
             listOf(AndroidNetworkRecord("fixture-wifi", "wlan0", listOf("Wi-Fi"), true, true, true, false, false,
                 listOf("192.0.2.10/24"), listOf("192.0.2.1"), listOf("0.0.0.0/0" to "192.0.2.1"), 1400, "192.0.2.5:3128", "Активен"))
         }.collect { 1000L }
         rule.setContent { LerNetTheme { NetworkObservationScreen(NetworkObservationUiState(snapshot = odd), {}, {}, {}, {}) } }
-        rule.onNodeWithText("Необычных значений: 2").assertIsDisplayed()
+        rule.onNodeWithText("Значений вне обычного диапазона · 2").assertIsDisplayed()
         capture("android-network-unusual.png")
         rule.onNodeWithTag("report-actions").performTouchInput { click(center) }
         rule.onNodeWithText("Скопировать всё").performTouchInput { click(center) }

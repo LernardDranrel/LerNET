@@ -297,7 +297,8 @@ internal fun DesktopBranchWorkspace(
                     InspectorDismissal(selection = clearSelection), actualFocus, ::changeFocus)
             }
         }
-        if (probing) PcbPacketDialog(tree.boardNetworks(), compilePacket, onResult = { result ->
+        val testSeries = remember(tree.scope) { app.lernet.ui.controls.PcbProbeMemory() }
+        if (probing) PcbPacketDialog(tree.boardNetworks(), compilePacket, memory = testSeries, onResult = { result ->
             probing = false
             packet = PcbProbeResult(result, ++packetRun)
             savedView = RoutePresentation.MAP.name

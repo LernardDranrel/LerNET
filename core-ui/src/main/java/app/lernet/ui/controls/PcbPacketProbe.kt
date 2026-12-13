@@ -16,7 +16,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import app.lernet.routing.ConnectionNetworkFacts
 import app.lernet.routing.ConnectionNetworkSelector
 import app.lernet.routing.ConditionKind
-import app.lernet.routing.policy.PolicyFlowMatcher
+import app.lernet.routing.policy.RouteTestSeries
 import app.lernet.routing.policy.PolicyPreviewConfidence
 import app.lernet.routing.policy.PolicyProgram
 import app.lernet.routing.policy.PolicyRoutePreview
@@ -47,71 +46,163 @@ fun PolicyTree.boardNetworks() = nodes.flatMap { rule ->
         .mapNotNull { it.connection?.takeIf(ConnectionNetworkSelector::valid) }
 }.distinct().sortedBy(ConnectionNetworkSelector::caption)
 
+/** Scope this to the board owner. Neither destinations nor compiled rules go to disk. */
+class PcbProbeMemory {
+    internal var text = ""
+    internal var country = ""
+    internal var network: ConnectionNetworkSelector? = null
+    internal var last: Map<PolicySimulationInput, PolicyRoutePreview> = emptyMap()
+
+    internal fun clear() {
+        text = ""
+        country = ""
+        network = null
+        last = emptyMap()
+    }
+}
+
 @Composable
 fun PcbPacketDialog(
     networks: List<ConnectionNetworkSelector>,
     compile: () -> PolicyProgram,
     onResult: (PolicyRoutePreview) -> Unit,
     onDismiss: () -> Unit,
+    memory: PcbProbeMemory = remember { PcbProbeMemory() },
 ) {
-    var destination by rememberSaveable { mutableStateOf("") }
-    var country by rememberSaveable { mutableStateOf("") }
-    var networkIndex by rememberSaveable { mutableStateOf(-1) }
+    var destination by remember { mutableStateOf(memory.text) }
+    var country by remember { mutableStateOf(memory.country) }
+    var selector by remember { mutableStateOf(memory.network?.takeIf { it in networks }) }
     var networkOpen by remember { mutableStateOf(false) }
-    var request by remember { mutableStateOf<PolicySimulationInput?>(null) }
-    val selector = networks.getOrNull(networkIndex)
+    var request by remember { mutableStateOf<RouteTestSeries.Draft?>(null) }
+    var results by remember { mutableStateOf<List<RouteTestSeries.Result>?>(null) }
+    var changesOnly by remember { mutableStateOf(false) }
+    val draft = remember(destination, selector, country) {
+        val facts = selector?.let { ConnectionNetworkFacts(it.transport, it.ssid, it.adapter, it.profile, it.simSlot, it.subscription) }
+        RouteTestSeries.parse(destination, PolicySimulationInput(geoCountry = country.takeIf { it.length == 2 },
+            connection = facts ?: ConnectionNetworkFacts(), connectionObserved = facts != null))
+    }
     LaunchedEffect(request) {
-        request?.let { input ->
-            val result = withContext(Dispatchers.Default) { PolicyFlowMatcher.preview(compile(), input) }
-            onResult(result)
+        val input = request ?: return@LaunchedEffect
+        val list = withContext(Dispatchers.Default) { RouteTestSeries.run(compile(), input, memory.last) }
+        memory.text = destination
+        memory.country = country
+        memory.network = selector
+        memory.last = list.associate { it.destination.input to it.preview }
+        request = null
+        if (list.size == 1 && list.single().previous == null) onResult(list.single().preview)
+        else {
+            changesOnly = false
+            results = list
         }
     }
-    InstrumentDialog(onDismiss, title = { Text("Тест пути") }, text = {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("Укажите свойства тестового пакета. LerNET проверит правила локально.", style = MaterialTheme.typography.bodySmall)
-            InstrumentField(destination, { destination = it.take(253) }, Modifier.fillMaxWidth().testTag("pcb-probe-destination"),
-                label = { Text("Домен или IP назначения") }, singleLine = true)
-            InstrumentField(country, { country = it.filter { ch -> ch in 'a'..'z' || ch in 'A'..'Z' }.uppercase().take(2) },
-                Modifier.fillMaxWidth().testTag("pcb-probe-country"), label = { Text("Страна назначения, код ISO") }, singleLine = true)
-            if (networks.isNotEmpty()) Box {
-                InstrumentAuxKey({ networkOpen = true }, Modifier.fillMaxWidth().testTag("pcb-probe-network")) {
-                    Text(selector?.caption() ?: "Исходная сеть · не указана", maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val list = results
+    val editing = request == null
+    InstrumentDialog(onDismiss, title = { Text(if (list == null) "Тест пути" else "Пути пакетов") }, text = {
+        val scroll = androidx.compose.runtime.key(list != null, changesOnly) { rememberScrollState() }
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (list != null) {
+                val changed = list.count { it.changed }
+                val compared = list.count { it.previous != null }
+                val summary = when {
+                    compared == 0 -> "Адресов в тесте · " + list.size
+                    changed == 0 -> "Без изменений · " + compared
+                    else -> "Изменений · " + changed + " из " + compared
                 }
-                InstrumentMenu(networkOpen, { networkOpen = false }) {
-                    InstrumentMenuItem({ Text("Не указана") }, { networkIndex = -1; networkOpen = false })
-                    networks.forEachIndexed { index, network ->
-                        InstrumentMenuItem({ Text(network.caption()) }, { networkIndex = index; networkOpen = false })
+                Text(summary,
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("pcb-series-summary"))
+                if (compared in 1 until list.size) {
+                    Text("Впервые в тесте · " + (list.size - compared), style = MaterialTheme.typography.bodyMedium,
+                        color = LightGuide.muted, modifier = Modifier.testTag("pcb-series-new"))
+                }
+                Text(if (compared == 0) "Выберите адрес, чтобы увидеть его путь на плате. После правки правил повторите тест для сравнения."
+                    else "Сравнение с предыдущим тестом для тех же адресов, портов, сети и страны.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (changed > 0) InstrumentAuxKey({ changesOnly = !changesOnly },
+                    Modifier.fillMaxWidth().testTag("pcb-series-filter")) {
+                    Text(if (changesOnly) "Показать все" else "Только изменения · " + changed)
+                }
+                list.forEachIndexed { index, item ->
+                    if (!changesOnly || item.changed) ProbeLine(index, item, compared > 0) { onResult(item.preview) }
+                }
+            } else {
+                Text("По одному адресу в строке, до 32. Порт по желанию. Проверка по правилам на плате, без подключения к сайтам.",
+                    style = MaterialTheme.typography.bodySmall)
+                InstrumentField(destination, { destination = it }, Modifier.fillMaxWidth().testTag("pcb-probe-destination"),
+                    enabled = editing, label = { Text("Домен или IP назначения") }, minLines = 2, maxLines = 5,
+                    placeholder = { Text("example.org:443\n[2001:db8::1]:80") },
+                    isError = draft.error != null, validationMessage = draft.error,
+                    supportingText = { Text(draft.error ?: if (destination.isBlank()) "Можно проверить только страну или сеть"
+                        else "Адресов в тесте · " + draft.rows.size) })
+                InstrumentField(country, { country = it.uppercase() }, Modifier.fillMaxWidth().testTag("pcb-probe-country"),
+                    enabled = editing, label = { Text("Страна назначения, код ISO") }, singleLine = true,
+                    isError = !countryValid(country), supportingText = {
+                        if (!countryValid(country)) Text("Укажите две латинские буквы или оставьте поле пустым")
+                    })
+                if (networks.isNotEmpty()) Box {
+                    InstrumentAuxKey({ networkOpen = true }, Modifier.fillMaxWidth().testTag("pcb-probe-network"), enabled = editing) {
+                        Text(selector?.caption() ?: "Исходная сеть · не указана", maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
+                    InstrumentMenu(networkOpen, { networkOpen = false }) {
+                        InstrumentMenuItem({ Text("Не указана") }, { selector = null; networkOpen = false })
+                        networks.forEach { network ->
+                            InstrumentMenuItem({ Text(network.caption()) }, { selector = network; networkOpen = false })
+                        }
+                    }
+                }
+                if (memory.last.isNotEmpty()) InstrumentAuxKey({
+                    memory.clear()
+                    destination = ""
+                    country = ""
+                    selector = null
+                }, Modifier.fillMaxWidth().testTag("pcb-series-clear"), enabled = editing) {
+                    Text("Сбросить список и сравнение")
                 }
             }
         }
-    }, dismissButton = { InstrumentAuxKey(onDismiss) { Text("Отмена") } }, confirmButton = {
-        InstrumentCommand({
-            val to = destination.trim()
-            val ip = ':' in to || to.isNotEmpty() && to.all { it.isDigit() || it == '.' }
-            val facts = selector?.let {
-                ConnectionNetworkFacts(it.transport, it.ssid, it.adapter, it.profile, it.simSlot, it.subscription)
-            } ?: ConnectionNetworkFacts()
-            request = PolicySimulationInput(domain = to.takeIf { it.isNotBlank() && !ip },
-                destinationIp = to.takeIf { it.isNotBlank() && ip }, geoCountry = country.takeIf { it.length == 2 },
-                connection = facts, connectionObserved = selector != null)
-        }, enabled = request == null && (country.isEmpty() || country.length == 2),
-            modifier = Modifier.testTag("pcb-probe-run")) { Text("Проверить") }
-    })
+    }, dismissButton = { InstrumentAuxKey(onDismiss) { Text(if (list == null) "Отмена" else "Закрыть") } },
+        confirmButton = {
+            if (list != null) InstrumentCommand({ results = null }, Modifier.testTag("pcb-series-edit")) { Text("К адресам") }
+            else InstrumentCommand({ request = draft }, enabled = editing && draft.error == null && countryValid(country),
+                modifier = Modifier.testTag("pcb-probe-run")) { Text(if (editing) "Проверить" else "Проверка…") }
+        })
+}
+
+private fun countryValid(country: String) = country.isEmpty() || country.length == 2 && country.all { it in 'A'..'Z' }
+
+@Composable
+private fun ProbeLine(index: Int, item: RouteTestSeries.Result, comparing: Boolean, select: () -> Unit) {
+    val label = when (item.difference) {
+        RouteTestSeries.Difference.FIRST -> "Первый тест"
+        RouteTestSeries.Difference.SAME -> "Без изменений"
+        RouteTestSeries.Difference.EXIT -> "Изменился выход или его параметры"
+        RouteTestSeries.Difference.PATH -> "Другой путь к тому же выходу"
+        RouteTestSeries.Difference.EVIDENCE -> "Изменился результат проверки"
+    }
+    InstrumentAuxKey(select, Modifier.fillMaxWidth().testTag("pcb-series-row-" + index)) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(item.destination.label, style = MaterialTheme.typography.titleSmall)
+            if (comparing) Text(label, style = MaterialTheme.typography.bodySmall,
+                color = if (item.changed) LightGuide.accent else LightGuide.muted)
+            if (item.changed) Text("Было · " + probeStatus(item.previous), style = MaterialTheme.typography.bodySmall)
+            PcbProbeReadout(PcbProbeResult(item.preview, 0), expanded = true)
+        }
+    }
+}
+
+private fun probeStatus(preview: PolicyRoutePreview?): String = when (preview?.confidence) {
+    PolicyPreviewConfidence.MATCHED -> "Выход · " + (preview.target?.let { exit ->
+        if (exit.channelId != null) "Канал" else PcbSocket.forTarget(exit.target).caption
+    } ?: "определён")
+    PolicyPreviewConfidence.INCOMPLETE -> "Нужны данные · " + preview.missingFacts.joinToString(", ")
+    PolicyPreviewConfidence.NO_MATCH -> "Подходящего правила нет"
+    PolicyPreviewConfidence.INVALID -> preview.errors.firstOrNull() ?: "Схема содержит ошибки"
+    null -> "Тестовый пакет готов"
 }
 
 @Composable
-fun PcbProbeReadout(result: PcbProbeResult?, modifier: Modifier = Modifier) {
+fun PcbProbeReadout(result: PcbProbeResult?, modifier: Modifier = Modifier, expanded: Boolean = false) {
     val preview = result?.preview
-    val status = when (preview?.confidence) {
-        PolicyPreviewConfidence.MATCHED -> "Выход · " + (preview.target?.let { exit ->
-            if (exit.channelId != null) "Канал" else PcbSocket.forTarget(exit.target).caption
-        } ?: "определён")
-        PolicyPreviewConfidence.INCOMPLETE -> "Нужны данные · " + preview.missingFacts.joinToString(", ")
-        PolicyPreviewConfidence.NO_MATCH -> "Подходящего правила нет"
-        PolicyPreviewConfidence.INVALID -> preview.errors.firstOrNull() ?: "Схема содержит ошибки"
-        null -> "Тестовый пакет готов"
-    }
+    val status = probeStatus(preview)
     val tone = when (preview?.confidence) {
         PolicyPreviewConfidence.MATCHED -> Color(0xFFA5E6B6)
         PolicyPreviewConfidence.INVALID -> LightGuide.problem
@@ -124,6 +215,7 @@ fun PcbProbeReadout(result: PcbProbeResult?, modifier: Modifier = Modifier) {
         .testTag("pcb-probe-readout"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         InstrumentLamp(tone)
-        Text(status, style = MaterialTheme.typography.bodySmall, color = tone, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(status, style = MaterialTheme.typography.bodySmall, color = tone,
+            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
     }
 }

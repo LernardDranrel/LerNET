@@ -280,6 +280,9 @@ internal fun NetworkObservationScreen(
                 }
                 else -> detail?.let { source ->
                     item { InstrumentSearch(query, { query = it }, "Найти в выбранном источнике", Modifier.fillMaxWidth(), wellHeight = 46.dp) }
+                    if (source.id == "routes" && snapshot != null && query.isBlank()) item {
+                        app.lernet.ui.controls.SnapshotRoutePanel(snapshot)
+                    }
                     reportSource(source, snapshot, query, "Android")
                     if (AndroidRadioText.needsPermission(source)) item { AllowLocationButton(onAllowLocation) }
                 }
@@ -309,9 +312,9 @@ private fun NetworkUnusualBanner(count: Int, at: Long) {
     InstrumentCard(Modifier.fillMaxWidth().testTag("network_unusual_banner"),
         border = BorderStroke(1.dp, if (unusual) Amber else MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (unusual) "Необычных значений: $count" else "Необычных значений нет", style = MaterialTheme.typography.titleSmall,
-                color = if (unusual) Amber else Mint, fontWeight = FontWeight.SemiBold)
-            Text("Снимок ${time(at)}. Только чтение настроек: запросы в сеть отсюда не отправляются.",
+            Text(if (unusual) "Значений вне обычного диапазона · $count" else "Параметры видимых сетей", style = MaterialTheme.typography.titleSmall,
+                color = if (unusual) Amber else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+            Text("Снимок ${time(at)}. Сравнение с типичными значениями. Без запросов в сеть.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -319,36 +322,11 @@ private fun NetworkUnusualBanner(count: Int, at: Long) {
 
 @Composable
 private fun NetworkTableCard(section: NetworkParamSection, onAllowLocation: () -> Unit = {}) {
-    InstrumentCard(Modifier.fillMaxWidth().testTag("network_section_${section.title}")) {
-        Column(Modifier.padding(vertical = 10.dp)) {
-            Text(section.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-                listOf("Параметр" to 0.36f, "Значение" to 0.38f, "Обычно" to 0.26f).forEach { (title, weight) ->
-                    Text(title, Modifier.weight(weight), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            section.rows.forEach { row ->
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                Row(Modifier.fillMaxWidth()
-                    .background(if (row.unusual) Amber.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .semantics { if (row.unusual) stateDescription = "необычно" }) {
-                    Text("${row.collected.mark} ${row.name}", Modifier.weight(0.36f), style = MaterialTheme.typography.bodySmall)
-                    Column(Modifier.weight(0.38f)) {
-                        SelectionContainer { Text(row.value, style = MaterialTheme.typography.bodySmall,
-                            color = if (row.collected == Collected.YES) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) }
-                        if (row.unusual) Text("необычно", style = MaterialTheme.typography.labelSmall, color = Amber, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(row.usual, Modifier.weight(0.26f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (section.rows.any { it.value == AndroidRadioText.NAME_NEEDS_PERMISSION }) AllowLocationButton(onAllowLocation)
-        }
+    app.lernet.ui.controls.NetworkReadings(section, Modifier.fillMaxWidth().testTag("network_section_" + section.title)) {
+        if (section.rows.any { it.value == AndroidRadioText.NAME_NEEDS_PERMISSION }) AllowLocationButton(onAllowLocation)
     }
 }
 
-/** The honest ask: Android needs location access only to show the Wi-Fi name; the reason is in the row above. */
 @Composable
 private fun AllowLocationButton(onAllowLocation: () -> Unit) {
     InstrumentKey(onClick = onAllowLocation, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("network_allow_location")) {

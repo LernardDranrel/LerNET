@@ -111,7 +111,11 @@ internal fun ExpertExternalExitEditor(
                     }, label = { Text(stringResource(R.string.expert_external_name)) },
                     enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
-                InstrumentField(
+                if (!busy) app.lernet.ui.controls.NetworkHostField(stringResource(R.string.expert_external_host), host, {
+                    host = it
+                    saveError = null
+                })
+                else InstrumentField(
                     host, {
                         host = it
                         saveError = null
@@ -119,7 +123,11 @@ internal fun ExpertExternalExitEditor(
                     enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
                 )
-                InstrumentField(
+                if (!busy) app.lernet.ui.controls.InstrumentNumberField(stringResource(R.string.expert_external_port), port, {
+                    port = it
+                    saveError = null
+                }, 1..65535)
+                else InstrumentField(
                     port, {
                         port = it
                         saveError = null

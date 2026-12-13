@@ -5,6 +5,15 @@ import org.junit.Test
 
 class LiveFeedTest {
     @Test
+    fun resetRetainsOneFinalRowPerIdEvenWithSeveralEventsInOneBatch() {
+        val feed = LiveFeed()
+        val start = sample("a").copy(downlink = 0)
+        val end = start.copy(downlink = 42, status = LiveConnStatus.CLOSED)
+        feed.apply(true, listOf(start, start.copy(uplink = 80), end))
+        assertThat(feed.rows.value).containsExactly(end)
+    }
+
+    @Test
     fun resetOrdersNativeRowsByCreationAndKeepsLatest() {
         val feed = LiveFeed(maxRows = 2)
         feed.apply(reset = true, incoming = listOf(

@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -114,6 +115,7 @@ fun HomeScreen(
     onCancelHop: (() -> Unit)? = null,
     onOpenConfig: ((String) -> Unit)? = null,
     onCheckSite: (() -> Unit)? = null,
+    sessionTrail: app.lernet.engine.policy.SessionTrail? = null,
 ) {
     val snapshot = state.snapshot
     var confirmExit by remember { mutableStateOf(false) }
@@ -144,6 +146,7 @@ fun HomeScreen(
         },
     ) { padding ->
         HomeBody(
+            sessionTrail = sessionTrail,
             state = state,
             onIntent = onIntent,
             onOpenDrawer = onChooseSource,
@@ -166,6 +169,7 @@ fun HomeScreen(
 @Composable
 private fun HomeBody(
     state: HomeUiState,
+    sessionTrail: app.lernet.engine.policy.SessionTrail?,
     onCheckSite: (() -> Unit)?,
     onIntent: (HomeIntent) -> Unit,
     onOpenDrawer: () -> Unit,
@@ -215,6 +219,7 @@ private fun HomeBody(
     }?.let { channelWarning(it) }
     val targetTrace = state.traceForConnection()
     val traceAnchor = remember { BringIntoViewRequester() }
+    val failureAnchor = remember { BringIntoViewRequester() }
     val owner = homeRouteOwnerId(state)
     val cassette = state.activeProfile
     Column(
@@ -242,7 +247,11 @@ private fun HomeBody(
             showAction = snapshot.tried == null && vpn != VpnStatus.FAILED && vpn != VpnStatus.STOPPING,
             runningSinceEpochMs = snapshot.runningSinceEpochMs.takeIf { snapshot.state == ConnectionState.CONNECTED },
             connectionWarning = channelWarning,
-            connectionHint = stringResource(R.string.channel_pipe_silent_hint).takeIf { channelWarning != null },
+            connectionHint = if (vpn == VpnStatus.FAILED) snapshot.cause?.titleRu()
+                else stringResource(R.string.channel_pipe_silent_hint).takeIf { channelWarning != null },
+            problem = failureAnchor.takeIf { vpn == VpnStatus.FAILED },
+            meter = app.lernet.ui.controls.sessionMeterSlot(sessionTrail,
+                { id -> state.profiles.firstOrNull { it.id == id }?.name }, onOpenDiag),
         ) {
             val group = state.groups.firstOrNull { cassette?.id in it.profileIds }
             ProfileLine(
@@ -269,35 +278,23 @@ private fun HomeBody(
             app.lernet.ui.controls.ConnectionPathStrip(
                 network = if (snapshot.waitingForNetwork) "Нет связи" else "Исходная сеть",
                 scheme = selectedFolder?.name ?: "Профиля",
-                exit = when {
-                    vpn == VpnStatus.OFF -> "Отключён"
-                    liveMode == RunMode.PROXY -> "Через прокси"
-                    vpn == VpnStatus.ONLINE -> "Через VPN"
-                    else -> "Состояние сеанса"
-                },
+                exit = vpn.exitLabel(liveMode == RunMode.PROXY),
                 openNetwork = onOpenNetwork,
                 openScheme = { onOpenRoutes(owner) },
                 openExit = inspectExit,
             )
         }
-        targetTrace?.let { trace ->
-            app.lernet.ui.controls.HomeTracePanel(onOpenTrace, traceAnchor) {
-                app.lernet.ui.status.HopPathLine(trace, onRefreshHop, onCancel = onCancelHop)
-            }
-        }
-        state.activeProfile?.let { profile ->
-            ProfileDnsPanel(profile.dnsJson, profile.selectedOutbound()?.tag ?: "proxy",
-                profile.dnsPolicy, state.settings.engineDefaults.directDnsServer)
-        }
         // Audit H7: one zone, most important first; the rest fold behind «Ещё N».
         val attention = buildList<@Composable ColumnScope.() -> Unit> {
             if (vpn == VpnStatus.FAILED) add {
-                FailedCard(
-                    cause = snapshot.cause,
-                    onRetry = { onIntent(HomeIntent.ToggleConnect) },
-                    onProfiles = onOpenDrawer,
-                    onShareLogs = { saveJournal.launch(LogShare.SUGGESTED_NAME) },
-                )
+                androidx.compose.foundation.layout.Box(Modifier.bringIntoViewRequester(failureAnchor)) {
+                    FailedCard(
+                        cause = snapshot.cause,
+                        onRetry = { onIntent(HomeIntent.ToggleConnect) },
+                        onProfiles = onOpenDrawer,
+                        onShareLogs = { saveJournal.launch(LogShare.SUGGESTED_NAME) },
+                    )
+                }
             }
             snapshot.tried?.let { report ->
                 add {
@@ -337,6 +334,15 @@ private fun HomeBody(
             if (liveMode == RunMode.PROXY && state.effectiveMode != RunMode.PROXY) add { ProxyModeBanner() }
         }
         AttentionZone(attention)
+        targetTrace?.let { trace ->
+            app.lernet.ui.controls.HomeTracePanel(onOpenTrace, traceAnchor) {
+                app.lernet.ui.status.HopPathLine(trace, onRefreshHop, onCancel = onCancelHop)
+            }
+        }
+        state.activeProfile?.let { profile ->
+            ProfileDnsPanel(profile.dnsJson, profile.selectedOutbound()?.tag ?: "proxy",
+                profile.dnsPolicy, state.settings.engineDefaults.directDnsServer)
+        }
         // While LerNET holds the tunnel the report card says what was tried; no configs: the line above says what to add.
         val holding = snapshot.tried != null
         val noConfigs = state.profiles.isEmpty()
@@ -538,33 +544,8 @@ private fun openVpnSettings(context: android.content.Context) {
 internal fun ProxyAddressRow(access: LocalProxyAccess?) {
     if (access == null) return
     val clipboard = LocalClipboardManager.current
-    PanelCard {
-        SelectionContainer {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                ProxyLine(stringResource(R.string.copy_proxy), access.address)
-                ProxyLine(stringResource(R.string.proxy_login), access.username)
-                ProxyLine(stringResource(R.string.proxy_password), access.password)
-            }
-        }
-        InstrumentKey(
-            onClick = { clipboard.setText(AnnotatedString(access.url())) },
-            modifier = Modifier.fillMaxWidth().lernetButton(),
-        ) {
-            Icon(LerNetSymbols.copy(), contentDescription = null)
-            Spacer(Modifier.size(8.dp))
-            Text(stringResource(R.string.copy))
-        }
-    }
+    app.lernet.ui.controls.RunningProxyPanel(access) { clipboard.setText(AnnotatedString(it)) }
 }
-
-@Composable
-private fun ProxyLine(label: String, value: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        Text(value, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SwitchConfirmSheet(name: String, onIntent: (HomeIntent) -> Unit, current: String? = null) {

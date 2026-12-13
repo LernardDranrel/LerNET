@@ -19,6 +19,8 @@ import app.lernet.ui.controls.LightGuide
 
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.lernet.ui.controls.ProfileProperty
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import app.lernet.ui.controls.ProfileDirectory
 import app.lernet.ui.controls.InstrumentHeading
 import app.lernet.engine.text.EditorWords
@@ -95,7 +97,8 @@ internal fun DesktopProfileEditor(
     val parsedPort = port.toIntOrNull()?.takeIf { it in 1..65535 }
     val effectiveDnsPolicy = if (dnsPolicy == "SYSTEM") saved.defaultDnsPolicy else dnsPolicy
     val dnsValid = effectiveDnsPolicy != "PROFILE" || dnsRows.all(DnsDraft::valid)
-    val valid = name.isNotBlank() && server.isNotBlank() && parsedPort != null && dnsValid && metadata.isSuccess
+    val validHost = app.lernet.routing.policy.PolicyDestinationAddress.normalize(server.trim()) != null
+    val valid = name.isNotBlank() && validHost && parsedPort != null && dnsValid && metadata.isSuccess
     val candidate = remember(
         name, server, port, sni, path, transportMode, fingerprint, runMode, dnsPolicy, dnsRows, metadata, saved.defaultDnsPolicy,
     ) {
@@ -145,7 +148,10 @@ internal fun DesktopProfileEditor(
             Surface(color = LightGuide.background, contentColor = desktopColors.onSurface) {
                 Column(Modifier.fillMaxSize().padding(22.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        InstrumentAuxKey({ if (page == ProfileProperty.DETAILS) requestClose() else page = ProfileProperty.DETAILS }) { Text("‹") }
+                        app.lernet.ui.controls.InstrumentIconKey({ if (page == ProfileProperty.DETAILS) requestClose() else page = ProfileProperty.DETAILS },
+                            Modifier.semantics { contentDescription = if (page == ProfileProperty.DETAILS) "Закрыть редактор" else "К свойствам кассеты" }) {
+                            Text("‹", style = MaterialTheme.typography.titleLarge)
+                        }
                         InstrumentHeading(if (page == ProfileProperty.DETAILS) profile.name else page.title,
                             if (page == ProfileProperty.DETAILS) page.title else profile.name)
                     }
@@ -154,22 +160,20 @@ internal fun DesktopProfileEditor(
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         when (page) {
                             ProfileProperty.DETAILS -> {
-                                ProfileDirectory({ page = it }) { part -> when (part) {
-                                    ProfileProperty.SERVER -> server
-                                    ProfileProperty.DNS -> dnsRows.size.toString()
-                                    else -> ""
-                                } }
-                                Text(EditorWords.LOCAL_HELP, color = editorMuted, fontSize = 12.sp)
-                                InstrumentField(name, { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Название конфига") }, singleLine = true)
-                                Text(SettingsWords.MODE, fontWeight = FontWeight.SemiBold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    listOf("SYSTEM" to "Как для всех", "FULL_VPN" to SettingsWords.MODE_VPN, "PROXY" to SettingsWords.MODE_PROXY).forEach { (value, label) ->
-                                        InstrumentChoice(runMode == value, onClick = { runMode = value }, label = { Text(label) })
-                                    }
+                                ProfileDirectory({ page = it }) { part ->
+                                    app.lernet.ui.controls.profileReading(part, server, effectiveDnsPolicy, dnsRows.size,
+                                        valid && preview?.isValid == true, extensions)
                                 }
+                                InstrumentPlate {
+                                Text(EditorWords.LOCAL_HELP, color = editorMuted, fontSize = 12.sp)
+                                InstrumentField(name, { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Название конфига") }, singleLine = true,
+                                    isError = name.isBlank(), supportingText = { if (name.isBlank()) Text("Укажите название кассеты") })
+                                Text(SettingsWords.MODE, fontWeight = FontWeight.SemiBold)
+                                val modes = mapOf("SYSTEM" to "Как для всех", "FULL_VPN" to SettingsWords.MODE_VPN, "PROXY" to SettingsWords.MODE_PROXY)
+                                app.lernet.ui.controls.InstrumentTabs(modes.keys.toList(), runMode, { modes.getValue(it) }, { runMode = it })
                                 if (runMode == "SYSTEM") Text("Сейчас для всех: ${if (saved.mode == "PROXY") "прокси" else "полный VPN"}", color = editorWarning, fontSize = 12.sp)
-                                HorizontalDivider()
-                                HorizontalDivider()
+                                }
+                                InstrumentPlate {
                                 Text(EditorWords.ADVANCED, fontWeight = FontWeight.SemiBold)
                                 Text(EditorWords.ADVANCED_HELP, color = editorMuted, fontSize = 12.sp)
                                 Text("MTU ${saved.tunMtu} ${SettingsWords.BYTES} · ${SettingsWords.XHTTP_TITLE}: " +
@@ -182,8 +186,10 @@ internal fun DesktopProfileEditor(
                                     color = editorMuted,
                                     fontSize = 12.sp,
                                 )
+                                }
                             }
                             ProfileProperty.DNS -> {
+                                InstrumentPlate {
                                 Text(EditorWords.DNS, fontWeight = FontWeight.SemiBold)
                                 Text(EditorWords.DNS_WHY, color = editorMuted, fontSize = 12.sp)
                                 // The phone's three choices, word for word.
@@ -198,12 +204,14 @@ internal fun DesktopProfileEditor(
                                     Text(app.lernet.engine.compile.ConfigNotes.HEADER, color = editorWarning, fontSize = 12.sp)
                                     changes.forEach { Text("• $it", color = editorMuted, fontSize = 12.sp) }
                                 }
+                                }
                                 if (effectiveDnsPolicy == "PROFILE") {
                                     app.lernet.ui.controls.DnsServersEditor(dnsRows) { dnsRows = it }
                                 }
                             }
                             ProfileProperty.EXTENSIONS -> ProfileExtensionsEditor(extensions) { extensions = it }
                             ProfileProperty.SERVER -> {
+                                InstrumentPlate {
                                 Text(EditorWords.REMOTE_HELP, color = editorMuted, fontSize = 12.sp) // muted, as on the phone (it is not a warning)
                                 Text(EditorWords.NODE, fontWeight = FontWeight.SemiBold)
                                 Text(EditorWords.NODE_WHY, color = editorMuted, fontSize = 12.sp)
@@ -211,6 +219,8 @@ internal fun DesktopProfileEditor(
                                     EditorWords.SERVER_ERROR.takeIf { server.isBlank() })
                                 InstrumentNumberField(EditorWords.PORT, port, { port = it }, 1..65535,
                                     error = EditorWords.PORT_ERROR.takeIf { parsedPort == null })
+                                }
+                                InstrumentPlate {
                                 Text(EditorWords.DISGUISE, fontWeight = FontWeight.SemiBold)
                                 Text(EditorWords.DISGUISE_WHY, color = editorMuted, fontSize = 12.sp)
                                 InstrumentField(sni, { sni = it }, modifier = Modifier.fillMaxWidth(), label = { Text(EditorWords.SNI) }, singleLine = true)
@@ -221,13 +231,14 @@ internal fun DesktopProfileEditor(
                                         Box {
                                             InstrumentKey(onClick = { xhttpModeOpen = true }) { Text("${EditorWords.MODE}: ${transportMode.ifBlank { EditorWords.SYSTEM_DEFINED }}") }
                                             InstrumentMenu(xhttpModeOpen, onDismissRequest = { xhttpModeOpen = false }) {
-                                                (listOf("", "auto", "packet-up", "stream-up", "stream-one") + transportMode).distinct().forEach { value ->
+                                                app.lernet.engine.compile.XhttpMode.choices(transportMode).forEach { value ->
                                                     InstrumentMenuItem(text = { Text(value.ifBlank { EditorWords.SYSTEM_DEFINED }) }, onClick = { transportMode = value; xhttpModeOpen = false })
                                                 }
                                             }
                                         }
                                         Text(EditorWords.MODE_HELP, color = editorMuted, fontSize = 12.sp)
                                     }
+                                }
                                 }
                             }
                             ProfileProperty.PREVIEW -> {

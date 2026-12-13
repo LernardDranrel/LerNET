@@ -26,6 +26,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -241,7 +242,8 @@ internal fun RuleBranchWorkspace(
             }
         }
     }
-    if (probing) PcbPacketDialog(packetNetworks, compilePacket, onResult = { result ->
+    val testSeries = remember(owner) { app.lernet.ui.controls.PcbProbeMemory() }
+    if (probing) PcbPacketDialog(packetNetworks, compilePacket, memory = testSeries, onResult = { result ->
         probing = false
         clearSelection()
         navigation.view = BranchView.MAP

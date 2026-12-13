@@ -270,7 +270,8 @@ class ExpertScreenTest {
             }
         }
         rule.onNodeWithText("Название выхода").performTextInput("Local corporate relay")
-        rule.onNodeWithText("Сервер или IP без схемы и порта").performTextInput("127.0.0.1")
+        rule.onNodeWithText("Сервер или IP без схемы и порта").assertExists()
+        rule.onNodeWithContentDescription("Сервер или IP без схемы и порта").performScrollTo().performTextInput("127.0.0.1")
         rule.onNodeWithText("✓ Готово").assertIsDisplayed()
         capture("android-expert-external-editor.png", dialog = true)
         rule.onNodeWithText("✓ Готово").performClick()

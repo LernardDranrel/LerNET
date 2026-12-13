@@ -87,8 +87,16 @@ fun SettingsScreen(
     val snackbar = remember { SnackbarHostState() }
     val metrics = rememberCompactMetrics()
     var page by rememberSaveable { mutableStateOf<SettingPanel?>(null) }
-    val back = { if (page == null) onBack() else page = null }
-    BackHandler(enabled = page != null) { page = null }
+    var search by rememberSaveable { mutableStateOf("") }
+    val directoryScroll = rememberScrollState()
+    val back = {
+        when {
+            page != null -> page = null
+            search.isNotEmpty() -> search = ""
+            else -> onBack()
+        }
+    }
+    BackHandler(enabled = page != null || search.isNotEmpty(), onBack = back)
     Scaffold(modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Row(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 6.dp),
@@ -98,7 +106,7 @@ fun SettingsScreen(
             }
         }) { inset ->
         androidx.compose.runtime.key(page) {
-        Column(Modifier.fillMaxSize().padding(inset).verticalScroll(rememberScrollState())
+        Column(Modifier.fillMaxSize().padding(inset).verticalScroll(if (page == null) directoryScroll else rememberScrollState())
             .padding(horizontal = metrics.gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (page == null) {
                 if (fromExpert) Text(stringResource(R.string.settings_from_expert), Modifier.testTag("settings_from_expert"),
@@ -107,12 +115,29 @@ fun SettingsScreen(
                     SettingPanel.RUNTIME -> if (state.settings.mode == RunMode.PROXY) "Прокси" else "VPN"
                     SettingPanel.DEFAULTS -> state.settings.engineDefaults.directDnsServer
                     SettingPanel.APPS -> state.settings.engineDefaults.bypassApps.size.let { if (it == 0) "Все" else "Исключений $it" }
-                    SettingPanel.LOGGING -> state.settings.logLevel
+                    SettingPanel.LOGGING -> state.settings.journalMaxMb.toString() + " МБ"
+                    SettingPanel.PROXY -> if (state.settings.proxyUsername.isBlank()) "Случайный" else "Свой вход"
+                    SettingPanel.PROTECTION -> "Android"
+                    SettingPanel.RECOVERY -> state.settings.reconnect.maxAttempts.toString() + " попыт."
+                    SettingPanel.INTEGRATION -> if (state.settings.edgeAlert) "Сигнал вкл." else "Сигнал выкл."
                     SettingPanel.APPEARANCE -> "${state.settings.interfaceScale} %"
                     SettingPanel.UPDATES -> BuildConfig.VERSION_NAME
-                    else -> ""
-                } }, { item -> if (item == SettingPanel.APPS) onOpenApps() else page = item })
-            } else SettingsPage(requireNotNull(page), state, onIntent, snackbar, onShareLogs, onOpenNetwork, onOpenDiag)
+                } }, { item -> if (item == SettingPanel.APPS) onOpenApps() else page = item },
+                    app.lernet.ui.controls.SettingsPlatform.ANDROID, search, { search = it })
+            } else {
+                val panel = requireNotNull(page)
+                SettingsPage(panel, state, onIntent, snackbar, onShareLogs, onOpenNetwork, onOpenDiag)
+                val effects = with(state.settings) {
+                    app.lernet.ui.controls.SettingEffects(mode == RunMode.PROXY, state.liveProxy?.address,
+                        proxyUsername.isNotBlank(), defaultDnsPolicy.name, engineDefaults.tunMtu, engineDefaults.bypassApps.size,
+                        journalMaxMb, logLevel, edgeAlert, interfaceScale, reduceMotion, BuildConfig.VERSION_NAME,
+                        attempts = reconnect.maxAttempts, watchdogSeconds = reconnect.watchdogTimeoutMs / 1000L,
+                        maxPauseSeconds = reconnect.backoffCapMs / 1000L)
+                }
+                app.lernet.ui.controls.ApplicationStrip(panel, effects) { next ->
+                    if (next == SettingPanel.APPS) onOpenApps() else page = next
+                }
+            }
         }
         }
     }
@@ -310,7 +335,7 @@ private fun AboutRows(state: SettingsUiState, snackbar: SnackbarHostState) {
 @Composable
 private fun SettingNumberRow(label: String, value: Int, range: IntRange, help: String, onChange: (Int) -> Unit) {
     var draft by remember(label, value) { mutableStateOf(value.toString()) }
-    app.lernet.ui.controls.InstrumentNumberField(label, draft, { draft = it }, range, hint = help,
+    app.lernet.ui.controls.InstrumentNumberField(label, draft, { draft = it }, range, hint = help, initial = value,
         trailingKeys = true, onCommit = { raw ->
             val next = raw.toIntOrNull()?.coerceIn(range) ?: value
             draft = next.toString()

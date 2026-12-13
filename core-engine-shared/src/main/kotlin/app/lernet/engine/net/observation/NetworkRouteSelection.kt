@@ -112,7 +112,7 @@ internal class NumericIpAddress private constructor(val bytes: ByteArray) {
     }
 }
 
-private data class IpPrefix(val address: NumericIpAddress, val bits: Int) {
+internal data class IpPrefix(val address: NumericIpAddress, val bits: Int) {
     fun contains(target: NumericIpAddress): Boolean {
         if (target.bytes.size != address.bytes.size) return false
         val full = bits / 8

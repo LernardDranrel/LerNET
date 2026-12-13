@@ -74,6 +74,8 @@ class HomeStatesScreenshotTest {
     private val good = mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true))
 
     private fun render(name: String, state: HomeUiState) {
+        var sampleTime = System.currentTimeMillis()
+        val meter = app.lernet.engine.policy.SessionTrail { sampleTime }
         rule.setContent {
             LerNetTheme {
                 val snapshot = state.snapshot
@@ -83,7 +85,7 @@ class HomeStatesScreenshotTest {
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
                                 HomeScreen(state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                                    onRefreshHop = {}, onOpenExpert = {}, onOpenRoutes = {}, onOpenNetwork = {})
+                                    onRefreshHop = {}, onOpenExpert = {}, onOpenRoutes = {}, onOpenNetwork = {}, sessionTrail = meter)
                             }
                             if (state.profiles.isNotEmpty()) app.lernet.ui.nav.VpnSectionBar(app.lernet.ui.nav.Dest.Home,
                                 canOpenRules = homeRouteOwnerId(state) != null) {}
@@ -91,6 +93,18 @@ class HomeStatesScreenshotTest {
                     }
                 }
             }
+        }
+        if (name == "phone-connected" || name == "phone-connected-full") {
+            rule.runOnIdle {
+                sampleTime = System.currentTimeMillis() - 1_000
+                val s = state.snapshot
+                meter.record(app.lernet.engine.policy.VpnStatus.ONLINE, "nl", 1L,
+                    s.uplinkTotal - s.uplinkBps, s.downlinkTotal - s.downlinkBps)
+                sampleTime += 1_000
+                meter.record(app.lernet.engine.policy.VpnStatus.ONLINE, "nl", 1L, s.uplinkTotal, s.downlinkTotal)
+            }
+            rule.onNodeWithTag("session_meter").assertIsDisplayed()
+            if (name == "phone-connected") rule.onNodeWithText("↓ 50 КБ/с").assertIsDisplayed()
         }
         save(name)
     }
@@ -258,7 +272,7 @@ class HomeStatesScreenshotTest {
         }
         save("phone-strips-hold")
         val texts = texts()
-        assertThat(texts).contains("Связь глушат · держим подключение")
+        assertThat(texts).contains("Ответы задерживаются · держим подключение")
         assertThat(texts).contains("Серверы не отвечают · VPN держим")
         assertThat(texts).contains("Нет связи · VPN держим")
     }
@@ -272,8 +286,13 @@ class HomeStatesScreenshotTest {
         mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true))))
 
     @Test
-    fun failedTimeout() = render("phone-error-timeout", base(ConnectionSnapshot.idle().copy(
-        state = ConnectionState.FAILED, activeProfileId = "nl", cause = ConnectionCause.DialTimeout(15))))
+    fun failedTimeout() {
+        render("phone-error-timeout", base(ConnectionSnapshot.idle().copy(
+            state = ConnectionState.FAILED, activeProfileId = "nl", cause = ConnectionCause.DialTimeout(15))))
+        rule.onNodeWithTag("home_problem").performTouchInput { click(center) }
+        rule.onNodeWithText("Повторить").assertIsDisplayed()
+        save("phone-error-explained")
+    }
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")

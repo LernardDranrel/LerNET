@@ -57,6 +57,8 @@ object WindowsAutostart {
         if (!System.getProperty("os.name").startsWith("Windows")) return Outcome.NotInstalled
         val executable = packagedExecutable() ?: return Outcome.NotInstalled
         val taskName = when {
+            DesktopStore.studioPreview -> "LerNET\\StudioPreview-Autostart"
+            DesktopStore.tapePreview -> "LerNET\\TapePreview-Autostart"
             DesktopStore.cassettePreview -> "LerNET\\CassettePreview-Autostart"
             java.lang.Boolean.getBoolean("lernet.preview") -> "LerNET\\Preview-Autostart"
             else -> TASK_NAME

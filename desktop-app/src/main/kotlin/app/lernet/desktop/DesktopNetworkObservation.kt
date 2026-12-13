@@ -323,43 +323,7 @@ private fun EmptyObservation(busy: Boolean) {
 }
 
 @Composable
-private fun RoutePlayground(snapshot: NetworkSnapshot) {
-    var address by remember { mutableStateOf("") }
-    var inspected by remember { mutableStateOf<String?>(null) }
-    val result = remember(snapshot, inspected) { inspected?.let { NetworkRouteSelection.select(snapshot, it) } }
-    Surface(color = observationInk, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.testTag("network-route-playground")) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Куда пошёл бы этот адрес?", fontWeight = FontWeight.SemiBold)
-            Text("Рассчитаем по снимку, без DNS и отправки пакетов. Сетевой контекст: основной (1).", fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                InstrumentField(address, { address = it; inspected = null }, singleLine = true, label = { Text("Числовой IPv4 или IPv6") },
-                    placeholder = { Text("Например, 1.1.1.1") }, modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key in listOf(Key.Enter, Key.NumPadEnter) && address.isNotBlank()) {
-                            inspected = address.trim(); true
-                        } else false
-                    })
-                InstrumentCommand({ inspected = address.trim() }, enabled = address.isNotBlank()) { Text("Показать путь") }
-            }
-            if (result != null) {
-                if (!result.error.isNullOrBlank()) Text(result.error.orEmpty(), fontSize = 12.sp, color = observationAmber, modifier = Modifier.padding(top = 12.dp))
-                else {
-                    Text(if (result.candidates.size > 1) "Несколько равных кандидатов; выбор Windows по снимку не определён." else
-                        "Кандидат по наиболее точному префиксу и сумме метрик:", color = observationMint, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
-                    result.candidates.forEach { route ->
-                        val adapter = snapshot.adapters.firstOrNull { it.id == route.adapterId }
-                        SelectionContainer { Text("${route.prefix} → ${adapter?.name ?: "интерфейс ${route.interfaceIndex}"} → ${route.nextHop}\n" +
-                            "Метрика ${route.metric} + ${route.interfaceMetric} = ${route.metric.toLong() + route.interfaceMetric.toLong()}",
-                            fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
-                    }
-                    Text("Это расчёт настроек, а не подтверждение доступности адреса.", fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-                }
-            }
-        }
-    }
-}
+private fun RoutePlayground(snapshot: NetworkSnapshot) = app.lernet.ui.controls.SnapshotRoutePanel(snapshot)
 
 @Composable
 private fun ProcessMark(row: EvidenceRow) {
@@ -481,9 +445,9 @@ internal fun DesktopNetworkTable(snapshot: NetworkSnapshot, compact: Boolean) {
             border = androidx.compose.foundation.BorderStroke(1.dp, if (unusual > 0) observationAmber else MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth().testTag("network-unusual-banner")) {
             Column(Modifier.padding(14.dp)) {
-                Text(if (unusual > 0) "Необычных значений: $unusual" else "Необычных значений нет", fontWeight = FontWeight.SemiBold,
-                    color = if (unusual > 0) observationAmber else observationMint)
-                Text("Только чтение настроек Windows. ● собирается · ✕ скрыто от приложений. Имена, адреса и DNS-серверы — без оценки.",
+                Text(if (unusual > 0) "Значений вне обычного диапазона · $unusual" else "Параметры видимых сетей", fontWeight = FontWeight.SemiBold,
+                    color = if (unusual > 0) observationAmber else MaterialTheme.colorScheme.onSurface)
+                Text("Сравнение с типичными значениями. ● получено · ✕ скрыто. Имена, адреса и DNS приводятся для справки.",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -499,27 +463,4 @@ internal fun DesktopNetworkTable(snapshot: NetworkSnapshot, compact: Boolean) {
 }
 
 @Composable
-private fun DesktopNetworkSection(section: NetworkParamSection) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(vertical = 10.dp)) {
-            Text(section.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                listOf("Параметр" to 0.34f, "Значение" to 0.40f, "Обычно" to 0.26f).forEach { (title, weight) ->
-                    Text(title, Modifier.weight(weight), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            section.rows.forEach { row ->
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                Row(Modifier.fillMaxWidth().background(if (row.unusual) observationAmber.copy(alpha = 0.12f) else Color.Transparent)
-                    .padding(horizontal = 14.dp, vertical = 7.dp)) {
-                    Text("${row.collected.mark} ${row.name}", Modifier.weight(0.34f), fontSize = 12.sp)
-                    Column(Modifier.weight(0.40f)) {
-                        SelectionContainer { Text(row.value, fontSize = 12.sp) }
-                        if (row.unusual) Text("необычно", fontSize = 12.sp, color = observationAmber, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(row.usual, Modifier.weight(0.26f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
+private fun DesktopNetworkSection(section: NetworkParamSection) = app.lernet.ui.controls.NetworkReadings(section)

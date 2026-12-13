@@ -7,20 +7,34 @@ class LiveConnTrackerTest {
     private fun row(id: String, up: Long, down: Long) = LiveConn(
         id = id, app = "app", uid = null, destHost = "h", destPort = 443, domain = null,
         outbound = "proxy", via = LiveVia.PROXY, uplink = up, downlink = down,
-        status = LiveConnTracker.openStatus(up, down),
     )
 
     @Test
     fun updatesBecomeRowsWithGrowingBytes() {
         val tracker = LiveConnTracker()
         tracker.onRow(row("c1", 500, 0), closed = false)
-        // Sent more, nothing back yet: still unfinished (the 16 KB freeze looks like this).
+        // The watchdog sees a stalled flow, but the journal cannot call it a failed connection yet.
         val stalled = tracker.onUpdate("c1", 16_000, 0)!!
         assertThat(stalled.uplink).isEqualTo(16_500)
-        assertThat(stalled.status).isEqualTo(LiveConnStatus.UNFINISHED)
+        assertThat(stalled.status).isEqualTo(LiveConnStatus.OPEN)
+        assertThat(LiveConnFormat.unfinished(stalled)).isTrue()
+        assertThat(LiveConnFormat.line(stalled)).doesNotContain("no reply")
         val answered = tracker.onUpdate("c1", 0, 2_000)!!
         assertThat(answered.downlink).isEqualTo(2_000)
         assertThat(answered.status).isEqualTo(LiveConnStatus.OPEN)
+        assertThat(LiveConnFormat.unfinished(answered)).isFalse()
+        assertThat(tracker.onClosed("c1")!!.status).isEqualTo(LiveConnStatus.CLOSED)
+    }
+
+    @Test
+    fun aFullClosingEventCanArriveWithoutATimestampOrWithOnlyTheEventTimestamp() {
+        val tracker = LiveConnTracker()
+        val waiting = row("request", 100, 0)
+        assertThat(tracker.onRow(waiting, false).status).isEqualTo(LiveConnStatus.OPEN)
+        assertThat(tracker.onRow(waiting, true).status).isEqualTo(LiveConnStatus.UNFINISHED)
+        assertThat(tracker.onUpdate("request", 0, 100)).isNull()
+        assertThat(tracker.onRow(waiting.copy(closedAt = 123), false).status).isEqualTo(LiveConnStatus.UNFINISHED)
+        assertThat(tracker.onRow(row("empty", 0, 0), true).status).isEqualTo(LiveConnStatus.CLOSED)
     }
 
     @Test

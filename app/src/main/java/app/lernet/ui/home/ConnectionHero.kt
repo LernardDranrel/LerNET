@@ -29,6 +29,8 @@ internal fun ConnectionHero(
     runningSinceEpochMs: Long? = null,
     connectionWarning: String? = null,
     connectionHint: String? = null,
+    problem: androidx.compose.foundation.relocation.BringIntoViewRequester? = null,
+    meter: (@Composable () -> Unit)? = null,
     source: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -56,6 +58,8 @@ internal fun ConnectionHero(
     }
     ConnectionConsole(liveWarning ?: status, hint,
         if (vpn == VpnStatus.OFF) scheme.onSurface else signal, source = source,
+        problem = problem,
+        meter = meter,
         actionLabel = action.takeIf { enabled && showAction && vpn.action != VpnAction.WAIT },
         elapsed = sessionElapsed(runningSinceEpochMs), power = { diameter ->
         ConnectionPowerButton(

@@ -480,7 +480,12 @@ internal fun ExpertScreen(
                                 historicalPath = historical
                                 simulationRequest++
                                 selectSection(ExpertSection.SIMULATION)
-                            }, onClear = { onIntent(ExpertIntent.ClearConnectionHistory) }, header = { rate ->
+                            }, onClear = { onIntent(ExpertIntent.ClearConnectionHistory) }, openPreview = {
+                                simulationConnection = null
+                                historicalPath = false
+                                simulationRequest++
+                                selectSection(ExpertSection.SIMULATION)
+                            }, header = { rate ->
                                 ExpertEventsRate(rate)
                             })
                         }
@@ -517,6 +522,7 @@ internal fun ExpertScreen(
                                 ExpertExits(
                                     runtime, bundle, onIntent, onSaveExternal, onSaveDraft, formMemory,
                                     onCopyProfile, onRenameFolder, onDeleteFolder, onRefreshSubscription,
+                                    openLibrary = onOpenDrawer,
                                 )
                             }
                             ExpertSection.SIMULATION -> item { ExpertSimulation(runtime, bundle, simulationConnection, historicalPath, simulationRequest, formMemory) }
@@ -769,7 +775,7 @@ private fun ExpertPultSettings(
 private fun ExpertTiles(runtime: app.lernet.engine.policy.ExpertRuntimeState, state: ExpertUiState, profileCount: Int, open: (ExpertSection) -> Unit) {
     val active = runtime.connections.count { it.active == true }
     // Одна логика с Windows (ExpertWords.protectionOk): нет тихих веток + защита при отказе.
-    val failureGuard = state.environment?.crashProtectionVerified != false
+    val failureGuard = state.environment?.crashProtectionVerified == true
     val dnsGuard = true // на Android DNS схемы всегда следует политике VpnService
     val protectionOk = app.lernet.engine.text.ExpertWords.protectionOk(
         runtime.inactiveNodeIds.size, failureGuard, dnsGuard,
@@ -785,7 +791,7 @@ private fun ExpertTiles(runtime: app.lernet.engine.policy.ExpertRuntimeState, st
             tile.testTag("expert_tile_exits"), asRows, detail = exitsReady) { open(ExpertSection.EXITS) }
         ExpertTile(stringResource(R.string.expert_tile_connections), words.connectionsValue(active),
             tile.testTag("expert_open_events"), asRows) { open(ExpertSection.JOURNAL) }
-        ExpertTile(stringResource(R.string.expert_tile_protection), words.protectionValue(protectionOk),
+        ExpertTile(stringResource(R.string.expert_tile_protection), if (state.environment == null) "Нет данных" else words.protectionValue(protectionOk),
             tile.testTag("expert_tile_safety"), asRows, warn = !protectionOk) { open(ExpertSection.SAFETY) }
         }
         if (asRows) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -798,39 +804,10 @@ private fun ExpertTiles(runtime: app.lernet.engine.policy.ExpertRuntimeState, st
 @Composable
 private fun ExpertTile(title: String, value: String, modifier: Modifier, asRow: Boolean, warn: Boolean = false,
                       detail: String? = null, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val label = stringResource(R.string.expert_tile_open, title)
-    val plate = modifier.heightIn(min = if (asRow) 52.dp else 64.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-            .background(scheme.surfaceVariant.copy(alpha = .55f))
-            .clickable(onClickLabel = label, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-    val reading: @Composable () -> Unit = {
-        androidx.compose.foundation.text.BasicText(
-            "$value ›",
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                color = if (warn) scheme.tertiary else scheme.onSurface,
-            ),
-            maxLines = 1,
-            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
-                minFontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp), maxFontSize = MaterialTheme.typography.titleMedium.fontSize,
-            ),
-        )
-    }
-    Column(plate, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (asRow) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Box(Modifier.weight(1.3f), contentAlignment = Alignment.CenterEnd) { reading() }
-        } else {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
-            reading()
-        }
-        if (detail != null) Text(detail, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant, textAlign = if (asRow) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start)
-    }
+    app.lernet.ui.controls.ReadingKey(title, value, modifier, asRow,
+        ink = if (warn) app.lernet.ui.controls.LightGuide.warning else app.lernet.ui.controls.LightGuide.ink,
+        detail = detail, onClick = onClick)
 }
-
 /** A list row that opens a page or editor: title, one-line hint, chevron. 56 dp, the whole row is the target. */
 @Composable
 internal fun ExpertLinkRow(title: String, hint: String, enabled: Boolean = true, tag: String? = null, onClick: () -> Unit) {
@@ -852,31 +829,12 @@ internal fun ExpertLinkRow(title: String, hint: String, enabled: Boolean = true,
 /** Top of «События»: the two lists side by side as one segmented switch, with their sizes. */
 @Composable
 private fun ExpertEventsSwitch(runtime: app.lernet.engine.policy.ExpertRuntimeState, actions: Boolean, onChange: (Boolean) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-            .border(1.dp, scheme.outlineVariant, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(3.dp)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        listOf(false to stringResource(R.string.expert_events_connections, runtime.connections.size),
-            true to stringResource(R.string.expert_events_actions, runtime.reasons.size)).forEach { (value, label) ->
-            val selected = actions == value
-            Box(
-                Modifier.weight(1f).heightIn(min = 40.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                    .background(if (selected) scheme.secondaryContainer else scheme.background)
-                    .selectable(selected, role = androidx.compose.ui.semantics.Role.Tab) { onChange(value) }
-                    .testTag(if (value) "expert_events_actions" else "expert_events_connections"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
-            }
-        }
-    }
+    val connections = stringResource(R.string.expert_events_connections, runtime.connections.size)
+    val activities = stringResource(R.string.expert_events_actions, runtime.reasons.size)
+    app.lernet.ui.controls.InstrumentTabs(listOf(false, true), actions, { if (it) activities else connections }, onChange,
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        tag = { if (it) "expert_events_actions" else "expert_events_connections" }, scrollWhenNarrow = false)
 }
-
 /** Audit X4: speed in KB/s like everywhere else, one line. */
 @Composable
 private fun ExpertEventsRate(rate: FlowTrafficRate?) {

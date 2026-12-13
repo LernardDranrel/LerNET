@@ -219,6 +219,7 @@ class DesktopController internal constructor(
     val tracer = WindowsTracer()
     private val mutableDiagnostics = MutableStateFlow(CoreDiagnostics())
     val diagnostics: StateFlow<CoreDiagnostics> = mutableDiagnostics
+    internal val sessionTrail = app.lernet.engine.policy.SessionTrail()
     private val observedConnections = LinkedHashMap<String, LiveConnection>()
     private val mutableHistory = MutableStateFlow<List<LiveConnection>>(emptyList())
     val connectionHistory: StateFlow<List<LiveConnection>> = mutableHistory
@@ -359,18 +360,27 @@ class DesktopController internal constructor(
                     }
                 }
             }
+            if (status != TunnelStatus.RUNNING || sample == null) {
+                sessionTrail.record(state.value.vpnStatus(observedTunnel), null)
+            }
             if (status == TunnelStatus.RUNNING && sample != null) {
-                mutableDiagnostics.value = runCatching {
-                    val received = readDiagnostics()
-                    received.copy(connections = received.connections.filterNot { SiteProbeTraffic.isConnection(it.inbound, chain = it.chains) })
-                }
-                    .getOrElse { previous -> CoreDiagnostics(error = previous.message ?: "Нет данных от ядра") }
-                if (mutableDiagnostics.value.error.isEmpty()) recordConnections(mutableDiagnostics.value.connections)
                 val saved = sample.desiredSnapshot
                 val profile = saved.profiles.firstOrNull { it.id == sample.profileId }
                 val activeTag = profile?.selectedOutbound?.tag
+                mutableDiagnostics.value = runCatching {
+                    val received = readDiagnostics()
+                    received.copy(connections = received.connections.filterNot { SiteProbeTraffic.isConnection(it.inbound, chain = it.chains) }
+                        .map { row -> if (!activeTag.isNullOrBlank() && activeTag in row.chains) row.copy(primaryViaVpn = true) else row })
+                }
+                    .getOrElse { previous -> CoreDiagnostics(error = previous.message ?: "Нет данных от ядра") }
+                if (mutableDiagnostics.value.error.isEmpty()) recordConnections(mutableDiagnostics.value.connections)
+                if (tunnel.state.value.attemptId == sample.nativeAttempt && sample.intentGeneration == connectGeneration.get()) {
+                    val counters = mutableDiagnostics.value.takeIf { it.error.isEmpty() }
+                    sessionTrail.record(state.value.vpnStatus(observedTunnel), sample.profileId, sample.nativeAttempt,
+                        counters?.uploadTotal, counters?.downloadTotal)
+                }
                 val flows = mutableDiagnostics.value.connections.map { row ->
-                    FlowSample(row.id, activeTag != null && activeTag in row.chains, row.upload, row.download, row.active)
+                    FlowSample(row.id, row.primaryViaVpn, row.upload, row.download, row.active)
                 }
                 if (lastStatus != TunnelStatus.RUNNING || lastNativeAttempt != sample.nativeAttempt) {
                     startBoost(sample)
@@ -564,6 +574,7 @@ class DesktopController internal constructor(
     private val subscriptionBook by lazy {
         app.lernet.config.subscription.SubscriptionBook(store.workDirectory().resolve("subscriptions.json"))
     }
+    internal fun subscriptionEntry(url: String) = subscriptionBook.entry(url)
     private val subscriptionUpdater by lazy {
         app.lernet.config.subscription.SubscriptionUpdater(importer, subscriptionBook)
     }
@@ -858,14 +869,9 @@ class DesktopController internal constructor(
                     GuessedMode.JSON_PASTE -> importer.importPastedJson(text)
                     GuessedMode.JSON_URL -> importer.importJsonUrl(text)
                     GuessedMode.SUBSCRIPTION -> {
-                        val guess = ImportHint.detect(text)
-                        if (guess.document) importer.importSubscriptionDocument(text) else importer.importSubscription(text)
+                        if (ImportHint.isHttpUrl(text)) importer.importSubscription(text) else importer.importSubscriptionDocument(text)
                     }
-                    null -> if (ImportHint.isHttpUrl(text)) {
-                        val classified = importer.classifyUrl(text)
-                        if (classified.mode == GuessedMode.JSON_URL) importer.importJsonUrl(text)
-                        else importer.importSubscription(text)
-                    } else importer.importSubscriptionDocument(text)
+                    null -> if (ImportHint.isHttpUrl(text)) importer.importUrl(text) else importer.importSubscriptionDocument(text)
                 }
             }.getOrElse { ImportResult.Failure(listOf(app.lernet.config.parse.FieldError("import", app.lernet.engine.text.UserText.of(it, "Не удалось прочитать конфиг")))) }
             when (result) {

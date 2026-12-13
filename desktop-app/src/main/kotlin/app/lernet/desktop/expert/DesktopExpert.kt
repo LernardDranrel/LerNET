@@ -97,6 +97,7 @@ fun DesktopExpert(
     overviewRequested: Boolean = false,
     onOverviewShown: () -> Unit = {},
     exitsRequested: Boolean = false, onExitsShown: () -> Unit = {},
+    onAddProfile: (() -> Unit)? = null,
 ) {
     // G3: the section is remembered for the session (mode switches included); a new launch opens the pult.
     var pageName by rememberSaveable { mutableStateOf(ExpertPage.OVERVIEW.name) }
@@ -231,6 +232,7 @@ fun DesktopExpert(
                         ExpertPage.EXITS -> ExpertExits(
                             state, onIntent, Modifier.weight(1f),
                             inspectObject = inspectObject, onInspected = { inspectObject = null },
+                            onAddProfile = onAddProfile,
                             openRoutes = { openPage(ExpertPage.ROUTES) },
                             onCopyProfile = onCopyProfile,
                             onRenameFolder = onRenameFolder,
@@ -239,6 +241,12 @@ fun DesktopExpert(
                         )
                         ExpertPage.EVENTS -> ExpertEvents(
                             state, onIntent, Modifier.weight(1f),
+                            openPreview = {
+                                recordedFlow = null
+                                recordedPathOnly = false
+                                previewRequest++
+                                openPage(ExpertPage.PREVIEW)
+                            },
                             simulate = {
                                 recordedFlow = it
                                 recordedPathOnly = false

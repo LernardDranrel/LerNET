@@ -118,7 +118,13 @@ class ExpertChromeTest {
         rule.runOnIdle { assertThat(settings).isEqualTo(1) }
         rule.onNodeWithTag("expert_more").performClick()
         rule.onNodeWithTag("expert_diag").assertIsDisplayed()
-        rule.onNodeWithTag("expert_menu_safety").assertIsDisplayed()
+        rule.onNodeWithTag("expert_menu_safety").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.SAFETY) }
+        rule.onNodeWithTag("expert_dns_row").assertIsDisplayed()
+        capture("android-expert-safety.png")
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.OVERVIEW) }
+        rule.onNodeWithTag("expert_tab_overview").assertIsSelected()
     }
 
     @Test

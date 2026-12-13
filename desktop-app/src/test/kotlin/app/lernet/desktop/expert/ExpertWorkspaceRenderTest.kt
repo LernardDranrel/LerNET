@@ -22,6 +22,52 @@ import org.junit.Test
 @OptIn(ExperimentalComposeUiApi::class)
 class ExpertWorkspaceRenderTest {
     @Test
+    fun expertOpensApplicationSettingsAndReturnsToThePult() {
+        val directory = java.nio.file.Files.createTempDirectory("lernet-expert-settings")
+        val controller = app.lernet.desktop.DesktopController(app.lernet.desktop.DesktopStore(directory))
+        val intents = mutableListOf<ExpertIntent>()
+        val scene = ImageComposeScene(1040, 760, Density(1f, 1.15f)) {
+            MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                androidx.compose.material3.Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
+                    DesktopExpert(
+                        ExpertUiState(NetworkPolicy(), administrator = true, reducedMotion = true),
+                        intents::add,
+                        topChrome = { DesktopModeTabs(true, {}, reducedMotion = true) },
+                        appSettings = { area ->
+                            androidx.compose.foundation.layout.Box(area) {
+                                app.lernet.desktop.Settings(controller.state.value.saved, controller, { error("elevation") })
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        fun tagged(id: String) = nodes(scene).first { it.config.getOrNull(SemanticsProperties.TestTag) == id }
+        fun render() { repeat(6) { scene.render(0).close() } }
+        try {
+            render()
+            tagged("top_settings").config[SemanticsActions.OnClick].action!!.invoke()
+            render()
+            assertThat(tagged("settings_search").boundsInRoot.width).isGreaterThan(0f)
+            screenshot(scene, "workspace-settings")
+            tagged("settings_open_runtime").config[SemanticsActions.OnClick].action!!.invoke()
+            render()
+            assertThat(tagged("settings_run_mode").boundsInRoot.width).isGreaterThan(0f)
+            tagged("settings_back").config[SemanticsActions.OnClick].action!!.invoke()
+            render()
+            val home = nodes(scene).first { "Пульт" in texts(it) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            home.config[SemanticsActions.OnClick].action!!.invoke()
+            render()
+            assertThat(nodes(scene).flatMap(::texts)).contains("Правила устройства")
+            assertThat(intents).isEmpty()
+        } finally {
+            scene.close()
+            controller.close()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun atlasSessionStates() {
         val saved = NetworkPolicy()
         val on = ExpertUiState(saved, administrator = true, desiredEnabled = true, reducedMotion = true,

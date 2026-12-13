@@ -221,11 +221,10 @@ private fun ConfigBody(
         }
         when (page) {
             ProfileProperty.DETAILS -> {
-                ProfileDirectory(open) { part -> when (part) {
-                    ProfileProperty.SERVER -> state.server
-                    ProfileProperty.DNS -> state.dnsServers.size.toString()
-                    else -> ""
-                } }
+                ProfileDirectory(open) { part ->
+                    app.lernet.ui.controls.profileReading(part, state.server, state.dnsPolicy.name, state.dnsServers.size,
+                        state.assembleError == null && state.engineJson.isNotBlank(), state.extensions)
+                }
                 RoutesCard(byId[TruthFieldId.ROUTE_PREFIX], onOpenRoutes)
                 LocalDefaultsCard(state, onIntent, byId)
             }
@@ -320,7 +319,7 @@ private fun DisguiseCard(
             ChoiceField(
                 label = stringResource(R.string.cfg_mode),
                 value = state.mode,
-                options = (listOf("", "auto", "packet-up", "stream-up", "stream-one", "stream-on") + state.mode).distinct(),
+                options = app.lernet.engine.compile.XhttpMode.choices(state.mode),
                 onSelect = { onIntent(ConfigEditorIntent.Mode(it)) },
                 hint = stringResource(R.string.cfg_mode_help),
             )

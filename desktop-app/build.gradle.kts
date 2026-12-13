@@ -61,7 +61,8 @@ compose.desktop {
         mainClass = "app.lernet.desktop.MainKt"
         if (providers.gradleProperty("lernetIsolatedPreview").orNull == "true") {
             jvmArgs += "-Dlernet.preview=true"
-            if (providers.gradleProperty("lernetPreviewChannel").orNull == "cassette") jvmArgs += "-Dlernet.preview.channel=cassette"
+            val channel = providers.gradleProperty("lernetPreviewChannel").orNull
+            if (channel in setOf("cassette", "tape", "studio")) jvmArgs += "-Dlernet.preview.channel=$channel"
         }
         nativeDistributions {
             targetFormats(

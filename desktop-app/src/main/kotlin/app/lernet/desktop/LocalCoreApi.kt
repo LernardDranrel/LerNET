@@ -39,6 +39,8 @@ data class LiveConnection(
     val inbound: String = "",
     val port: Int = 0,
     val startedAt: Long = 0,
+    /** Captured at polling time. A later selection may reuse this tag for a different profile. */
+    val primaryViaVpn: Boolean = false,
 )
 
 data class CoreDiagnostics(
@@ -98,7 +100,7 @@ class LocalCoreApi(
                 download = row.long("download"),
                 started = started,
                 network = metadata.string("network"),
-                inbound = metadata.string("type").substringAfter('/', ""),
+                inbound = metadata.string("type").substringAfterLast('/'),
                 port = metadata.string("destinationPort").toIntOrNull() ?: 0,
                 startedAt = runCatching { Instant.parse(started).toEpochMilli() }.getOrDefault(0),
             )

@@ -20,6 +20,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -71,8 +73,8 @@ class DiagViewModel @Inject constructor(
     controller: ConnectionController,
 ) : ViewModel() {
     private val feed = controller.liveFeed
-    private val pingId = MutableStateFlow<String?>(null)
-    private val pingText = MutableStateFlow<String?>(null)
+    val tape = app.lernet.ui.controls.JournalTape()
+    private val pings = JournalPings(viewModelScope, ::measure)
     private val expandedId = MutableStateFlow<String?>(null)
 
     val events = MutableSharedFlow<DiagEvent>(extraBufferCapacity = 4)
@@ -81,10 +83,9 @@ class DiagViewModel @Inject constructor(
         controller.snapshot,
         feed.rows,
         feed.recording,
-        pingId,
-        pingText,
-    ) { snapshot, rows, recording, id, ping ->
-        LiveSlice(snapshot, rows, recording, id, ping)
+        pings.reading,
+    ) { snapshot, rows, recording, ping ->
+        LiveSlice(snapshot, rows, recording, ping?.id, ping?.value)
     }
 
     // Audit J2: one endless list, newest first; the LazyColumn draws only what is on screen.
@@ -106,7 +107,7 @@ class DiagViewModel @Inject constructor(
     fun onIntent(intent: DiagIntent) {
         when (intent) {
             is DiagIntent.SetRecording -> feed.setRecording(intent.on)
-            is DiagIntent.Ping -> ping(intent.row)
+            is DiagIntent.Ping -> pings.start(intent.row)
             DiagIntent.CopyLogs -> copyLogs()
             DiagIntent.ShareLogs -> {
                 events.tryEmit(DiagEvent.ShareLogs)
@@ -156,40 +157,39 @@ class DiagViewModel @Inject constructor(
         }
     }
 
-    private fun ping(row: LiveConn) {
-        viewModelScope.launch {
-            pingId.value = row.id
-            pingText.value = "…"
-            val parsed = DestPing.parseHostPort(row.dest)
-            if (parsed == null) {
-                pingText.value = appContext.getString(R.string.diag_ping_fail)
-                return@launch
-            }
-            val result = withContext(Dispatchers.IO) {
-                DestPing.tcp(
-                    host = parsed.first,
-                    port = parsed.second,
-                    timeoutMs = 3_000,
-                    nowMs = { System.currentTimeMillis() },
-                    // VPN on: through LerNET's internal listener, so the check itself does not bypass VPN.
-                    connect = { host, port, timeout ->
-                        AppTraffic.tcpConnect(host, port, timeout) { directHost, directPort, directTimeout ->
-                            Socket().use { socket ->
-                                socket.connect(InetSocketAddress(directHost, directPort), directTimeout)
-                            }
-                        }
-                    },
-                )
-            }
-            pingText.value = result.fold(
-                onSuccess = { "$it мс" },
-                onFailure = { appContext.getString(R.string.diag_ping_fail) },
-            )
-        }
+    private suspend fun measure(row: LiveConn): String = withContext(Dispatchers.IO) {
+        val failure = appContext.getString(R.string.diag_ping_fail)
+        val (host, port) = DestPing.parseHostPort(row.dest) ?: return@withContext failure
+        DestPing.tcp(host, port, 3_000, nowMs = System::currentTimeMillis,
+            connect = { target, targetPort, timeout ->
+                AppTraffic.tcpConnect(target, targetPort, timeout) { directHost, directPort, directTimeout ->
+                    Socket().use { it.connect(InetSocketAddress(directHost, directPort), directTimeout) }
+                }
+            },
+        ).fold(onSuccess = { "$it мс" }, onFailure = { failure })
     }
 
     private companion object {
         const val COPY_MAX_CHARS = 250_000
+    }
+}
+
+internal data class JournalPing(val id: String, val value: String)
+
+/** UI scope owns all writes. An old TCP completion cannot be shown against a newer selection. */
+internal class JournalPings(private val scope: CoroutineScope, private val measure: suspend (LiveConn) -> String) {
+    private val current = MutableStateFlow<JournalPing?>(null)
+    val reading: StateFlow<JournalPing?> = current
+    private var running: Job? = null
+
+    fun start(row: LiveConn) {
+        running?.cancel()
+        val pending = JournalPing(row.id, "…")
+        current.value = pending
+        running = scope.launch {
+            val text = measure(row)
+            if (kotlin.coroutines.coroutineContext[Job]?.isActive == true) current.value = pending.copy(value = text)
+        }
     }
 }
 
