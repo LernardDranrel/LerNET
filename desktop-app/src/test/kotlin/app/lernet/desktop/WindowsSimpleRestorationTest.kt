@@ -191,6 +191,34 @@ class WindowsSimpleRestorationTest {
     }
 
     @Test
+    fun closeRemovesThePrivateFileBeforeTheExitObserverCanRun() = runBlocking {
+        val directory = temporary.newFolder("close-before-observer").toPath()
+        val observer = CountDownLatch(1)
+        val child = FakeProcess(allowExitNotification = observer)
+        lateinit var active: Path
+        val tunnel = WindowsBoxProcess(
+            directory,
+            { _, file ->
+                active = file
+                child
+            },
+            { _, args -> if (args.first() == "version") WindowsBoxProcess.PINNED_CORE_VERSION else "" },
+            readinessDelayMs = 0,
+        )
+        try {
+            tunnel.start(launch)
+            withTimeout(10_000) { tunnel.state.first { it.status == TunnelStatus.RUNNING } }
+            assertThat(Files.readString(active)).isEqualTo(launch.config)
+            tunnel.close()
+            assertThat(tunnel.state.value.status).isEqualTo(TunnelStatus.STOPPED)
+            assertThat(Files.exists(active)).isFalse()
+        } finally {
+            observer.countDown()
+            tunnel.close()
+        }
+    }
+
+    @Test
     fun stopDuringReadinessRemovesOnlyTheExitedChildsConfiguration() = runBlocking {
         val directory = temporary.newFolder("stop-before-ready").toPath()
         val created = CountDownLatch(1)
@@ -347,6 +375,7 @@ class WindowsSimpleRestorationTest {
         private val terminateOnDestroy: Boolean = true,
         private val logInput: String = "",
         private val allowStop: CountDownLatch? = null,
+        private val allowExitNotification: CountDownLatch? = null,
     ) : Process() {
         private val closed = CountDownLatch(1)
         val logReadCompleted = CountDownLatch(1)
@@ -360,6 +389,7 @@ class WindowsSimpleRestorationTest {
         override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
         override fun waitFor(): Int {
             closed.await()
+            allowExitNotification?.let { check(it.await(10, TimeUnit.SECONDS)) }
             return 0
         }
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {

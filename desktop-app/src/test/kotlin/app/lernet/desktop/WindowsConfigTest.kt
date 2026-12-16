@@ -435,29 +435,9 @@ class WindowsConfigTest {
     @Test
     fun readsLiveConnectionsApiFromBundledCore() {
         assumeNativeIntegration()
-        val directory = scratch.newFolder().toPath()
-        val binary = BundledCore.install(directory)
-        val port = ServerSocket(0).use { it.localPort }
         val api = LocalCoreApi()
-        val config = api.inject(
-            """{"log":{"level":"warn"},"inbounds":[{"type":"mixed","tag":"in",""" +
-                """"listen":"127.0.0.1","listen_port":$port}],""" +
-                """"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}"""
-        )
-        val tunnel = WindowsBoxProcess(directory)
-        try {
-            tunnel.start(binary, config)
-            val until = System.currentTimeMillis() + 10_000
-            while (tunnel.state.value.status != TunnelStatus.RUNNING &&
-                tunnel.state.value.status != TunnelStatus.FAILED &&
-                System.currentTimeMillis() < until
-            ) {
-                Thread.sleep(100)
-            }
-            assertThat(tunnel.state.value.status).isEqualTo(TunnelStatus.RUNNING)
+        withLocalProxy(api) {
             assertThat(api.poll().uploadTotal).isAtLeast(0)
-        } finally {
-            tunnel.close()
         }
     }
 
@@ -505,6 +485,12 @@ class WindowsConfigTest {
     @Test
     fun launchesLocalProxyAndStops() {
         assumeNativeIntegration()
+        withLocalProxy { port ->
+            Socket("127.0.0.1", port).use { assertThat(it.isConnected).isTrue() }
+        }
+    }
+
+    private fun withLocalProxy(api: LocalCoreApi? = null, verify: (Int) -> Unit) {
         val directory = scratch.newFolder().toPath()
         val binary = BundledCore.install(directory)
         val port = ServerSocket(0).use { it.localPort }
@@ -513,7 +499,7 @@ class WindowsConfigTest {
             """"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}"""
         val tunnel = WindowsBoxProcess(directory)
         try {
-            tunnel.start(binary, config)
+            tunnel.start(binary, api?.inject(config) ?: config)
             val until = System.currentTimeMillis() + 10_000
             while (tunnel.state.value.status != TunnelStatus.RUNNING &&
                 tunnel.state.value.status != TunnelStatus.FAILED &&
@@ -522,11 +508,12 @@ class WindowsConfigTest {
                 Thread.sleep(100)
             }
             assertThat(tunnel.state.value.status).isEqualTo(TunnelStatus.RUNNING)
-            Socket("127.0.0.1", port).use { assertThat(it.isConnected).isTrue() }
+            verify(port)
         } finally {
             tunnel.close()
         }
         assertThat(tunnel.state.value.status).isEqualTo(TunnelStatus.STOPPED)
+        assertThat(Files.newDirectoryStream(directory, "active-*.json").use { it.none() }).isTrue()
     }
 
     private fun windowsTunWithProcessRules(): String {

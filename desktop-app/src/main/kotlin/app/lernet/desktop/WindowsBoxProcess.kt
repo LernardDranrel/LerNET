@@ -12,6 +12,7 @@ import app.lernet.engine.policy.QuickAttempt
 import app.lernet.engine.text.CoreFailureWords
 import app.lernet.engine.text.UserText
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -71,11 +72,11 @@ class WindowsBoxProcess internal constructor(
     private val mutable = MutableStateFlow(TunnelSnapshot())
     val state: StateFlow<TunnelSnapshot> = mutable
 
-    @Volatile private var process: Process? = null
+    private class ActiveCore(val child: Process, val launch: WindowsLaunchSnapshot, val configFile: Path)
 
     @Volatile private var desired = false
     private val processLock = Any()
-    private var runningLaunch: WindowsLaunchSnapshot? = null
+    private var activeCore: ActiveCore? = null
 
     @Volatile var journalMaxMb: Int = 100
         private set
@@ -140,7 +141,7 @@ class WindowsBoxProcess internal constructor(
         ticket
     }
 
-    /** The worker owns just this launch's file and output. Shared process ownership changes under processLock. */
+    /** Preflight owns the temporary file until startIfCurrent transfers it to the running core. */
     private inner class LaunchAttempt(private val ticket: Long, private val launch: WindowsLaunchSnapshot) {
         private val lastFatal = AtomicReference<String?>(null)
         private val current: Boolean get() = desired && generation.get() == ticket
@@ -162,7 +163,7 @@ class WindowsBoxProcess internal constructor(
             } catch (error: Exception) {
                 failed(error)
             } finally {
-                if (child?.isAlive != true) file?.let(Files::deleteIfExists)
+                if (child == null) file?.let(::deleteConfig) else clearProcess(child)
             }
         }
 
@@ -178,8 +179,7 @@ class WindowsBoxProcess internal constructor(
             if (!current) return@synchronized null
             mutable.update { it.copy(status = TunnelStatus.STARTING, message = "Запускаем туннель") }
             launchRun(launch.executable, file).also {
-                process = it
-                runningLaunch = launch
+                activeCore = ActiveCore(it, launch, file)
             }
         }
 
@@ -210,7 +210,7 @@ class WindowsBoxProcess internal constructor(
         }
 
         private fun markReady(running: Process) = synchronized(processLock) {
-            if (running.isAlive && current && process === running) {
+            if (running.isAlive && current && activeCore?.child === running) {
                 mutable.update {
                     it.copy(
                         status = TunnelStatus.RUNNING, message = "Ядро запущено",
@@ -222,7 +222,7 @@ class WindowsBoxProcess internal constructor(
         }
 
         private fun exited(running: Process, code: Int) = synchronized(processLock) {
-            val lateStop = process === running && !desired && mutable.value.failure == TunnelFailure.STOP_UNCONFIRMED
+            val lateStop = activeCore?.child === running && !desired && mutable.value.failure == TunnelFailure.STOP_UNCONFIRMED
             clearProcess(running)
             if (lateStop) {
                 mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", failure = null) }
@@ -304,7 +304,7 @@ class WindowsBoxProcess internal constructor(
     fun stop(waitForExit: Boolean = false): Boolean = synchronized(processLock) {
         desired = false
         val ticket = generation.incrementAndGet()
-        val running = process
+        val running = activeCore?.child
         if (running != null) {
             mutable.update { it.copy(status = TunnelStatus.STOPPING, message = "Отключаем…", failure = null, reconnectAttempt = 0) }
             runCatching { running.destroy() }.onFailure { logDiagnostic("Остановка ядра: ${it.message}") }
@@ -317,10 +317,7 @@ class WindowsBoxProcess internal constructor(
                 }.onFailure { logDiagnostic("Проверка остановки ядра: ${it.message}") }
                 synchronized(processLock) {
                     val stopped = !running.isAlive
-                    if (stopped && process === running) {
-                        process = null
-                        runningLaunch = null
-                    }
+                    if (stopped) clearProcess(running)
                     if (generation.get() == ticket) {
                         if (userStopPending) noteCleanup(stopped)
                         mutable.update {
@@ -341,7 +338,6 @@ class WindowsBoxProcess internal constructor(
                 return@synchronized false
             }
         }
-        runningLaunch = null
         mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", failure = null, reconnectAttempt = 0) }
         if (userStopPending) noteCleanup(true)
         true
@@ -353,15 +349,27 @@ class WindowsBoxProcess internal constructor(
     }
 
     internal fun captureRunningLaunch(): WindowsLaunchSnapshot? = synchronized(processLock) {
-        runningLaunch.takeIf { desired && mutable.value.status == TunnelStatus.RUNNING && process?.isAlive == true }
+        activeCore?.takeIf { desired && mutable.value.status == TunnelStatus.RUNNING && it.child.isAlive }?.launch
     }
 
-    internal fun hasOwnedProcess(): Boolean = synchronized(processLock) { process?.isAlive == true }
+    internal fun hasOwnedProcess(): Boolean = synchronized(processLock) { activeCore?.child?.isAlive == true }
 
+    /** Both the exit observer and stop can get here first. Only the owner releases the file, before publishing STOPPED. */
     private fun clearProcess(running: Process) = synchronized(processLock) {
-        if (process === running && !running.isAlive) {
-            process = null
-            runningLaunch = null
+        val owned = activeCore ?: return@synchronized
+        if (owned.child === running && !running.isAlive) {
+            activeCore = null
+            deleteConfig(owned.configFile)
+        }
+    }
+
+    private fun deleteConfig(file: Path) {
+        try {
+            Files.deleteIfExists(file)
+        } catch (_: IOException) {
+            logDiagnostic("Не удалось удалить временный файл конфигурации после работы ядра.")
+        } catch (_: SecurityException) {
+            logDiagnostic("Windows запретила удаление временного файла конфигурации.")
         }
     }
 
