@@ -66,17 +66,21 @@ tasks.register("lint") {
 
 tasks.register("quality") {
     group = "verification"
-    description = "lint + detekt + unit tests + assembleDebug"
+    description = "Check formatting and complexity, run Android Lint and all unit tests, and build the Android debug app"
+    rootProject.subprojects.forEach { module ->
+        dependsOn("${module.path}:detekt", "${module.path}:spotlessCheck")
+    }
     dependsOn(
         "lint",
-        ":app:detekt",
-        ":core-ui:detekt",
-        ":core-config:detekt",
-        ":core-routing:detekt",
-        ":core-engine:detekt",
-        ":core-config:testDebugUnitTest",
-        ":core-routing:test",
-        ":core-engine:testDebugUnitTest",
         ":app:assembleDebug",
+        ":app:compileDebugAndroidTestKotlin",
+        ":app:testDebugUnitTest",
+        ":core-ui:testDebugUnitTest",
+        ":core-config:testDebugUnitTest",
+        ":core-engine:testDebugUnitTest",
+        ":core-routing:test",
+        ":core-config-shared:test",
+        ":core-engine-shared:test",
+        ":desktop-app:test",
     )
 }
