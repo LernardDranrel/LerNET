@@ -27,7 +27,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.UnknownHostException
 import java.nio.channels.FileChannel
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Collections
 import java.util.concurrent.CompletableFuture
@@ -513,7 +515,26 @@ class WindowsConfigTest {
             tunnel.close()
         }
         assertThat(tunnel.state.value.status).isEqualTo(TunnelStatus.STOPPED)
+        assertThat(tunnel.hasOwnedProcess()).isFalse()
         assertThat(Files.newDirectoryStream(directory, "active-*.json").use { it.none() }).isTrue()
+        removeExitedRuntime(directory)
+    }
+
+    /** Windows can briefly retain an image or its working directory after the process handle has signalled. */
+    private fun removeExitedRuntime(directory: Path) {
+        check(directory.parent == scratch.root.toPath())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        val runtime = listOf("sing-box.exe", "libcronet.dll", "wintun.dll", "session.log", "session.log.1")
+        while (true) {
+            try {
+                runtime.forEach { Files.deleteIfExists(directory.resolve(it)) }
+                Files.deleteIfExists(directory)
+                return
+            } catch (locked: FileSystemException) {
+                if (System.nanoTime() >= deadline) throw locked
+                Thread.sleep(25)
+            }
+        }
     }
 
     private fun windowsTunWithProcessRules(): String {
