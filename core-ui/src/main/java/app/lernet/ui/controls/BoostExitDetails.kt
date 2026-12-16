@@ -8,8 +8,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,8 +31,7 @@ internal fun BoostExitDetails(rows: List<BoostProbeRow>, back: () -> Unit) {
     val shown = remember(search, rows) {
         rows.filter { it.counts.attempts > 0 && it.label.contains(search.trim(), true) }
     }
-    val list = rememberLazyListState()
-    LaunchedEffect(search) { list.scrollToItem(0) }
+    val list = key(search) { rememberLazyListState() }
     InstrumentDialog(back, title = { Text("Проверки по выходам") }, text = {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             InstrumentSearch(

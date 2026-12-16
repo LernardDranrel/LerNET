@@ -283,6 +283,8 @@ internal class DesktopBoostReportTest : HomeRenderFixture() {
             assertThat(texts(scene)).contains("Сейчас · Берлин · На линии")
             shot(scene, "windows-boost-discovered")
             clickTag(scene, "boost_services_back")
+            assertThat(texts(scene)).contains("Найдено автоматически · 128")
+            assertThat(texts(scene)).doesNotContain("Найденные домены")
             replay.finishQueue()
             settle(scene)
             assertThat(texts(scene)).contains("Найдено автоматически · 37")

@@ -365,7 +365,7 @@ class ConnectionController(
         hops.reachable = false
         evidence.interrupted()
         hops.invalidate(HopIssue.NETWORK_CHANGED)
-        published.update { current ->
+        publishRouted(networkChanged = true) { current ->
             current.copy(
                 networkGeneration = diagnostics.measurements.generation,
                 serverTcpMs = null, tunnelLatencyMs = null, tunnelHttpStatus = null,
@@ -376,7 +376,6 @@ class ConnectionController(
                 current.state in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING, ConnectionState.RECONNECTING),
             )
         }
-        updateAppTraffic(networkChanged = true)
         publishReading()
     }
 
@@ -467,7 +466,7 @@ class ConnectionController(
     ) {
         if (waitingForNetwork(event)) {
             LerNetLog.w(TAG, "Нет исходной сети: сохраняем VPN/TUN и ждём восстановления")
-            if (!published.value.waitingForNetwork) published.update { it.copy(waitingForNetwork = true) }
+            if (!published.value.waitingForNetwork) publishRouted { it.copy(waitingForNetwork = true) }
             publishReading()
             return
         }
@@ -489,8 +488,6 @@ class ConnectionController(
             intents.running?.refuse(effective.cause.labelRu())
         }
         publishReading(effective as? PolicyEvent.EngineStatus)
-        // LerNET's own requests follow the connection: through VPN, refused, or direct when off.
-        updateAppTraffic(networkChanged = effective == PolicyEvent.NetworkChanged)
         commands.forEach { native.execute(it, issued, reservedStart) }
         if (repeatCleanup) native.execute(PolicyCommand.StopEngine(ConnectionCause.UserDisconnected))
     }
@@ -512,24 +509,30 @@ class ConnectionController(
             hops.reachable = false
             hops.invalidate(HopIssue.NETWORK_CHANGED)
         }
-        published.update { previous ->
+        val online = underlayAvailable()
+        publishRouted(networkChanged = effective == PolicyEvent.NetworkChanged) { previous ->
             transition.project(
                 previous, native.ready, native.currentStart?.ticket, diagnostics.measurements.generation,
-                underlayAvailable(), evidence, clock,
+                online, evidence, clock,
             )
         }
     }
 
-    internal fun updateAppTraffic(networkChanged: Boolean = false) {
-        val snapshot = published.value
-        AppTraffic.set(
-            if (snapshot.cleanup == EngineCleanup.NONE && !snapshot.waitingForNetwork) {
-                AppTrafficRoute.of(snapshot.state, snapshot.compiledJson)
-            } else {
-                AppTraffic.Route.Closed
-            },
-            networkChanged = networkChanged,
-        )
+    /**
+     * Called under the controller mutex. A collector can run inside the StateFlow emission
+     * and make its first request immediately, so commit the route before announcing it.
+     */
+    internal fun publishRouted(networkChanged: Boolean = false, project: (ConnectionSnapshot) -> ConnectionSnapshot) {
+        val previous = published.value
+        val next = project(previous)
+        val route = if (next.cleanup == EngineCleanup.NONE && !next.waitingForNetwork) {
+            AppTrafficRoute.of(next.state, next.compiledJson)
+        } else {
+            AppTraffic.Route.Closed
+        }
+        AppTraffic.set(route, networkChanged)
+        // Only observations (e.g. hops) can race this write. Merge them without retiring the route twice.
+        if (!published.compareAndSet(previous, next)) published.update(project)
     }
 
     private fun keyFromAssembled(json: String, tag: String): HandshakeKey? = runCatching {

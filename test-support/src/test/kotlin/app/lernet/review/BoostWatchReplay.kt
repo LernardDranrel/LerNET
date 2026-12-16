@@ -106,12 +106,14 @@ class BoostWatchReplay : AutoCloseable {
         scheduler.advanceTimeBy(5_000)
         scheduler.runCurrent()
         check(runtime.activity.value.skippedChecks == 1L)
+        check(runtime.activity.value.discovered.size == 128)
     }
 
     fun finishQueue() {
         scheduler.advanceTimeBy(100_000)
         scheduler.runCurrent()
         check(runtime.activity.value.expiredChecks == 91L)
+        check(runtime.activity.value.discovered.size == 37)
     }
 
     @Composable fun Dialog(settings: Boolean = false) {

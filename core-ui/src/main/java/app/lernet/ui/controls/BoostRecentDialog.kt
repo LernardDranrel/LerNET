@@ -91,12 +91,11 @@ private fun RecentList(reading: BoostRecentTraffic, labels: BoostExitLabels, net
     val clock = remember { SimpleDateFormat("HH:mm:ss", Locale.ROOT) }
     var search by remember(reading) { mutableStateOf("") }
     var misses by remember(reading) { mutableStateOf(false) }
-    val list = rememberLazyListState()
+    val list = key(misses, search) { rememberLazyListState() }
     val rows = remember(reading, search, misses) {
         val query = search.trim()
         reading.rows.filter { (!misses || it.counts.unanswered > 0) && it.domain.contains(query, ignoreCase = true) }
     }
-    LaunchedEffect(misses, search) { list.scrollToItem(0) }
     DialogList(Modifier.fillMaxWidth().testTag("boost_recent_list"), list, verticalArrangement = Arrangement.spacedBy(9.dp)) {
         item {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {

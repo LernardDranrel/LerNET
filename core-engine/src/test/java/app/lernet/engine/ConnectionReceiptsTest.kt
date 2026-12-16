@@ -12,7 +12,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -206,6 +208,38 @@ class ConnectionReceiptsTest : SimpleControllerFixture() {
         advanceTimeBy(20_000)
         runCurrent()
         assertThat(engine.startCount).isEqualTo(1)
+    }
+
+    @Test
+    fun immediateSnapshotReadersSeeTheRouteForThatTransition() = runTest(dispatcher) {
+        var online = true
+        val engine = RecordingBoxEngine()
+        val controller = controller(this, engine, 2_500, underlayAvailable = { online })
+
+        // Resume inside the emission so a subsequent route update cannot hide the race.
+        fun routeAt(predicate: (ConnectionSnapshot) -> Boolean) = async(UnconfinedTestDispatcher(testScheduler)) {
+            controller.snapshot.first(predicate)
+            AppTraffic.route
+        }
+
+        val starting = routeAt { it.state == ConnectionState.CONNECTING }
+        val connected = routeAt { it.state == ConnectionState.CONNECTED }
+        reachConnected(this, controller, engine)
+        val offline = routeAt { it.waitingForNetwork }
+        online = false
+        controller.onUnderlayLost()
+        val restored = routeAt { it.state == ConnectionState.CONNECTED && !it.waitingForNetwork }
+        online = true
+        controller.onUnderlayRestored()
+        val stopped = routeAt { it.state == ConnectionState.DISCONNECTED && it.cleanup == EngineCleanup.NONE }
+        controller.disconnect()
+        runCurrent()
+
+        assertThat(connected.await()).isInstanceOf(AppTraffic.Route.Through::class.java)
+        assertThat(starting.await()).isEqualTo(AppTraffic.Route.Closed)
+        assertThat(offline.await()).isEqualTo(AppTraffic.Route.Closed)
+        assertThat(restored.await()).isInstanceOf(AppTraffic.Route.Through::class.java)
+        assertThat(stopped.await()).isEqualTo(AppTraffic.Route.Direct)
     }
 
     @Test fun quickPanelUsesTheCurrentSessionCheckAndSurvivesRelinking() = runTest(dispatcher) {

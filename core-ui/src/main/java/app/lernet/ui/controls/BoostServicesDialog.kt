@@ -14,8 +14,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,7 +71,8 @@ internal fun BoostServicesDialog(
 ) {
     val index = catalogue.index
     val filters = remember { ServiceFilters(initialNetwork) }
-    val list = rememberLazyListState()
+    // Keep the position across live results and a cancelled network picker. Only a new filter starts at the top.
+    val list = key(filters.search, filters.failures, filters.network?.id) { rememberLazyListState() }
     val automaticOnly = catalogue.automaticOnly
     if (filters.chooseSource) {
         BoostNetworkPicker(index.networks, filters.network, { filters.chooseSource = false }) {
@@ -90,7 +91,6 @@ internal fun BoostServicesDialog(
     val search = filters.search
     val failures = filters.failures
     val visible = remember(rows, failures, search) { filters.visible(rows) }
-    LaunchedEffect(search, failures, source?.id) { list.scrollToItem(0) }
     val filter: @Composable () -> Unit = {
         InstrumentSearch(
             search, { filters.search = it }, if (automaticOnly) "Найти домен" else "Найти сервис",

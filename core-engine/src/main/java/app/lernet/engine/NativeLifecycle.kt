@@ -206,9 +206,8 @@ internal class NativeLifecycle(private val owner: ConnectionController) {
             owner.mutex.withLock {
                 stopJob = null
                 if (cleanup == EngineCleanup.NONE && stoppedEpoch == owner.intentEpoch) boostRuntime?.retireRoutes()
-                snapshot.update { it.copy(cleanup = cleanup) }
+                owner.publishRouted { it.copy(cleanup = cleanup) }
                 owner.publishReading()
-                owner.updateAppTraffic()
             }
         }
     }
