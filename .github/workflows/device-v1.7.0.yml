@@ -1,0 +1,47 @@
+name: LerNET 1.7.0 Android device checks
+on:
+  push:
+    branches: [codex/device-1.7.0-r2]
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CANDIDATE: 220397476d21d057db87f646136730b415843248
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa
+          sparse-checkout: release-1.7.0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: checkout
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build isolated packages for the candidate
+        working-directory: checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          bash -n ../qa/release-1.7.0/device.sh
+          bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest -PlernetIsolatedPreview=true -PlernetPreviewChannel=studio -PlernetBuildLabel=1.7.0-studio.2 -PlernetUniversalPreview=true --configure-on-demand --no-parallel --max-workers=3 --no-daemon --console=plain
+      - name: Run 28 tests on dedicated API 33 guest
+        working-directory: checkout
+        run: bash ../qa/release-1.7.0/device.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-device-evidence
+          path: |
+            ${{ runner.temp }}/device-evidence/*.png
+            ${{ runner.temp }}/device-evidence/result.json
+          if-no-files-found: error
+          retention-days: 10
