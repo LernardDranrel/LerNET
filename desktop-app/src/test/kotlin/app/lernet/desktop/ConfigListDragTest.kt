@@ -86,9 +86,8 @@ class ConfigListDragTest {
             scene.sendPointerEvent(PointerEventType.Move, point, timeMillis = time, buttons = PointerButtons(isPrimaryPressed = true))
             frame()
         }
+        // Release in the same frame so stale targets cannot rely on a recomposition to cancel.
         beforeRelease()
-        frame()
-        frame()
         scene.sendPointerEvent(PointerEventType.Release, to, timeMillis = time)
         frame()
         frame()
@@ -132,6 +131,24 @@ class ConfigListDragTest {
             assertThat(profile.groupId).isEqualTo("work")
         } finally {
             scene.close()
+            controller.close()
+        }
+    }
+
+    @Test
+    fun aDropMustStillMatchTheLibraryWhenTheWriteStarts() {
+        val store = DesktopStore(Files.createTempDirectory("lernet-cancel-write"))
+        store.save(sample())
+        val controller = DesktopController(store)
+        try {
+            val seen = controller.state.value.saved
+            assertThat(controller.library.renameGroup("home", "Семья")).isTrue()
+            assertThat(controller.library.reorderGroup("home", "work", after = false, expected = seen)).isFalse()
+            assertThat(controller.library.dropProfile("de", null, "home", false, expected = seen)).isFalse()
+            val saved = store.load()
+            assertThat(saved.groups.map { it.name }).containsExactly("Работа", "Семья").inOrder()
+            assertThat(saved.profiles.single { it.id == "de" }.groupId).isEqualTo("work")
+        } finally {
             controller.close()
         }
     }

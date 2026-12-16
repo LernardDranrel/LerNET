@@ -1,6 +1,7 @@
 package app.lernet.ui.expert
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.lernet.R
@@ -39,7 +40,7 @@ internal class SimulationSession(
     var history by mutableStateOf(initialConnection?.copy(inspection = null))
         private set
     var showHistoryPath by mutableStateOf(historicalPath)
-    private var loadedHistoryChange by mutableStateOf(historyChange)
+    private var loadedHistoryChange by mutableLongStateOf(historyChange)
     private var loadedInitial: String? = null
     val hasInput get() = history != null || inputSource != SimulationInputSource.HISTORY
 

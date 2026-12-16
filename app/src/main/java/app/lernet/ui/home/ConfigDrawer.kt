@@ -61,7 +61,7 @@ internal fun ConfigDrawer(
 
 @Composable
 private fun DrawerScope.DrawerPanel(
-    panel: Modifier,
+    modifier: Modifier,
     position: DrawerPosition,
     drag: DrawerDrag,
     header: @Composable () -> Unit,
@@ -72,7 +72,7 @@ private fun DrawerScope.DrawerPanel(
         if (found.filtered) profiles.filter { it.id in found.ids } else profiles
     }
     ModalDrawerSheet(
-        modifier = panel.testTag("library_drawer"), drawerContainerColor = LightGuide.surface,
+        modifier = modifier.testTag("library_drawer"), drawerContainerColor = LightGuide.surface,
         drawerShape = RectangleShape
     ) {
         Column(Modifier.fillMaxHeight().instrumentRail().onPreviewKeyEvent(::handleKey)) {

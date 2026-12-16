@@ -70,9 +70,11 @@ internal fun DrawerScope.DrawerShelf(
     Box(modifier.fillMaxWidth().onGloballyPositioned { drag.layerBounds = it.boundsInRoot() }) {
         LazyColumn(
             state = position.list,
-            modifier = Modifier.fillMaxSize().cassetteShelf(position.list)
-                .onGloballyPositioned { drag.listBounds = it.boundsInRoot() }
-                .then(drag.gestures(this@DrawerShelf)),
+            modifier = with(drag) {
+                Modifier.fillMaxSize().cassetteShelf(position.list)
+                    .onGloballyPositioned { drag.listBounds = it.boundsInRoot() }
+                    .dragOnShelf(this@DrawerShelf)
+            },
         ) {
             shelf.appendTo(this, filtered)
         }

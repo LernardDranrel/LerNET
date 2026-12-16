@@ -71,7 +71,7 @@ internal class DrawerDrag(private val list: LazyListState) {
     }
 
     @Composable
-    fun gestures(scope: DrawerScope): Modifier {
+    fun Modifier.dragOnShelf(scope: DrawerScope): Modifier {
         val management = scope.actions.managementOnly
         val source = remember(scope.profiles, scope.groups, scope.names, management) {
             ShelfDragSource(scope.profiles, scope.groups, scope.names, management)
@@ -81,8 +81,8 @@ internal class DrawerDrag(private val list: LazyListState) {
         val current by rememberUpdatedState(scope)
         val view = LocalView.current
         // Cancel before reusing a gesture across a replacement library or a different scroll owner.
-        DisposableEffect(this, visible, choosing, source) { onDispose { clear(current) } }
-        return Modifier.pointerInput(this, visible, choosing, source) {
+        DisposableEffect(this@DrawerDrag, visible, choosing, source) { onDispose { clear(current) } }
+        return pointerInput(this@DrawerDrag, visible, choosing, source) {
             if (!visible || choosing) return@pointerInput
             shelfDrag(
                 lift = { local ->

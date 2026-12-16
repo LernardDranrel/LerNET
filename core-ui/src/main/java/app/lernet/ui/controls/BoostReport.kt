@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,8 +123,11 @@ private class BoostReportView(
     fun window(): BoostWindow? {
         val state = active
         return panel.runtime?.inspection?.available?.collectAsState()?.value?.takeIf {
-            it.folderId == panel.folderId && state?.folderId == panel.folderId &&
-                state.traffic != null && it.network == state.network && (network == null || network.id == it.network.id)
+            it.folderId == panel.folderId &&
+                state?.folderId == panel.folderId &&
+                state.traffic != null &&
+                it.network == state.network &&
+                (network == null || network.id == it.network.id)
         }
     }
 }
@@ -212,7 +216,7 @@ private fun BoostReportView.ClearHistory() {
     val scope = rememberCoroutineScope()
     var clearing by remember(folderId) { mutableStateOf(false) }
     var clearError by remember(folderId) { mutableStateOf(false) }
-    var attempt by remember { mutableStateOf(0) }
+    var attempt by remember { mutableIntStateOf(0) }
     val decision = rememberDialogDecision(folderId to attempt)
     val cancel = { if (!clearing && decision.close()) selection.summary() }
     InstrumentDialog(

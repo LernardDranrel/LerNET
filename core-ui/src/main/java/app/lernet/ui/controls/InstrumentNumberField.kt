@@ -85,7 +85,6 @@ private fun NumberEditor(
     val value = draft.value
     val enabled = draft.presentation.enabled
     val feedback = draft.error
-    val focus = rememberNumberFocus(draft, onCommit)
     InstrumentField(
         value,
         { next ->
@@ -93,7 +92,7 @@ private fun NumberEditor(
             val entered = next.trim()
             if (entered.length <= 16 && entered.all { it in '0'..'9' }) set(entered)
         },
-        modifier.then(focus).numberKeys(draft, step).semantics {
+        modifier.commitOnBlur(draft, onCommit).numberKeys(draft, step).semantics {
             contentDescription = label
             stateDescription = draft.description
         },
@@ -122,10 +121,10 @@ private fun NumberEditor(
 }
 
 @Composable
-private fun rememberNumberFocus(draft: NumberDraft, onCommit: ((String) -> Unit)?): Modifier {
-    if (onCommit == null) return Modifier
+private fun Modifier.commitOnBlur(draft: NumberDraft, onCommit: ((String) -> Unit)?): Modifier {
+    if (onCommit == null) return this
     var editing by remember { mutableStateOf(false) }
-    return Modifier.onFocusChanged { state ->
+    return onFocusChanged { state ->
         if (draft.presentation.enabled && editing && !state.isFocused && draft.error == null) onCommit(draft.value)
         editing = state.isFocused
     }

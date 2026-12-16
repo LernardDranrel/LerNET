@@ -190,7 +190,7 @@ private fun OctetInput.Field(modifier: Modifier, fontSize: TextUnit, detentPx: F
                     }
                 }
             },
-            modifier = editorModifier(reading),
+            modifier = Modifier.octetEditor(this@Field, reading),
             enabled = enabled, singleLine = true, interactionSource = interaction,
             textStyle = numeral, cursorBrush = SolidColor(drumInk),
             keyboardOptions = KeyboardOptions(
@@ -222,11 +222,11 @@ private fun OctetInput.Field(modifier: Modifier, fontSize: TextUnit, detentPx: F
     }
 }
 
-private fun OctetInput.editorModifier(reading: DrumPosition): Modifier =
-    Modifier.fillMaxSize().focusRequester(requester).testTag("dns_ipv4_$index").semantics {
-        contentDescription = "Часть IPv4 " + (index + 1) + " из 4"
+private fun Modifier.octetEditor(input: OctetInput, reading: DrumPosition): Modifier =
+    fillMaxSize().focusRequester(input.requester).testTag("dns_ipv4_${input.index}").semantics {
+        contentDescription = "Часть IPv4 " + (input.index + 1) + " из 4"
         progressBarRangeInfo = ProgressBarRangeInfo(reading.number.toFloat(), 0f..255f, 254)
-        if (enabled) {
+        if (input.enabled) {
             setProgress { requested ->
                 if (requested.isFinite()) {
                     reading.land(reading.position, requested.coerceIn(0f, 255f).roundToInt())
@@ -236,15 +236,15 @@ private fun OctetInput.editorModifier(reading: DrumPosition): Modifier =
                 }
             }
         }
-        if (problem != null) error(problem)
+        if (input.problem != null) error(input.problem)
     }
         .onPreviewKeyEvent { event ->
-            if (!enabled || event.type != KeyEventType.KeyDown) {
+            if (!input.enabled || event.type != KeyEventType.KeyDown) {
                 false
             } else {
                 when {
-                    event.key == Key.Backspace && part.isEmpty() && previous != null -> {
-                        previous()
+                    event.key == Key.Backspace && input.part.isEmpty() && input.previous != null -> {
+                        input.previous()
                         true
                     }
                     event.key == Key.DirectionUp -> {

@@ -97,14 +97,14 @@ fun <T> InstrumentTabs(
 }
 
 @Composable
-private fun TabRows(count: Int, columns: Int, gap: Dp, rail: Modifier, face: @Composable (Int) -> Unit) {
+private fun TabRows(count: Int, columns: Int, gap: Dp, modifier: Modifier, face: @Composable (Int) -> Unit) {
     val indices = 0 until count
     if (columns == count) {
-        Row(rail, horizontalArrangement = Arrangement.spacedBy(gap)) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap)) {
             indices.forEach { face(it) }
         }
     } else {
-        Column(rail, verticalArrangement = Arrangement.spacedBy(gap)) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
             indices.chunked(columns).forEach { group ->
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) { group.forEach { face(it) } }
             }

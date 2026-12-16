@@ -118,13 +118,13 @@ internal fun CassetteMechanism(onClose: () -> Unit) {
 
 @Composable
 private fun MechanismDeck(
-    bounds: Modifier,
+    modifier: Modifier,
     turn: (Float, Float) -> Unit,
     reset: () -> Unit,
     frame: (Int, Int) -> IntArray,
 ) {
     Box(
-        bounds
+        modifier
             .phosphorDisplay().testTag("cassette_mesh").semantics {
                 contentDescription = "Кассетное гнездо. Поверните перетаскиванием или клавишами со стрелками."
             }.onKeyEvent { event ->

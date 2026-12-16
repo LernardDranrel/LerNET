@@ -141,14 +141,20 @@ android {
     }
 }
 
-fun gitHeadSha(): String = runCatching {
-    val process = ProcessBuilder("git", "rev-parse", "--short=12", "HEAD")
-        .directory(rootProject.projectDir)
-        .redirectError(ProcessBuilder.Redirect.DISCARD)
-        .start()
-    val text = process.inputStream.bufferedReader().readText().trim()
-    if (process.waitFor() == 0 && text.matches(Regex("[0-9a-fA-F]{7,40}"))) text else "unknown"
-}.getOrDefault("unknown")
+// Read HEAD through Gradle so a reused daemon also notices a new commit.
+fun gitHeadSha(): String {
+    val revision = runCatching {
+        providers.exec {
+            workingDir(rootProject.projectDir)
+            commandLine("git", "rev-parse", "HEAD")
+        }.standardOutput.asText.get().trim()
+    }.getOrNull()
+    if (revision == null || !revision.matches(Regex("[0-9a-fA-F]{40}"))) {
+        logger.warn("Cannot determine the LerNET source revision for the engine log")
+        return "unknown"
+    }
+    return revision.take(12)
+}
 
 kotlin {
     compilerOptions {

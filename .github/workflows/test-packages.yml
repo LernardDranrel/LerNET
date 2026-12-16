@@ -114,14 +114,23 @@ jobs:
             if (( attempt < 3 )); then sleep 12; fi
           done
           exit 1
+      - name: Confirm the source revision and minimum Android API
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq "String GIT_SHA = \"${GITHUB_SHA:0:12}\";" app/build/generated/source/buildConfig/release/app/lernet/BuildConfig.java
+          python3 scripts/check-android-api.py --api "$ANDROID_HOME/platforms/android-36/data/api-versions.xml"
       - uses: actions/upload-artifact@v4
         with:
           name: android-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           compression-level: 0
           if-no-files-found: error
-      - name: Run the Android tests
-        run: bash gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :core-ui:testDebugUnitTest :core-engine:testDebugUnitTest :core-config:testDebugUnitTest --continue --configure-on-demand --max-workers=3 --console=plain
+      - name: Run Android Lint and the Android tests
+        run: >-
+          bash gradlew :lint :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
+          :core-ui:testDebugUnitTest :core-engine:testDebugUnitTest :core-config:testDebugUnitTest
+          --continue --configure-on-demand --no-parallel --max-workers=3 --console=plain
       - name: Summarize Android test results
         if: always()
         shell: python

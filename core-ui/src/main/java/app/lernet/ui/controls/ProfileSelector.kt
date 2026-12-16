@@ -198,21 +198,20 @@ private fun CassetteSource.rememberTravel(still: Boolean): CassetteTravel {
     return CassetteTravel(label, still, exchanging) { if (still) 0f else travel.value }
 }
 
-private fun CassetteControls.changeTarget(interaction: MutableInteractionSource): Modifier =
-    if (onChoose == null || inspection != null) {
-        Modifier
-    } else {
-        Modifier.clip(InstrumentShapes.medium)
-            .hoverable(interaction)
-            .clickable(interaction, indication = null, role = Role.Button, onClickLabel = changeLabel, onClick = onChoose)
-            .testTag("home_profile_change")
-    }
+private fun Modifier.changeTarget(controls: CassetteControls, interaction: MutableInteractionSource): Modifier {
+    val choose = controls.onChoose ?: return this
+    if (controls.inspection != null) return this
+    return clip(InstrumentShapes.medium)
+        .hoverable(interaction)
+        .clickable(interaction, indication = null, role = Role.Button, onClickLabel = controls.changeLabel, onClick = choose)
+        .testTag("home_profile_change")
+}
 
 @Composable
-private fun CassetteInspection?.inspectionTarget(): Modifier {
-    if (this == null) return Modifier
-    val openInspection = { opened = ScrollState(0) }
-    return Modifier
+private fun Modifier.inspectionTarget(inspection: CassetteInspection?): Modifier {
+    if (inspection == null) return this
+    val openInspection = { inspection.opened = ScrollState(0) }
+    return this
         .pcbContextMenu(openInspection, "Сведения о кассете")
         .clickable(role = Role.Button, onClickLabel = "Сведения о кассете", onClick = openInspection)
         .testTag("home_profile_details")
@@ -231,7 +230,6 @@ fun ProfileSelector(
     val travel = source.rememberTravel(reducedMotion || LocalInstrumentMotionReduced.current)
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val choose = controls.changeTarget(interaction)
     val inspection = controls.inspection
     BoxWithConstraints(modifier.widthIn(max = 530.dp).fillMaxWidth().testTag("home_profile_line")) {
         val largeType = !printedDetailFits(maxWidth)
@@ -239,11 +237,11 @@ fun ProfileSelector(
         // push the controls below the cassette while someone is pressing them.
         val twoRows = maxWidth < 400.dp * LocalDensity.current.fontScale && (source.folder || source.name.length > 14)
         Column(
-            Modifier.fillMaxWidth().then(choose)
+            Modifier.fillMaxWidth().changeTarget(controls, interaction)
                 .then(if (dropTarget || focused) Modifier.border(2.dp, LightGuide.phosphor, InstrumentShapes.medium) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            travel.Slot(reading.verified, inspection.inspectionTarget())
+            travel.Slot(reading.verified, Modifier.inspectionTarget(inspection))
             controls.Instruments(travel, reading, interaction, largeType, twoRows)
         }
     }
@@ -254,8 +252,8 @@ fun ProfileSelector(
 }
 
 @Composable
-private fun CassetteTravel.Slot(verified: Boolean, inspect: Modifier) {
-    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(CASSETTE_ASPECT).clip(InstrumentShapes.medium).then(inspect)) {
+private fun CassetteTravel.Slot(verified: Boolean, modifier: Modifier) {
+    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(CASSETTE_ASPECT).clip(InstrumentShapes.medium).then(modifier)) {
         val w = maxWidth
         val h = maxHeight
         PrintedPart("slot-base", Modifier.matchParentSize())
@@ -318,9 +316,9 @@ private fun CassetteLabel.AccessibleLabel() {
 }
 
 @Composable
-private fun CassetteReading.Display(width: Modifier, exchanging: Boolean, twoRows: Boolean) {
+private fun CassetteReading.Display(modifier: Modifier, exchanging: Boolean, twoRows: Boolean) {
     Row(
-        width.testTag("source_telemetry").phosphorDisplay().height(IntrinsicSize.Min)
+        modifier.testTag("source_telemetry").phosphorDisplay().height(IntrinsicSize.Min)
             .heightIn(min = 44.dp).padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -334,11 +332,11 @@ private fun CassetteReading.Display(width: Modifier, exchanging: Boolean, twoRow
 }
 
 @Composable
-private fun CassetteControls.Eject(bounds: Modifier, interaction: MutableInteractionSource, still: Boolean) {
+private fun CassetteControls.Eject(modifier: Modifier, interaction: MutableInteractionSource, still: Boolean) {
     if (inspection != null && onChoose != null) {
         InstrumentAuxKey(
             onChoose,
-            bounds.then(chooseModifier).heightIn(min = 44.dp)
+            modifier.then(chooseModifier).heightIn(min = 44.dp)
                 .testTag("home_profile_change")
         ) {
             KeyIcon(KeyGlyph.Eject, Modifier.size(16.dp), description = changeLabel)
@@ -346,7 +344,7 @@ private fun CassetteControls.Eject(bounds: Modifier, interaction: MutableInterac
             Text(buttonTitle)
         }
     } else if (onChoose != null) {
-        LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, still, bounds, brass = true)
+        LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, still, modifier, brass = true)
     }
 }
 

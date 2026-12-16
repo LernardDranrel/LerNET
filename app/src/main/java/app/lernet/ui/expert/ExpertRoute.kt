@@ -51,8 +51,8 @@ internal fun ExpertRoute(
     }
     fun openVpnSettings() = launchSystemActivity { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
     BindExpertEvents(viewModel, snackbar)
-    val start = ExpertStartFlow(viewModel, visible, formMemory, simpleActive, ::openVpnSettings)
-    val files = ExpertArchiveFlow(viewModel, visible, formMemory, reviewArchive, ::message)
+    val start = rememberStartFlow(viewModel, visible, formMemory, simpleActive, ::openVpnSettings)
+    val files = rememberArchiveFlow(viewModel, visible, formMemory, reviewArchive, ::message)
     ExpertScreen(
         visible,
         snackbar,
@@ -86,7 +86,7 @@ private fun BindExpertEvents(viewModel: ExpertViewModel, snackbar: SnackbarHostS
 private class StartAction(val denied: Boolean, val request: () -> Unit)
 
 @Composable
-private fun ExpertStartFlow(
+private fun rememberStartFlow(
     viewModel: ExpertViewModel,
     visible: ExpertUiState,
     formMemory: ExpertFormMemory,
@@ -168,7 +168,7 @@ private fun ExpertStartFlow(
 private class ArchiveActions(val import: () -> Unit, val export: () -> Unit)
 
 @Composable
-private fun ExpertArchiveFlow(
+private fun rememberArchiveFlow(
     viewModel: ExpertViewModel,
     visible: ExpertUiState,
     formMemory: ExpertFormMemory,

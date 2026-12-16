@@ -7,6 +7,8 @@ import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+internal fun StoredState.hasSameShelf(other: StoredState) = profiles == other.profiles && groups == other.groups
+
 internal class DesktopLibraryEdits(
     private val shelf: DesktopShelf,
     private val mounted: DesktopMounted,
@@ -36,8 +38,16 @@ internal class DesktopLibraryEdits(
 
     fun moveProfile(profileId: String, delta: Int) = editLibrary { DesktopLibrary.shift(it, profileId, delta) }
 
-    fun dropProfile(profileId: String, targetProfileId: String?, targetGroupId: String?, afterTarget: Boolean) =
-        editLibrary { DesktopLibrary.drop(it, profileId, targetProfileId, targetGroupId, afterTarget) }
+    fun dropProfile(
+        profileId: String,
+        targetProfileId: String?,
+        targetGroupId: String?,
+        afterTarget: Boolean,
+        expected: StoredState? = null,
+    ) = editLibrary { current ->
+        if (expected != null && !current.hasSameShelf(expected)) return@editLibrary null
+        DesktopLibrary.drop(current, profileId, targetProfileId, targetGroupId, afterTarget)
+    }
 
     fun duplicateProfile(profileId: String) = shelf.change { DesktopLibrary.duplicate(it, profileId) }
 
@@ -124,14 +134,19 @@ internal class DesktopLibraryEdits(
         it.copy(groups = it.groups + StoredGroup(UUID.randomUUID().toString(), name.trim()))
     }
     fun setGroup(profileId: String, groupId: String?) = dropProfile(profileId, null, groupId, false)
-    fun reorderGroup(groupId: String, targetId: String, after: Boolean) = shelf.change { saved ->
-        val source = saved.groups.firstOrNull { it.id == groupId } ?: return@change saved
-        val target = saved.groups.firstOrNull { it.id == targetId && it.id != groupId } ?: return@change saved
-        val reordered = saved.groups.filterNot { it.id == source.id }.toMutableList()
-        val index = reordered.indexOfFirst { it.id == target.id }
-        reordered.add((index + if (after) 1 else 0).coerceIn(0, reordered.size), source)
-        saved.copy(groups = reordered)
+
+    fun reorderGroup(groupId: String, targetId: String, after: Boolean, expected: StoredState? = null) = synchronized(shelf) {
+        if (expected != null && !state.value.saved.hasSameShelf(expected)) return@synchronized false
+        shelf.change { saved ->
+            val source = saved.groups.firstOrNull { it.id == groupId } ?: return@change saved
+            val target = saved.groups.firstOrNull { it.id == targetId && it.id != groupId } ?: return@change saved
+            val reordered = saved.groups.filterNot { it.id == source.id }.toMutableList()
+            val index = reordered.indexOfFirst { it.id == target.id }
+            reordered.add((index + if (after) 1 else 0).coerceIn(0, reordered.size), source)
+            saved.copy(groups = reordered)
+        }
     }
+
     fun setGroupSwap(groupId: String, enabled: Boolean) = shelf.change { saved ->
         saved.copy(groups = saved.groups.map { if (it.id == groupId) it.copy(autoSwap = enabled) else it })
     }

@@ -29,13 +29,13 @@ import app.lernet.ui.layout.rememberCompactMetrics
 import app.lernet.ui.nav.LocalWorkspaceSpace
 
 @Composable
-internal fun ProfileSaveCommand(state: ConfigEditorUiState, button: Modifier, save: () -> Unit) {
+internal fun ProfileSaveCommand(state: ConfigEditorUiState, modifier: Modifier, save: () -> Unit) {
     val space = LocalWorkspaceSpace.current
     InstrumentCommand(
         onClick = save,
         enabled = !state.busy &&
             (state.subscriptionUrl == null || !state.previewPending && state.previewIssue == null),
-        modifier = button.testTag("profile_save"),
+        modifier = modifier.testTag("profile_save"),
     ) {
         val issue = state.previewIssue
         val label = saveLabel(state, issue)

@@ -339,7 +339,7 @@ private fun StatusLamp(signal: Color, wide: Boolean) {
 }
 
 @Composable
-private fun ConsoleReading.StatusMessage(space: Modifier, wide: Boolean, compact: Boolean) {
+private fun ConsoleReading.StatusMessage(modifier: Modifier, wide: Boolean, compact: Boolean) {
     val problem = link is ConsoleLink.Problem
     val statusLines = if (wide) 1 else 2
     val heading = when {
@@ -352,7 +352,7 @@ private fun ConsoleReading.StatusMessage(space: Modifier, wide: Boolean, compact
     val minimum = with(LocalDensity.current) {
         heading.lineHeight.toDp() * statusLines + 2.dp + caption.lineHeight.toDp()
     }
-    Column(space.heightIn(min = minimum), verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+    Column(modifier.heightIn(min = minimum), verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
         Text(
             status, Modifier.testTag(statusTag).semantics { liveRegion = LiveRegionMode.Polite },
             color = signal, style = heading,

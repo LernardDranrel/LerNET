@@ -145,17 +145,21 @@ internal class ShelfDrag {
 
     private fun drop(session: ShelfSession, local: Offset) {
         val source = grip ?: return
+        // The store may publish a replacement before Compose receives its next frame.
+        if (!session.saved.hasSameShelf(session.controller.state.value.saved)) return cancel()
         val point = windowPoint(local)
         val probeSlot = session.drop.siteDrop
         when {
             probeSlot?.bounds?.contains(point) == true && !source.folder -> probeSlot.drop(source.id)
             session.drop.dockBounds()?.contains(point) == true -> session.mount(source)
             source.folder -> folderNeighbour(point, source.id)?.let {
-                session.controller.library.reorderGroup(source.id, it.key, point.y > it.value.center.y)
+                session.controller.library.reorderGroup(source.id, it.key, point.y > it.value.center.y, session.saved)
             }
             else -> landing(session.index, point, source.id)?.let { place ->
-                session.controller.library.dropProfile(source.id, place.zone.profileId, place.zone.groupId, place.after)
-                place.zone.groupId?.let(session::openFolder)
+                val moved = session.controller.library.dropProfile(
+                    source.id, place.zone.profileId, place.zone.groupId, place.after, session.saved,
+                )
+                if (moved) place.zone.groupId?.let(session::openFolder)
             }
         }
         cancel()

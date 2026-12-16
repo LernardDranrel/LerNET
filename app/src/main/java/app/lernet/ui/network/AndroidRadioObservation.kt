@@ -58,7 +58,8 @@ internal fun radioSubscription(
 }
 
 /** Report the actual data radio type. LTE plus a 5G status icon is not proof of an NR data bearer. */
-internal fun radioTechnology(networkType: Int): String? = mobileDataTypes[networkType]
+internal fun radioTechnology(networkType: Int): String? =
+    if (networkType == TelephonyManager.NETWORK_TYPE_NR) "NR · 5G" else mobileDataTypes[networkType]
 
 @Suppress("DEPRECATION")
 private val mobileDataTypes = mapOf(
@@ -80,7 +81,6 @@ private val mobileDataTypes = mapOf(
     TelephonyManager.NETWORK_TYPE_GSM to "GSM",
     TelephonyManager.NETWORK_TYPE_TD_SCDMA to "TD-SCDMA",
     TelephonyManager.NETWORK_TYPE_IWLAN to "IWLAN",
-    TelephonyManager.NETWORK_TYPE_NR to "NR · 5G",
 )
 
 internal class SystemRadioReader(context: Context) : AndroidRadioReader {
@@ -184,15 +184,23 @@ internal class SystemRadioReader(context: Context) : AndroidRadioReader {
         )
     }
 
-    private class MobileSignal(val operator: String?, val type: String?, val level: Int?)
+    private class MobileSignal(val operator: String? = null, val type: String? = null, val level: Int? = null)
 
     private fun mobileSignal(subscription: Int?): MobileSignal {
-        val telephony = subscription?.let { id ->
-            runCatching { app.getSystemService(TelephonyManager::class.java)?.createForSubscriptionId(id) }.getOrNull()
+        if (subscription == null || !hasPhoneAccess()) return MobileSignal()
+        val telephony = runCatching {
+            app.getSystemService(TelephonyManager::class.java)?.createForSubscriptionId(subscription)
+        }.getOrNull() ?: return MobileSignal()
+        val operator = runCatching { telephony.networkOperatorName?.takeIf { it.isNotBlank() } }.getOrNull()
+        val type = try {
+            radioTechnology(telephony.dataNetworkType)
+        } catch (_: SecurityException) {
+            // Access was revoked while taking this snapshot. Discard the operator too.
+            return MobileSignal()
+        } catch (_: UnsupportedOperationException) {
+            null
         }
-        val operator = runCatching { telephony?.networkOperatorName?.takeIf { it.isNotBlank() } }.getOrNull()
-        val type = runCatching { telephony?.dataNetworkType?.let(::radioTechnology) }.getOrNull()
-        val level = if (Build.VERSION.SDK_INT >= 28) runCatching { telephony?.signalStrength?.level }.getOrNull() else null
+        val level = if (Build.VERSION.SDK_INT >= 28) runCatching { telephony.signalStrength?.level }.getOrNull() else null
         return MobileSignal(operator, type, level)
     }
 }
