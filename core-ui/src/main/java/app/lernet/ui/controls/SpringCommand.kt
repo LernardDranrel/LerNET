@@ -48,9 +48,6 @@ import kotlin.math.roundToInt
 /** Tap either legend or pull the spring-loaded grip to an engraved end stop, then release. */
 @Composable
 fun SpringCommand(cancelLabel: String, confirmLabel: String, enabled: Boolean, cancel: () -> Unit, confirm: () -> Unit) {
-    val left by rememberUpdatedState(cancel)
-    val right by rememberUpdatedState(confirm)
-    val canCommit by rememberUpdatedState(enabled)
     BoxWithConstraints(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .background(LightGuide.well, InstrumentShapes.small).border(1.dp, LightGuide.rim, InstrumentShapes.small)
@@ -59,10 +56,6 @@ fun SpringCommand(cancelLabel: String, confirmLabel: String, enabled: Boolean, c
     ) {
         val density = LocalDensity.current
         val reach = with(density) { ((maxWidth - 38.dp) / 2).toPx().coerceAtLeast(1f) }
-        var position by remember { mutableFloatStateOf(0f) }
-        var held by remember { mutableStateOf(false) }
-        val resting by animateFloatAsState(position, spring(dampingRatio = .72f, stiffness = 520f), label = "spring-return")
-        val offset = if (held || LocalInstrumentMotionReduced.current) position else resting
         val scale = density.fontScale.coerceAtLeast(1f)
         if (maxWidth < 245.dp * scale) {
             Row(
@@ -80,43 +73,55 @@ fun SpringCommand(cancelLabel: String, confirmLabel: String, enabled: Boolean, c
             InstrumentAuxKey(cancel, Modifier.weight(1f)) { Text(cancelLabel, textAlign = TextAlign.Center) }
             InstrumentCommand(confirm, Modifier.weight(1f), enabled = enabled) { Text(confirmLabel, textAlign = TextAlign.Center) }
         }
-        Box(
-            Modifier.offset { IntOffset((offset * reach).roundToInt(), 0) }.size(37.dp, 39.dp)
-                .background(Brush.verticalGradient(listOf(Color(0xff9aa79d), Color(0xff596960), Color(0xff353f3a))), InstrumentShapes.small)
-                .border(1.dp, LightGuide.metal, InstrumentShapes.small)
-                .semantics { contentDescription = "$cancelLabel / $confirmLabel" }
-                .pointerInput(reach) {
-                    var cancelDrag = left
-                    var commitDrag = right
-                    detectHorizontalDragGestures(onDragStart = {
-                        cancelDrag = left
-                        commitDrag = right
-                        held = true
-                    }, onDragCancel = {
-                        position = 0f
-                        held = false
-                    }, onDragEnd = {
-                        val released = position
-                        position = 0f
-                        held = false
-                        if (released <= -.82f) {
-                            cancelDrag()
-                        } else if (released >= .82f && canCommit) {
-                            commitDrag()
-                        }
-                    }) { change, distance ->
-                        change.consume()
-                        position = (position + distance / reach).coerceIn(-1f, if (canCommit) 1f else .62f)
+        SpringHandle(reach, "$cancelLabel / $confirmLabel", enabled, cancel, confirm)
+    }
+}
+
+@Composable
+private fun SpringHandle(reach: Float, description: String, enabled: Boolean, cancel: () -> Unit, confirm: () -> Unit) {
+    val left by rememberUpdatedState(cancel)
+    val right by rememberUpdatedState(confirm)
+    val canCommit by rememberUpdatedState(enabled)
+    var position by remember { mutableFloatStateOf(0f) }
+    var held by remember { mutableStateOf(false) }
+    val resting by animateFloatAsState(position, spring(dampingRatio = .72f, stiffness = 520f), label = "spring-return")
+    val offset = if (held || LocalInstrumentMotionReduced.current) position else resting
+    Box(
+        Modifier.offset { IntOffset((offset * reach).roundToInt(), 0) }.size(37.dp, 39.dp)
+            .background(Brush.verticalGradient(listOf(Color(0xff9aa79d), Color(0xff596960), Color(0xff353f3a))), InstrumentShapes.small)
+            .border(1.dp, LightGuide.metal, InstrumentShapes.small)
+            .semantics { contentDescription = description }
+            .pointerInput(reach) {
+                var cancelDrag = left
+                var commitDrag = right
+                detectHorizontalDragGestures(onDragStart = {
+                    cancelDrag = left
+                    commitDrag = right
+                    held = true
+                }, onDragCancel = {
+                    position = 0f
+                    held = false
+                }, onDragEnd = {
+                    val released = position
+                    position = 0f
+                    held = false
+                    if (released <= -.82f) {
+                        cancelDrag()
+                    } else if (released >= .82f && canCommit) {
+                        commitDrag()
                     }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(Modifier.size(18.dp, 21.dp)) {
-                repeat(4) { i ->
-                    val x = size.width * (i + 1) / 5
-                    drawLine(Color(0xff334139), Offset(x, 1f), Offset(x, size.height - 1f), 1.4.dp.toPx())
-                    drawLine(Color(0xffb6c1b4), Offset(x + 1.dp.toPx(), 1f), Offset(x + 1.dp.toPx(), size.height - 1f), .7.dp.toPx())
+                }) { change, distance ->
+                    change.consume()
+                    position = (position + distance / reach).coerceIn(-1f, if (canCommit) 1f else .62f)
                 }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(18.dp, 21.dp)) {
+            repeat(4) { i ->
+                val x = size.width * (i + 1) / 5
+                drawLine(Color(0xff334139), Offset(x, 1f), Offset(x, size.height - 1f), 1.4.dp.toPx())
+                drawLine(Color(0xffb6c1b4), Offset(x + 1.dp.toPx(), 1f), Offset(x + 1.dp.toPx(), size.height - 1f), .7.dp.toPx())
             }
         }
     }
@@ -142,12 +147,21 @@ fun NameplateDialog(title: String, initial: String, confirmLabel: String, onDism
         InstrumentDialog(onDismissRequest = cancel, title = { Text(title) }, scroll = rememberScrollState(), text = {
             Column(Modifier.fillMaxWidth()) {
                 InstrumentField(
-                    name, { name = it }, Modifier.fillMaxWidth().testTag("library_rename_input"),
-                    label = { Text("Название") }, singleLine = true, wellHeight = 48.dp,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { commit() }),
-                    isError = issue != null, validationMessage = issue,
-                    supportingText = if (issue == null) null else ({ Text(issue) })
+                    name,
+                    { name = it },
+                    Modifier.fillMaxWidth().testTag("library_rename_input"),
+                    input = FieldInput(
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { commit() }),
+                        singleLine = true,
+                    ),
+                    content = FieldContent(label = { Text("Название") }),
+                    feedback = FieldFeedback(
+                        isError = issue != null,
+                        validationMessage = issue,
+                        supportingText = if (issue == null) null else ({ Text(issue) }),
+                    ),
+                    well = FieldWell(height = 48.dp),
                 )
             }
         }, confirmButton = {

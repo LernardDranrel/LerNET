@@ -113,20 +113,26 @@ fun ProfileExtensionsEditor(value: String, change: (String) -> Unit) {
             InstrumentKey({ creating = true }, Modifier.fillMaxWidth().testTag("extension_add")) { Text("Добавить свойство") }
         } else {
             InstrumentField(
-                value, change, Modifier.fillMaxWidth().testTag("profile_extensions_json"),
-                label = { Text("Объект JSON") }, minLines = 4, maxLines = 12, isError = parsed.isFailure,
-                supportingText = {
-                    Text(
-                        if (parsed.isSuccess) {
-                            "Свойств: " + parsed.getOrThrow().size
-                        } else {
-                            parsed.exceptionOrNull()?.takeIf {
-                                it is IllegalArgumentException && it.message?.startsWith("Эти поля") == true
-                            }?.message
-                                ?: "Введите корректный объект JSON в фигурных скобках"
-                        }
-                    )
-                }
+                value,
+                change,
+                Modifier.fillMaxWidth().testTag("profile_extensions_json"),
+                input = FieldInput(maxLines = 12, minLines = 4),
+                content = FieldContent(label = { Text("Объект JSON") }),
+                feedback = FieldFeedback(
+                    isError = parsed.isFailure,
+                    supportingText = {
+                        Text(
+                            if (parsed.isSuccess) {
+                                "Свойств: " + parsed.getOrThrow().size
+                            } else {
+                                parsed.exceptionOrNull()?.takeIf {
+                                    it is IllegalArgumentException && it.message?.startsWith("Эти поля") == true
+                                }?.message
+                                    ?: "Введите корректный объект JSON в фигурных скобках"
+                            }
+                        )
+                    },
+                ),
             )
         }
         InstrumentAuxKey({ code = !code }, Modifier.fillMaxWidth().testTag("extensions_mode"), enabled = data != null) {

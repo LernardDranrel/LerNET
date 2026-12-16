@@ -92,8 +92,8 @@ class BoostProbeIndex(
     fun livePaths(activity: BoostActivity?, network: String?): Map<String, LivePath> {
         val installed = activity?.installed ?: return emptyMap()
         val source = activity.network ?: return emptyMap()
-        if (activity.folderId != folderId || activity.pauseReason != null || activity.resetFailed) return emptyMap()
-        if (network != null && network != source.id) return emptyMap()
+        val active = activity.folderId == folderId && activity.pauseReason == null && !activity.resetFailed
+        if (!active || network != null && network != source.id) return emptyMap()
 
         return buildMap {
             fun include(service: BoostService, automatic: Boolean) {

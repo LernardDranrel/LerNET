@@ -62,12 +62,7 @@ internal fun DesktopUiState.vpnStatus(tunnel: TunnelSnapshot): VpnStatus {
             changingConnection || recovering -> VpnStatus.RECONNECTING
             else -> VpnStatus.FAILED
         }
-        TunnelStatus.STOPPED -> when {
-            changingConnection -> VpnStatus.STARTING
-            recovering -> VpnStatus.RECONNECTING
-            connectionError != null -> VpnStatus.FAILED
-            else -> VpnStatus.OFF
-        }
+        TunnelStatus.STOPPED -> stoppedStatus(recovering)
         TunnelStatus.STARTING -> VpnStatus.STARTING
         TunnelStatus.RECONNECTING -> VpnStatus.RECONNECTING
         TunnelStatus.RUNNING -> if (changingConnection) VpnStatus.STARTING else VpnStatus.running(reachability)
@@ -75,27 +70,33 @@ internal fun DesktopUiState.vpnStatus(tunnel: TunnelSnapshot): VpnStatus {
     return phase.withHold(hold, tried != null, waitingForNetwork, reserveNotBeforeMs != null)
 }
 
+private fun DesktopUiState.stoppedStatus(recovering: Boolean) = when {
+    changingConnection -> VpnStatus.STARTING
+    recovering -> VpnStatus.RECONNECTING
+    connectionError != null -> VpnStatus.FAILED
+    else -> VpnStatus.OFF
+}
+
 internal fun trayChrome(
     expertPhase: ExpertPhase?,
     expertHealth: ExpertTunnelHealth?,
     vpn: VpnStatus,
     waitingForNetwork: Boolean = false,
-): TrayChrome {
-    if (expertPhase != null && expertPhase != ExpertPhase.STOPPED) {
-        return when (expertPhase) {
-            ExpertPhase.FAILED -> TrayChrome(TrayMark.FAILED, StatusWords.chrome(StatusWords.FAILED))
-            ExpertPhase.RUNNING, ExpertPhase.APPLYING -> when {
-                expertHealth == ExpertTunnelHealth.ERROR -> TrayChrome(TrayMark.FAILED, StatusWords.chrome(StatusWords.EXPERT_FAULT))
-                waitingForNetwork -> TrayChrome(TrayMark.PENDING, StatusWords.chrome(StatusWords.EXPERT_WAIT))
-                expertPhase == ExpertPhase.APPLYING -> TrayChrome(TrayMark.PENDING, StatusWords.chrome(StatusWords.EXPERT_APPLY))
-                expertHealth == ExpertTunnelHealth.HEALTHY -> TrayChrome(TrayMark.RUNNING, StatusWords.chrome(StatusWords.EXPERT))
-                else -> TrayChrome(TrayMark.PENDING, StatusWords.chrome(StatusWords.EXPERT_CHECK))
-            }
-            ExpertPhase.STARTING -> TrayChrome(TrayMark.PENDING, StatusWords.chrome("Запускаем свою схему…"))
-            ExpertPhase.STOPPING -> TrayChrome(TrayMark.PENDING, StatusWords.chrome("Останавливаем свою схему…"))
-            ExpertPhase.STOPPED -> error("unreachable")
-        }
+): TrayChrome = when (expertPhase) {
+    null, ExpertPhase.STOPPED -> basicTrayChrome(vpn)
+    ExpertPhase.FAILED -> TrayChrome(TrayMark.FAILED, StatusWords.chrome(StatusWords.FAILED))
+    ExpertPhase.RUNNING, ExpertPhase.APPLYING -> when {
+        expertHealth == ExpertTunnelHealth.ERROR -> TrayChrome(TrayMark.FAILED, StatusWords.chrome(StatusWords.EXPERT_FAULT))
+        waitingForNetwork -> TrayChrome(TrayMark.PENDING, StatusWords.chrome(StatusWords.EXPERT_WAIT))
+        expertPhase == ExpertPhase.APPLYING -> TrayChrome(TrayMark.PENDING, StatusWords.chrome(StatusWords.EXPERT_APPLY))
+        expertHealth == ExpertTunnelHealth.HEALTHY -> TrayChrome(TrayMark.RUNNING, StatusWords.chrome(StatusWords.EXPERT))
+        else -> TrayChrome(TrayMark.PENDING, StatusWords.chrome(StatusWords.EXPERT_CHECK))
     }
+    ExpertPhase.STARTING -> TrayChrome(TrayMark.PENDING, StatusWords.chrome("Запускаем свою схему…"))
+    ExpertPhase.STOPPING -> TrayChrome(TrayMark.PENDING, StatusWords.chrome("Останавливаем свою схему…"))
+}
+
+private fun basicTrayChrome(vpn: VpnStatus): TrayChrome {
     val icon = when (vpn.tone) {
         VpnTone.OFF -> TrayMark.OFF
         VpnTone.GOOD -> TrayMark.RUNNING

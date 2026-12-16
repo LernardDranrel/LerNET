@@ -31,6 +31,25 @@ import kotlinx.coroutines.withContext
  * receives the original input. Never store fragments, the search or disclosure in a Bundle. */
 private class JsonFragment(val start: Int, val end: Int, val first: Int, val until: Int)
 
+/** Prefer complete lines while keeping large single-line JSON and UTF-16 pairs intact. */
+private fun fragmentEnd(raw: String, start: Int): Int {
+    val limit = minOf(start + 900, raw.length)
+    var end = start
+    var lineEnd = -1
+    var lines = 0
+    while (end < limit && lines < 9) {
+        if (raw[end++] == '\n') {
+            lines++
+            lineEnd = end
+        }
+    }
+    if (end < raw.length) {
+        if (lineEnd > start) end = lineEnd
+        if (raw[end - 1].isHighSurrogate() && raw[end].isLowSurrogate()) end--
+    }
+    return end
+}
+
 private suspend fun fragments(raw: String, query: String): List<JsonFragment> {
     val result = ArrayList<JsonFragment>()
     var start = 0
@@ -38,20 +57,7 @@ private suspend fun fragments(raw: String, query: String): List<JsonFragment> {
     var continuation = -1
     while (start < raw.length) {
         currentCoroutineContext().ensureActive()
-        val limit = minOf(start + 900, raw.length)
-        var end = start
-        var lineEnd = -1
-        var lines = 0
-        while (end < limit && lines < 9) {
-            if (raw[end++] == '\n') {
-                lines++
-                lineEnd = end
-            }
-        }
-        if (end < raw.length) {
-            if (lineEnd > start) end = lineEnd
-            if (raw[end - 1].isHighSurrogate() && raw[end].isLowSurrogate()) end--
-        }
+        val end = fragmentEnd(raw, start)
         if (query.isBlank()) {
             result += JsonFragment(start, end, -1, -1)
         } else {

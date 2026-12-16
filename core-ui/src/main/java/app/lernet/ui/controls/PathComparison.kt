@@ -60,7 +60,7 @@ fun PathComparisonKey(
     val close = { show = false }
     InstrumentDialog(
         close, { InstrumentKey(close, Modifier.testTag("path_compare_close")) { Text("Закрыть") } },
-        modifier = Modifier.testTag("path_compare"), title = { Text("Путь по версиям") }, text = {
+        layout = DialogLayout(modifier = Modifier.testTag("path_compare")), title = { Text("Путь по версиям") }, text = {
             PathCalculation(versions, input, label)
         }
     )
@@ -128,28 +128,7 @@ private fun PathRows(
                 Text(versions.label(row.stage), style = MaterialTheme.typography.labelLarge, color = LightGuide.accent)
                 when (preview.confidence) {
                     PolicyPreviewConfidence.MATCHED -> {
-                        val rule = requireNotNull(preview.selected).rule
-                        val where = rule.target.channelPath.mapNotNull { id ->
-                            policy.channels.find { it.id == id }?.name
-                        } + label(rule.target.target, policy)
-                        Text(where.joinToString(" → "), style = MaterialTheme.typography.titleMedium)
-                        val names = rule.nodeIds.mapNotNull { id ->
-                            (sequenceOf(policy.device) + policy.trees.asSequence())
-                                .mapNotNull { tree -> tree.nodes.firstOrNull { it.id == id } }
-                                .firstOrNull()?.title?.takeIf(String::isNotBlank)
-                        }
-                        Text(
-                            when {
-                                rule.nodeIds.isEmpty() -> "По умолчанию"
-                                names.isEmpty() -> "Шаг ${preview.selected!!.ruleIndex + 1}"
-                                else -> names.joinToString(" → ")
-                            },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        if (rule.protected) Text("Прямой выход запрещён", color = LightGuide.phosphor)
-                        rule.redirect?.let { redirect ->
-                            Text("Назначение · " + listOfNotNull(redirect.address, redirect.port?.let { "порт $it" }).joinToString(" · "))
-                        }
+                        MatchedPath(row, policy, label)
                         if (i > 0) {
                             rows[i - 1].sameDecision(row)?.let { same ->
                                 Text(
@@ -168,5 +147,36 @@ private fun PathRows(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MatchedPath(
+    row: PolicyPathVersions.Result,
+    policy: NetworkPolicy,
+    label: @Composable (PolicyTarget, NetworkPolicy) -> String,
+) {
+    val selected = requireNotNull(row.preview.selected)
+    val rule = selected.rule
+    val where = rule.target.channelPath.mapNotNull { id ->
+        policy.channels.find { it.id == id }?.name
+    } + label(rule.target.target, policy)
+    Text(where.joinToString(" → "), style = MaterialTheme.typography.titleMedium)
+    val names = rule.nodeIds.mapNotNull { id ->
+        (sequenceOf(policy.device) + policy.trees.asSequence())
+            .mapNotNull { tree -> tree.nodes.firstOrNull { it.id == id } }
+            .firstOrNull()?.title?.takeIf(String::isNotBlank)
+    }
+    Text(
+        when {
+            rule.nodeIds.isEmpty() -> "По умолчанию"
+            names.isEmpty() -> "Шаг ${selected.ruleIndex + 1}"
+            else -> names.joinToString(" → ")
+        },
+        style = MaterialTheme.typography.bodySmall
+    )
+    if (rule.protected) Text("Прямой выход запрещён", color = LightGuide.phosphor)
+    rule.redirect?.let { redirect ->
+        Text("Назначение · " + listOfNotNull(redirect.address, redirect.port?.let { "порт $it" }).joinToString(" · "))
     }
 }

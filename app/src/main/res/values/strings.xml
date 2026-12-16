@@ -170,6 +170,7 @@
     <string name="apply_routes_later">Позже</string>
     <string name="apply_routes_offline">Схема сохранена. Сейчас нет сети. Новые правила вступят в силу при следующем подключении.</string>
     <string name="apply_routes_changed">Схема сохранена. Подключение или конфиг изменились. Проверьте источник на пульте.</string>
+    <string name="apply_routes_unverified">Схема сохранена. Не удалось подтвердить её применение. Проверьте подключение на пульте.</string>
     <string name="apply">Применить</string>
     <string name="settings_connection">Подключение</string>
     <string name="max_attempts">Попыток в короткой серии</string>

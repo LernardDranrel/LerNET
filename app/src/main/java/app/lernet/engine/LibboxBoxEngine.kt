@@ -86,23 +86,15 @@ class LibboxBoxEngine internal constructor(
     }
 
     private suspend fun startGuarded(compiledJson: String, mode: RunMode, intent: Long) {
-        if (ExpertVpnSession.isOwned) {
-            emitFailed(intent, ConnectionCause.InvalidConfig(listOf(context.getString(R.string.expert_platform_simple_conflict))))
-            return
-        }
-        if (compiledJson.isBlank()) {
-            emitFailed(intent, ConnectionCause.InvalidConfig(listOf("пустой compiled JSON")))
-            return
-        }
+        if (rejectExpertConflict(intent)) return
+        if (compiledJson.isBlank()) return emitFailed(intent, ConnectionCause.InvalidConfig(listOf("пустой compiled JSON")))
         val gen = generation.get()
         mutex.withLock {
-            if (ExpertVpnSession.isOwned) {
-                emitFailed(intent, ConnectionCause.InvalidConfig(listOf(context.getString(R.string.expert_platform_simple_conflict))))
-                return
-            }
+            // An Expert reservation can win while Simple waits for the lock.
+            if (rejectExpertConflict(intent)) return@withLock
             if (generation.get() != gen) {
                 LerNetLog.w(TAG, "start aborted: stop requested")
-                return
+                return@withLock
             }
             runCatching {
                 withContext(Dispatchers.IO) { startLocked(compiledJson, mode) }
@@ -114,7 +106,7 @@ class LibboxBoxEngine internal constructor(
                 LerNetLog.e(TAG, "libbox start failed: $message", error)
                 CrashTrail.recordFailure("engine.startLocked", error)
                 emitFailed(intent, EngineErrorMapper.map(message))
-                return
+                return@withLock
             }
             if (generation.get() == gen) {
                 emitStarted(intent)
@@ -124,6 +116,12 @@ class LibboxBoxEngine internal constructor(
                 abort()
             }
         }
+    }
+
+    private suspend fun rejectExpertConflict(intent: Long): Boolean {
+        if (!ExpertVpnSession.isOwned) return false
+        emitFailed(intent, ConnectionCause.InvalidConfig(listOf(context.getString(R.string.expert_platform_simple_conflict))))
+        return true
     }
 
     override suspend fun stop() {

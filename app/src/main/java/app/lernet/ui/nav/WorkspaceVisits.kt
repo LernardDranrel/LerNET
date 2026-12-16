@@ -44,8 +44,8 @@ internal class WorkspaceVisits(
     private fun current() = owner != null && nav.currentBackStackEntry === owner
 
     private fun NavBackStackEntry.editorAddress(): String? = when (destination.route) {
-        Dest.Config.route -> arguments?.getString("profileId")?.let(Dest.Config::of)
-        Dest.Routes.route -> arguments?.getString("profileId")?.let(Dest.Routes::of)
+        Dest.Config.route -> arguments?.getString(PROFILE_ID_ARGUMENT)?.let(Dest.Config::of)
+        Dest.Routes.route -> arguments?.getString(PROFILE_ID_ARGUMENT)?.let(Dest.Routes::of)
         Dest.Import.route -> Dest.Import.of(arguments?.getString(Dest.Import.FOLDER))
         else -> null
     }
@@ -130,46 +130,38 @@ internal class WorkspaceVisits(
 /** Read the current view model on activation, without recomposing the whole workspace on every keystroke. */
 @Composable
 internal fun rememberWorkspaceVisits(nav: NavHostController, entry: NavBackStackEntry?): WorkspaceVisits {
-    val protection: () -> WorkspaceVisits.Protection? = when (entry?.destination?.route) {
-        Dest.Config.route -> {
-            val vm = hiltViewModel<ConfigEditorViewModel>(requireNotNull(entry))
-            val read = {
-                val state = vm.state.value
-                when {
-                    state.busy -> WorkspaceVisits.Protection.BUSY
-                    state.dirty -> WorkspaceVisits.Protection.CONFIG
-                    else -> null
-                }
-            }
-            read
-        }
-        Dest.Routes.route -> {
-            val vm = hiltViewModel<RouteEditorViewModel>(requireNotNull(entry))
-            val read = {
-                val state = vm.state.value
-                when {
-                    state.saving -> WorkspaceVisits.Protection.BUSY
-                    !state.loading && !state.routesLocked && !state.saved -> WorkspaceVisits.Protection.ROUTES
-                    else -> null
-                }
-            }
-            read
-        }
-        Dest.Import.route -> {
-            val vm = hiltViewModel<ImportViewModel>(requireNotNull(entry))
-            val read = {
-                val state = vm.state.value
-                when {
-                    state.busy -> WorkspaceVisits.Protection.BUSY
-                    state.reading || state.input.isNotBlank() || state.displayName.isNotBlank() -> WorkspaceVisits.Protection.IMPORT
-                    else -> null
-                }
-            }
-            read
-        }
-        else -> {
-            { null }
-        }
+    val read: () -> WorkspaceVisits.Protection? = when (entry?.destination?.route) {
+        Dest.Config.route -> hiltViewModel<ConfigEditorViewModel>(requireNotNull(entry))::protection
+        Dest.Routes.route -> hiltViewModel<RouteEditorViewModel>(requireNotNull(entry))::protection
+        Dest.Import.route -> hiltViewModel<ImportViewModel>(requireNotNull(entry))::protection
+        else -> ({ null })
     }
-    return remember(nav, entry) { WorkspaceVisits(nav, entry, protection) }
+    return remember(nav, entry) { WorkspaceVisits(nav, entry, read) }
+}
+
+private fun ConfigEditorViewModel.protection(): WorkspaceVisits.Protection? {
+    val current = state.value
+    return when {
+        current.busy -> WorkspaceVisits.Protection.BUSY
+        current.dirty -> WorkspaceVisits.Protection.CONFIG
+        else -> null
+    }
+}
+
+private fun RouteEditorViewModel.protection(): WorkspaceVisits.Protection? {
+    val current = state.value
+    return when {
+        current.saving -> WorkspaceVisits.Protection.BUSY
+        !current.loading && !current.routesLocked && !current.saved -> WorkspaceVisits.Protection.ROUTES
+        else -> null
+    }
+}
+
+private fun ImportViewModel.protection(): WorkspaceVisits.Protection? {
+    val current = state.value
+    return when {
+        current.busy -> WorkspaceVisits.Protection.BUSY
+        current.reading || current.input.isNotBlank() || current.displayName.isNotBlank() -> WorkspaceVisits.Protection.IMPORT
+        else -> null
+    }
 }

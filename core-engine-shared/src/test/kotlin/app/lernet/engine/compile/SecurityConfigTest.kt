@@ -56,7 +56,7 @@ class SecurityConfigTest {
         val own = LocalProxyAccess.forUserProxy("me", "s3cret!")
         val config = ConfigAssembler.assemble(
             outbound(), catchAllProxy(), RunMode.PROXY, "warn",
-            platform = EnginePlatform.WINDOWS, userProxy = own
+            options = AssemblyOptions(platform = EnginePlatform.WINDOWS, userProxy = own),
         )
         assertThat(config.userProxy).isEqualTo(LocalProxyAccess(2080, "me", "s3cret!"))
         assertThat(LocalListeners.userProxy(config.json)).isEqualTo(own)
@@ -76,17 +76,27 @@ class SecurityConfigTest {
         val app = LocalProxyAccess.random(ConfigAssembler.APP_PROXY_PORT)
         for (platform in EnginePlatform.entries) {
             for (mode in RunMode.entries) {
-                val config = ConfigAssembler.assemble(outbound(), catchAllProxy(), mode, "warn", platform = platform, appProxy = app)
+                val config = ConfigAssembler.assemble(
+                    outbound(),
+                    catchAllProxy(),
+                    mode,
+                    "warn",
+                    options = AssemblyOptions(platform = platform, appProxy = app),
+                )
                 assertThat(config.errors).isEmpty()
-                inbounds(config).filter { it["type"]!!.jsonPrimitive.content != "tun" }.forEach { inbound ->
-                    assertThat(inbound["listen"]!!.jsonPrimitive.content).isEqualTo("127.0.0.1")
-                    val users = inbound["users"]?.jsonArray
-                    assertThat(users).isNotNull()
-                    assertThat(users!!).isNotEmpty()
-                    users.forEach { user ->
-                        assertThat(user.jsonObject["password"]!!.jsonPrimitive.content).isNotEmpty()
-                    }
-                }
+                assertPrivateListeners(config)
+            }
+        }
+    }
+
+    private fun assertPrivateListeners(config: AssembledConfig) {
+        inbounds(config).filter { it["type"]!!.jsonPrimitive.content != "tun" }.forEach { inbound ->
+            assertThat(inbound["listen"]!!.jsonPrimitive.content).isEqualTo("127.0.0.1")
+            val users = inbound["users"]?.jsonArray
+            assertThat(users).isNotNull()
+            assertThat(requireNotNull(users)).isNotEmpty()
+            users.forEach { user ->
+                assertThat(user.jsonObject["password"]!!.jsonPrimitive.content).isNotEmpty()
             }
         }
     }
@@ -96,7 +106,13 @@ class SecurityConfigTest {
         val app = LocalProxyAccess.random(ConfigAssembler.APP_PROXY_PORT)
         for (platform in EnginePlatform.entries) {
             for (mode in RunMode.entries) {
-                val config = ConfigAssembler.assemble(outbound(), catchAllProxy(), mode, "warn", platform = platform, appProxy = app)
+                val config = ConfigAssembler.assemble(
+                    outbound(),
+                    catchAllProxy(),
+                    mode,
+                    "warn",
+                    options = AssemblyOptions(platform = platform, appProxy = app),
+                )
                 val first = rules(config).first()
                 assertThat(first["inbound"]!!.jsonArray.single().jsonPrimitive.content).isEqualTo(LocalListeners.APP_PROXY_TAG)
                 assertThat(first["outbound"]!!.jsonPrimitive.content).isEqualTo("proxy")
@@ -119,7 +135,13 @@ class SecurityConfigTest {
         val app = LocalProxyAccess.random(ConfigAssembler.APP_PROXY_PORT)
         for (platform in EnginePlatform.entries) {
             for (mode in RunMode.entries) {
-                val config = ConfigAssembler.assemble(outbound(), catchAllProxy(), mode, "warn", platform = platform, appProxy = app)
+                val config = ConfigAssembler.assemble(
+                    outbound(),
+                    catchAllProxy(),
+                    mode,
+                    "warn",
+                    options = AssemblyOptions(platform = platform, appProxy = app),
+                )
                 assertThat(LocalListeners.hasOpenListener(config.json)).isFalse()
             }
         }
@@ -146,7 +168,8 @@ class SecurityConfigTest {
         platform: EnginePlatform,
         defaults: EngineDefaults = EngineDefaults(),
     ): AssembledConfig = ConfigAssembler.assemble(
-        outbound(), catchAllProxy(), mode, "warn", defaults = defaults, platform = platform,
+        outbound(), catchAllProxy(), mode, "warn",
+        options = AssemblyOptions(defaults = defaults, platform = platform),
     ).also { assertThat(it.errors).isEmpty() }
 
     internal fun inbounds(config: AssembledConfig): List<JsonObject> =

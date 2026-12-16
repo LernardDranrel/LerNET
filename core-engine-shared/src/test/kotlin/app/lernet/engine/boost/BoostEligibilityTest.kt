@@ -5,6 +5,7 @@ import app.lernet.config.model.FolderBoost
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.policy.ExternalExitProfiles
 import app.lernet.engine.RunMode
+import app.lernet.engine.compile.AssemblyOptions
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.routing.CompiledRoute
 import app.lernet.routing.RouteAction
@@ -56,8 +57,8 @@ class BoostEligibilityTest {
             folderMemberIds = members.keys,
         )
         val assembled = ConfigAssembler.assemble(
-            requireNotNull(members["work"]), CompiledRoute(emptyList(), RouteAction.PROXY, emptyList()),
-            RunMode.FULL_VPN, "warn", boost = request,
+            requireNotNull(members["work"]), CompiledRoute(emptyList(), RouteAction.PROXY, emptyList()), RunMode.FULL_VPN, "warn",
+            options = AssemblyOptions(boost = request),
         )
         assertTrue(assembled.errors.toString(), assembled.isValid)
         val plan = requireNotNull(assembled.boost)

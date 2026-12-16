@@ -31,36 +31,17 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.lernet.config.model.DisplayNames
 import app.lernet.routing.ConditionKind
-import app.lernet.routing.ConnectionNetworkFacts
 import app.lernet.routing.ConnectionNetworkSelector
 import app.lernet.routing.PatternSign
-import app.lernet.routing.RoutePatterns
 import app.lernet.routing.RoutePlatform
-import app.lernet.routing.TransportNetwork
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyPreviewConfidence
 import app.lernet.routing.policy.PolicyProgram
 import app.lernet.routing.policy.PolicyRoutePreview
-import app.lernet.routing.policy.PolicySimulationInput
 import app.lernet.routing.policy.PolicyTree
 import app.lernet.routing.policy.RouteTestSeries
 import app.lernet.routing.policy.VpnEntryDecision
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-data class PcbProbeResult(val preview: PolicyRoutePreview, val run: Int, val address: String? = null) {
-    /** Don't draw a packet on traces it will not reach. A separate readout retains the hypothetical path. */
-    val onBoard: PcbProbeResult? get() = takeIf { preview.beforeBoard == null }
-}
-private data class ProbeRequest(val draft: RouteTestSeries.Draft, val revision: PcbProbeRevision?)
-private data class ProbeSeries(
-    val rows: List<RouteTestSeries.Result>,
-    val revision: PcbProbeRevision?,
-    val previous: Map<PolicySimulationInput, String>,
-)
 
 fun PolicyTree.boardNetworks() = nodes.flatMap { rule ->
     rule.conditions.blocks.filter { it.kind == ConditionKind.CONNECTION_NETWORK }
@@ -73,378 +54,145 @@ fun packetOwners(nodes: Collection<PolicyNode>, platform: RoutePlatform): List<S
         .map(PatternSign::body).filter(String::isNotBlank).distinct().sorted()
 }
 
-/** Scope this to the board owner. Neither destinations nor compiled rules go to disk. */
-class PcbProbeMemory {
-    internal var text = ""
-    internal var country = ""
-    internal var transport = ""
-    internal var owner = ""
-    internal var network: ConnectionNetworkSelector? = null
-    internal var last: Map<PolicySimulationInput, PolicyRoutePreview> = emptyMap()
-    internal var labels: Map<PolicySimulationInput, String> = emptyMap()
-    var selected: String? = null
-        internal set
-
-    internal fun clear() {
-        text = ""
-        country = ""
-        transport = ""
-        owner = ""
-        network = null
-        last = emptyMap()
-        labels = emptyMap()
-        selected = null
-    }
-}
-
 @Composable
 fun PcbPacketDialog(
-    networks: List<ConnectionNetworkSelector>,
+    source: PcbProbeSource,
     compile: () -> PolicyProgram,
     onResult: (PolicyRoutePreview) -> Unit,
     onDismiss: () -> Unit,
     memory: PcbProbeMemory = remember { PcbProbeMemory() },
-    platform: RoutePlatform? = null,
-    knownOwners: List<String> = emptyList(),
-    catalog: PcbProbeCatalog? = null,
     onClear: () -> Unit = {},
 ) {
-    var destination by remember { mutableStateOf(memory.text) }
-    var country by remember { mutableStateOf(memory.country) }
-    var selector by remember { mutableStateOf(memory.network) }
-    var transport by remember { mutableStateOf(memory.transport) }
-    var owner by remember { mutableStateOf(memory.owner) }
-    var options by remember { mutableStateOf(false) }
-    var countryOpen by remember { mutableStateOf(false) }
-    var ownerOpen by remember { mutableStateOf(false) }
-    val exceptions = catalog?.vpn?.takeIf { it.platform == platform }?.applications.orEmpty()
-    var exceptionOpen by remember(exceptions) { mutableStateOf(false) }
-    val ownerError = remember(owner, platform, exceptions) {
-        when {
-            owner.isBlank() || owner in exceptions -> null
-            platform == RoutePlatform.WINDOWS && !RoutePatterns.processFileName(owner) && !RoutePatterns.processPath(owner) ->
-                "Укажите имя файла или полный путь без кавычек, например C:\\Work\\Mail.exe"
-            platform == RoutePlatform.ANDROID &&
-                (
-                    owner.trim().startsWith('!') ||
-                        RoutePatterns.token(ConditionKind.APP, owner.trim()) != owner.trim()
-                    ) ->
-                "Укажите имя пакета, например com.example.mail"
-            else -> null
-        }
-    }
-    var failed by remember { mutableStateOf(false) }
-    var networkOpen by remember { mutableStateOf(false) }
-    var request by remember { mutableStateOf<ProbeRequest?>(null) }
-    var results by remember { mutableStateOf<ProbeSeries?>(null) }
-    var changedDuringRun by remember { mutableStateOf(false) }
-    val current by rememberUpdatedState(catalog?.revision)
+    val session = remember(memory) { ProbeSession(memory) }
+    val current by rememberUpdatedState(source.revision)
     val choose by rememberUpdatedState(onResult)
-    fun reveal(row: RouteTestSeries.Result, expected: PcbProbeRevision?) {
-        if (expected != current) {
-            results = null
-            changedDuringRun = true
-            return
-        }
-        val matchedOwner = when (row.preview.beforeBoard) {
-            VpnEntryDecision.DIRECT_PROGRAM -> row.destination.input.processName
-            VpnEntryDecision.EXCLUDED_PACKAGE -> row.destination.input.packageName
-            else -> null
-        }
-        memory.selected = listOfNotNull(row.destination.label, matchedOwner).joinToString(" · ")
-        choose(row.preview)
+    val request = session.progress as? ProbeProgress.Request
+    LaunchedEffect(session, request) {
+        if (request != null) session.run(request, source, compile, { current }) { choose(it) }
     }
-    var changesOnly by remember { mutableStateOf(false) }
-    val draft = remember(destination, selector, country, transport, owner, platform) {
-        val facts = selector?.let { ConnectionNetworkFacts(it.transport, it.ssid, it.adapter, it.profile, it.simSlot, it.subscription) }
-        RouteTestSeries.parse(
-            destination,
-            PolicySimulationInput(
-                geoCountry = country.takeIf { it.length == 2 },
-                network = transport.takeIf(String::isNotBlank),
-                packageName = owner.trim().takeIf { platform == RoutePlatform.ANDROID && it.isNotBlank() },
-                connection = facts ?: ConnectionNetworkFacts(), connectionObserved = facts != null
-            )
-                .withWindowsProcess(owner.takeIf { platform == RoutePlatform.WINDOWS })
-        )
-    }
-    LaunchedEffect(request) {
-        val input = request ?: return@LaunchedEffect
-        val before = memory.last
-        val list = try {
-            withContext(Dispatchers.Default) { RouteTestSeries.run(compile(), input.draft, before, input.revision?.vpn) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            failed = true
-            request = null
-            return@LaunchedEffect
-        }
-        if (current != input.revision) {
-            changedDuringRun = true
-            request = null
-            return@LaunchedEffect
-        }
-        val previous = memory.labels
-        memory.text = destination
-        memory.country = country
-        memory.network = selector
-        memory.owner = if (platform == RoutePlatform.WINDOWS) owner else owner.trim()
-        memory.transport = transport
-        memory.last = list.associate { it.destination.input to it.preview }
-        memory.labels = list.associate { it.destination.input to probeStatus(it.preview, catalog) }
-        request = null
-        if (list.size == 1 && list.single().previous == null) {
-            reveal(list.single(), input.revision)
-        } else {
-            changesOnly = false
-            results = ProbeSeries(list, input.revision, previous)
-        }
-    }
-    val series = results
-    val expired = series != null && series.revision != current
-    val list = if (expired) null else series?.rows
-    val editing = request == null
-    val networkChanged = selector?.let { it !in networks } == true
+    val report = session.progress as? ProbeProgress.Report
+    val valid = report?.takeIf { it.revision == current }
+    val form = session.form
+    val ownerError = source.ownerError(form.owner)
+    val draft = remember(form, source.platform) { form.parse(source.platform) }
+    val staleNetwork = form.selector != null && form.selector !in source.networks
+    val ready = session.canEdit && draft.error == null && ownerError == null && !staleNetwork
     InstrumentDialog(
-        onDismiss, title = { Text(if (list == null) "Тест пути" else "Пути пакетов") }, text = {
-            val scroll = key(list != null, changesOnly) { rememberScrollState() }
+        onDismiss,
+        title = { Text(if (valid == null) "Тест пути" else "Пути пакетов") },
+        text = {
+            val scroll = key(valid != null, session.changesOnly) { rememberScrollState() }
             Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (list != null) {
-                    val changed = list.count { it.changed }
-                    val compared = list.count { it.previous != null }
-                    val summary = when {
-                        compared == 0 -> "Адресов в тесте · " + list.size
-                        changed == 0 -> "Без изменений · " + compared
-                        else -> "Изменений · " + changed + " из " + compared
-                    }
-                    Text(
-                        summary,
-                        style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("pcb-series-summary")
-                    )
-                    if (compared in 1 until list.size) {
-                        Text(
-                            "Впервые в тесте · " + (list.size - compared), style = MaterialTheme.typography.bodyMedium,
-                            color = LightGuide.muted, modifier = Modifier.testTag("pcb-series-new")
-                        )
-                    }
-                    Text(
-                        if (compared == 0) {
-                            "Выберите адрес, чтобы открыть результат на плате. После правки правил повторите тест для сравнения."
-                        } else {
-                            "Сравнение с предыдущим тестом для тех же адресов и свойств пакета."
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    if (changed > 0) {
-                        InstrumentAuxKey(
-                            { changesOnly = !changesOnly },
-                            Modifier.fillMaxWidth().testTag("pcb-series-filter")
-                        ) {
-                            Text(if (changesOnly) "Показать все" else "Только изменения · " + changed)
-                        }
-                    }
-                    list.forEachIndexed { index, item ->
-                        if (!changesOnly || item.changed) {
-                            ProbeLine(
-                                index, item, compared > 0, catalog,
-                                series?.previous?.get(item.destination.input)
-                            ) { reveal(item, series?.revision) }
-                        }
-                    }
+                if (valid != null) {
+                    ProbeResults(valid, source.catalog, session) { session.reveal(it, valid.revision, current, choose) }
                 } else {
-                    if (expired || changedDuringRun) {
-                        Text(
-                            "Изменились условия теста. Проверьте путь ещё раз.", color = LightGuide.warning,
-                            modifier = Modifier.testTag("pcb-probe-stale")
-                        )
-                    }
-                    if (networkChanged) {
-                        Text(
-                            "В правилах больше нет сети «" + selector?.caption().orEmpty() + "».",
-                            color = LightGuide.warning, style = MaterialTheme.typography.bodyMedium
-                        )
-                        InstrumentAuxKey({ selector = null }, Modifier.fillMaxWidth().testTag("pcb-network-stale"), enabled = editing) {
-                            Text("Сбросить выбор сети")
-                        }
-                    }
-                    if (failed) {
-                        Text(
-                            "Не удалось рассчитать путь. Проверьте схему или повторите тест.", color = LightGuide.problem,
-                            modifier = Modifier.testTag("pcb-probe-failed")
-                        )
-                    }
-                    Text(
-                        "До 32 адресов, по одному в строке. Можно указать порт и уже известный IP. Расчёт без запросов к сайтам и DNS.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    if (catalog?.vpn != null) {
-                        Text(
-                            "Обычный VPN · учитываются правила DNS, локальные адреса и исключения.",
-                            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                        )
-                    }
-                    InstrumentField(
-                        destination, { destination = it }, Modifier.fillMaxWidth().testTag("pcb-probe-destination"),
-                        enabled = editing, label = { Text("Домен или IP назначения") }, minLines = 2, maxLines = 5,
-                        placeholder = { Text("example.org:443 = 192.0.2.1\n[2001:db8::1]:80") },
-                        isError = draft.error != null, validationMessage = draft.error,
-                        supportingText = {
-                            Text(
-                                draft.error ?: if (destination.isBlank()) {
-                                    "Можно проверить только свойства пакета"
-                                } else {
-                                    "Адресов в тесте · " + draft.rows.size
-                                }
-                            )
-                        }
-                    )
-                    val details = listOf(transport.uppercase(), owner.trim(), country, selector?.caption().orEmpty())
-                        .filter(String::isNotBlank).joinToString(" · ")
-                    InstrumentAuxKey({ options = !options }, Modifier.fillMaxWidth().testTag("pcb-probe-options"), enabled = editing) {
-                        Text(
-                            if (options) "Свернуть свойства" else details.ifBlank { "Свойства пакета" } + " ▾",
-                            maxLines = 2, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (exceptions.isNotEmpty()) {
-                        InstrumentAuxKey(
-                            { exceptionOpen = true }, Modifier.fillMaxWidth().testTag("pcb-probe-exceptions"),
-                            enabled = editing
-                        ) { Text("Выбрать из исключений VPN · " + exceptions.size) }
-                        if (exceptionOpen) {
-                            ChoiceSheet(
-                                "Исключения VPN",
-                                exceptions.mapIndexed { i, value -> i.toString() to value }, { exceptionOpen = false },
-                                chosen = exceptions.indexOf(owner).takeIf { it >= 0 }?.toString()
-                            ) { key ->
-                                key.toIntOrNull()?.let { exceptions.getOrNull(it) }?.let { owner = it }
-                                exceptionOpen = false
-                            }
-                        }
-                    }
-                    if (!options && ownerError != null) {
-                        Text(
-                            ownerError, style = MaterialTheme.typography.bodySmall,
-                            color = LightGuide.problem
-                        )
-                    }
-                    if (options) {
-                        Text("Транспорт", style = MaterialTheme.typography.labelLarge)
-                        InstrumentTabs(
-                            listOf("") + TransportNetwork.values, transport, { it.uppercase().ifEmpty { "Не задан" } },
-                            { transport = it }, tag = { "pcb-probe-transport-" + it }, enabled = { editing }, wrapWhenNarrow = true
-                        )
-                        if (platform != null) {
-                            val label = if (platform == RoutePlatform.ANDROID) "Пакет приложения" else "Имя или путь программы"
-                            InstrumentField(
-                                owner, { owner = it }, Modifier.fillMaxWidth().testTag("pcb-probe-owner"), enabled = editing,
-                                label = { Text(label) }, singleLine = true,
-                                isError = ownerError != null, validationMessage = ownerError,
-                                placeholder = { Text(if (platform == RoutePlatform.ANDROID) "app.example" else "example.exe") }
-                            )
-                            if (ownerError != null) {
-                                Text(
-                                    ownerError, style = MaterialTheme.typography.bodySmall,
-                                    color = LightGuide.problem
-                                )
-                            }
-                            if (knownOwners.isNotEmpty()) {
-                                InstrumentAuxKey(
-                                    { ownerOpen = true },
-                                    Modifier.fillMaxWidth().testTag("pcb-probe-owners"), enabled = editing
-                                ) { Text("Выбрать из правил") }
-                            }
-                            if (ownerOpen) {
-                                val owners = remember(knownOwners) { knownOwners.distinct() }
-                                ChoiceSheet(
-                                    label, owners.mapIndexed { i, value -> i.toString() to value }, { ownerOpen = false },
-                                    chosen = owners.indexOf(owner).takeIf { it >= 0 }?.toString()
-                                ) { key ->
-                                    key.toIntOrNull()?.let { owners.getOrNull(it) }?.let { owner = it }
-                                    ownerOpen = false
-                                }
-                            }
-                        }
-                        InstrumentAuxKey({ countryOpen = true }, Modifier.fillMaxWidth().testTag("pcb-probe-country"), enabled = editing) {
-                            val destinationCountry = if (country.isBlank()) {
-                                "не указана"
-                            } else {
-                                countryChoices.firstOrNull { it.first == country }?.second ?: country
-                            }
-                            Text("Страна назначения · " + destinationCountry)
-                        }
-                        if (countryOpen) {
-                            ChoiceSheet(
-                                "Страна назначения", listOf("" to "Не указана") + countryChoices,
-                                { countryOpen = false }, chosen = country
-                            ) {
-                                country = it
-                                countryOpen = false
-                            }
-                        }
-                    }
-                    if (options && networks.isNotEmpty()) {
-                        val networkOptions = remember(networks) {
-                            val titles = DisplayNames.distinct(networks.map(ConnectionNetworkSelector::caption))
-                            listOf("" to "Не указана") + titles.mapIndexed { index, caption -> index.toString() to caption }
-                        }
-                        val selection = selector?.let { networks.indexOf(it) }?.takeIf { it >= 0 }
-                        val name = selection?.let { networkOptions[it + 1].second }
-                        InstrumentAuxKey({ networkOpen = true }, Modifier.fillMaxWidth().testTag("pcb-probe-network"), enabled = editing) {
-                            Text(
-                                when {
-                                    networkChanged -> "Вне схемы · " + selector?.caption().orEmpty()
-                                    name != null -> name
-                                    else -> "Исходная сеть · не указана"
-                                }
-                            )
-                        }
-                        if (networkOpen) {
-                            ChoiceSheet(
-                                "Исходная сеть", networkOptions, { networkOpen = false },
-                                chosen = if (networkChanged) null else selection?.toString().orEmpty()
-                            ) { key ->
-                                selector = key.toIntOrNull()?.let { networks.getOrNull(it) }
-                                networkOpen = false
-                            }
-                        }
-                    }
-                    if (memory.last.isNotEmpty()) {
+                    ProbeWarnings(session, report != null, staleNetwork)
+                    ProbeFields(session, source, draft, ownerError)
+                    if (session.hasHistory) {
                         InstrumentAuxKey({
-                            memory.clear()
+                            session.clear()
                             onClear()
-                            changedDuringRun = false
-                            results = null
-                            destination = ""
-                            country = ""
-                            selector = null
-                            owner = ""
-                            transport = ""
-                            failed = false
-                        }, Modifier.fillMaxWidth().testTag("pcb-series-clear"), enabled = editing) {
+                        }, Modifier.fillMaxWidth().testTag("pcb-series-clear"), enabled = session.canEdit) {
                             Text("Сбросить список и сравнение")
                         }
                     }
                 }
             }
-        }, dismissButton = { InstrumentAuxKey(onDismiss) { Text(if (list == null) "Отмена" else "Закрыть") } },
+        },
+        dismissButton = { InstrumentAuxKey(onDismiss) { Text(if (valid == null) "Отмена" else "Закрыть") } },
         confirmButton = {
-            if (list != null) {
-                InstrumentCommand({ results = null }, Modifier.testTag("pcb-series-edit")) { Text("К адресам") }
+            if (valid != null) {
+                InstrumentCommand(session::edit, Modifier.testTag("pcb-series-edit")) { Text("К адресам") }
             } else {
                 InstrumentCommand(
-                    {
-                        results = null
-                        failed = false
-                        changedDuringRun = false
-                        request = ProbeRequest(draft, current)
-                    }, enabled = editing && draft.error == null && ownerError == null && !networkChanged,
+                    { session.request(draft, current) }, enabled = ready,
                     modifier = Modifier.testTag("pcb-probe-run")
-                ) { Text(if (editing) "Проверить" else "Проверка…") }
+                ) { Text(if (session.canEdit) "Проверить" else "Проверка…") }
             }
         }
     )
+}
+
+@Composable
+private fun ProbeWarnings(session: ProbeSession, expired: Boolean, networkChanged: Boolean) {
+    val selector = session.form.selector
+    val editing = session.canEdit
+    if (expired || session.progress == ProbeProgress.Changed) {
+        Text(
+            "Изменились условия теста. Проверьте путь ещё раз.", color = LightGuide.warning,
+            modifier = Modifier.testTag("pcb-probe-stale")
+        )
+    }
+    if (networkChanged) {
+        Text(
+            "В правилах больше нет сети «" + selector?.caption().orEmpty() + "».",
+            color = LightGuide.warning, style = MaterialTheme.typography.bodyMedium
+        )
+        InstrumentAuxKey(
+            { session.form = session.form.copy(selector = null) },
+            Modifier.fillMaxWidth().testTag("pcb-network-stale"), enabled = editing,
+        ) {
+            Text("Сбросить выбор сети")
+        }
+    }
+    if (session.progress == ProbeProgress.Failed) {
+        Text(
+            "Не удалось рассчитать путь. Проверьте схему или повторите тест.", color = LightGuide.problem,
+            modifier = Modifier.testTag("pcb-probe-failed")
+        )
+    }
+}
+
+@Composable
+private fun ProbeResults(
+    series: ProbeProgress.Report,
+    catalog: PcbProbeCatalog?,
+    session: ProbeSession,
+    reveal: (RouteTestSeries.Result) -> Unit,
+) {
+    val changesOnly = session.changesOnly
+    val list = series.rows
+    val changed = list.count { it.changed }
+    val compared = list.count { it.previous != null }
+    val summary = when {
+        compared == 0 -> "Адресов в тесте · " + list.size
+        changed == 0 -> "Без изменений · " + compared
+        else -> "Изменений · " + changed + " из " + compared
+    }
+    Text(
+        summary,
+        style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("pcb-series-summary")
+    )
+    if (compared in 1 until list.size) {
+        Text(
+            "Впервые в тесте · " + (list.size - compared), style = MaterialTheme.typography.bodyMedium,
+            color = LightGuide.muted, modifier = Modifier.testTag("pcb-series-new")
+        )
+    }
+    Text(
+        if (compared == 0) {
+            "Выберите адрес, чтобы открыть результат на плате. После правки правил повторите тест для сравнения."
+        } else {
+            "Сравнение с предыдущим тестом для тех же адресов и свойств пакета."
+        },
+        style = MaterialTheme.typography.bodySmall
+    )
+    if (changed > 0) {
+        InstrumentAuxKey(
+            { session.changesOnly = !changesOnly },
+            Modifier.fillMaxWidth().testTag("pcb-series-filter")
+        ) {
+            Text(if (changesOnly) "Показать все" else "Только изменения · " + changed)
+        }
+    }
+    list.forEachIndexed { index, item ->
+        if (!changesOnly || item.changed) {
+            ProbeLine(
+                index, item, compared > 0, catalog,
+                series.previous[item.destination.input]
+            ) { reveal(item) }
+        }
+    }
 }
 
 @Composable
@@ -491,7 +239,7 @@ private fun VpnEntryDecision.caption() = when (this) {
     VpnEntryDecision.DIRECT_PROGRAM -> "VPN · программа напрямую"
 }
 
-private fun probeStatus(preview: PolicyRoutePreview?, catalog: PcbProbeCatalog?): String {
+internal fun probeStatus(preview: PolicyRoutePreview?, catalog: PcbProbeCatalog?): String {
     val board = boardStatus(preview, catalog)
     return preview?.beforeBoard?.let { it.caption() + " · " + board } ?: board
 }
@@ -522,16 +270,7 @@ fun PcbProbeReadout(
     val priority = preview?.beforeBoard?.caption()
     val status = boardStatus(preview, catalog)
     val full = listOfNotNull(result?.address, priority, status).joinToString(" · ")
-    val tone = if (priority != null) {
-        LightGuide.warning
-    } else {
-        when (preview?.confidence) {
-            PolicyPreviewConfidence.MATCHED -> Color(0xFFA5E6B6)
-            PolicyPreviewConfidence.INVALID -> LightGuide.problem
-            PolicyPreviewConfidence.INCOMPLETE -> LightGuide.warning
-            else -> Color(0xFFA9C7AF)
-        }
-    }
+    val tone = probeTone(priority, preview)
     val hasTrace = !expanded && preview?.trace != null
     if (show && preview != null) RouteDecisionDialog(preview, title, full) { show = false }
     val readoutHeight = (if (hasTrace) 48.dp else 38.dp) * LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -568,5 +307,15 @@ fun PcbProbeReadout(
                 KeyIcon(KeyGlyph.Close, description = "Скрыть результат теста")
             }
         }
+    }
+}
+
+private fun probeTone(priority: String?, preview: PolicyRoutePreview?): Color {
+    if (priority != null) return LightGuide.warning
+    return when (preview?.confidence) {
+        PolicyPreviewConfidence.MATCHED -> Color(0xFFA5E6B6)
+        PolicyPreviewConfidence.INVALID -> LightGuide.problem
+        PolicyPreviewConfidence.INCOMPLETE -> LightGuide.warning
+        else -> Color(0xFFA9C7AF)
     }
 }

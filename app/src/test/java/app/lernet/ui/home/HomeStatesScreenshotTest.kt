@@ -121,8 +121,16 @@ class HomeStatesScreenshotTest {
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
                                 HomeScreen(
-                                    state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                                    onRefreshHop = {}, onOpenExpert = {}, onOpenRoutes = {}, onOpenNetwork = {}, sessionTrail = meter
+                                    state = state,
+                                    onIntent = {},
+                                    navigation = HomeNavigation(
+                                        HomeLibraryNavigation({}, onOpenRoutes = {}),
+                                        onOpenSettings = {},
+                                        onOpenDiag = {},
+                                        onOpenExpert = {},
+                                        onOpenNetwork = {},
+                                    ),
+                                    readings = HomeReadings({}, sessionTrail = meter),
                                 )
                             }
                             if (state.profiles.isNotEmpty()) {
@@ -200,7 +208,16 @@ class HomeStatesScreenshotTest {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
                     HomeScreen(
-                        base(snapshot.value, good), {}, {}, {}, {}, {}, onOpenExpert = {}, onCheckSite = { openings++ }
+                        base(snapshot.value, good),
+                        {},
+                        HomeNavigation(
+                            HomeLibraryNavigation({}),
+                            onOpenSettings = {},
+                            onOpenDiag = {},
+                            onOpenExpert = {},
+                            onCheckSite = { openings++ },
+                        ),
+                        HomeReadings({}),
                     )
                 }
             }
@@ -245,8 +262,21 @@ class HomeStatesScreenshotTest {
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
                             HomeScreen(
-                                idle, { intents.add(it) }, { changes++ }, {}, {}, {}, onOpenExpert = {},
-                                onOpenConfig = {}, onOpenNetwork = {}, onOpenRoutes = {}, onCheckSite = { checks++ }
+                                idle,
+                                { intents.add(it) },
+                                HomeNavigation(
+                                    HomeLibraryNavigation(
+                                        { changes++ },
+                                        onOpenConfig = {},
+                                        onOpenRoutes = {},
+                                    ),
+                                    onOpenSettings = {},
+                                    onOpenDiag = {},
+                                    onOpenExpert = {},
+                                    onOpenNetwork = {},
+                                    onCheckSite = { checks++ },
+                                ),
+                                HomeReadings({}),
                             )
                         }
                         VpnSectionBar(Dest.Home, canOpenRules = true) {}
@@ -475,8 +505,17 @@ class HomeStatesScreenshotTest {
                         Density(density.density, 1.5f)
                 ) {
                     HomeScreen(
-                        state.value, { intents.add(it) }, {}, {}, {}, {}, onOpenExpert = {}, expertControl = owner.value,
-                        onOpenConfig = {}, onOpenNetwork = {}, onOpenRoutes = {}
+                        state.value,
+                        { intents.add(it) },
+                        HomeNavigation(
+                            HomeLibraryNavigation({}, onOpenConfig = {}, onOpenRoutes = {}),
+                            onOpenSettings = {},
+                            onOpenDiag = {},
+                            onOpenExpert = {},
+                            onOpenNetwork = {},
+                        ),
+                        HomeReadings({}),
+                        expertControl = owner.value,
                     )
                 }
             }
@@ -628,17 +667,18 @@ class HomeStatesScreenshotTest {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     Box {
                         ConfigDrawer(
-                            // The same configs, folders and checks as the Windows column (DesktopStatesRenderTest.goodProbes).
-                            profiles = listOf(nl, de, fi, solo), groups = listOf(group, home), activeProfileId = "nl",
-                            probes = mapOf(
-                                "nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true),
-                                "de" to ProfileProbe(tcpMs = 51, reachable = true),
-                                "fi" to ProfileProbe(tcpMs = null, reachable = false)
+                            DrawerCatalog(
+                                // The same configs, folders and checks as the Windows column (DesktopStatesRenderTest.goodProbes).
+                                profiles = listOf(nl, de, fi, solo),
+                                groups = listOf(group, home),
+                                activeProfileId = "nl",
+                                probes = mapOf(
+                                    "nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true),
+                                    "de" to ProfileProbe(tcpMs = 51, reachable = true),
+                                    "fi" to ProfileProbe(tcpMs = null, reachable = false)
+                                ),
                             ),
-                            actions = DrawerActions(
-                                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
-                                { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }
-                            ),
+                            actions = idleDrawerActions,
                         )
                     }
                 }
@@ -663,20 +703,19 @@ class HomeStatesScreenshotTest {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     Box {
                         ConfigDrawer(
-                            profiles = listOf(nl, de, fi, solo, sg, jp),
-                            groups = listOf(group, home, sub),
-                            activeProfileId = "nl",
-                            probes = mapOf(
-                                "nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true),
-                                "de" to ProfileProbe(tcpMs = 51, reachable = true),
-                                "fi" to ProfileProbe(tcpMs = null, reachable = false),
-                                "sg" to ProfileProbe(tcpMs = 64, reachable = true),
-                                "jp" to ProfileProbe(tcpMs = 91, reachable = true),
+                            DrawerCatalog(
+                                listOf(nl, de, fi, solo, sg, jp),
+                                groups = listOf(group, home, sub),
+                                activeProfileId = "nl",
+                                probes = mapOf(
+                                    "nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true),
+                                    "de" to ProfileProbe(tcpMs = 51, reachable = true),
+                                    "fi" to ProfileProbe(tcpMs = null, reachable = false),
+                                    "sg" to ProfileProbe(tcpMs = 64, reachable = true),
+                                    "jp" to ProfileProbe(tcpMs = 91, reachable = true),
+                                ),
                             ),
-                            actions = DrawerActions(
-                                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
-                                { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }
-                            ),
+                            actions = idleDrawerActions,
                         )
                     }
                 }

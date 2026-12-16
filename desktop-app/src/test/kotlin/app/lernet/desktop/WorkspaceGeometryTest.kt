@@ -74,55 +74,7 @@ class WorkspaceGeometryTest {
         )
         try {
             for (width in listOf(690, 1280)) {
-                val scene = ImageComposeScene(width, 870, Density(1f)) {
-                    MaterialTheme(colorScheme = desktopColors) {
-                        DesktopScreen(
-                            controller, {}, {}, preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)),
-                            reducedMotion = true
-                        )
-                    }
-                }
-                var elapsed = 0L
-                fun frames() {
-                    repeat(6) {
-                        elapsed += 64_000_000L
-                        scene.render(elapsed).close()
-                    }
-                }
-                fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
-                fun tagged(tag: String) = scene.semanticsOwners.flatMap { walk(it.rootSemanticsNode) }
-                    .firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
-                fun tap(tag: String, fraction: Float) {
-                    val rect = requireNotNull(tagged(tag)) { tag }.boundsInRoot
-                    val position = Offset(rect.left + rect.width * fraction, rect.center.y)
-                    scene.sendPointerEvent(PointerEventType.Press, position, buttons = PointerButtons(isPrimaryPressed = true))
-                    scene.sendPointerEvent(PointerEventType.Release, position)
-                    frames()
-                }
-                try {
-                    frames()
-                    for ((x, next) in listOf(.25f to "b", .75f to "a")) {
-                        tap("home_profile_details", x)
-                        assertNotNull("cassette details opened at $width / $x", tagged("cassette_inspection"))
-                        assertNull(tagged("cancel_cassette_selection"))
-                        requireNotNull(
-                            tagged("cassette_close")
-                        ).config[SemanticsActions.OnClick].action!!.invoke()
-                        frames()
-                        assertNull(tagged("cassette_inspection"))
-                        tap("home_profile_change", .5f)
-                        assertNotNull("eject opened chooser at $width", tagged("cancel_cassette_selection"))
-                        assertFalse(
-                            "search stays inactive",
-                            requireNotNull(tagged("library_search")).config.getOrNull(SemanticsProperties.Focused) == true
-                        )
-                        tap("library_profile_$next", .4f)
-                        assertEquals(next, controller.state.value.saved.selectedProfileId)
-                        assertNull(tagged("cancel_cassette_selection"))
-                    }
-                } finally {
-                    scene.close()
-                }
+                verifyChooser(controller, width)
             }
         } finally {
             controller.close()
@@ -153,107 +105,7 @@ class WorkspaceGeometryTest {
             )
             for ((width, expectedLeft) in shelves) {
                 for (scale in listOf(1f, 1.5f)) {
-                    // Work areas above the taskbar, with room for the native window frame.
-                    val height = when (width) {
-                        736 -> 472
-                        1061 -> 513
-                        else -> 840
-                    }
-                    val scene = ImageComposeScene(width, height, Density(1f, scale), content = {
-                        MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
-                            Surface {
-                                DesktopScreen(
-                                    controller, {}, {}, showSidebarBrand = false, reducedMotion = true,
-                                    preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)),
-                                    topChrome = { DesktopModeTabs(false, {}, WorkspaceStatus("Отключено"), true, showBrand = true) }
-                                )
-                            }
-                        }
-                    })
-                    try {
-                        repeat(4) { scene.render(it * 300_000_000L).close() }
-                        fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
-                        val nodes = scene.semanticsOwners.flatMap { walk(it.rootSemanticsNode) }
-                        fun bounds(tag: String) = nodes.firstOrNull {
-                            it.config.getOrNull(SemanticsProperties.TestTag) == tag
-                        }?.boundsInRoot
-                        val header = requireNotNull(bounds("workspace_header"))
-                        val settings = requireNotNull(bounds("top_settings"))
-                        val library = bounds("workspace_library")
-                        val inspector = bounds("workspace_inspector")
-                        val expectedRight = if (width >= 1140) (width * .19f).coerceIn(228f, 280f) else 0f
-                        assertEquals("$width left", expectedLeft, library?.width ?: 0f, 1f)
-                        assertEquals("$width right", expectedRight, inspector?.width ?: 0f, 1f)
-                        assertEquals(bounds("library_grip")?.right ?: 0f, header.left, 1f)
-                        if (library != null) assertEquals(library.right, requireNotNull(bounds("library_grip")).left, 1f)
-                        assertEquals(bounds("inspector_grip")?.left ?: width.toFloat(), header.right, 1f)
-                        if (inspector != null) assertEquals(inspector.left, requireNotNull(bounds("inspector_grip")).right, 1f)
-                        assertTrue("settings gutter at $width / $scale", header.right - settings.right >= 8f)
-                        assertTrue(header.bottom - settings.bottom >= 4f)
-                        val socket = requireNotNull(bounds("console_socket"))
-                        val console = requireNotNull(bounds("home_center"))
-                        val expectedDiameter = if (height < 600) {
-                            128f
-                        } else if (console.width >= 566 * scale) {
-                            (console.width * .25f).coerceIn(145f, 190f)
-                        } else {
-                            (console.width * .31f).coerceIn(91f, 128f)
-                        }
-                        assertEquals("power fits the faceplate at $width / $scale", expectedDiameter, socket.height, 1f)
-                        assertEquals("the button is round at $width / $scale", socket.height, socket.width, 1f)
-                        val footer = requireNotNull(bounds("workspace_footer"))
-                        assertTrue("navigation at $width: $footer", footer.bottom <= height && footer.height >= 48f)
-                        assertTrue("header at $width: $header", header.top >= 0f && header.bottom < footer.top)
-                        assertTrue("visible socket at $width / $scale: $socket", socket.top >= header.bottom && socket.bottom <= footer.top)
-                        if (height < 600 && scale > 1f) {
-                            val name = "windows-work-area-$width-150.png"
-                            val directory = Files.createDirectories(Path.of("build/ux-states"))
-                            scene.render(1_260_000_000L).use { frame ->
-                                frame.encodeToData(EncodedImageFormat.PNG)!!.use { Files.write(directory.resolve(name), it.bytes) }
-                            }
-                            recordFrame(name, scene)
-                        }
-                        val keys = listOf("top_profiles", "top_routes", "top_diagnostics").map { requireNotNull(bounds(it)) }
-                        keys.forEach { key ->
-                            assertTrue("navigation hit area at $width / $scale: $key", key.height >= 48f)
-                            assertTrue(key.top >= footer.top && key.bottom <= footer.bottom)
-                            assertEquals(keys.first().width, key.width, 1f)
-                        }
-                        if (width == 1280) {
-                            val frame = scene.render(1_300_000_000L).use { image ->
-                                image.encodeToData(EncodedImageFormat.PNG)!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
-                            }
-                            for (label in listOf("Добавить конфиг или папку", "Проверить все конфиги")) {
-                                val cap = nodes.first { label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
-                                assertCentredInk(frame, cap, label)
-                            }
-                        }
-                        if (width == 1280 && scale == 1f) {
-                            val console = requireNotNull(bounds("home_center"))
-                            val cassette = requireNotNull(bounds("home_profile_line"))
-                            assertTrue("cassette inside the deck at $width", cassette.left > console.left && cassette.right < console.right)
-                            if (console.width >= 580f) {
-                                assertTrue("socket occupies the left bay", socket.left >= console.left && socket.right < cassette.left)
-                                assertTrue(
-                                    "cassette and socket share a row",
-                                    cassette.top <= socket.bottom && socket.top <= cassette.bottom
-                                )
-                            } else {
-                                assertEquals("power shares the deck centre", console.center.x, socket.center.x, 1f)
-                                assertEquals("cassette shares the deck centre", console.center.x, cassette.center.x, 1f)
-                                assertTrue("deck extends below the socket", cassette.top > socket.bottom)
-                            }
-                        }
-                        if (library != null) {
-                            val search = requireNotNull(bounds("library_search"))
-                            val row = requireNotNull(bounds("library_profile_a"))
-                            assertTrue(search.left - library.left >= 9f && library.right - search.right >= 9f)
-                            assertTrue(row.top - search.bottom >= 10f)
-                            assertTrue(search.height >= 37f)
-                        }
-                    } finally {
-                        scene.close()
-                    }
+                    verifyLayout(controller, width, scale, expectedLeft)
                 }
             }
         } finally {
@@ -275,5 +127,193 @@ class WorkspaceGeometryTest {
         assertEquals(label, cap.center.x, centreX, 1f)
         // The recess below an unpressed cap is two pixels deeper than the lip above.
         assertEquals(label, cap.center.y - 1f, centreY, 1f)
+    }
+
+    private fun verifyChooser(controller: DesktopController, width: Int) {
+        val scene = ImageComposeScene(width, 870, Density(1f)) {
+            MaterialTheme(colorScheme = desktopColors) {
+                DesktopScreen(
+                    controller,
+                    DesktopNavigation({}, onOpenNetwork = {}),
+                    preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)),
+                    appearance = DesktopAppearance(reducedMotion = true),
+                )
+            }
+        }
+        var elapsed = 0L
+        fun frames() {
+            repeat(6) {
+                elapsed += 64_000_000L
+                scene.render(elapsed).close()
+            }
+        }
+        fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
+        fun tagged(tag: String) = scene.semanticsOwners.flatMap { walk(it.rootSemanticsNode) }
+            .firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+        fun tap(tag: String, fraction: Float) {
+            val rect = requireNotNull(tagged(tag)) { tag }.boundsInRoot
+            val position = Offset(rect.left + rect.width * fraction, rect.center.y)
+            scene.sendPointerEvent(PointerEventType.Press, position, buttons = PointerButtons(isPrimaryPressed = true))
+            scene.sendPointerEvent(PointerEventType.Release, position)
+            frames()
+        }
+        try {
+            frames()
+            for ((x, next) in listOf(.25f to "b", .75f to "a")) {
+                tap("home_profile_details", x)
+                assertNotNull("cassette details opened at $width / $x", tagged("cassette_inspection"))
+                assertNull(tagged("cancel_cassette_selection"))
+                requireNotNull(
+                    tagged("cassette_close")
+                ).config[SemanticsActions.OnClick].action!!.invoke()
+                frames()
+                assertNull(tagged("cassette_inspection"))
+                tap("home_profile_change", .5f)
+                assertNotNull("eject opened chooser at $width", tagged("cancel_cassette_selection"))
+                assertFalse(
+                    "search stays inactive",
+                    requireNotNull(tagged("library_search")).config.getOrNull(SemanticsProperties.Focused) == true
+                )
+                tap("library_profile_$next", .4f)
+                assertEquals(next, controller.state.value.saved.selectedProfileId)
+                assertNull(tagged("cancel_cassette_selection"))
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun verifyLayout(controller: DesktopController, width: Int, scale: Float, expectedLeft: Float) {
+        // Work areas above the taskbar, with room for the native window frame.
+        val height = when (width) {
+            736 -> 472
+            1061 -> 513
+            else -> 840
+        }
+        val scene = ImageComposeScene(width, height, Density(1f, scale), content = {
+            MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                Surface {
+                    DesktopScreen(
+                        controller,
+                        DesktopNavigation({}, onOpenNetwork = {}),
+                        preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)),
+                        appearance = DesktopAppearance(
+                            reducedMotion = true,
+                            showSidebarBrand = false,
+                            topChrome = { DesktopModeTabs(false, {}, WorkspaceStatus("Отключено"), true, showBrand = true) },
+                        ),
+                    )
+                }
+            }
+        })
+        try {
+            repeat(4) { scene.render(it * 300_000_000L).close() }
+            fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
+            val nodes = scene.semanticsOwners.flatMap { walk(it.rootSemanticsNode) }
+            val window = WindowReading(nodes, width, height, scale)
+            window.verifyRails(expectedLeft)
+            window.verifyFaceplate()
+            window.verifyShelf()
+            if (height < 600 && scale > 1f) captureSmallWindow(scene, width)
+            if (width == 1280) verifyInk(scene, nodes)
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun captureSmallWindow(scene: ImageComposeScene, width: Int) {
+        val name = "windows-work-area-$width-150.png"
+        val directory = Files.createDirectories(Path.of("build/ux-states"))
+        scene.render(1_260_000_000L).use { frame ->
+            frame.encodeToData(EncodedImageFormat.PNG)!!.use { Files.write(directory.resolve(name), it.bytes) }
+        }
+        recordFrame(name, scene)
+    }
+
+    private fun verifyInk(scene: ImageComposeScene, nodes: List<SemanticsNode>) {
+        val frame = scene.render(1_300_000_000L).use { image ->
+            image.encodeToData(EncodedImageFormat.PNG)!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+        }
+        for (label in listOf("Добавить конфиг или папку", "Проверить все конфиги")) {
+            val cap = nodes.first { label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            assertCentredInk(frame, cap, label)
+        }
+    }
+
+    private class WindowReading(
+        val nodes: List<SemanticsNode>,
+        val width: Int,
+        val height: Int,
+        val scale: Float,
+    ) {
+        fun bounds(tag: String) = nodes.firstOrNull {
+            it.config.getOrNull(SemanticsProperties.TestTag) == tag
+        }?.boundsInRoot
+        val header = requireNotNull(bounds("workspace_header"))
+        val library = bounds("workspace_library")
+
+        fun verifyRails(expectedLeft: Float) {
+            val settings = requireNotNull(bounds("top_settings"))
+            val inspector = bounds("workspace_inspector")
+            val expectedRight = if (width >= 1140) (width * .19f).coerceIn(228f, 280f) else 0f
+            assertEquals("$width left", expectedLeft, library?.width ?: 0f, 1f)
+            assertEquals("$width right", expectedRight, inspector?.width ?: 0f, 1f)
+            assertEquals(bounds("library_grip")?.right ?: 0f, header.left, 1f)
+            if (library != null) assertEquals(library.right, requireNotNull(bounds("library_grip")).left, 1f)
+            assertEquals(bounds("inspector_grip")?.left ?: width.toFloat(), header.right, 1f)
+            if (inspector != null) assertEquals(inspector.left, requireNotNull(bounds("inspector_grip")).right, 1f)
+            assertTrue("settings gutter at $width / $scale", header.right - settings.right >= 8f)
+            assertTrue(header.bottom - settings.bottom >= 4f)
+            val footer = requireNotNull(bounds("workspace_footer"))
+            assertTrue("navigation at $width: $footer", footer.bottom <= height && footer.height >= 48f)
+            assertTrue("header at $width: $header", header.top >= 0f && header.bottom < footer.top)
+            val keys = listOf("top_profiles", "top_routes", "top_diagnostics").map { requireNotNull(bounds(it)) }
+            keys.forEach { key ->
+                assertTrue("navigation hit area at $width / $scale: $key", key.height >= 48f)
+                assertTrue(key.top >= footer.top && key.bottom <= footer.bottom)
+                assertEquals(keys.first().width, key.width, 1f)
+            }
+        }
+
+        fun verifyFaceplate() {
+            val socket = requireNotNull(bounds("console_socket"))
+            val console = requireNotNull(bounds("home_center"))
+            val expectedDiameter = if (height < 600) {
+                128f
+            } else if (console.width >= 566 * scale) {
+                (console.width * .25f).coerceIn(145f, 190f)
+            } else {
+                (console.width * .31f).coerceIn(91f, 128f)
+            }
+            assertEquals("power fits the faceplate at $width / $scale", expectedDiameter, socket.height, 1f)
+            assertEquals("the button is round at $width / $scale", socket.height, socket.width, 1f)
+            val footer = requireNotNull(bounds("workspace_footer"))
+            assertTrue("visible socket at $width / $scale: $socket", socket.top >= header.bottom && socket.bottom <= footer.top)
+            if (width == 1280 && scale == 1f) {
+                val cassette = requireNotNull(bounds("home_profile_line"))
+                assertTrue("cassette inside the deck at $width", cassette.left > console.left && cassette.right < console.right)
+                if (console.width >= 580f) {
+                    assertTrue("socket occupies the left bay", socket.left >= console.left && socket.right < cassette.left)
+                    assertTrue(
+                        "cassette and socket share a row",
+                        cassette.top <= socket.bottom && socket.top <= cassette.bottom
+                    )
+                } else {
+                    assertEquals("power shares the deck centre", console.center.x, socket.center.x, 1f)
+                    assertEquals("cassette shares the deck centre", console.center.x, cassette.center.x, 1f)
+                    assertTrue("deck extends below the socket", cassette.top > socket.bottom)
+                }
+            }
+        }
+
+        fun verifyShelf() {
+            if (library != null) {
+                val search = requireNotNull(bounds("library_search"))
+                val row = requireNotNull(bounds("library_profile_a"))
+                assertTrue(search.left - library.left >= 9f && library.right - search.right >= 9f)
+                assertTrue(row.top - search.bottom >= 10f)
+                assertTrue(search.height >= 37f)
+            }
+        }
     }
 }

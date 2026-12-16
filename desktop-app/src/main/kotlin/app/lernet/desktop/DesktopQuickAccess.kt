@@ -29,7 +29,6 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import app.lernet.engine.policy.EdgeLight
-import app.lernet.engine.policy.EdgeLink
 import app.lernet.engine.policy.QuickSwitch
 import app.lernet.engine.policy.edgeLights
 import app.lernet.ui.controls.BoostSession
@@ -38,6 +37,7 @@ import app.lernet.ui.controls.InstrumentAppearance
 import app.lernet.ui.controls.InstrumentShapes
 import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.QuickConnectionPanel
+import app.lernet.ui.controls.QuickPanelActions
 import app.lernet.ui.controls.QuickPanelReading
 import app.lernet.ui.controls.QuickSource
 import app.lernet.ui.controls.rememberQuickModeGate
@@ -48,18 +48,16 @@ import kotlinx.coroutines.withContext
 internal fun DesktopQuickAccess(
     ui: DesktopUiState,
     controller: DesktopController,
-    status: String,
-    expert: Boolean,
-    link: EdgeLink,
+    reading: DesktopQuickReading,
     quick: Boolean,
     open: () -> Unit,
     close: () -> Unit,
-    exits: () -> Unit
+    exits: () -> Unit,
 ) {
     val position = WindowPosition.Aligned(Alignment.CenterStart)
-    val latestLink = rememberUpdatedState(link)
+    val latestLink = rememberUpdatedState(reading.link)
     val latestReduced = rememberUpdatedState(ui.saved.reduceMotion)
-    val light by key(ui.saved.edgeAlert, expert) {
+    val light by key(ui.saved.edgeAlert, reading.expert) {
         produceState(EdgeLight.Hidden) {
             if (ui.saved.edgeAlert) {
                 edgeLights(
@@ -70,7 +68,7 @@ internal fun DesktopQuickAccess(
         }
     }
     val scope = rememberCoroutineScope()
-    val switch = remember(controller, expert) { QuickSwitch(scope) }
+    val switch = remember(controller, reading.expert) { QuickSwitch(scope) }
     LaunchedEffect(quick, switch) { switch.clearFinished() }
     if (light.visible && !quick) {
         Window(
@@ -78,7 +76,7 @@ internal fun DesktopQuickAccess(
             title = "${DesktopStore.windowLabel} · связь", transparent = true, undecorated = true, resizable = false,
             focusable = false, alwaysOnTop = true, state = rememberWindowState(position = position, width = 48.dp, height = 58.dp)
         ) {
-            EdgeMarker(status, light, open)
+            EdgeMarker(reading.status, light, open)
         }
     }
     if (quick) {
@@ -86,7 +84,7 @@ internal fun DesktopQuickAccess(
             close, title = "${DesktopStore.windowLabel} · состояние", alwaysOnTop = true, resizable = true,
             state = DesktopWindowSize.QUICK.rememberState(position)
         ) {
-            DesktopQuickPanel(ui, controller, status, expert, link, switch, close, exits)
+            DesktopQuickPanel(ui, controller, reading, switch, close, exits)
         }
     }
 }
@@ -95,16 +93,14 @@ internal fun DesktopQuickAccess(
 internal fun DesktopQuickPanel(
     ui: DesktopUiState,
     controller: DesktopController,
-    status: String,
-    expert: Boolean,
-    link: EdgeLink,
+    reading: DesktopQuickReading,
     switch: QuickSwitch,
     close: () -> Unit,
-    exits: () -> Unit
+    exits: () -> Unit,
 ) {
     MaterialTheme(colorScheme = LightGuide.scheme, typography = desktopTypography, shapes = InstrumentShapes) {
         val saved = ui.saved
-        val member = controller.runningProfileId() ?: saved.selectedProfileId
+        val member = controller.liveSession.runningProfileId() ?: saved.selectedProfileId
         val labels = remember(saved.profiles, saved.groups) { saved.libraryLabels() }
         val sources = remember(labels, member, saved.selectedFolderId) {
             val occupied = saved.profiles.mapNotNullTo(hashSetOf()) { it.groupId }
@@ -121,32 +117,35 @@ internal fun DesktopQuickPanel(
         val path by controller.pathReading.collectAsState()
         val boost by controller.boostRuntime.activity.collectAsState()
         val tunnel by controller.tunnel.state.collectAsState()
-        val session = BoostSession(saved.selectedFolderId, ui.vpnStatus(tunnel), expert)
+        val session = BoostSession(saved.selectedFolderId, ui.vpnStatus(tunnel), reading.expert)
         InstrumentAppearance(saved.interfaceScale, saved.reduceMotion) {
             Box(Modifier.fillMaxSize().background(LightGuide.background)) {
-                val review = rememberQuickModeGate(switch, expert)
+                val review = rememberQuickModeGate(switch, reading.expert)
                 val panel = QuickPanelReading(
-                    status = status.removePrefix("LerNET · "),
-                    detail = if (expert) null else ui.connectionError?.message,
-                    active = if (expert) null else labels.standaloneProfiles[member],
-                    link = link,
+                    status = reading.status.removePrefix("LerNET · "),
+                    detail = if (reading.expert) null else ui.connectionError?.message,
+                    active = if (reading.expert) null else labels.standaloneProfiles[member],
+                    link = reading.link,
                     feedback = feedback,
                     path = path,
                     boostSummary = session.quickSummary(boost),
                 )
                 QuickConnectionPanel(
-                    panel, sources,
-                    pick = { row ->
-                        switch.pick(row.standalone(labels), row.id, row.folder) {
-                            withContext(Dispatchers.IO) {
-                                controller.quickSelect(row.id, row.folder, review, saved)
+                    panel,
+                    sources,
+                    QuickPanelActions(
+                        pick = { row ->
+                            switch.pick(row.standalone(labels), row.id, row.folder) {
+                                withContext(Dispatchers.IO) {
+                                    controller.choices.quickSelect(row.id, row.folder, review, saved)
+                                }
                             }
-                        }
-                    },
-                    close = close,
-                    expertExits = if (expert) exits else null,
+                        },
+                        close = close,
+                        expertExits = if (reading.expert) exits else null,
+                        checkPath = controller::checkPathNow,
+                    ),
                     modifier = Modifier.fillMaxSize(),
-                    checkPath = controller::checkPathNow,
                 )
             }
         }

@@ -56,8 +56,7 @@ object LocalProxyHttp {
         val line = StringBuilder()
         while (line.length < 256) {
             val next = input.read()
-            if (next == -1) break
-            if (next == '\n'.code) break
+            if (next == -1 || next == '\n'.code) break
             if (next != '\r'.code) line.append(next.toChar())
         }
         return line.toString()

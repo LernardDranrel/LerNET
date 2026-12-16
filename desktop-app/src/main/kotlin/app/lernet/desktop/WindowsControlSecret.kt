@@ -1,6 +1,9 @@
 package app.lernet.desktop
 
 import app.lernet.desktop.protection.WindowsProtectionService
+import app.lernet.desktop.win32.Advapi32
+import app.lernet.desktop.win32.Kernel32
+import app.lernet.desktop.win32.WindowsGrants
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
@@ -8,7 +11,6 @@ import com.sun.jna.Structure
 import com.sun.jna.WString
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
-import com.sun.jna.win32.StdCallLibrary
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -72,27 +74,9 @@ internal object ControlSecretPolicy {
         if (owner !in setOf("BA", "S-1-5-32-544")) return false
         val dacl = Regex("D:([^()]*)((?:\\([^)]*\\))+)(?=S:|$)").find(descriptor) ?: return false
         if (dacl.groupValues[1] != "P") return false
-        val entries = Regex("\\(([^()]*)\\)").findAll(dacl.groupValues[2]).map { it.groupValues[1].split(';') }.toList()
-        if (entries.size != 2) return false
-        val principals = mutableSetOf<String>()
-        return entries.all { fields ->
-            if (fields.size != 6 ||
-                fields[0] != "A" ||
-                fields[1] != (if (directory) "OICI" else "") ||
-                fields[2] !in setOf("FA", "0X1F01FF") ||
-                fields[3].isNotEmpty() ||
-                fields[4].isNotEmpty()
-            ) {
-                return@all false
-            }
-            val principal = when (fields[5]) {
-                "BA", "S-1-5-32-544" -> "BA"
-                "SY", "S-1-5-18" -> "SY"
-                else -> return@all false
-            }
-            principals.add(principal)
-        } &&
-            principals == setOf("BA", "SY")
+        val rights = WindowsGrants.read(dacl.groupValues[2], if (directory) "OICI" else "")
+        val full = setOf("FA", "0X1F01FF")
+        return rights.size == 2 && rights["BA"] in full && rights["SY"] in full
     }
 }
 
@@ -148,30 +132,5 @@ private fun verifyControlSecurity(path: Path, directory: Boolean) {
     }
 }
 
-private val controlSecretAdvapi by lazy { Native.load("advapi32", ControlSecretAdvapi::class.java) }
-private val controlSecretKernel by lazy { Native.load("kernel32", ControlSecretKernel::class.java) }
-
-private interface ControlSecretAdvapi : StdCallLibrary {
-    fun ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        text: WString,
-        revision: Int,
-        descriptor: PointerByReference,
-        size: Pointer?,
-    ): Int
-    fun GetFileSecurityW(path: WString, information: Int, descriptor: Pointer?, size: Int, needed: IntByReference): Int
-    fun ConvertSecurityDescriptorToStringSecurityDescriptorW(
-        descriptor: Pointer,
-        revision: Int,
-        information: Int,
-        text: PointerByReference,
-        size: Pointer?,
-    ): Int
-}
-
-private interface ControlSecretKernel : StdCallLibrary {
-    fun CreateDirectoryW(path: WString, attributes: Pointer): Int
-    fun CreateFileW(path: WString, access: Int, share: Int, attributes: Pointer, disposition: Int, flags: Int, template: Pointer?): Pointer?
-    fun WriteFile(handle: Pointer, bytes: ByteArray, size: Int, written: IntByReference, overlapped: Pointer?): Int
-    fun CloseHandle(handle: Pointer): Int
-    fun LocalFree(value: Pointer): Pointer?
-}
+private val controlSecretAdvapi: Advapi32 get() = Advapi32.INSTANCE
+private val controlSecretKernel: Kernel32 get() = Kernel32.INSTANCE

@@ -30,27 +30,39 @@ import org.junit.Test
 @OptIn(ExperimentalComposeUiApi::class)
 class LibraryGestureTest {
     @Test fun smallMovementsDoNotReparentAndTheSameShelfWorksInBothModes() {
-        val store = DesktopStore(Files.createTempDirectory("lernet-library-input"))
-        fun profile(id: String, folder: String?) = StoredProfile(id, id, "JSON", emptyList(), "", groupId = folder)
-        val seed = listOf(profile("a", "work"), profile("b", "work"), profile("c", "home"), profile("loose", null))
-        store.save(
-            StoredState(
-                profiles = seed, groups = listOf(StoredGroup("work", "Работа"), StoredGroup("home", "Дом")),
-                selectedProfileId = "b", mode = "PROXY", autostart = false
+        ShelfFixture().use {
+            it.checkSelectionAndDrag()
+            it.checkFolderAndImport()
+            it.checkFilterAcrossModes()
+        }
+    }
+
+    private class ShelfFixture : AutoCloseable {
+        private val store = DesktopStore(Files.createTempDirectory("lernet-library-input"))
+        private fun profile(id: String, folder: String?) = StoredProfile(id, id, "JSON", emptyList(), "", groupId = folder)
+        private val seed = listOf(profile("a", "work"), profile("b", "work"), profile("c", "home"), profile("loose", null))
+
+        init {
+            store.save(
+                StoredState(
+                    profiles = seed, groups = listOf(StoredGroup("work", "Работа"), StoredGroup("home", "Дом")),
+                    selectedProfileId = "b", mode = "PROXY", autostart = false
+                )
             )
-        )
-        val controller = DesktopController(
+        }
+
+        private val controller = DesktopController(
             store,
             SimpleTunnelGuard(
                 { error("Unexpected firewall access") },
                 { error("Unexpected adapter access") }, { error("Unexpected DHCP access") }
             )
         )
-        val normalized = controller.state.value.saved.profiles
-        val expert = mutableStateOf(true)
-        val inspected = mutableListOf<String>()
-        val shelf = DesktopShelfView()
-        val scene = ImageComposeScene(320, 920, Density(1f), content = {
+        private val normalized = controller.state.value.saved.profiles
+        private val expert = mutableStateOf(true)
+        private val inspected = mutableListOf<String>()
+        private val shelf = DesktopShelfView()
+        private val scene = ImageComposeScene(320, 920, Density(1f), content = {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
                 Box(Modifier.fillMaxSize()) {
                     if (expert.value) {
@@ -58,47 +70,60 @@ class LibraryGestureTest {
                     } else {
                         val ui by controller.state.collectAsState()
                         ConfigList(
-                            ui.saved, TunnelSnapshot(TunnelStatus.STOPPED), emptyMap(), controller,
-                            onImport = {}, onGroupRoutes = {}, onExportGroup = {}, onSelect = {}, shelfView = shelf
+                            DesktopShelfSource(
+                                ui.saved,
+                                tunnel = TunnelSnapshot(TunnelStatus.STOPPED),
+                                probes = emptyMap(),
+                            ),
+                            controller,
+                            commands = ShelfCommands(
+                                onImport = {},
+                                onGroupRoutes = {},
+                                onExportGroup = {},
+                                onSelect = {},
+                            ),
+                            shelfView = shelf,
                         ) {}
                     }
                 }
             }
         })
-        try {
-            var time = 0L
-            fun render() {
-                time += 35
-                scene.render(time * 1_000_000L).close()
-            }
-            fun nodes(): List<SemanticsNode> {
-                fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
-                return scene.semanticsOwners.flatMap { walk(it.rootSemanticsNode) }
-            }
-            fun tag(key: String) = requireNotNull(nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == key }) { key }
-            fun hasText(node: SemanticsNode, value: String) =
-                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == value }
-            fun act(node: SemanticsNode) {
-                assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
-                repeat(5) { render() }
-            }
-            fun press(type: PointerEventType, at: Offset, down: Boolean = false) {
-                time += 17
-                scene.sendPointerEvent(type, at, timeMillis = time, buttons = PointerButtons(isPrimaryPressed = down))
-                render()
-            }
-            fun begin(): Offset {
-                val point = tag("library_profile_a").boundsInRoot.center
-                press(PointerEventType.Move, point)
-                press(PointerEventType.Press, point, true)
-                return point
-            }
-            fun drop(end: Offset) {
-                press(PointerEventType.Move, end, true)
-                press(PointerEventType.Release, end)
-                repeat(4) { render() }
-            }
-            fun folder() = store.load().profiles.first { it.id == "a" }.groupId
+        private var time = 0L
+        private fun render() {
+            time += 35
+            scene.render(time * 1_000_000L).close()
+        }
+        private fun nodes(): List<SemanticsNode> {
+            fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
+            return scene.semanticsOwners.flatMap { walk(it.rootSemanticsNode) }
+        }
+        private fun tag(key: String) =
+            requireNotNull(nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == key }) { key }
+        private fun hasText(node: SemanticsNode, value: String) =
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == value }
+        private fun act(node: SemanticsNode) {
+            assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
+            repeat(5) { render() }
+        }
+        private fun press(type: PointerEventType, at: Offset, down: Boolean = false) {
+            time += 17
+            scene.sendPointerEvent(type, at, timeMillis = time, buttons = PointerButtons(isPrimaryPressed = down))
+            render()
+        }
+        private fun begin(): Offset {
+            val point = tag("library_profile_a").boundsInRoot.center
+            press(PointerEventType.Move, point)
+            press(PointerEventType.Press, point, true)
+            return point
+        }
+        private fun drop(end: Offset) {
+            press(PointerEventType.Move, end, true)
+            press(PointerEventType.Release, end)
+            repeat(4) { render() }
+        }
+        private fun folder() = store.load().profiles.first { it.id == "a" }.groupId
+
+        fun checkSelectionAndDrag() {
             repeat(6) { render() }
             assertEquals(false, tag("library_profile_b").config[SemanticsProperties.Selected])
             expert.value = false
@@ -142,15 +167,19 @@ class LibraryGestureTest {
             assertNull(folder())
             assertEquals("b", store.load().selectedProfileId)
             val snapshot = store.load().profiles
-            controller.dropProfile("a", "missing", null, false)
-            controller.dropProfile("a", "a", "work", true)
-            controller.dropProfile("a", "loose", "work", false)
+            controller.library.dropProfile("a", "missing", null, false)
+            controller.library.dropProfile("a", "a", "work", true)
+            controller.library.dropProfile("a", "loose", "work", false)
             assertEquals(snapshot, store.load().profiles)
-            fun addMenu() = act(
-                nodes().first {
-                    "Добавить конфиг или папку" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-                }
-            )
+        }
+
+        private fun addMenu() = act(
+            nodes().first {
+                "Добавить конфиг или папку" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            }
+        )
+
+        fun checkFolderAndImport() {
             addMenu()
             act(nodes().first { hasText(it, "Создать папку") })
             val field = tag("library_rename_input")
@@ -184,6 +213,9 @@ class LibraryGestureTest {
                 }
             }
             assertEquals(seed.size + 1, store.load().profiles.size)
+        }
+
+        fun checkFilterAcrossModes() {
             val added = store.load().profiles.single { p -> seed.none { it.id == p.id } }
             expert.value = false
             repeat(5) { render() }
@@ -208,7 +240,9 @@ class LibraryGestureTest {
             act(tag("library_filter_reset"))
             assertNotNull(tag("library_profile_" + added.id))
             assertEquals(TunnelStatus.STOPPED, controller.tunnel.state.value.status)
-        } finally {
+        }
+
+        override fun close() {
             scene.close()
             controller.close()
         }

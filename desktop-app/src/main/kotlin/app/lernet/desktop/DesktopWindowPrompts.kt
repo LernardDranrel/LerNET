@@ -23,10 +23,10 @@ internal fun DesktopWindowPrompts(
 ) {
     DesktopUpdatePrompt(monitor, host, available = visible && foreground && !ui.busy)
     if (!visible) return
-    SubscriptionReviewHost(controller.subscriptionApproval)
+    SubscriptionReviewHost(controller.subscriptions.approval)
     val offer = ui.archive ?: return
-    ArchiveReviewDialog(offer.review, offer.expert, dismiss = { controller.dismissArchive(offer) }) { links, replace ->
-        controller.acceptArchive(offer, links, replace, importWorkspace)
+    ArchiveReviewDialog(offer.review, offer.expert, dismiss = { controller.archives.dismiss(offer) }) { links, replace ->
+        controller.archives.accept(offer, links, replace, importWorkspace)
     }
 }
 

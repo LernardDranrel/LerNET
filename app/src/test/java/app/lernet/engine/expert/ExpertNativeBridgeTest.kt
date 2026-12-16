@@ -1,6 +1,7 @@
 package app.lernet.engine.expert
 
 import app.lernet.engine.policy.ExitPhase
+import app.lernet.engine.policy.ExpertNativeStatusEvidence
 import app.lernet.engine.policy.PolicyControlCapabilities
 import com.google.common.truth.Truth.assertThat
 import org.junit.Assert.assertThrows

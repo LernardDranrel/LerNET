@@ -136,135 +136,157 @@ class WindowsBoxProcess internal constructor(
         val ticket = generation.incrementAndGet()
         desired = true
         mutable.value = TunnelSnapshot(TunnelStatus.STARTING, "Проверяем конфигурацию", attemptId = ticket)
-        thread(name = "lernet-windows-engine", isDaemon = true) {
-            var configFile: Path? = null
-            var lastProcess: Process? = null
+        thread(name = "lernet-windows-engine", isDaemon = true) { LaunchAttempt(ticket, launch).run() }
+        ticket
+    }
+
+    /** The worker owns just this launch's file and output. Shared process ownership changes under processLock. */
+    private inner class LaunchAttempt(private val ticket: Long, private val launch: WindowsLaunchSnapshot) {
+        private val lastFatal = AtomicReference<String?>(null)
+        private val current: Boolean get() = desired && generation.get() == ticket
+
+        fun run() {
+            var file: Path? = null
+            var child: Process? = null
             try {
-                val version = commandOutput(launch.executable, "version")
-                check(version.contains(PINNED_CORE_VERSION)) {
-                    "Нужно ядро $PINNED_CORE_VERSION; найдено: ${version.lineSequence().firstOrNull().orEmpty()}"
-                }
+                checkVersion()
                 Files.createDirectories(directory)
-                // Independent files prevent a cancelled preflight from overwriting a newer launch's configuration.
+                // A cancelled preflight must not overwrite the next launch's configuration.
                 val activeFile = Files.createTempFile(directory, "active-$ticket-", ".json")
-                configFile = activeFile
+                file = activeFile
                 Files.writeString(activeFile, launch.config)
                 checkConfig(launch.executable, activeFile)
-                if (generation.get() != ticket) return@thread
-                // Stop invalidates the ticket under the same lock used for actual process creation.
-                val running = synchronized(processLock) {
-                    if (!desired || generation.get() != ticket) return@thread
-                    mutable.update {
-                        it.copy(
-                            status = TunnelStatus.STARTING,
-                            message = "Запускаем туннель"
-                        )
-                    }
-                    launchRun(launch.executable, activeFile).also {
-                        process = it
-                        lastProcess = it
-                        runningLaunch = launch
-                    }
-                }
-                val lastFatal = AtomicReference<String?>(null)
-                if (!desired || generation.get() != ticket) {
-                    running.destroy()
-                    clearProcess(running)
-                    return@thread
-                }
-                val logReader = thread(name = "lernet-windows-log", isDaemon = true) {
-                    running.inputStream.bufferedReader().useLines { lines ->
-                        val redactor = JournalRedactor()
-                        lines.forEach { raw ->
-                            val line = redactor.record(raw)
-                            if (line.contains("FATAL", ignoreCase = true)) lastFatal.set(line)
-                            if (generation.get() == ticket) runCatching { lineListener?.invoke(line) }
-                            val safeLine = DiagnosticLevels.safeText(line).take(8192)
-                            mutable.update { if (it.attemptId == ticket) it.copy(logs = (it.logs + safeLine).takeLast(400)) else it }
-                            keepJournal { appendJournal(line) }
-                        }
-                    }
-                }
-                if (readinessDelayMs > 0) Thread.sleep(readinessDelayMs)
-                synchronized(processLock) {
-                    if (running.isAlive && desired && generation.get() == ticket && process === running) {
-                        mutable.update {
-                            it.copy(
-                                status = TunnelStatus.RUNNING, message = "Ядро запущено",
-                                runningSinceEpochMs = System.currentTimeMillis()
-                            )
-                        }
-                        lifecycle?.let { listener -> runCatching { listener.coreRunning() } }
-                    }
-                }
-                val code = running.waitFor()
-                logReader.join(1_000)
-                synchronized(processLock) {
-                    val lateStop = process === running && !desired && mutable.value.failure == TunnelFailure.STOP_UNCONFIRMED
-                    clearProcess(running)
-                    if (lateStop) {
-                        mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", failure = null) }
-                        admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "cleanup", "code" to "ok", "stage" to "late_exit")
-                    }
-                    if (!desired || generation.get() != ticket) return@thread
-                    if (isTunPermissionFailure(lastFatal.get())) {
-                        admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(), "session" to ticket.toString())
-                        admit(DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "permission", "session" to ticket.toString())
-                        mutable.update {
-                            it.copy(
-                                status = TunnelStatus.FAILED,
-                                message = "Windows не дала включить VPN. Запустите LerNET от имени администратора " +
-                                    "или выберите режим «Прокси» в настройках.",
-                                failure = TunnelFailure.TUN_PERMISSION
-                            )
-                        }
-                        desired = false
-                        reportLaunchFailure(launch)
-                        return@thread
-                    }
-                    val runId = runCatching {
-                        val started = running.info().startInstant().orElse(null)?.toEpochMilli()
-                        val pid = running.pid()
-                        if (started == null) pid.toString() else "$pid:$started"
-                    }.getOrNull()
-                    admit(
-                        DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(),
-                        "run" to runId, "session" to ticket.toString(),
-                    )
-                    // Plain words as on the phone; the raw core line and exit code stay in the technical journal.
-                    val reason = lastFatal.get()?.let { " · " + CoreFailureWords.title(it) }.orEmpty()
-                    logDiagnostic(
-                        "core exited (code $code)" + lastFatal.get()?.let { ": " + SecretRedactor.redact(it).take(180) }.orEmpty()
-                    )
-                    desired = false
-                    mutable.update {
-                        it.copy(status = TunnelStatus.FAILED, message = "Ядро завершило работу$reason")
-                    }
-                    reportLaunchFailure(launch)
-                }
+                val running = startIfCurrent(activeFile) ?: return
+                child = running
+                monitor(running)
             } catch (error: Exception) {
-                synchronized(processLock) {
-                    if (generation.get() == ticket) {
-                        desired = false
-                        logDiagnostic("Ошибка запуска ядра: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
-                        admit(
-                            DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "failed", "stage" to "core",
-                            "session" to ticket.toString(), "code" to error.javaClass.simpleName
-                        )
-                        mutable.update {
-                            it.copy(
-                                status = TunnelStatus.FAILED,
-                                message = UserText.of(error, "VPN не запустился. Подробности — в журнале.")
-                            )
-                        }
-                        reportLaunchFailure(launch)
-                    }
-                }
+                failed(error)
             } finally {
-                if (lastProcess?.isAlive != true) configFile?.let(Files::deleteIfExists)
+                if (child?.isAlive != true) file?.let(Files::deleteIfExists)
             }
         }
-        ticket
+
+        private fun checkVersion() {
+            val version = commandOutput(launch.executable, "version")
+            check(version.contains(PINNED_CORE_VERSION)) {
+                "Нужно ядро $PINNED_CORE_VERSION; найдено: ${version.lineSequence().firstOrNull().orEmpty()}"
+            }
+        }
+
+        private fun startIfCurrent(file: Path): Process? = synchronized(processLock) {
+            // Stop invalidates the ticket under the same lock used for actual process creation.
+            if (!current) return@synchronized null
+            mutable.update { it.copy(status = TunnelStatus.STARTING, message = "Запускаем туннель") }
+            launchRun(launch.executable, file).also {
+                process = it
+                runningLaunch = launch
+            }
+        }
+
+        private fun monitor(running: Process) {
+            val reader = thread(name = "lernet-windows-log", isDaemon = true) { readOutput(running) }
+            if (current) {
+                if (readinessDelayMs > 0) Thread.sleep(readinessDelayMs)
+                markReady(running)
+            }
+            // Even when stop wins the race with startup, observe the exit before deleting our file.
+            val code = running.waitFor()
+            reader.join(1_000)
+            exited(running, code)
+        }
+
+        private fun readOutput(running: Process) {
+            running.inputStream.bufferedReader().useLines { lines ->
+                val redactor = JournalRedactor()
+                lines.forEach { raw ->
+                    val line = redactor.record(raw)
+                    if (line.contains("FATAL", ignoreCase = true)) lastFatal.set(line)
+                    if (generation.get() == ticket) runCatching { lineListener?.invoke(line) }
+                    val safeLine = DiagnosticLevels.safeText(line).take(8192)
+                    mutable.update { if (it.attemptId == ticket) it.copy(logs = (it.logs + safeLine).takeLast(400)) else it }
+                    keepJournal { appendJournal(line) }
+                }
+            }
+        }
+
+        private fun markReady(running: Process) = synchronized(processLock) {
+            if (running.isAlive && current && process === running) {
+                mutable.update {
+                    it.copy(
+                        status = TunnelStatus.RUNNING, message = "Ядро запущено",
+                        runningSinceEpochMs = System.currentTimeMillis()
+                    )
+                }
+                lifecycle?.let { listener -> runCatching { listener.coreRunning() } }
+            }
+        }
+
+        private fun exited(running: Process, code: Int) = synchronized(processLock) {
+            val lateStop = process === running && !desired && mutable.value.failure == TunnelFailure.STOP_UNCONFIRMED
+            clearProcess(running)
+            if (lateStop) {
+                mutable.update { it.copy(status = TunnelStatus.STOPPED, message = "Отключено", failure = null) }
+                admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "cleanup", "code" to "ok", "stage" to "late_exit")
+            }
+            if (!current) return@synchronized
+            if (isTunPermissionFailure(lastFatal.get())) {
+                permissionDenied(code)
+            } else {
+                unexpectedExit(running, code)
+            }
+            desired = false
+            reportLaunchFailure(launch)
+        }
+
+        private fun permissionDenied(code: Int) {
+            admit(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(), "session" to ticket.toString())
+            admit(DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "permission", "session" to ticket.toString())
+            mutable.update {
+                it.copy(
+                    status = TunnelStatus.FAILED,
+                    message = "Windows не дала включить VPN. Запустите LerNET от имени администратора " +
+                        "или выберите режим «Прокси» в настройках.",
+                    failure = TunnelFailure.TUN_PERMISSION
+                )
+            }
+        }
+
+        private fun unexpectedExit(running: Process, code: Int) {
+            val runId = runCatching {
+                val started = running.info().startInstant().orElse(null)?.toEpochMilli()
+                val pid = running.pid()
+                if (started == null) pid.toString() else "$pid:$started"
+            }.getOrNull()
+            admit(
+                DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to code.toString(),
+                "run" to runId, "session" to ticket.toString(),
+            )
+            // Plain words as on the phone; the raw core line and exit code stay in the technical journal.
+            val reason = lastFatal.get()?.let { " · " + CoreFailureWords.title(it) }.orEmpty()
+            logDiagnostic(
+                "core exited (code $code)" + lastFatal.get()?.let { ": " + SecretRedactor.redact(it).take(180) }.orEmpty()
+            )
+            mutable.update {
+                it.copy(status = TunnelStatus.FAILED, message = "Ядро завершило работу$reason")
+            }
+        }
+
+        private fun failed(error: Exception) = synchronized(processLock) {
+            if (generation.get() != ticket) return@synchronized
+            desired = false
+            logDiagnostic("Ошибка запуска ядра: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+            admit(
+                DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "failed", "stage" to "core",
+                "session" to ticket.toString(), "code" to error.javaClass.simpleName
+            )
+            mutable.update {
+                it.copy(
+                    status = TunnelStatus.FAILED,
+                    message = UserText.of(error, "VPN не запустился. Подробности — в журнале.")
+                )
+            }
+            reportLaunchFailure(launch)
+        }
     }
 
     private fun reportLaunchFailure(launch: WindowsLaunchSnapshot) {

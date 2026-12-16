@@ -80,14 +80,7 @@ fun PolicyParentField(
     RouteParentPicker(node.id, selected, path, editable && !node.otherwise, { rows }) { parent ->
         if (editable) {
             val moved = PolicyEditing.moveBranch(tree, node, parent)
-            val notice = when {
-                node.target == PolicyTarget.Direct && moved.target == PolicyTarget.Block ->
-                    "Родитель запрещает прямой выход. Пока выбран запрет трафика. Можно выбрать VPN или прокси."
-                node.target != moved.target -> "Для защищённой ветки отключён запасной выход напрямую."
-                !node.protected && moved.protected -> "Запрет прямого выхода сохранён. Теперь он действует на самой ветке."
-                else -> null
-            }
-            explanation = notice?.let { moved.target to it }
+            explanation = branchMoveNotice(node, moved)?.let { moved.target to it }
             change(moved)
         }
     }
@@ -96,8 +89,10 @@ fun PolicyParentField(
     }?.let { Text(it.second, style = MaterialTheme.typography.bodySmall, color = LightGuide.warning) }
     if (!node.otherwise) {
         InstrumentCheckLine(
-            "Хранить отдельно от дерева", node.detached, editable,
-            Modifier.testTag("expert_branch_detached")
+            "Хранить отдельно от дерева",
+            node.detached,
+            Modifier.testTag("expert_branch_detached"),
+            enabled = editable,
         ) { detached ->
             if (editable) change(if (detached) node.copy(detached = true) else PolicyEditing.moveBranch(tree, node, node.parentId))
         }
@@ -108,6 +103,14 @@ fun PolicyParentField(
             )
         }
     }
+}
+
+private fun branchMoveNotice(previous: PolicyNode, moved: PolicyNode): String? = when {
+    previous.target == PolicyTarget.Direct && moved.target == PolicyTarget.Block ->
+        "Родитель запрещает прямой выход. Пока выбран запрет трафика. Можно выбрать VPN или прокси."
+    previous.target != moved.target -> "Для защищённой ветки отключён запасной выход напрямую."
+    !previous.protected && moved.protected -> "Запрет прямого выхода сохранён. Теперь он действует на самой ветке."
+    else -> null
 }
 
 data class PolicyOwner(

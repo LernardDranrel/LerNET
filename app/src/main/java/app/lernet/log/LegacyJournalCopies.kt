@@ -3,6 +3,7 @@ package app.lernet.log
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.database.Cursor
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
@@ -41,14 +42,16 @@ internal class OwnJournalDownloads(context: Context) : LegacyJournalCopies {
     override fun list(): List<LegacyCopy> =
         requireNotNull(resolver.query(downloads, columns, scope, arrayOf(directory, owner), null)).use { cursor ->
             buildList {
-                while (cursor.moveToNext()) {
-                    if (cursor.getString(4) != owner || cursor.getString(5) != directory) continue
-                    val name = cursor.getString(1) ?: continue
-                    if (!LegacyJournalCopies.recognized(name) || cursor.isNull(3) || cursor.isNull(2)) continue
-                    add(LegacyCopy(cursor.getLong(0), name, cursor.getLong(2), cursor.getLong(3)))
-                }
+                while (cursor.moveToNext()) cursor.ownedCopy()?.let(::add)
             }.sortedByDescending { it.modifiedSeconds }
         }
+
+    private fun Cursor.ownedCopy(): LegacyCopy? {
+        if (getString(4) != owner || getString(5) != directory) return null
+        val name = getString(1) ?: return null
+        if (!LegacyJournalCopies.recognized(name) || isNull(3) || isNull(2)) return null
+        return LegacyCopy(getLong(0), name, getLong(2), getLong(3))
+    }
 
     override fun remove(selection: Set<LegacyCopy>): Int {
         if (selection.isEmpty()) return 0

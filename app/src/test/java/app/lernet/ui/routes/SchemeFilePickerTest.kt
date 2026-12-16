@@ -29,6 +29,7 @@ import app.lernet.config.transfer.RouteScheme
 import app.lernet.config.transfer.SchemeIssue
 import app.lernet.config.transfer.TransferRule
 import app.lernet.ui.controls.RouteSchemeDialog
+import app.lernet.ui.controls.SchemeTarget
 import app.lernet.ui.theme.LerNetTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -76,7 +77,12 @@ class SchemeFilePickerTest {
         restore.setContent {
             LerNetTheme {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
-                    RouteSchemeDialog("folder", "Офис", emptyList(), false, { doc }, { fail() }, {}) { rememberSchemeFiles(it) }
+                    RouteSchemeDialog(
+                        SchemeTarget("folder", title = "Офис", sources = emptyList(), expert = false),
+                        { doc },
+                        { fail() },
+                        {},
+                    ) { rememberSchemeFiles(it) }
                 }
             }
         }
@@ -119,8 +125,15 @@ class SchemeFilePickerTest {
             LerNetTheme {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
                     RouteSchemeDialog(
-                        "office", "Офис", listOf("home" to "Дом"), false,
-                        { if (it == "home") copy else current }, { imported = it }, {}
+                        SchemeTarget(
+                            "office",
+                            title = "Офис",
+                            sources = listOf("home" to "Дом"),
+                            expert = false,
+                        ),
+                        { if (it == "home") copy else current },
+                        { imported = it },
+                        {},
                     ) { rememberSchemeFiles(it) }
                 }
             }
@@ -176,7 +189,12 @@ class SchemeFilePickerTest {
         ui.setContent {
             LerNetTheme {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                    RouteSchemeDialog("folder", "Офис", emptyList(), false, { source }, { result = it }, {}) { rememberSchemeFiles(it) }
+                    RouteSchemeDialog(
+                        SchemeTarget("folder", title = "Офис", sources = emptyList(), expert = false),
+                        { source },
+                        { result = it },
+                        {},
+                    ) { rememberSchemeFiles(it) }
                 }
             }
         }

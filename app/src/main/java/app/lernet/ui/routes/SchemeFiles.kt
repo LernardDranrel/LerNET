@@ -13,7 +13,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.lernet.config.transfer.RouteScheme
-import app.lernet.ui.PendingDocument
 import app.lernet.ui.controls.SchemeFiles
 import app.lernet.ui.controls.schemeFileError
 import app.lernet.ui.isPickedDocument
@@ -21,8 +20,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-internal class PendingSchemeExport : PendingDocument<ByteArray>()
 
 private const val READING = "read"
 
@@ -40,12 +37,7 @@ internal fun rememberSchemeFiles(finish: (RouteScheme?, String?) -> Unit): Schem
         processing = true
         scope.launch {
             try {
-                val document = withContext(Dispatchers.IO) { work() }
-                done(document, if (writing) "Файл схемы сохранён" else null)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                done(null, error.schemeFileError(writing))
+                processScheme(writing, work) { document, message -> done(document, message) }
             } finally {
                 processing = false
             }
@@ -67,14 +59,10 @@ internal fun rememberSchemeFiles(finish: (RouteScheme?, String?) -> Unit): Schem
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         request?.takeUnless { it == READING }?.let { token ->
             request = null
-            val bytes = export.take(token)
-            when {
-                uri == null -> done(null, null)
-                // Never truncate the selected file after Android has reclaimed the process.
-                bytes == null -> done(null, "Схема не записана. Откройте её заново и повторите выгрузку.")
-                else -> io(true) {
-                    require(uri.isPickedDocument())
-                    requireNotNull(resolver.openOutputStream(uri, "wt")).use { out -> out.write(bytes) }
+            export.deliver(token, uri, done) { destination, bytes ->
+                io(true) {
+                    require(destination.isPickedDocument())
+                    requireNotNull(resolver.openOutputStream(destination, "wt")).use { out -> out.write(bytes) }
                     null
                 }
             }
@@ -95,19 +83,50 @@ internal fun rememberSchemeFiles(finish: (RouteScheme?, String?) -> Unit): Schem
             preparing = true
             scope.launch {
                 try {
-                    val bytes = withContext(Dispatchers.Default) { document.encode().toByteArray(Charsets.UTF_8) }
-                    request = export.stage(bytes)
-                    save.launch("LerNET-route.json")
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    request?.let(export::take)
-                    request = null
-                    done(null, error.schemeFileError(true))
+                    prepareExport(document, export, { request = it }, { save.launch("LerNET-route.json") }) {
+                        done(null, it)
+                    }
                 } finally {
                     preparing = false
                 }
             }
         }
     }, busy = busy())
+}
+
+private suspend fun processScheme(
+    writing: Boolean,
+    work: () -> RouteScheme?,
+    done: (RouteScheme?, String?) -> Unit,
+) {
+    try {
+        val document = withContext(Dispatchers.IO) { work() }
+        done(document, if (writing) "Файл схемы сохранён" else null)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        done(null, error.schemeFileError(writing))
+    }
+}
+
+private suspend fun prepareExport(
+    document: RouteScheme,
+    export: PendingSchemeExport,
+    pending: (String?) -> Unit,
+    launch: () -> Unit,
+    failed: (String) -> Unit,
+) {
+    var token: String? = null
+    try {
+        val bytes = withContext(Dispatchers.Default) { document.encode().toByteArray(Charsets.UTF_8) }
+        token = export.stage(bytes)
+        pending(token)
+        launch()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        token?.let(export::take)
+        pending(null)
+        failed(error.schemeFileError(true))
+    }
 }

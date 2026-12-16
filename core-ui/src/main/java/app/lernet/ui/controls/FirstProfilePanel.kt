@@ -36,18 +36,8 @@ fun FirstProfilePanel(
     leading: (@Composable () -> Unit)? = null,
     fileSlot: @Composable ((String) -> Unit) -> Unit,
 ) {
-    // Imported connection strings may contain credentials. Keep drafts in memory.
-    var input by remember { mutableStateOf("") }
-    var fromFile by remember { mutableStateOf(false) }
-    var revision by remember { mutableLongStateOf(0L) }
-    val version = revision
-    val takeFile: (String) -> Unit = { picked ->
-        if (revision == version) {
-            input = picked
-            fromFile = true
-            revision++
-        }
-    }
+    val draft = remember { FirstImport() }
+    val takeFile = draft.fileReceiver()
     var creating by remember { mutableStateOf(false) }
     val demo = remember { ConnectionTape.demonstration() }
     val deck = remember { JournalTape() }
@@ -62,28 +52,7 @@ fun FirstProfilePanel(
                 modifier = Modifier.testTag("home_no_configs")
             )
             InstrumentPlate(fasteners = true) {
-                val enter: @Composable (Modifier) -> Unit = { width ->
-                    Column(width, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        ImportInput(
-                            input, enabled = true, conceal = fromFile, error = false,
-                            mode = null, change = {
-                                input = it
-                                fromFile = false
-                                revision++
-                            }, first = true
-                        )
-                        LightGuideKey(
-                            "Проверить", {
-                                onImport(input)
-                                input = ""
-                                fromFile = false
-                                revision++
-                            },
-                            Modifier.fillMaxWidth().testTag("first_review"),
-                            enabled = input.isNotBlank(), primary = true
-                        )
-                    }
-                }
+                val enter: @Composable (Modifier) -> Unit = { width -> draft.Input(width, onImport) }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     if (maxWidth >= 540.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -104,7 +73,7 @@ fun FirstProfilePanel(
                     InstrumentAction("Восстановить из архива", onRestore, true, "first_restore"),
                 )
             )
-            if (folderName == null && input.isEmpty()) TapeKey(demo, { deck.open(demo) })
+            if (folderName == null && draft.input.isEmpty()) TapeKey(demo, { deck.open(demo) })
         }
     }
     deck.position?.let { position ->
@@ -122,5 +91,43 @@ fun FirstProfilePanel(
             onCreateFolder(it)
             creating = false
         }
+    }
+}
+
+/** Credentials stay in memory. An outstanding picker cannot replace a newer paste or review. */
+private class FirstImport {
+    var input by mutableStateOf("")
+        private set
+    var fromFile by mutableStateOf(false)
+        private set
+    private var revision by mutableLongStateOf(0L)
+
+    fun fileReceiver(): (String) -> Unit {
+        val version = revision
+        return { picked -> if (revision == version) update(picked, file = true) }
+    }
+
+    fun update(value: String, file: Boolean = false) {
+        input = value
+        fromFile = file
+        revision++
+    }
+}
+
+@Composable
+private fun FirstImport.Input(modifier: Modifier, onImport: (String) -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        ImportInput(
+            input, enabled = true, conceal = fromFile, error = false,
+            mode = null, change = { update(it) }, first = true,
+        )
+        LightGuideKey(
+            "Проверить", {
+                onImport(input)
+                update("")
+            },
+            Modifier.fillMaxWidth().testTag("first_review"),
+            enabled = input.isNotBlank(), primary = true
+        )
     }
 }

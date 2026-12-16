@@ -3,6 +3,7 @@ package app.lernet.desktop
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.engine.LoopbackTls
 import app.lernet.engine.RunMode
+import app.lernet.engine.compile.AssemblyOptions
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.EnginePlatform
 import app.lernet.engine.policy.RecheckJitter
@@ -371,7 +372,7 @@ class WindowsConfigTest {
         store.save(StoredState(profiles = listOf(profile), selectedProfileId = profile.id, mode = "PROXY"))
         val controller = DesktopController(store)
         try {
-            assertThat(controller.prepareVpnElevation(profile)).isTrue()
+            assertThat(controller.modes.prepareVpnElevation(profile)).isTrue()
             val persisted = DesktopStore(directory).load()
             assertThat(persisted.profiles.single().modeOverride).isEqualTo(RunMode.FULL_VPN.name)
             assertThat(DesktopStartup.needsElevation(persisted, elevated = false)).isTrue()
@@ -541,7 +542,10 @@ class WindowsConfigTest {
                 "test", "proxy", "vless",
                 """{"type":"vless","tag":"proxy","server":"example.com","server_port":443,"uuid":"11111111-1111-1111-1111-111111111111"}""",
             ),
-            rules, RunMode.FULL_VPN, "warn", platform = EnginePlatform.WINDOWS,
+            rules,
+            RunMode.FULL_VPN,
+            "warn",
+            options = AssemblyOptions(platform = EnginePlatform.WINDOWS),
         )
         assertThat(config.errors).isEmpty()
         return config.json

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.lernet.routing.policy.PolicyTarget
 import app.lernet.routing.policy.UnavailableFallback
+import app.lernet.ui.controls.DialogLayout
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCheckLine
 import app.lernet.ui.controls.InstrumentCommand
@@ -48,76 +49,15 @@ internal fun WindowsExpertStartDialog(
                 }
             )
         },
-        scroll = rememberScrollState(), viewport = Modifier.heightIn(max = 500.dp),
+        scroll = rememberScrollState(), layout = DialogLayout(viewport = Modifier.heightIn(max = 500.dp)),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!current) {
                     Text(WindowsExpertRequest.CHANGED)
                     return@Column
                 }
-                if (!elevated) {
-                    Text(
-                        "Windows откроет новую копию LerNET с правами администратора. " +
-                            "В ней нужно ещё раз открыть Эксперт и подтвердить включение."
-                    )
-                    if (!request.source.idle) {
-                        Text("Текущее подключение будет остановлено. До включения Эксперта трафик может идти напрямую.")
-                    }
-                } else {
-                    Text("Соединения устройства пойдут по сохранённой схеме «${request.templateName}».")
-                    if (request.draft != request.saved) Text("Изменения в черновике не вступят в силу.")
-                    if (request.keepProfile != null) {
-                        InstrumentCheckLine(
-                            "Сохранить VPN «${request.profileName}» как основной путь", keep,
-                            modifier = Modifier.testTag("expert_start_keep")
-                        ) { keep = it }
-                    }
-                    Text(
-                        if (keep) "В корне схемы сохранится этот конфиг с его правилами." else startPath,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (!request.source.idle) {
-                        Text(
-                            if (request.source.launched != null) {
-                                "LerNET остановит обычное подключение. Если запуск не удастся, попробует вернуть его."
-                            } else {
-                                "LerNET отменит подключение в обычном режиме."
-                            }
-                        )
-                    }
-                }
-                if (snapshot == null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        Text("Читаем текущие пути Windows…")
-                    }
-                } else {
-                    Text(
-                        if (snapshot.complete) {
-                            "Сетевые настройки прочитаны"
-                        } else {
-                            "Часть сетевых сведений недоступна"
-                        },
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Снимок Windows не проверяет доступ в интернет. Отсутствие пути IPv6 допустимо.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    var details by remember(request, snapshot.checkedAtMs) { mutableStateOf(false) }
-                    InstrumentAuxKey(onClick = { details = !details }, modifier = Modifier.testTag("expert_start_details")) {
-                        Text(if (details) "Скрыть подробности ▴" else "Маршруты и ограничения ▾")
-                    }
-                    if (details) {
-                        snapshot.facts.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        snapshot.warnings.forEach {
-                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+                StartDetails(request, elevated, startPath, keep) { keep = it }
+                PreflightReading(request, snapshot)
             }
         },
         confirmButton = {
@@ -160,4 +100,81 @@ internal fun WindowsExpertRequest.defaultPath(): String {
     if (path == null) return "Не удалось определить основной путь. Проверьте корень схемы."
     return "Основной путь — $path." +
         if (fallback == UnavailableFallback.DIRECT) " Если выход недоступен, разрешён прямой доступ." else ""
+}
+
+@Composable
+private fun StartDetails(
+    request: WindowsExpertRequest,
+    elevated: Boolean,
+    startPath: String,
+    keep: Boolean,
+    update: (Boolean) -> Unit,
+) {
+    if (!elevated) {
+        Text(
+            "Windows откроет новую копию LerNET с правами администратора. " +
+                "В ней нужно ещё раз открыть Эксперт и подтвердить включение."
+        )
+        if (!request.source.idle) {
+            Text("Текущее подключение будет остановлено. До включения Эксперта трафик может идти напрямую.")
+        }
+    } else {
+        Text("Соединения устройства пойдут по сохранённой схеме «${request.templateName}».")
+        if (request.draft != request.saved) Text("Изменения в черновике не вступят в силу.")
+        if (request.keepProfile != null) {
+            InstrumentCheckLine(
+                "Сохранить VPN «${request.profileName}» как основной путь", keep,
+                modifier = Modifier.testTag("expert_start_keep")
+            ) { update(it) }
+        }
+        Text(
+            if (keep) "В корне схемы сохранится этот конфиг с его правилами." else startPath,
+            fontWeight = FontWeight.SemiBold
+        )
+        if (!request.source.idle) {
+            Text(
+                if (request.source.launched != null) {
+                    "LerNET остановит обычное подключение. Если запуск не удастся, попробует вернуть его."
+                } else {
+                    "LerNET отменит подключение в обычном режиме."
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreflightReading(request: WindowsExpertRequest, snapshot: ExpertPreflightResult?) {
+    if (snapshot == null) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            Text("Читаем текущие пути Windows…")
+        }
+    } else {
+        Text(
+            if (snapshot.complete) {
+                "Сетевые настройки прочитаны"
+            } else {
+                "Часть сетевых сведений недоступна"
+            },
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            "Снимок Windows не проверяет доступ в интернет. Отсутствие пути IPv6 допустимо.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        var details by remember(request, snapshot.checkedAtMs) { mutableStateOf(false) }
+        InstrumentAuxKey(onClick = { details = !details }, modifier = Modifier.testTag("expert_start_details")) {
+            Text(if (details) "Скрыть подробности ▴" else "Маршруты и ограничения ▾")
+        }
+        if (details) {
+            snapshot.facts.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            snapshot.warnings.forEach {
+                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
 }

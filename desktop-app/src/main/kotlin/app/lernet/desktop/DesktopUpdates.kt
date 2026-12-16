@@ -12,7 +12,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,8 +26,8 @@ import app.lernet.config.update.ClientRelease
 import app.lernet.config.update.ReleaseUpdates
 import app.lernet.config.update.UpdateMonitor
 import app.lernet.engine.text.SettingsWords
-import app.lernet.engine.text.UserText
 import app.lernet.ui.controls.DeferredAnnouncement
+import app.lernet.ui.controls.DialogLayout
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
@@ -44,13 +43,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.prefs.Preferences
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal var desktopDiagnostic: (String) -> Unit = {}
 
@@ -181,7 +175,7 @@ internal fun DesktopUpdatePrompt(
             InstrumentDialog(
                 onDismissRequest = { dismissed = release.version },
                 title = { Text("Доступен LerNET v${release.version}") },
-                scroll = rememberScrollState(), viewport = Modifier.testTag("update_prompt_body"),
+                scroll = rememberScrollState(), layout = DialogLayout(viewport = Modifier.testTag("update_prompt_body")),
                 text = {
                     Column(
                         Modifier.fillMaxWidth(),
@@ -229,99 +223,13 @@ internal fun DesktopUpdateActions(release: ClientRelease, update: Boolean = true
 @Composable
 private fun ReleaseActions(release: ClientRelease, update: Boolean, host: DesktopUpdateHost) {
     val scope = rememberCoroutineScope()
-    var request by remember { mutableStateOf<Job?>(null) }
-    var launching by remember { mutableStateOf(false) }
-    var ready by remember { mutableStateOf<VerifiedInstaller?>(null) }
-    var percent by remember { mutableIntStateOf(0) }
-    var message by remember { mutableStateOf("") }
-    val asset = release.windowsInstaller()
-    DisposableEffect(Unit) {
-        onDispose {
-            request?.cancel()
-            ready?.close()
-        }
-    }
+    val session = remember { InstallerSession(scope, host, release) }
+    DisposableEffect(session) { onDispose(session::close) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (update && asset != null && !host.separate && host.installed) {
+        if (update && session.eligible) {
             Text("При установке VPN временно отключится. Ваши конфиги сохранятся.")
-            val file = ready
-            if (file != null) {
-                Text(
-                    "Размер и SHA-256 файла совпали с данными выпуска.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                InstrumentCommand(
-                    enabled = !launching, modifier = Modifier.testTag("update_launch"),
-                    onClick = start@{
-                        if (launching || ready !== file) return@start
-                        launching = true
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) { host.runInstaller(file) }
-                                message = "Установщик запущен. Продолжите обновление в его окне."
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                message = "Установка отменена или файл изменился. Можно скачать его заново."
-                            } finally {
-                                file.close()
-                                ready = null
-                                launching = false
-                            }
-                        }
-                    }
-                ) { Text("Запустить установщик") }
-                if (!launching) {
-                    InstrumentAuxKey({
-                        if (!launching && ready === file) {
-                            file.close()
-                            ready = null
-                        }
-                    }, Modifier.testTag("update_discard")) { Text("Удалить скачанный файл") }
-                }
-            } else {
-                InstrumentCommand(
-                    enabled = request == null, modifier = Modifier.testTag("update_download"),
-                    onClick = start@{
-                        if (request != null || ready != null || launching) return@start
-                        message = ""
-                        percent = 0
-                        val job = scope.launch(start = CoroutineStart.LAZY) {
-                            val pending = coroutineContext[Job]
-                            try {
-                                val verified = host.download(release) { value -> if (request === pending) percent = value }
-                                if (!isActive || request !== pending) {
-                                    verified.close()
-                                    return@launch
-                                }
-                                ready = verified
-                                runCatching { host.recordDownload(true, asset.size) }
-                            } catch (cancelled: CancellationException) {
-                                if (request === pending) message = "Скачивание отменено."
-                                throw cancelled
-                            } catch (error: Exception) {
-                                if (request === pending) {
-                                    runCatching { host.recordDownload(false, asset.size) }
-                                    message = UserText.of(error, "Не удалось получить установщик")
-                                }
-                            } finally {
-                                if (request === pending) request = null
-                            }
-                        }
-                        request = job
-                        job.start()
-                    }
-                ) { Text(if (request == null) "Скачать и проверить" else "Скачиваем… $percent%") }
-                request?.let { job ->
-                    InstrumentAuxKey({
-                        if (request === job) {
-                            request = null
-                            job.cancel()
-                            message = "Скачивание отменено."
-                        }
-                    }, Modifier.testTag("update_cancel")) { Text("Отмена") }
-                }
-            }
+            val file = session.ready
+            if (file != null) InstallCommands(session, file) else DownloadCommands(session)
         } else if (update && !host.separate) {
             val instruction = if (host.installed) {
                 "В выпуске нет установщика с контрольной суммой. Подробности доступны на странице выпуска."
@@ -331,10 +239,36 @@ private fun ReleaseActions(release: ClientRelease, update: Boolean, host: Deskto
             }
             Text(instruction, style = MaterialTheme.typography.bodyMedium)
         }
-        InstrumentKey(onClick = {
-            runCatching { host.openPage(release.pageUrl) }
-                .onSuccess { message = "" }.onFailure { message = "Не удалось открыть браузер" }
-        }, modifier = Modifier.testTag("update_release")) { Text("Открыть выпуск v${release.version} на GitHub") }
-        if (message.isNotBlank()) Text(message, Modifier.testTag("update_feedback"))
+        InstrumentKey(onClick = session::openPage, modifier = Modifier.testTag("update_release")) {
+            Text("Открыть выпуск v${release.version} на GitHub")
+        }
+        if (session.message.isNotBlank()) Text(session.message, Modifier.testTag("update_feedback"))
+    }
+}
+
+@Composable
+private fun InstallCommands(session: InstallerSession, file: VerifiedInstaller) {
+    Text(
+        "Размер и SHA-256 файла совпали с данными выпуска.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    InstrumentCommand(
+        enabled = !session.launching, modifier = Modifier.testTag("update_launch"),
+        onClick = { session.install(file) }
+    ) { Text("Запустить установщик") }
+    if (!session.launching) {
+        InstrumentAuxKey({ session.discard(file) }, Modifier.testTag("update_discard")) { Text("Удалить скачанный файл") }
+    }
+}
+
+@Composable
+private fun DownloadCommands(session: InstallerSession) {
+    val request = session.request
+    InstrumentCommand(
+        enabled = request == null, modifier = Modifier.testTag("update_download"),
+        onClick = session::download
+    ) { Text(if (request == null) "Скачать и проверить" else "Скачиваем… ${session.percent}%") }
+    if (request != null) {
+        InstrumentAuxKey({ session.cancel(request) }, Modifier.testTag("update_cancel")) { Text("Отмена") }
     }
 }

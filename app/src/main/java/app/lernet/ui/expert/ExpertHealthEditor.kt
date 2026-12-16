@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.routing.policy.PolicyHealthSettings
+import app.lernet.ui.controls.DialogLayout
 import app.lernet.ui.controls.HealthValueField
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
@@ -44,7 +45,7 @@ internal fun ExpertHealthEditor(
     InstrumentDialog(
         onDismissRequest = close,
         title = { Text(stringResource(R.string.expert_health_title)) },
-        scroll = rememberScrollState(), viewport = Modifier.heightIn(max = 420.dp),
+        scroll = rememberScrollState(), layout = DialogLayout(viewport = Modifier.heightIn(max = 420.dp)),
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -95,11 +96,11 @@ internal fun expertHealthAfterEdit(
     timeout: String,
     failures: String,
 ): PolicyHealthSettings? {
-    val settings = PolicyHealthSettings(
-        expertIdleMilliseconds(minimum) ?: return null,
-        expertIdleMilliseconds(maximum) ?: return null,
-        expertIdleMilliseconds(timeout) ?: return null,
-        failures.toIntOrNull() ?: return null,
-    )
+    val low = expertIdleMilliseconds(minimum)
+    val high = expertIdleMilliseconds(maximum)
+    val wait = expertIdleMilliseconds(timeout)
+    val count = failures.toIntOrNull()
+    if (low == null || high == null || wait == null || count == null) return null
+    val settings = PolicyHealthSettings(low, high, wait, count)
     return settings.takeIf { it.isValid() }
 }

@@ -83,17 +83,7 @@ internal object WindowsProcessIdentity {
         val suppliedFile = File(normalized)
         val simpleName = normalized.none { it in "\\/:" }
         if (!simpleName && !localFile(normalized)) return plain(source)
-        val matchingProcess = runCatching {
-            ProcessHandle.allProcesses().use { handles ->
-                val matches = handles.filter { handle ->
-                    handle.info().command().orElse("").let { command ->
-                        command.equals(normalized, ignoreCase = true) ||
-                            (simpleName && File(command).name.equals(suppliedFile.name, ignoreCase = true))
-                    }
-                }.limit(2).toList()
-                matches.singleOrNull()
-            }
-        }.getOrNull()
+        val matchingProcess = matchingProcess(normalized, simpleName, suppliedFile.name)
         val directPath = suppliedFile.takeIf { !simpleName && it.isFile }?.absolutePath
             ?: matchingProcess?.info()?.command()?.orElse(null)?.takeIf(::localFile)
         val parentPath = matchingProcess?.parent()?.orElse(null)?.info()?.command()?.orElse(null)
@@ -109,6 +99,18 @@ internal object WindowsProcessIdentity {
             parentFile?.nameWithoutExtension?.takeIf { it != label }
         )
     }
+
+    private fun matchingProcess(normalized: String, simpleName: Boolean, fileName: String): ProcessHandle? = runCatching {
+        ProcessHandle.allProcesses().use { handles ->
+            val matches = handles.filter { handle ->
+                handle.info().command().orElse("").let { command ->
+                    command.equals(normalized, ignoreCase = true) ||
+                        (simpleName && File(command).name.equals(fileName, ignoreCase = true))
+                }
+            }.limit(2).toList()
+            matches.singleOrNull()
+        }
+    }.getOrNull()
 
     private fun readIcon(file: File): ImageBitmap? = runCatching {
         if (!file.name.endsWith(".exe", ignoreCase = true)) return null

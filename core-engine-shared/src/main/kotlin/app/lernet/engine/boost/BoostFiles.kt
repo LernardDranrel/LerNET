@@ -24,8 +24,10 @@ internal object BoostFiles {
         while (true) {
             try {
                 return commit()
+            } catch (unsupported: AtomicMoveNotSupportedException) {
+                throw unsupported
             } catch (failure: FileSystemException) {
-                if (!windows || failure is AtomicMoveNotSupportedException || retries == 4) throw failure
+                if (!windows || retries == 4) throw failure
                 try {
                     wait(8L shl retries++)
                 } catch (_: InterruptedException) {

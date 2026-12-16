@@ -35,7 +35,8 @@ internal object WindowsPhysicalNetwork {
             val name = (value["name"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return@mapNotNull null
             val index = (value["index"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
             val metric = (value["metric"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
-            if (name.isBlank() || name.length > 256 || name.any { it.isISOControl() } || index <= 0 || metric < 0) return@mapNotNull null
+            if (name.isBlank() || name.length > 256 || name.any(Char::isISOControl)) return@mapNotNull null
+            if (index <= 0 || metric < 0) return@mapNotNull null
             PhysicalNetwork(name, index, metric)
         }.minWithOrNull(compareBy<PhysicalNetwork> { it.metric }.thenBy { it.index })
             ?: error("Нет подключённого физического адаптера. Подключите Wi‑Fi или Ethernet; параметры другого VPN не изменяются.")
@@ -51,7 +52,11 @@ internal object WindowsPhysicalNetwork {
             ${'$'}metrics = @(${ '$' }routes | Where-Object InterfaceIndex -eq ${'$'}adapter.ifIndex | ForEach-Object {
                 [long]${'$'}_.RouteMetric + [long]${'$'}_.InterfaceMetric
             } | Sort-Object)
-            [pscustomobject]@{ name = ${'$'}adapter.Name; index = [int]${'$'}adapter.ifIndex; metric = $(if (${ '$' }metrics.Count) { ${'$'}metrics[0] } else { [long]2147483647 }) }
+            [pscustomobject]@{
+                name = ${'$'}adapter.Name
+                index = [int]${'$'}adapter.ifIndex
+                metric = $(if (${ '$' }metrics.Count) { ${'$'}metrics[0] } else { [long]2147483647 })
+            }
         })
         ConvertTo-Json -InputObject ${'$'}rows -Compress
     """.trimIndent()

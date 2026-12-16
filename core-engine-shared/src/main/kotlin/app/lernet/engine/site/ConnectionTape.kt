@@ -52,6 +52,10 @@ class ConnectionTape private constructor(val entries: List<SiteObservation>, val
         val peers = entries.filter { it.sameEndpoint(selected) }
         val at = peers.indexOf(selected)
         if (peers.first().startedAtMs == null || peers.getOrNull(at + 1)?.startedAtMs == selected.startedAtMs) return 0
+        return countBackwards(peers, at)
+    }
+
+    private fun countBackwards(peers: List<SiteObservation>, at: Int): Int {
         var count = 0
         for (i in at downTo 0) {
             val item = peers[i]
@@ -96,43 +100,49 @@ class ConnectionTape private constructor(val entries: List<SiteObservation>, val
         fun demonstration(): ConnectionTape {
             val base = LocalDateTime.of(2026, 12, 1, 18, 42, 0)
                 .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val frames = (0 until 48).map { i ->
-                val radio = i in listOf(4, 12, 20, 23, 26, 29, 34, 41, 46)
-                val route = when {
-                    radio -> SiteRoute.VPN
-                    i == 7 || i == 39 -> SiteRoute.BLOCK
-                    i % 4 == 1 -> SiteRoute.DIRECT
-                    else -> SiteRoute.VPN
-                }
-                val host = when {
-                    radio -> "radio.example"
-                    route == SiteRoute.BLOCK -> "ads.example"
-                    route == SiteRoute.DIRECT -> "office.example"
-                    i % 3 == 0 -> "mail.example"
-                    else -> "cloud.example"
-                }
-                val exit = when (route) {
-                    SiteRoute.DIRECT -> "Напрямую"
-                    SiteRoute.BLOCK -> "Запрет"
-                    else -> if (radio && i >= 34) "Хельсинки" else "Стокгольм"
-                }
-                val rule = when (route) {
-                    SiteRoute.DIRECT -> "Офис"
-                    SiteRoute.BLOCK -> "Реклама"
-                    else -> if (radio) "Музыка" else "Иначе"
-                }
-                SiteObservation(
-                    "demo-$i", requireNotNull(SiteAddress.parse(host)), route, exit, rule,
-                    base + i * 1000L, if (route == SiteRoute.BLOCK) 0 else 178L + (i * 193 % 1600),
-                    when {
-                        i in listOf(23, 26, 29, 47) || route == SiteRoute.BLOCK -> 0L
-                        radio -> 187_412L + i * 265
-                        else -> listOf(4800L, 521L, 122_430L, 8132L, 339L, 69_810L, 380L)[i % 7]
-                    },
-                    open = i >= 46, port = 443, transport = "TCP"
-                )
-            }
+            val frames = List(48) { i -> demoFrame(i, base + i * 1000L) }
             return ConnectionTape(frames, true)
+        }
+
+        private fun demoFrame(i: Int, startedAtMs: Long): SiteObservation {
+            val radio = i in listOf(4, 12, 20, 23, 26, 29, 34, 41, 46)
+            val route = when {
+                radio -> SiteRoute.VPN
+                i in listOf(7, 39) -> SiteRoute.BLOCK
+                i % 4 == 1 -> SiteRoute.DIRECT
+                else -> SiteRoute.VPN
+            }
+            val host = demoHost(i, radio, route)
+            val exit = when (route) {
+                SiteRoute.DIRECT -> "Напрямую"
+                SiteRoute.BLOCK -> "Запрет"
+                else -> if (radio && i >= 34) "Хельсинки" else "Стокгольм"
+            }
+            val rule = when (route) {
+                SiteRoute.DIRECT -> "Офис"
+                SiteRoute.BLOCK -> "Реклама"
+                else -> if (radio) "Музыка" else "Иначе"
+            }
+            return SiteObservation(
+                "demo-$i", requireNotNull(SiteAddress.parse(host)), route, exit, rule,
+                startedAtMs, if (route == SiteRoute.BLOCK) 0 else 178L + (i * 193 % 1600),
+                demoDownload(i, route, radio),
+                open = i >= 46, port = 443, transport = "TCP"
+            )
+        }
+
+        private fun demoHost(i: Int, radio: Boolean, route: SiteRoute): String = when {
+            radio -> "radio.example"
+            route == SiteRoute.BLOCK -> "ads.example"
+            route == SiteRoute.DIRECT -> "office.example"
+            i % 3 == 0 -> "mail.example"
+            else -> "cloud.example"
+        }
+
+        private fun demoDownload(i: Int, route: SiteRoute, radio: Boolean): Long = when {
+            i in listOf(23, 26, 29, 47) || route == SiteRoute.BLOCK -> 0L
+            radio -> 187_412L + i * 265
+            else -> listOf(4800L, 521L, 122_430L, 8132L, 339L, 69_810L, 380L)[i % 7]
         }
     }
 }

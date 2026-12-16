@@ -24,16 +24,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.viewModelScope
-import androidx.room.Room
 import app.lernet.LerNetApp
-import app.lernet.LibraryMonitor
-import app.lernet.config.db.LerNetDatabase
 import app.lernet.config.model.FolderBoost
 import app.lernet.config.model.FolderConnection
 import app.lernet.config.model.FolderRemoval
-import app.lernet.config.repo.ConfigRepository
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.config.transfer.TransferGroup
 import app.lernet.config.transfer.TransferOutbound
@@ -51,7 +46,6 @@ import app.lernet.engine.policy.QuickModeGate
 import app.lernet.engine.policy.QuickResult
 import app.lernet.log.rememberJournalExport
 import app.lernet.review.recordFrame
-import app.lernet.settings.SettingsStore
 import app.lernet.ui.controls.InstrumentAppearance
 import app.lernet.ui.nav.ObserveVpnPermission
 import app.lernet.ui.nav.PendingCrashDialog
@@ -61,7 +55,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -246,13 +239,9 @@ class HomeConsentTest {
         val starts = CopyOnWriteArrayList<RunMode>()
         val credentials = CopyOnWriteArrayList<String>()
         val messages = CopyOnWriteArrayList<String>()
-        val db = Room.inMemoryDatabaseBuilder(app, LerNetDatabase::class.java).build()
-        val repo = ConfigRepository(db.profileDao(), db.outboundDao(), db.ruleNodeDao(), db.groupDao(), db.groupMemberDao(), database = db)
-        val settings = SettingsStore(
-            PreferenceDataStoreFactory.create(scope = scope) {
-                app.cacheDir.resolve("activation-${UUID.randomUUID()}.preferences_pb")
-            }
-        )
+        private val storage = HomeTestLibrary(app, scope)
+        val repo = storage.repository
+        val settings = storage.settings
         val engine = object : BoxEngine by UnavailableBoxEngine() {
             override val isNativeAvailable = true
             override val events = MutableSharedFlow<EngineSignal>(replay = 1)
@@ -265,16 +254,8 @@ class HomeConsentTest {
             }
             override suspend fun stop() = Unit
         }
-        val controller = ConnectionController(engine, scope, l7UrlTestEnabled = false)
-        val home = HomeViewModel(
-            app,
-            repo,
-            settings,
-            controller,
-            app.expertCoordinator,
-            app.subscriptions,
-            LibraryMonitor(repo, settings, scope)
-        )
+        val controller = ConnectionController(engine, scope)
+        val home = storage.home(controller)
         val state get() = home.state.value
         fun seed(folder: Boolean, proxyFirst: Boolean = false) {
             fun profile(id: String, name: String, mode: String? = null): TransferProfile {
@@ -282,7 +263,7 @@ class HomeConsentTest {
                 return TransferProfile(id, name, "JSON_PASTE", listOf(gateway), gateway.id, modeOverride = mode)
             }
             runBlocking {
-                repo.restoreTransferExact(
+                repo.archives.restoreExact(
                     TransferBundle(
                         scope = "all", selectedProfileId = "a", rules = emptyList(),
                         profiles = listOf(profile("a", "Основной", "PROXY".takeIf { proxyFirst }), profile("b", "Резерв", "FULL_VPN")),
@@ -301,7 +282,7 @@ class HomeConsentTest {
             runBlocking { controller.disconnect() }
             home.viewModelScope.cancel()
             scope.cancel()
-            db.close()
+            storage.close()
         }
     }
 
@@ -366,7 +347,16 @@ class HomeConsentTest {
                 LerNetTheme {
                     InstrumentAppearance(scale, true) {
                         HomeActivationDialogs(state, c.home::onIntent)
-                        HomeScreen(state, c.home::onIntent, {}, {}, {}, {})
+                        HomeScreen(
+                            state,
+                            c.home::onIntent,
+                            HomeNavigation(
+                                HomeLibraryNavigation({}),
+                                onOpenSettings = {},
+                                onOpenDiag = {},
+                            ),
+                            HomeReadings({}),
+                        )
                     }
                 }
             }
@@ -391,7 +381,7 @@ class HomeConsentTest {
     @Config(qualifiers = "w740dp-h560dp-land-xhdpi")
     fun aChangedLibraryRetiresBothCassettesBeforePermissionIsRequested() = checkSession(scale = 100) {
         val longName = "Запасной маршрут для рабочих встреч на другом берегу"
-        runBlocking { repo.renameProfile("b", longName) }
+        runBlocking { repo.cassettes.rename("b", longName) }
         waitFor { state.profiles.any { it.name == longName } }
         fun choose(name: String) {
             ui.runOnIdle { home.onIntent(HomeIntent.SelectProfile("b")) }
@@ -403,7 +393,7 @@ class HomeConsentTest {
         ui.onNodeWithTag("source_after").assertTextContains("VPN").assertTextContains(longName)
         capture("android-source-cassettes-100", dialog = true)
         val old = checkNotNull(state.review)
-        runBlocking { repo.renameProfile("b", "Обновлённый резерв") }
+        runBlocking { repo.cassettes.rename("b", "Обновлённый резерв") }
         waitFor { state.profiles.any { it.name == "Обновлённый резерв" } }
         ui.onNodeWithTag("source_change_expired").assertIsDisplayed()
         ui.onNodeWithTag("source_change_dialog").assertDoesNotExist()
@@ -436,7 +426,16 @@ class HomeConsentTest {
                 LerNetTheme {
                     InstrumentAppearance(150, true) {
                         HomeActivationDialogs(state, c.home::onIntent)
-                        HomeScreen(state, c.home::onIntent, {}, {}, {}, {})
+                        HomeScreen(
+                            state,
+                            c.home::onIntent,
+                            HomeNavigation(
+                                HomeLibraryNavigation({}),
+                                onOpenSettings = {},
+                                onOpenDiag = {},
+                            ),
+                            HomeReadings({}),
+                        )
                     }
                 }
             }
@@ -477,7 +476,14 @@ class HomeConsentTest {
                 val state by c.home.state.collectAsState()
                 ObserveVpnPermission(c.home)
                 LaunchedEffect(c.home) { c.home.transferMessages.collect(c.messages::add) }
-                LerNetTheme { HomeScreen(state, c.home::onIntent, {}, {}, {}, {}) }
+                LerNetTheme {
+                    HomeScreen(
+                        state,
+                        c.home::onIntent,
+                        HomeNavigation(HomeLibraryNavigation({}), onOpenSettings = {}, onOpenDiag = {}),
+                        HomeReadings({}),
+                    )
+                }
             }
             waitFor { c.starts.isNotEmpty() || c.messages.any { it.contains("прокси") } }
             assertTrue(c.starts.isEmpty())
@@ -505,9 +511,9 @@ class HomeConsentTest {
 
     @Test fun permissionForTheSameFolderCannotAuthorizeAChangedBypassRule() = checkSession {
         val approved = runBlocking {
-            val current = requireNotNull(repo.profileRoutes("b"))
-            val empty = repo.openEditedRoutes(current.owner)
-            repo.saveEditedRoutes(empty, current.effective, "{}")
+            val current = requireNotNull(repo.routes.profileRoutes("b"))
+            val empty = repo.routes.open(current.owner)
+            repo.routes.save(empty, current.effective, "{}")
         }
         waitFor { state.groups.single().hasRoutes }
         ui.runOnIdle { home.onIntent(HomeIntent.SelectProfile("b")) }
@@ -515,7 +521,7 @@ class HomeConsentTest {
         ui.runOnIdle { home.onIntent(HomeIntent.AnswerReview(checkNotNull(state.review), true)) }
         val consent = request()
         runBlocking {
-            repo.saveEditedRoutes(approved, approved.nodes.map { it.copy(action = "direct") }, "{}")
+            repo.routes.save(approved, approved.nodes.map { it.copy(action = "direct") }, "{}")
         }
         reply(consent, true)
         waitFor { messages.any { "источник изменился" in it } }
@@ -529,7 +535,7 @@ class HomeConsentTest {
         waitFor { state.nextSourceName == "Резерв" }
         ui.runOnIdle { home.onIntent(HomeIntent.AnswerReview(checkNotNull(state.review), true)) }
         val consent = request()
-        runBlocking { assertNotNull(repo.moveInLibrary("b", null, 0)) }
+        runBlocking { assertNotNull(repo.cassettes.move("b", null, 0)) }
         waitFor { state.groups.single().profileIds.isEmpty() }
         reply(consent, true)
         waitFor { messages.any { "источник изменился" in it } }
@@ -540,12 +546,12 @@ class HomeConsentTest {
 
     @Test fun anOldQuickRowCannotSwitchAfterTheCassetteHasChanged() = checkSession {
         val shown = state
-        runBlocking { repo.renameProfile("b", "Другой") }
+        runBlocking { repo.cassettes.rename("b", "Другой") }
         waitFor { state.profiles.any { it.name == "Другой" } }
         val gate = QuickModeGate()
         try {
-            ui.runOnIdle { home.quickSelect("b", false, "Резерв", gate, shown) }
-            waitFor { home.quickSwitch.feedback.value?.result is QuickResult.Refused || gate.pending.value != null }
+            ui.runOnIdle { home.quick.choose("b", false, "Резерв", gate, shown) }
+            waitFor { home.quick.progress.feedback.value?.result is QuickResult.Refused || gate.pending.value != null }
             assertNull(gate.pending.value)
             assertEquals(listOf(RunMode.PROXY), starts)
             assertEquals("a", settingsId())
@@ -716,7 +722,7 @@ class HomeConsentTest {
         waitFor { messages.any { "Папка задаёт" in it } }
         assertEquals(listOf("b"), state.groups.single().profileIds)
         assertEquals("a", settingsId())
-        assertNull(home.libraryUndo.value)
+        assertNull(home.edits.undoOffer.value)
         send(HomeIntent.Disconnect)
         waitFor { state.snapshot.state == ConnectionState.DISCONNECTED }
         send(HomeIntent.SelectFolder("work"))
@@ -724,22 +730,22 @@ class HomeConsentTest {
         val folder = state.groups.single()
         val target = FolderRemoval(folder)
         send(HomeIntent.DeleteGroup(target))
-        waitFor { state.groups.isEmpty() && state.settings.selectedFolderId == null && home.libraryUndo.value != null }
+        waitFor { state.groups.isEmpty() && state.settings.selectedFolderId == null && home.edits.undoOffer.value != null }
         assertEquals("b", settingsId())
-        val first = requireNotNull(home.libraryUndo.value)
-        ui.runOnIdle { home.undo(first) }
+        val first = requireNotNull(home.edits.undoOffer.value)
+        ui.runOnIdle { home.edits.undo(first) }
         waitFor { state.groups.singleOrNull()?.id == "work" && state.settings.selectedFolderId == "work" }
         assertEquals("b", settingsId())
         send(HomeIntent.DeleteGroup(target))
-        waitFor { state.groups.isEmpty() && state.settings.selectedFolderId == null && home.libraryUndo.value != null }
-        val second = requireNotNull(home.libraryUndo.value)
+        waitFor { state.groups.isEmpty() && state.settings.selectedFolderId == null && home.edits.undoOffer.value != null }
+        val second = requireNotNull(home.edits.undoOffer.value)
         send(HomeIntent.SelectProfile("a"))
         waitFor { state.settings.activeProfileId == "a" }
         ui.runOnIdle {
-            home.undo(first)
-            home.undo(second)
+            home.edits.undo(first)
+            home.edits.undo(second)
         }
-        waitFor { state.groups.singleOrNull()?.id == "work" && home.libraryUndo.value == null }
+        waitFor { state.groups.singleOrNull()?.id == "work" && home.edits.undoOffer.value == null }
         assertEquals("a", settingsId())
         assertNull(state.settings.selectedFolderId)
         send(HomeIntent.MoveProfile("a", "work", 0))

@@ -37,11 +37,20 @@ internal fun schemeCheck(valid: Boolean, issue: SchemeIssue) {
     if (!valid) throw InvalidScheme(issue)
 }
 
-/** A JsonObject already hid duplicate property names. Count separators outside strings before parsing
- * and compare with the resulting tree. Also bound nesting before the serializer walks the input. */
 internal fun parseScheme(raw: String, json: Json, limit: Int): RouteScheme {
     schemeCheck(raw.length <= limit && raw.toByteArray(Charsets.UTF_8).size <= limit, SchemeIssue.SIZE)
     val source = raw.removePrefix("\uFEFF")
+    val fields = countSourceFields(source)
+    val element = json.parseToJsonElement(source) as? JsonObject ?: throw InvalidScheme(SchemeIssue.FORMAT)
+    schemeCheck(countParsedFields(element) == fields, SchemeIssue.DUPLICATE)
+    schemeCheck(element["format"] == JsonPrimitive(RouteScheme.FORMAT), SchemeIssue.FORMAT)
+    schemeCheck(element["version"] == JsonPrimitive(1), SchemeIssue.VERSION)
+    return json.decodeFromJsonElement<RouteScheme>(element)
+}
+
+/** A JsonObject already hid duplicate property names. Count separators outside strings before parsing
+ * and compare with the resulting tree. Also bound nesting before the serializer walks the input. */
+private fun countSourceFields(source: String): Int {
     var inString = false
     var escaped = false
     var depth = 0
@@ -64,16 +73,13 @@ internal fun parseScheme(raw: String, json: Json, limit: Int): RouteScheme {
         }
     }
     schemeCheck(!inString && depth == 0, SchemeIssue.MALFORMED)
-    val element = json.parseToJsonElement(source) as? JsonObject ?: throw InvalidScheme(SchemeIssue.FORMAT)
-    fun count(node: JsonElement): Int = when (node) {
-        is JsonObject -> node.size + node.values.sumOf { count(it) }
-        is JsonArray -> node.sumOf { count(it) }
-        is JsonPrimitive -> 0
-    }
-    schemeCheck(count(element) == fields, SchemeIssue.DUPLICATE)
-    schemeCheck(element["format"] == JsonPrimitive(RouteScheme.FORMAT), SchemeIssue.FORMAT)
-    schemeCheck(element["version"] == JsonPrimitive(1), SchemeIssue.VERSION)
-    return json.decodeFromJsonElement<RouteScheme>(element)
+    return fields
+}
+
+private fun countParsedFields(node: JsonElement): Int = when (node) {
+    is JsonObject -> node.size + node.values.sumOf { countParsedFields(it) }
+    is JsonArray -> node.sumOf { countParsedFields(it) }
+    is JsonPrimitive -> 0
 }
 
 internal fun readSchemeText(input: InputStream, limit: Int): String = try {

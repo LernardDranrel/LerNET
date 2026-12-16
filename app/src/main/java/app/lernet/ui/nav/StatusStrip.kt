@@ -37,21 +37,21 @@ internal enum class StripTone { OK, WAIT, BAD, OFF }
 
 internal data class StripStatus(val text: String, val tone: StripTone)
 
-/**
- * Audit G1 (mockup m5): one line «● Подключено · Нидерланды · DNS работает» on every secondary screen,
- * so the user always sees whether the VPN is on. Expert, when its own scheme is running, wins.
- */
+/** A running expert policy owns the status strip until it releases the tunnel. */
 @Composable
 internal fun stripStatus(
     snapshot: ConnectionSnapshot,
     profileName: String?,
     expert: ExpertRuntimeState?,
     reserved: Boolean = false,
-): StripStatus {
+): StripStatus = expertStatus(expert, reserved) ?: vpnStatus(snapshot, profileName)
+
+@Composable
+private fun expertStatus(expert: ExpertRuntimeState?, reserved: Boolean): StripStatus? =
     when (ExpertPult.controlStatus(expert, reserved)) {
         PultStatus.WORKING -> {
             val count = expert?.connections.orEmpty().count { it.active == true }
-            return StripStatus(
+            StripStatus(
                 stringResource(
                     R.string.status_expert_running,
                     pluralStringResource(R.plurals.connections_count, count, count)
@@ -59,8 +59,8 @@ internal fun stripStatus(
                 StripTone.OK
             )
         }
-        PultStatus.HOLDING -> return StripStatus(StatusWords.EXPERT_FAULT, StripTone.BAD)
-        PultStatus.CHECKING -> return StripStatus(
+        PultStatus.HOLDING -> StripStatus(StatusWords.EXPERT_FAULT, StripTone.BAD)
+        PultStatus.CHECKING -> StripStatus(
             if (expert?.networkRecovering == true && expert.networkReason != null) {
                 StatusWords.EXPERT_WAIT
             } else {
@@ -68,12 +68,15 @@ internal fun stripStatus(
             },
             StripTone.WAIT
         )
-        PultStatus.APPLYING -> return StripStatus(StatusWords.EXPERT_APPLY, StripTone.WAIT)
-        PultStatus.STARTING -> return StripStatus(stringResource(R.string.status_expert_starting), StripTone.WAIT)
-        PultStatus.STOPPING -> return StripStatus(stringResource(R.string.status_expert_stopping), StripTone.WAIT)
-        PultStatus.PROBLEM -> return StripStatus(stringResource(R.string.status_expert_failed), StripTone.BAD)
-        PultStatus.OFF, null -> Unit
+        PultStatus.APPLYING -> StripStatus(StatusWords.EXPERT_APPLY, StripTone.WAIT)
+        PultStatus.STARTING -> StripStatus(stringResource(R.string.status_expert_starting), StripTone.WAIT)
+        PultStatus.STOPPING -> StripStatus(stringResource(R.string.status_expert_stopping), StripTone.WAIT)
+        PultStatus.PROBLEM -> StripStatus(stringResource(R.string.status_expert_failed), StripTone.BAD)
+        PultStatus.OFF, null -> null
     }
+
+@Composable
+private fun vpnStatus(snapshot: ConnectionSnapshot, profileName: String?): StripStatus {
     val vpn = snapshot.vpnStatus
     val text = if (vpn == VpnStatus.ONLINE) StatusWords.connected(profileName, snapshot.dnsOk) else vpn.text
     return StripStatus(

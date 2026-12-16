@@ -87,26 +87,36 @@ class ConfigTruthTest {
         for (mode in RunMode.entries) {
             for ((action, word) in names) {
                 val route = catchAll().copy(finalAction = action, rules = listOf(foreign, target))
-                val output = ConfigTruth.preview(xhttpOutbound(false), route, mode, "info", null, DnsPolicy.TUNNEL)
-                assertThat(output.errors).isEmpty()
-                val native = json.parseToJsonElement(output.fullEngineJson).jsonObject
-                val routeJson = requireNotNull(native["route"]).jsonObject
-                val rules = requireNotNull(routeJson["rules"]).jsonArray
-                assertThat(rules.toString()).contains("local.example")
-                assertThat(rules.toString()).doesNotContain("private.exe")
-                if (action == RouteAction.BLOCK) {
-                    // The generated JSON also contains a direct final tag, shadowed by this last rejection.
-                    assertThat(rules.last().jsonObject["action"]?.jsonPrimitive?.content).isEqualTo("reject")
-                } else {
-                    val destination = if (action == RouteAction.DIRECT) "direct" else "proxy"
-                    assertThat(routeJson["final"]?.jsonPrimitive?.content).isEqualTo(destination)
-                }
-                val rows = output.fields.associate { it.id.name to it.effectiveValue }
-                assertThat(rows["USER_RULES"]).isEqualTo("1")
-                assertThat(rows["OTHERWISE"]).isEqualTo(word)
-                assertThat(rows["RUN_MODE"]).isEqualTo(if (mode == RunMode.FULL_VPN) "VPN" else "Прокси")
+                verifyPreview(mode, route, word)
             }
         }
+    }
+
+    private fun verifyPreview(mode: RunMode, route: CompiledRoute, word: String) {
+        val output = ConfigTruth.preview(
+            xhttpOutbound(false),
+            route,
+            mode,
+            "info",
+            dns = ProfileDns(null, DnsPolicy.TUNNEL),
+        )
+        assertThat(output.errors).isEmpty()
+        val native = json.parseToJsonElement(output.fullEngineJson).jsonObject
+        val routeJson = requireNotNull(native["route"]).jsonObject
+        val rules = requireNotNull(routeJson["rules"]).jsonArray
+        assertThat(rules.toString()).contains("local.example")
+        assertThat(rules.toString()).doesNotContain("private.exe")
+        if (route.finalAction == RouteAction.BLOCK) {
+            // The generated JSON also contains a direct final tag, shadowed by this last rejection.
+            assertThat(rules.last().jsonObject["action"]?.jsonPrimitive?.content).isEqualTo("reject")
+        } else {
+            val destination = if (route.finalAction == RouteAction.DIRECT) "direct" else "proxy"
+            assertThat(routeJson["final"]?.jsonPrimitive?.content).isEqualTo(destination)
+        }
+        val rows = output.fields.associate { it.id.name to it.effectiveValue }
+        assertThat(rows["USER_RULES"]).isEqualTo("1")
+        assertThat(rows["OTHERWISE"]).isEqualTo(word)
+        assertThat(rows["RUN_MODE"]).isEqualTo(if (mode == RunMode.FULL_VPN) "VPN" else "Прокси")
     }
 
     @Test
@@ -114,7 +124,9 @@ class ConfigTruthTest {
         val outbound = xhttpOutbound(withMux = false)
         val pair = ConfigPreviewContext()
         fun inspect(context: ConfigPreviewContext, log: String = "warn") = ConfigTruth.preview(
-            outbound, catchAll(), RunMode.PROXY, log, null, DnsPolicy.TUNNEL, context = context
+            outbound, catchAll(), RunMode.PROXY, log,
+            dns = ProfileDns(null, DnsPolicy.TUNNEL),
+            context = context,
         )
         val first = inspect(pair)
         val repeated = inspect(pair)
@@ -135,7 +147,8 @@ class ConfigTruthTest {
         val outbound = xhttpOutbound(withMux = false)
         val preview = ConfigTruth.preview(
             outbound, catchAll(), RunMode.FULL_VPN, "warn",
-            null, DnsPolicy.UNDERLAY, EngineDefaults(tunMtu = 1400, xmuxChannels = 1)
+            dns = ProfileDns(null, DnsPolicy.UNDERLAY),
+            defaults = EngineDefaults(tunMtu = 1400, xmuxChannels = 1),
         )
         val full = json.parseToJsonElement(preview.fullEngineJson).jsonObject
         assertThat(full["log"]!!.jsonObject["level"]!!.jsonPrimitive.content).isEqualTo("info")
@@ -247,12 +260,8 @@ class ConfigTruthTest {
     fun ownedXmuxIsNotAnOverride() {
         val outbound = xhttpOutbound(withMux = true)
         val assembled = ConfigAssembler.assemble(
-            outbound,
-            catchAll(),
-            RunMode.FULL_VPN,
-            "info",
-            dnsJson = null,
-            dnsPolicy = DnsPolicy.UNDERLAY,
+            outbound, catchAll(), RunMode.FULL_VPN, "info",
+            dns = ProfileDns(null, DnsPolicy.UNDERLAY),
         )
         val fields = ConfigTruth.fields(
             TruthInput(outbound.singBoxJson, null, DnsPolicy.UNDERLAY, "info", assembled.json, assembled.notes),
@@ -345,12 +354,8 @@ class ConfigTruthTest {
 
     private fun assemble(dns: String, policy: DnsPolicy): AssembledConfig =
         ConfigAssembler.assemble(
-            xhttpOutbound(withMux = false),
-            catchAll(),
-            RunMode.FULL_VPN,
-            "warn",
-            dnsJson = dns,
-            dnsPolicy = policy,
+            xhttpOutbound(withMux = false), catchAll(), RunMode.FULL_VPN, "warn",
+            dns = ProfileDns(dns, policy),
         )
 
     private fun xhttpOutbound(withMux: Boolean): NormalizedOutbound {

@@ -99,8 +99,7 @@ private class RailSample(val grip: DialogGrip, val top: Float = 0f, val list: Di
 private class DialogRail(private val scroll: ScrollState?, private val list: DialogListAnchor?) {
     fun snapshot(height: Float, unit: Float): RailSample? {
         if (scroll != null) {
-            val grip = DialogGrip.fit(scroll.maxValue, scroll.value, height, unit) ?: return null
-            return RailSample(grip)
+            return DialogGrip.fit(scroll.maxValue, scroll.value, height, unit)?.let { RailSample(it) }
         }
         // Fixed controls above a picker, such as a search field, keep their own margin.
         val range = list?.state?.dialogPosition() ?: return null
@@ -146,7 +145,8 @@ private fun Modifier.scrollHandle(rail: DialogRail, edge: Dp, rtl: Boolean): Mod
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
                 val fromEdge = if (rtl) down.position.x else size.width - down.position.x
-                if (down.type != PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed ||
+                if (down.type != PointerType.Mouse ||
+                    !currentEvent.buttons.isPrimaryPressed ||
                     fromEdge !in 0f..edge.toPx()
                 ) {
                     return@awaitEachGesture

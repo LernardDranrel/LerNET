@@ -124,29 +124,7 @@ class UpdateMonitor(
                 fetch?.invoke() ?: ReleaseUpdates.latest(binding)
             }
             binding.requireCurrent()
-            val comparable = !isolated && ReleaseUpdates.versionParts(currentVersion) != null
-            val available = latest.takeIf { comparable && ReleaseUpdates.isNewer(it.version, currentVersion) }
-            val result = when {
-                !comparable -> "Основная версия LerNET · v${latest.version}. Проверка не обновляет эту сборку."
-                available != null -> "Доступен LerNET v${latest.version}"
-                ReleaseUpdates.isNewer(currentVersion, latest.version) -> "Установленная версия новее стабильной v${latest.version}"
-                else -> "У вас актуальная версия LerNET v${currentVersion.removePrefix("v")}"
-            }
-            record(
-                if (!comparable) {
-                    "separate"
-                } else if (available == null) {
-                    "current"
-                } else {
-                    "newer"
-                }
-            )
-            mutable.update {
-                it.copy(
-                    release = available, published = latest, message = result,
-                    announce = !manual && it.automatic && available != null
-                )
-            }
+            publish(latest, manual)
         } catch (cancelled: CancellationException) {
             mutable.update { it.copy(message = "Проверка прервана. Можно повторить её вручную.") }
             throw cancelled
@@ -162,6 +140,29 @@ class UpdateMonitor(
         } finally {
             if (checking) mutable.update { it.copy(checking = false) }
             busy.set(false)
+        }
+    }
+
+    private fun publish(latest: ClientRelease, manual: Boolean) {
+        val comparable = !isolated && ReleaseUpdates.versionParts(currentVersion) != null
+        val available = latest.takeIf { comparable && ReleaseUpdates.isNewer(it.version, currentVersion) }
+        val result = when {
+            !comparable -> "Основная версия LerNET · v${latest.version}. Проверка не обновляет эту сборку."
+            available != null -> "Доступен LerNET v${latest.version}"
+            ReleaseUpdates.isNewer(currentVersion, latest.version) -> "Установленная версия новее стабильной v${latest.version}"
+            else -> "У вас актуальная версия LerNET v${currentVersion.removePrefix("v")}"
+        }
+        val outcome = when {
+            !comparable -> "separate"
+            available == null -> "current"
+            else -> "newer"
+        }
+        record(outcome)
+        mutable.update {
+            it.copy(
+                release = available, published = latest, message = result,
+                announce = !manual && it.automatic && available != null
+            )
         }
     }
 

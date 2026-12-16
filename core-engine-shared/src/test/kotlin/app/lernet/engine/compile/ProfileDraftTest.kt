@@ -3,6 +3,7 @@ package app.lernet.engine.compile
 import app.lernet.config.model.DnsPolicy
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.model.ServerCertificate
+import app.lernet.engine.compile.OutboundPatch.FingerprintEdit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.boolean
@@ -277,13 +278,29 @@ class ProfileDraftTest {
         assertEquals("4m", root["transport"]!!.jsonObject["idle_timeout"]!!.jsonPrimitive.content)
         assertFalse(root["transport"]!!.jsonObject.containsKey("path"))
         val plain = """{"type":"socks","tag":"a","server":"old.example","server_port":1080}"""
-        val patched = OutboundPatch.write(plain, "1.02.3.4", 1081, "sni.example", "/foo", "auto", "ios")
+        val patched = OutboundPatch.write(
+            plain,
+            "1.02.3.4",
+            1081,
+            "sni.example",
+            "/foo",
+            "auto",
+            fingerprint = FingerprintEdit.Use("ios"),
+        )
         assertEquals("1.2.3.4", OutboundPatch.read(patched).server)
         assertFalse("tls" in patched)
         assertFalse("transport" in patched)
         val quic = """{"type":"hysteria2","server":"node.example","server_port":443,"tls":{"enabled":true},"transport":{"type":"quic"}}"""
         assertFalse(OutboundPatch.read(quic).supportsFingerprint)
-        val noExtra = OutboundPatch.write(quic, "2001:db8::1", 443, "host.example", "/p", "mode", "ios")
+        val noExtra = OutboundPatch.write(
+            quic,
+            "2001:db8::1",
+            443,
+            "host.example",
+            "/p",
+            "mode",
+            fingerprint = FingerprintEdit.Use("ios"),
+        )
         assertTrue("host.example" in noExtra)
         assertFalse("utls" in noExtra || "path" in noExtra || "mode" in noExtra)
         assertEquals("2001:db8::1", OutboundPatch.read(noExtra).server)

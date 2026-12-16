@@ -36,7 +36,7 @@ fun SubscriptionReviewHost(approval: SubscriptionApproval) {
     val later = { approval.reply(offer, false) }
     InstrumentDialog(
         later, title = { Text("Обновить подписку?") },
-        scroll = rememberScrollState(), viewport = Modifier.testTag("subscription_approval"),
+        scroll = rememberScrollState(), layout = DialogLayout(viewport = Modifier.testTag("subscription_approval")),
         text = {
             Column(
                 Modifier.fillMaxWidth(),

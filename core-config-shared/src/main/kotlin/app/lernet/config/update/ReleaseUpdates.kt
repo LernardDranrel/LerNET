@@ -70,14 +70,9 @@ object ReleaseUpdates {
             val name = item["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
             val url = item["browser_download_url"]?.jsonPrimitive?.content ?: return@mapNotNull null
             val size = item["size"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-            if (name.length > 200 ||
-                !safeName.matches(name) ||
-                url != prefix + name ||
-                size !in 1..600_000_000 ||
-                item["state"]?.jsonPrimitive?.content != "uploaded"
-            ) {
-                return@mapNotNull null
-            }
+            val officialLink = name.length <= 200 && safeName.matches(name) && url == prefix + name
+            val uploaded = size in 1..600_000_000 && item["state"]?.jsonPrimitive?.content == "uploaded"
+            if (!officialLink || !uploaded) return@mapNotNull null
             val digest = item["digest"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("sha256:") }
                 ?.removePrefix("sha256:")?.takeIf { it.matches(sha) }?.lowercase()
             ReleaseAsset(name, url, size, digest)

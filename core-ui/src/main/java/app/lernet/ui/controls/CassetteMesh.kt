@@ -75,36 +75,40 @@ internal class CassetteMesh private constructor(private val parts: List<List<Mes
         val colors = IntArray(width * height)
         val depth = FloatArray(colors.size) { Float.NEGATIVE_INFINITY }
         for (face in view(yaw, pitch, spread, Size(width.toFloat(), height.toFloat()))) {
-            val (a, b, c) = face
-            val determinant = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
-            if (abs(determinant) < .001f) continue
-            val left = floor(minOf(a.x, b.x, c.x)).toInt().coerceAtLeast(0)
-            val right = ceil(maxOf(a.x, b.x, c.x)).toInt().coerceAtMost(width - 1)
-            val top = floor(minOf(a.y, b.y, c.y)).toInt().coerceAtLeast(0)
-            val bottom = ceil(maxOf(a.y, b.y, c.y)).toInt().coerceAtMost(height - 1)
-            val pigment = face.color.toArgb()
-            val inverse = 1f / determinant
-            for (y in top..bottom) {
-                val py = y + .5f - c.y
-                val fromA = (c.x - b.x) * py
-                val fromB = (a.x - c.x) * py
-                val row = y * width
-                for (x in left..right) {
-                    val px = x + .5f - c.x
-                    val wa = ((b.y - c.y) * px + fromA) * inverse
-                    val wb = ((c.y - a.y) * px + fromB) * inverse
-                    val wc = 1f - wa - wb
-                    if (wa < -.0001f || wb < -.0001f || wc < -.0001f) continue
-                    val z = face.az * wa + face.bz * wb + face.cz * wc
-                    val index = row + x
-                    if (z > depth[index]) {
-                        colors[index] = pigment
-                        depth[index] = z
-                    }
+            rasterize(face, width, height, colors, depth)
+        }
+        return colors
+    }
+
+    private fun rasterize(face: ProjectedFace, width: Int, height: Int, colors: IntArray, depth: FloatArray) {
+        val (a, b, c) = face
+        val determinant = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
+        if (abs(determinant) < .001f) return
+        val left = floor(minOf(a.x, b.x, c.x)).toInt().coerceAtLeast(0)
+        val right = ceil(maxOf(a.x, b.x, c.x)).toInt().coerceAtMost(width - 1)
+        val top = floor(minOf(a.y, b.y, c.y)).toInt().coerceAtLeast(0)
+        val bottom = ceil(maxOf(a.y, b.y, c.y)).toInt().coerceAtMost(height - 1)
+        val pigment = face.color.toArgb()
+        val inverse = 1f / determinant
+        for (y in top..bottom) {
+            val py = y + .5f - c.y
+            val fromA = (c.x - b.x) * py
+            val fromB = (a.x - c.x) * py
+            val row = y * width
+            for (x in left..right) {
+                val px = x + .5f - c.x
+                val wa = ((b.y - c.y) * px + fromA) * inverse
+                val wb = ((c.y - a.y) * px + fromB) * inverse
+                val wc = 1f - wa - wb
+                if (wa < -.0001f || wb < -.0001f || wc < -.0001f) continue
+                val z = face.az * wa + face.bz * wb + face.cz * wc
+                val index = row + x
+                if (z > depth[index]) {
+                    colors[index] = pigment
+                    depth[index] = z
                 }
             }
         }
-        return colors
     }
 
     private class Orientation(yaw: Float, pitch: Float) {

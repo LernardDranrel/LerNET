@@ -57,8 +57,8 @@ internal object SiteProbeGate {
         if (condition.keys != domainField) return null
         val items = (condition["domain"] as? JsonArray)?.takeIf { it.isNotEmpty() } ?: return null
         return items.map {
-            val domain = it as? JsonPrimitive ?: return null
-            if (!domain.isString || domain.content.any(Char::isUpperCase)) return null
+            val domain = it as? JsonPrimitive
+            if (domain == null || !domain.isString || domain.content.any(Char::isUpperCase)) return null
             domain.content
         }
     }

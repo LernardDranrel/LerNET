@@ -57,6 +57,7 @@ import androidx.compose.ui.window.Popup
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentShapes
 import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.WorkspaceLabels
 import app.lernet.ui.controls.WorkspaceModeSwitch
 import app.lernet.ui.controls.instrumentRail
 import app.lernet.ui.controls.libraryObjectSurface
@@ -106,9 +107,12 @@ internal fun DesktopModeTabs(
                 if (showBrand && sideWidth >= if (actions.library == null) 78.dp else 122.dp) WorkspaceBrand()
             }
             WorkspaceModeSwitch(
-                expert, "VPN", "Эксперт", "Режим работы", onSelect,
+                expert,
+                WorkspaceLabels(vpnLabel = "VPN", expertLabel = "Эксперт", description = "Режим работы"),
+                onSelect,
                 modifier = Modifier.width(switchWidth),
-                minSegmentHeight = 28.dp, reducedMotion = reducedMotion,
+                minSegmentHeight = 28.dp,
+                reducedMotion = reducedMotion,
             )
             Row(
                 Modifier.align(Alignment.CenterEnd).widthIn(max = sideWidth), horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -142,13 +146,7 @@ private fun WorkspaceStatusLamp(status: WorkspaceStatus, available: Dp, open: ((
         // Two side insets, the lamp and the gap each use seven dp.
         textWidth <= available.roundToPx() - 4 * 7.dp.roundToPx()
     }
-    val color = when (status.tone) {
-        StatusTone.OK -> LightGuide.success
-        StatusTone.PROGRESS -> LightGuide.accent
-        StatusTone.PROBLEM -> LightGuide.problem
-        StatusTone.HOLD -> LightGuide.hold
-        StatusTone.NEUTRAL -> LightGuide.muted
-    }
+    val color = status.tone.lampColor()
     var focused by remember { mutableStateOf(false) }
     TooltipArea(tooltip = { if (!showText && !focused) HoverHint(status.text) }) {
         Box {
@@ -175,6 +173,14 @@ private fun WorkspaceStatusLamp(status: WorkspaceStatus, available: Dp, open: ((
             }
         }
     }
+}
+
+private fun StatusTone.lampColor() = when (this) {
+    StatusTone.OK -> LightGuide.success
+    StatusTone.PROGRESS -> LightGuide.accent
+    StatusTone.PROBLEM -> LightGuide.problem
+    StatusTone.HOLD -> LightGuide.hold
+    StatusTone.NEUTRAL -> LightGuide.muted
 }
 
 @Composable

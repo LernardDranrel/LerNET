@@ -117,12 +117,7 @@ internal fun RouteDecisionDialog(
 
 @Composable
 private fun RuleCheckLine(rule: PolicyRuleCheck, title: (String) -> String?, selected: Boolean) {
-    val names = rule.nodeIds.mapNotNull(title).filter(String::isNotBlank)
-    val label = when {
-        names.isNotEmpty() -> names.joinToString(" › ")
-        rule.fields.isEmpty() && rule.nodeIds.isEmpty() -> "По умолчанию"
-        else -> "Правило " + (rule.ruleIndex + 1)
-    }
+    val label = rule.displayLabel(title)
     val status = when {
         selected -> "Определяет путь"
         rule.result == PolicyMatchResult.UNKNOWN -> "Недостаточно данных"
@@ -150,46 +145,63 @@ private fun RuleCheckLine(rule: PolicyRuleCheck, title: (String) -> String?, sel
         if (!details) {
             if (fields.isNotEmpty()) Text(fields.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
         } else {
-            PrintedDivider()
-            Text(
-                "Отдельные проверки до отрицания и связок «И» и «ИЛИ»",
-                color = LightGuide.muted,
-                style = MaterialTheme.typography.bodySmall
-            )
-            rule.fields.forEach { field ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(fieldName(field.field), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        when (field.result) {
-                            PolicyMatchResult.MATCH -> "Да"
-                            PolicyMatchResult.NO_MATCH -> "Нет"
-                            PolicyMatchResult.UNKNOWN -> "Нет данных"
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-            if (rule.omittedFields > 0) Text("Ещё сравнений · " + rule.omittedFields, color = LightGuide.muted)
+            RuleComparisons(rule)
         }
     }
 }
 
-private fun fieldName(key: String) = when (key) {
-    "domain" -> "Домен"
-    "domain_suffix" -> "Суффикс домена"
-    "domain_keyword" -> "Часть домена"
-    "ip_cidr" -> "IP назначения"
-    "source_ip_cidr" -> "IP источника"
-    "ip_is_private" -> "Частный адрес"
-    "source_ip_is_private" -> "Частный источник"
-    "package_name" -> "Приложение"
-    "process_name" -> "Процесс"
-    "process_path" -> "Полный путь программы"
-    "rule_set" -> "Набор правил"
-    "network" -> "Транспорт"
-    "protocol" -> "Протокол"
-    "port", "port_range" -> "Порт назначения"
-    "source_port", "source_port_range" -> "Порт источника"
-    ConnectionNetworkSelector.FIELD -> "Сеть подключения"
-    else -> "Другое условие"
+private val fieldLabels = mapOf(
+    "domain" to "Домен",
+    "domain_suffix" to "Суффикс домена",
+    "domain_keyword" to "Часть домена",
+    "ip_cidr" to "IP назначения",
+    "source_ip_cidr" to "IP источника",
+    "ip_is_private" to "Частный адрес",
+    "source_ip_is_private" to "Частный источник",
+    "package_name" to "Приложение",
+    "process_name" to "Процесс",
+    "process_path" to "Полный путь программы",
+    "rule_set" to "Набор правил",
+    "network" to "Транспорт",
+    "protocol" to "Протокол",
+    "port" to "Порт назначения",
+    "port_range" to "Порт назначения",
+    "source_port" to "Порт источника",
+    "source_port_range" to "Порт источника",
+    ConnectionNetworkSelector.FIELD to "Сеть подключения",
+)
+
+private fun fieldName(key: String) = fieldLabels[key] ?: "Другое условие"
+
+@Composable
+private fun RuleComparisons(rule: PolicyRuleCheck) {
+    PrintedDivider()
+    Text(
+        "Отдельные проверки до отрицания и связок «И» и «ИЛИ»",
+        color = LightGuide.muted,
+        style = MaterialTheme.typography.bodySmall
+    )
+    rule.fields.forEach { field ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(fieldName(field.field), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            Text(
+                when (field.result) {
+                    PolicyMatchResult.MATCH -> "Да"
+                    PolicyMatchResult.NO_MATCH -> "Нет"
+                    PolicyMatchResult.UNKNOWN -> "Нет данных"
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+    if (rule.omittedFields > 0) Text("Ещё сравнений · " + rule.omittedFields, color = LightGuide.muted)
+}
+
+private fun PolicyRuleCheck.displayLabel(title: (String) -> String?): String {
+    val names = nodeIds.mapNotNull(title).filter(String::isNotBlank)
+    return when {
+        names.isNotEmpty() -> names.joinToString(" › ")
+        fields.isEmpty() && nodeIds.isEmpty() -> "По умолчанию"
+        else -> "Правило " + (ruleIndex + 1)
+    }
 }

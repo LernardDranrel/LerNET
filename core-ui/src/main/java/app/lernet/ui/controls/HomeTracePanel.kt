@@ -149,9 +149,7 @@ internal fun TraceTarget(value: String, style: TextStyle, color: Color, modifier
 @Composable
 fun TraceRequestBar(
     host: String,
-    title: String,
-    notice: String,
-    action: String,
+    labels: TraceRequestLabels,
     running: Boolean,
     start: () -> Unit,
     cancel: (() -> Unit)?,
@@ -163,11 +161,11 @@ fun TraceRequestBar(
             onClick = stop ?: start,
             modifier = modifier.heightIn(min = 46.dp).testTag(if (stop == null) "trace_start" else "trace_cancel"),
             enabled = stop != null || (enabled && !running && host.isNotBlank()),
-        ) { Text(if (stop == null) action else "Остановить") }
+        ) { Text(if (stop == null) labels.action else "Остановить") }
     }
     val destination: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = LightGuide.ink)
+            Text(labels.title, style = MaterialTheme.typography.titleSmall, color = LightGuide.ink)
             TraceTarget(
                 host.ifBlank { "Выберите кассету с адресом сервера" },
                 MaterialTheme.typography.bodySmall, LightGuide.muted, Modifier.testTag("trace_destination")
@@ -190,7 +188,7 @@ fun TraceRequestBar(
     }
     if (host.isNotBlank() && !running) {
         Text(
-            notice, Modifier.testTag("trace_notice"),
+            labels.notice, Modifier.testTag("trace_notice"),
             color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
         )
     }

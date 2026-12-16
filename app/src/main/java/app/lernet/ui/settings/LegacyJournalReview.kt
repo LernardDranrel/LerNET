@@ -56,115 +56,80 @@ internal fun LegacyJournalKey() {
     if (open) LegacyJournalReview(remember(context) { OwnJournalDownloads(context) }) { open = false }
 }
 
-@Composable
-internal fun LegacyJournalReview(files: LegacyJournalCopies, close: () -> Unit) = key(files) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var copies by remember { mutableStateOf<List<LegacyCopy>?>(null) }
-    var selected by remember { mutableStateOf<Set<LegacyCopy>>(emptySet()) }
-    var failure by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var confirm by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
-    val date = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm").withZone(ZoneId.systemDefault()) }
+private class JournalReview(
+    private val files: LegacyJournalCopies,
+) {
+    var copies by mutableStateOf<List<LegacyCopy>?>(null)
+        private set
+    var selected by mutableStateOf<Set<LegacyCopy>>(emptySet())
+        private set
+    var failure by mutableStateOf(false)
+        private set
+    var result by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
+    var confirm by mutableStateOf(false)
+    var deleting by mutableStateOf(false)
+
+    val choices get() = copies.orEmpty()
+
+    fun choose(presented: List<LegacyCopy>, checked: Boolean, item: LegacyCopy? = null) {
+        if (confirm || deleting || presented !== copies) return
+        selected = when {
+            item == null -> if (checked) choices.toSet() else emptySet()
+            checked -> selected + item
+            else -> selected - item
+        }
+    }
+
+    fun current(reviewing: Boolean) = !deleting && reviewing == confirm
+
     suspend fun refresh() {
         val scan = withContext(Dispatchers.IO) { runCatching { files.list() } }
         if (scan.isFailure) failure = true
         copies = scan.getOrDefault(emptyList())
     }
-    LaunchedEffect(files) { refresh() }
-    val choices = copies.orEmpty()
-    val targets = selected
-    val reviewing = confirm
+
+    suspend fun remove(targets: Set<LegacyCopy>) {
+        val removed = withContext(Dispatchers.IO) { runCatching { files.remove(targets) } }
+        result = removed.getOrNull()?.let { it to targets.size }
+        failure = removed.isFailure
+        selected = emptySet()
+        refresh()
+        confirm = false
+        deleting = false
+    }
+}
+
+@Composable
+internal fun LegacyJournalReview(files: LegacyJournalCopies, close: () -> Unit) = key(files) {
+    val review = remember(files) { JournalReview(files) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(files) { review.refresh() }
+    val targets = review.selected
+    val reviewing = review.confirm
     val decision = rememberDialogDecision(reviewing to targets)
-    val shown = if (reviewing) choices.filter { it in targets } else choices
     fun cancel() {
-        if (deleting || reviewing != confirm || !decision.close()) return
-        if (reviewing) confirm = false else close()
+        if (!review.current(reviewing) || !decision.close()) return
+        if (reviewing) review.confirm = false else close()
     }
     fun proceed() {
-        if (deleting || reviewing != confirm || selected != targets || targets.isEmpty() || !decision.close()) return
+        if (!review.current(reviewing) || review.selected != targets || targets.isEmpty()) return
+        if (!decision.close()) return
         if (!reviewing) {
-            confirm = true
+            review.confirm = true
             return
         }
-        deleting = true
-        scope.launch {
-            val removed = withContext(Dispatchers.IO) { runCatching { files.remove(targets) } }
-            result = removed.getOrNull()?.let { it to targets.size }
-            failure = removed.isFailure
-            selected = emptySet()
-            refresh()
-            confirm = false
-            deleting = false
-        }
+        review.deleting = true
+        scope.launch { review.remove(targets) }
     }
     InstrumentDialog(::cancel, title = {
-        Text(stringResource(if (confirm) R.string.journal_legacy_confirm else R.string.journal_legacy_title))
+        Text(stringResource(if (reviewing) R.string.journal_legacy_confirm else R.string.journal_legacy_title))
     }, text = {
-        key(confirm) {
-            DialogList(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    Text(
-                        if (confirm) {
-                            stringResource(
-                                R.string.journal_legacy_warning, selected.size,
-                                Formatter.formatShortFileSize(context, selected.sumOf { it.size })
-                            )
-                        } else {
-                            stringResource(R.string.journal_legacy_review)
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                if (failure) item { Text(stringResource(R.string.journal_legacy_error), color = MaterialTheme.colorScheme.error) }
-                result?.let { (removed, total) ->
-                    item {
-                        Text(stringResource(R.string.journal_legacy_removed, removed, total), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                if (copies == null || deleting) {
-                    item {
-                        Text(stringResource(if (deleting) R.string.journal_legacy_removing else R.string.journal_legacy_running))
-                    }
-                } else if (choices.isEmpty() && !failure) {
-                    item { Text(stringResource(R.string.journal_legacy_empty)) }
-                }
-                if (!confirm && choices.size > 1) {
-                    item {
-                        CopyChoice(
-                            stringResource(R.string.journal_legacy_all),
-                            stringResource(
-                                R.string.journal_legacy_summary, choices.size,
-                                Formatter.formatShortFileSize(context, choices.sumOf { it.size })
-                            ),
-                            selected.size == choices.size,
-                            Modifier.testTag("journal-select-all")
-                        ) { all -> if (!confirm && !deleting) selected = if (all) choices.toSet() else emptySet() }
-                    }
-                }
-                items(shown, key = { it.id }) { row ->
-                    CopyChoice(
-                        row.name,
-                        date.format(Instant.ofEpochSecond(row.modifiedSeconds)) + " · " +
-                            Formatter.formatShortFileSize(context, row.size),
-                        row in selected,
-                        Modifier.testTag("journal-copy-" + row.id),
-                        if (reviewing) {
-                            null
-                        } else {
-                            { checked ->
-                                if (!confirm && !deleting) selected = if (checked) selected + row else selected - row
-                            }
-                        }
-                    )
-                }
-            }
-        }
+        key(reviewing) { JournalChoices(review) }
     }, confirmButton = {
         if (targets.isNotEmpty()) {
             key(decision) {
-                InstrumentKey(::proceed, enabled = !deleting, modifier = Modifier.testTag("legacy-action")) {
+                InstrumentKey(::proceed, enabled = !review.deleting, modifier = Modifier.testTag("legacy-action")) {
                     Text(
                         if (reviewing) {
                             stringResource(R.string.journal_legacy_commit)
@@ -177,11 +142,77 @@ internal fun LegacyJournalReview(files: LegacyJournalCopies, close: () -> Unit) 
         }
     }, dismissButton = {
         key(decision) {
-            InstrumentAuxKey(::cancel, enabled = !deleting) {
+            InstrumentAuxKey(::cancel, enabled = !review.deleting) {
                 Text(stringResource(if (reviewing) R.string.journal_legacy_back else R.string.journal_legacy_close))
             }
         }
     })
+}
+
+@Composable
+private fun JournalChoices(review: JournalReview) {
+    val context = LocalContext.current
+    val date = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm").withZone(ZoneId.systemDefault()) }
+    val reviewing = review.confirm
+    val choices = review.choices
+    val selected = review.selected
+    val shown = if (reviewing) choices.filter { it in selected } else choices
+    DialogList(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { JournalReviewSummary(review) }
+        if (!reviewing && choices.size > 1) {
+            item {
+                CopyChoice(
+                    stringResource(R.string.journal_legacy_all),
+                    stringResource(
+                        R.string.journal_legacy_summary, choices.size,
+                        Formatter.formatShortFileSize(context, choices.sumOf { it.size })
+                    ),
+                    selected.size == choices.size,
+                    Modifier.testTag("journal-select-all")
+                ) { all -> review.choose(choices, all) }
+            }
+        }
+        items(shown, key = { it.id }) { row ->
+            CopyChoice(
+                row.name,
+                date.format(Instant.ofEpochSecond(row.modifiedSeconds)) + " · " +
+                    Formatter.formatShortFileSize(context, row.size),
+                row in selected,
+                Modifier.testTag("journal-copy-" + row.id),
+                if (reviewing) {
+                    null
+                } else {
+                    { checked -> review.choose(choices, checked, row) }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun JournalReviewSummary(review: JournalReview) {
+    val context = LocalContext.current
+    val selected = review.selected
+    Text(
+        if (review.confirm) {
+            stringResource(
+                R.string.journal_legacy_warning, selected.size,
+                Formatter.formatShortFileSize(context, selected.sumOf { it.size })
+            )
+        } else {
+            stringResource(R.string.journal_legacy_review)
+        },
+        style = MaterialTheme.typography.bodySmall
+    )
+    if (review.failure) Text(stringResource(R.string.journal_legacy_error), color = MaterialTheme.colorScheme.error)
+    review.result?.let { (removed, total) ->
+        Text(stringResource(R.string.journal_legacy_removed, removed, total), style = MaterialTheme.typography.bodyMedium)
+    }
+    if (review.copies == null || review.deleting) {
+        Text(stringResource(if (review.deleting) R.string.journal_legacy_removing else R.string.journal_legacy_running))
+    } else if (review.choices.isEmpty() && !review.failure) {
+        Text(stringResource(R.string.journal_legacy_empty))
+    }
 }
 
 @Composable

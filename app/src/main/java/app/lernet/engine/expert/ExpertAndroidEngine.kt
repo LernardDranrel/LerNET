@@ -3,10 +3,8 @@ package app.lernet.engine.expert
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
-import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import app.lernet.BuildConfig
 import app.lernet.R
 import app.lernet.config.net.AppTraffic
 import app.lernet.config.policy.PolicyWorkspace
@@ -15,24 +13,19 @@ import app.lernet.engine.ConnectionController
 import app.lernet.engine.LibboxBoxEngine
 import app.lernet.engine.SimpleModeOrigin
 import app.lernet.engine.SimpleModeRestorePoint
-import app.lernet.engine.compile.EngineDefaults
-import app.lernet.engine.compile.EnginePlatform
-import app.lernet.engine.compile.GeoRuleSetStore
 import app.lernet.engine.policy.ExpertBackendEvent
 import app.lernet.engine.policy.ExpertExitCommand
 import app.lernet.engine.policy.ExpertExitKey
-import app.lernet.engine.policy.ExpertExitState
+import app.lernet.engine.policy.ExpertExitSnapshot
 import app.lernet.engine.policy.ExpertFlowSnapshot
 import app.lernet.engine.policy.ExpertFolderIndex
-import app.lernet.engine.policy.ExpertNativeStatusEvidence as SharedNativeStatusEvidence
+import app.lernet.engine.policy.ExpertNativeStatusEvidence
 import app.lernet.engine.policy.ExpertProbeResult
 import app.lernet.engine.policy.ExpertRuntimeBackend
 import app.lernet.engine.policy.ExpertServiceReport
 import app.lernet.engine.policy.ExpertStateUncertainException
 import app.lernet.engine.policy.ExpertStatusDiagnostics
 import app.lernet.engine.policy.ExpertTunnelAck
-import app.lernet.engine.policy.PolicyAssembledConfig
-import app.lernet.engine.policy.PolicyConfigAssembler
 import app.lernet.engine.policy.PolicyControlCapabilities
 import app.lernet.engine.policy.TunIdentity
 import app.lernet.engine.policy.directNetworkFacts
@@ -61,20 +54,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
 /** Android owns one VpnService; native generations only replace policy and independent exit resources. */
@@ -84,7 +72,7 @@ class ExpertAndroidEngine internal constructor(
     private val simpleEngine: LibboxBoxEngine,
     private val simpleController: ConnectionController,
     private val environment: AndroidExpertEnvironment,
-    private val settings: SettingsStore,
+    settings: SettingsStore,
     private val scope: CoroutineScope,
     private val bridge: ExpertSessionProvider,
 ) : ExpertRuntimeBackend {
@@ -108,9 +96,8 @@ class ExpertAndroidEngine internal constructor(
         val current: () -> Boolean,
     )
     private val permit = AtomicReference<StartPermit?>(null)
-    private val restartJournal = ExpertRestartJournal(ExpertRestartFileStorage(context.filesDir.resolve("expert-restart.json")))
-    private val mutableRestoreWarning = MutableStateFlow<String?>(null)
-    val restoreWarning = mutableRestoreWarning.asStateFlow()
+    private val preparation = ExpertPolicyPreparation(context, settings, simpleController.ruleSetDirectoryPath)
+    val restoreWarning = preparation.restoreWarning
     private val mutableEvents = MutableSharedFlow<ExpertBackendEvent>(extraBufferCapacity = 256)
     private var token: ExpertVpnToken? = null
 
@@ -158,7 +145,7 @@ class ExpertAndroidEngine internal constructor(
         workspace.set(snapshot)
     }
 
-    internal fun restoreCandidate(editor: PolicyWorkspace): PolicyWorkspace? = restartJournal.restoreCandidate(editor)
+    internal fun restoreCandidate(editor: PolicyWorkspace): PolicyWorkspace? = preparation.restoreCandidate(editor)
 
     /** Single-use authorization. A rejected compilation must not authorize a later start. */
     internal fun authorizeStart(
@@ -188,59 +175,67 @@ class ExpertAndroidEngine internal constructor(
     override suspend fun start(program: PolicyProgram): ExpertTunnelAck = mutex.withLock {
         check(native == null && token == null) { "Expert session is already running" }
         val granted = checkNotNull(permit.getAndSet(null)) { "No pending Expert authorization" }
-        val restoring = granted.automatic
-        check(granted.current() && granted.source == simpleOrigin() && (!restoring || granted.source.idle)) {
+        check(granted.current() && granted.source == simpleOrigin() && (!granted.automatic || granted.source.idle)) {
             context.getString(R.string.expert_start_changed)
         }
-        val epoch = operationEpoch.incrementAndGet()
-        val modeEpoch = modeIntentEpoch.get()
-        fun current() = operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch && granted.current()
-        fun suspended() = current() && simpleController.intentEpoch == granted.source.epoch + 1
-        val loss = ExpertServiceLoss()
-        serviceLoss = loss
+        val attempt = StartAttempt(granted)
+        serviceLoss = attempt.loss
         stopping = false
-        val supported = capabilities
-        check(supported.preservesTun && supported.atomicRules && supported.independentExits) {
-            context.getString(R.string.expert_platform_native_missing)
+        attempt.run(program)
+    }
+
+    /** All callbacks, including the native lease callback, are fenced to this exact intent. */
+    private inner class StartAttempt(private val granted: StartPermit) {
+        val loss = ExpertServiceLoss()
+        private val epoch = operationEpoch.incrementAndGet()
+        private val modeEpoch = modeIntentEpoch.get()
+
+        private fun current() = operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch && granted.current()
+
+        private fun suspended() = current() && simpleController.intentEpoch == granted.source.epoch + 1
+
+        suspend fun run(program: PolicyProgram): ExpertTunnelAck {
+            val supported = capabilities
+            check(supported.preservesTun && supported.atomicRules && supported.independentExits) {
+                context.getString(R.string.expert_platform_native_missing)
+            }
+            verifyVpnAccess()
+            val policy = preparation.prepare(program, workspace.get())
+            if (granted.automatic) preparation.requireRestorable(policy)
+            // Compilation can outlive an Android permission or a handover to another VPN.
+            // Leave the Simple controller untouched until ownership has been checked again.
+            verifyVpnAccess()
+            check(current() && simpleOrigin() == granted.source) {
+                "Expert start was cancelled during policy preparation"
+            }
+            preparation.invalidate()
+            // A crash before this point must not make the last stopped template eligible again.
+            check(current() && withContext(Dispatchers.IO) { granted.arm() }) {
+                context.getString(if (current()) R.string.expert_resume_write_failed else R.string.expert_start_changed)
+            }
+            preparation.clearWarning()
+            return switch(policy)
         }
-        verifyVpnAccess()
-        val source = workspace.get() ?: error("Expert workspace has not been initialized")
-        require(source.saved.revision == program.revision) { "Expert workspace revision changed before start" }
-        require(AndroidProtectedRuleGate.supports(program, Build.VERSION.SDK_INT)) {
-            context.getString(R.string.expert_platform_package_protection_unavailable)
+
+        private suspend fun switch(policy: PreparedExpertPolicy): ExpertTunnelAck {
+            var previous: SimpleModeRestorePoint? = null
+            loss.handover.begin()
+            return try {
+                previous = simpleController.suspendForModeSwitch(granted.source, ::current)
+                reserve()
+                val result = activate(policy)
+                check(suspended() && !stopping && !loss.failed) { "Expert start was superseded before publication" }
+                if (DefaultNetworkMonitor.underlyingNetwork() == null || underlayResetPending.get()) {
+                    loss.handover.pause()
+                }
+                loss.handover.ready()
+                result
+            } catch (failure: Throwable) {
+                failed(failure, previous)
+            }
         }
-        val preferences = settings.settings.first()
-        val defaults = preferences.engineDefaults
-        val assembled = withContext(Dispatchers.Default) {
-            PolicyConfigAssembler.assemble(
-                source, program, EnginePlatform.ANDROID, defaults = defaults, ruleSetDirectory = simpleController.ruleSetDirectoryPath,
-                probeUrl = preferences.healthUrl,
-            )
-        }
-        require(assembled.isValid) { assembled.errors.joinToString("; ") }
-        val fingerprint = restartFingerprint(source, defaults, assembled)
-        if (restoring && !withContext(Dispatchers.IO) { restartJournal.matches(fingerprint, source.selectedTemplateId) }) {
-            val explanation = context.getString(R.string.expert_platform_restart_blocked)
-            mutableRestoreWarning.value = explanation
-            throw IllegalStateException(explanation)
-        }
-        // Compilation can outlive an Android permission or a handover to another VPN.
-        // Leave the Simple controller untouched until ownership has been checked again.
-        verifyVpnAccess()
-        check(current() && simpleOrigin() == granted.source) {
-            "Expert start was cancelled during policy preparation"
-        }
-        invalidateRestartEligibility()
-        // A crash before this point must not make the last stopped template eligible again.
-        check(current() && withContext(Dispatchers.IO) { granted.arm() }) {
-            context.getString(if (current()) R.string.expert_resume_write_failed else R.string.expert_start_changed)
-        }
-        mutableRestoreWarning.value = null
-        var previousSimple: SimpleModeRestorePoint? = null
-        var cleanupConfirmed = false
-        loss.handover.begin()
-        try {
-            previousSimple = simpleController.suspendForModeSwitch(granted.source, ::current)
+
+        private suspend fun reserve() {
             check(suspended()) {
                 "Expert start was cancelled before service reservation"
             }
@@ -262,12 +257,16 @@ class ExpertAndroidEngine internal constructor(
                 Intent(context, LerNetVpnService::class.java).setAction(ExpertVpnSession.ACTION_START)
                     .putExtra(ExpertVpnSession.EXTRA_GENERATION, token!!.generation),
             )
+        }
+
+        private suspend fun activate(policy: PreparedExpertPolicy): ExpertTunnelAck {
             val platform = LibboxPlatformRegistry.await()
             check(VpnRuntime.current() != null && ExpertVpnSession.isOwned) { "Expert VPN service did not start" }
-            val root = File(context.filesDir, "libbox")
-            val working = File(root, "working").apply { mkdirs() }
-            val temporary = File(root, "temp").apply { mkdirs() }
-            val result = withContext(Dispatchers.IO) {
+            return withContext(Dispatchers.IO) {
+                val root = File(context.filesDir, "libbox")
+                val working = File(root, "working").apply { mkdirs() }
+                val temporary = File(root, "temp").apply { mkdirs() }
+                val assembled = policy.config
                 LibboxNative.bootstrap(context, root.absolutePath, working.absolutePath, temporary.absolutePath)
                 check(suspended()) {
                     "Expert start was cancelled before native preparation"
@@ -276,131 +275,62 @@ class ExpertAndroidEngine internal constructor(
                 check(suspended()) {
                     "Expert start was cancelled before TUN activation"
                 }
-                val actual = session.start(program.revision, assembled.policyJson, assembled.exitManifestJson)
+                val actual = session.start(policy.revision, assembled.policyJson, assembled.exitManifestJson)
                 check(suspended()) {
                     "Expert start finished after stop was requested"
                 }
-                check(actual.revision == program.revision) { "Native Expert start acknowledged a different revision" }
+                check(actual.revision == policy.revision) { "Native Expert start acknowledged a different revision" }
                 check(!loss.failed) { "Expert VPN service was stopped during start" }
                 val owned = ExpertVpnSession.identity ?: error("Android did not establish an owned Expert TUN")
                 serviceTun = owned
-                nativeAck = actual
-                tun = identity(actual, owned)
-                assembled.notes.forEach { LerNetLog.i(TAG, "Схема применена: $it") }
-                exitTags = assembled.exitTags
-                tagBindings.putAll(exitTags.entries.associate { it.value to it.key })
-                appliedSnapshot = NativeAppliedSnapshot(
-                    session,
-                    actual,
-                    tun!!,
-                    owned,
-                    assembled.exitTags,
-                    ExpertFolderIndex(assembled),
-                    assembled.probeUrl
-                )
-                promoteRestartEligibility(fingerprint, actual.revision, source.selectedTemplateId)
+                val identity = identity(actual, owned)
+                tun = identity
+                record(policy, session, actual, identity, owned)
+                preparation.promote(policy)
                 requireOwnedTun()
                 startPolling(loss)
-                ExpertTunnelAck(tun!!, actual.revision)
+                ExpertTunnelAck(identity, actual.revision)
             }
-            check(suspended() && !stopping && !loss.failed) { "Expert start was superseded before publication" }
-            if (DefaultNetworkMonitor.underlyingNetwork() == null || underlayResetPending.get()) {
-                loss.handover.pause()
-            }
-            loss.handover.ready()
-            result
-        } catch (failure: Throwable) {
+        }
+
+        private suspend fun failed(failure: Throwable, previous: SimpleModeRestorePoint?): Nothing {
             loss.handover.interrupt()
-            try {
-                if (token != null || native != null) withContext(NonCancellable) { cleanup() }
-                cleanupConfirmed = true
-            } catch (cleanupFailure: Throwable) {
-                failure.addSuppressed(cleanupFailure)
-            }
-            var restored = false
-            var rollbackAttempted = false
-            val previous = previousSimple
-            val mayRollback = failure !is CancellationException || failure is TimeoutCancellationException
-            if (mayRollback &&
-                previous != null &&
-                cleanupConfirmed &&
-                current() &&
-                simpleController.intentEpoch == granted.source.epoch + 1
-            ) {
-                rollbackAttempted = true
-                try {
-                    restored = withContext(NonCancellable) {
-                        simpleController.restoreAfterModeSwitch(previous, {
-                            current() && !ExpertVpnSession.isOwned
-                        })
-                    }
-                } catch (restoreFailure: Exception) {
-                    if (restoreFailure is CancellationException) throw restoreFailure
-                    failure.addSuppressed(restoreFailure)
-                }
-            }
+            val rollback = rollbackExpertStart(
+                failure = failure,
+                cleanup = { if (token != null || native != null) cleanup() },
+                stillSuspended = { previous != null && suspended() },
+                restore = {
+                    simpleController.restoreAfterModeSwitch(checkNotNull(previous), {
+                        current() && !ExpertVpnSession.isOwned
+                    })
+                },
+                releaseHold = { loss.handover.finish() },
+            )
             LerNetLog.e(TAG, "Expert start failed", failure)
-            // A startup budget timeout also cancels its caller. Cleanup and bounded rollback
-            // must finish first; a real newer Stop/mode intent is fenced by the epochs above.
             if (failure is CancellationException) throw failure
-            val message = when {
-                restored -> R.string.expert_platform_start_failed_restored
-                previous != null && !cleanupConfirmed -> R.string.expert_platform_start_failed_cleanup
-                rollbackAttempted -> R.string.expert_platform_start_failed_restore_failed
-                else -> R.string.expert_platform_start_failed
+            val message = when (rollback) {
+                ExpertStartRollback.RESTORED -> R.string.expert_platform_start_failed_restored
+                ExpertStartRollback.CLEANUP_UNCONFIRMED -> if (previous != null) {
+                    R.string.expert_platform_start_failed_cleanup
+                } else {
+                    R.string.expert_platform_start_failed
+                }
+                ExpertStartRollback.RESTORE_FAILED -> R.string.expert_platform_start_failed_restore_failed
+                ExpertStartRollback.NO_RESTORE -> R.string.expert_platform_start_failed
             }
             throw IllegalStateException(context.getString(message), failure)
-        } finally {
-            // Keep requests paused until rollback has a path, even if the native cleanup returned earlier.
-            if (cleanupConfirmed) loss.handover.finish()
         }
     }
 
     override suspend fun apply(program: PolicyProgram, expected: TunIdentity): ExpertTunnelAck = mutex.withLock {
         check(tun == expected) { "Expert TUN identity changed before policy apply" }
         requireOwnedTun()
-        val source = workspace.get() ?: error("Expert workspace has not been initialized")
-        require(source.saved.revision == program.revision) { "Expert workspace revision changed before apply" }
-        require(AndroidProtectedRuleGate.supports(program, Build.VERSION.SDK_INT)) {
-            context.getString(R.string.expert_platform_package_protection_unavailable)
-        }
-        val preferences = settings.settings.first()
-        val defaults = preferences.engineDefaults
-        val assembled = withContext(Dispatchers.Default) {
-            PolicyConfigAssembler.assemble(
-                source, program, EnginePlatform.ANDROID, defaults = defaults, ruleSetDirectory = simpleController.ruleSetDirectoryPath,
-                probeUrl = preferences.healthUrl,
-            )
-        }
-        require(assembled.isValid) { assembled.errors.joinToString("; ") }
-        val fingerprint = restartFingerprint(source, defaults, assembled)
-        invalidateRestartEligibility()
-        mutableRestoreWarning.value = null
+        val policy = preparation.prepare(program, workspace.get())
+        preparation.invalidate()
+        preparation.clearWarning()
         val previous = nativeAck ?: error("Expert native session has no acknowledgement")
         val session = native ?: error("Expert native session is not running")
-        val actual = try {
-            withContext(Dispatchers.IO) { session.apply(previous, program.revision, assembled.policyJson, assembled.exitManifestJson) }
-        } catch (failure: Exception) {
-            val observed = withContext(NonCancellable + Dispatchers.IO) {
-                runCatching { runningAcknowledgement(session.status()) }.getOrNull()
-            }
-            if (observed == previous) {
-                if (failure is CancellationException) throw failure
-                LerNetLog.e(TAG, "Expert atomic preparation was rejected", failure)
-                throw IllegalStateException(context.getString(R.string.expert_platform_apply_rejected), failure)
-            }
-            if (observed != null &&
-                observed.instanceId == previous.instanceId &&
-                observed.interfaceId == previous.interfaceId &&
-                observed.revision == program.revision &&
-                failure !is CancellationException
-            ) {
-                observed
-            } else {
-                serviceLoss.handover.interrupt()
-                throw ExpertStateUncertainException(context.getString(R.string.expert_platform_apply_uncertain), failure)
-            }
-        }
+        val actual = applyNative(session, previous, policy)
         requireOwnedTun()
         if (actual.instanceId != previous.instanceId || actual.interfaceId != previous.interfaceId) {
             val loss = serviceLoss
@@ -412,60 +342,64 @@ class ExpertAndroidEngine internal constructor(
             serviceLoss.handover.interrupt()
             throw ExpertStateUncertainException(context.getString(R.string.expert_platform_apply_uncertain))
         }
+        record(policy, session, actual, expected, checkNotNull(serviceTun))
+        serviceLoss.handover.revised()
+        preparation.promote(policy)
+        ExpertTunnelAck(expected, actual.revision)
+    }
+
+    /** A failed call can still have committed. Only a live ACK on the original TUN resolves ambiguity. */
+    private suspend fun applyNative(
+        session: ExpertNativeSession,
+        previous: ExpertNativeAck,
+        policy: PreparedExpertPolicy,
+    ): ExpertNativeAck {
+        val assembled = policy.config
+        return try {
+            withContext(Dispatchers.IO) {
+                session.apply(previous, policy.revision, assembled.policyJson, assembled.exitManifestJson)
+            }
+        } catch (failure: Exception) {
+            val observed = withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { runningAcknowledgement(session.status()) }.getOrNull()
+            }
+            reconcileApply(previous, policy.revision, observed, failure)
+        }
+    }
+
+    private fun reconcileApply(
+        previous: ExpertNativeAck,
+        revision: Long,
+        observed: ExpertNativeAck?,
+        failure: Exception,
+    ): ExpertNativeAck {
+        if (observed == previous) {
+            if (failure is CancellationException) throw failure
+            LerNetLog.e(TAG, "Expert atomic preparation was rejected", failure)
+            throw IllegalStateException(context.getString(R.string.expert_platform_apply_rejected), failure)
+        }
+        if (observed != null && observed == previous.copy(revision = revision) && failure !is CancellationException) {
+            return observed
+        }
+        serviceLoss.handover.interrupt()
+        throw ExpertStateUncertainException(context.getString(R.string.expert_platform_apply_uncertain), failure)
+    }
+
+    private fun record(
+        policy: PreparedExpertPolicy,
+        session: ExpertNativeSession,
+        actual: ExpertNativeAck,
+        identity: TunIdentity,
+        owned: TunIdentity,
+    ) {
+        val assembled = policy.config
         nativeAck = actual
         assembled.notes.forEach { LerNetLog.i(TAG, "Схема применена: $it") }
         exitTags = assembled.exitTags
         tagBindings.putAll(exitTags.entries.associate { it.value to it.key })
         appliedSnapshot = NativeAppliedSnapshot(
-            session,
-            actual,
-            expected,
-            serviceTun!!,
-            assembled.exitTags,
-            ExpertFolderIndex(assembled),
-            assembled.probeUrl
+            session, actual, identity, owned, exitTags, ExpertFolderIndex(assembled), assembled.probeUrl,
         )
-        serviceLoss.handover.revised()
-        promoteRestartEligibility(fingerprint, actual.revision, source.selectedTemplateId)
-        ExpertTunnelAck(expected, actual.revision)
-    }
-
-    private suspend fun restartFingerprint(
-        source: PolicyWorkspace,
-        defaults: EngineDefaults,
-        assembled: PolicyAssembledConfig,
-    ): String = withContext(Dispatchers.IO) {
-        GeoRuleSetStore.install(context)
-        ExpertRestartFingerprint.calculate(
-            source,
-            defaults,
-            listOf(
-                BuildConfig.VERSION_NAME, LibboxNative.PINNED_VERSION, Build.VERSION.SDK_INT.toString(),
-                assembled.probeUrl, assembled.ingressJson, assembled.policyJson, assembled.exitManifestJson,
-            ),
-            ExpertRestartFingerprint.ruleSetDigests(simpleController.ruleSetDirectoryPath),
-        )
-    }
-
-    private suspend fun invalidateRestartEligibility() {
-        try {
-            withContext(Dispatchers.IO) { restartJournal.invalidate() }
-        } catch (failure: Exception) {
-            if (failure is CancellationException) throw failure
-            LerNetLog.e(TAG, "Expert restart eligibility could not be invalidated (${failure.javaClass.simpleName})")
-            val explanation = context.getString(R.string.expert_platform_restart_invalidation_failed)
-            mutableRestoreWarning.value = explanation
-            throw IllegalStateException(explanation)
-        }
-    }
-
-    private suspend fun promoteRestartEligibility(fingerprint: String, revision: Long, templateId: String) {
-        val durable = withContext(NonCancellable + Dispatchers.IO) { restartJournal.promoteActualAck(fingerprint, revision, templateId) }
-        if (!durable) {
-            // The native ACK remains truthful. Only future automatic restoration is denied.
-            mutableRestoreWarning.value = context.getString(R.string.expert_platform_restart_promotion_failed)
-            LerNetLog.e(TAG, "Expert native ACK is active but its restart fingerprint was not persisted")
-        }
     }
 
     override suspend fun stop(expected: TunIdentity?) {
@@ -509,7 +443,7 @@ class ExpertAndroidEngine internal constructor(
         requireOwnedTun()
         val ack = nativeAck ?: error("Expert native session has no acknowledgement")
         check(tun == expected && ack.revision == revision)
-        val rows = SharedNativeStatusEvidence.nativeFlowIds(ids)
+        val rows = ExpertNativeStatusEvidence.nativeFlowIds(ids)
         withContext(Dispatchers.IO) { (native ?: error("Expert session is not running")).clearHistory(ack, rows) }
     }
 
@@ -622,23 +556,28 @@ class ExpertAndroidEngine internal constructor(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    if (loss !== serviceLoss || stopping) return@launch
-                    val identity = tun
-                    val ack = nativeAck
-                    if (identity == null || ack == null || loss.failed || serviceTun != ExpertVpnSession.identity) {
-                        signalLost(loss, failure.message.orEmpty())
-                        return@launch
-                    }
-                    route?.resolve(false)
-                    // A missing or malformed response does not prove a stop. The next valid poll clears the warning.
-                    mutableEvents.emit(
-                        ExpertBackendEvent.NetworkStatus(
-                            identity, ack.revision, nativeReason("expert_status_unavailable"),
-                        )
-                    )
+                    if (!reportPollFailure(loss, route, failure)) return@launch
                 }
             }
         }
+    }
+
+    private suspend fun reportPollFailure(loss: ExpertServiceLoss, route: AppTraffic.Handover.Check?, failure: Exception): Boolean {
+        if (loss !== serviceLoss || stopping) return false
+        val identity = tun
+        val ack = nativeAck
+        if (identity == null || ack == null || loss.failed || serviceTun != ExpertVpnSession.identity) {
+            signalLost(loss, failure.message.orEmpty())
+            return false
+        }
+        route?.resolve(false)
+        // A missing or malformed response does not prove a stop. The next valid poll clears the warning.
+        mutableEvents.emit(
+            ExpertBackendEvent.NetworkStatus(
+                identity, ack.revision, nativeReason("expert_status_unavailable"),
+            )
+        )
+        return true
     }
 
     private fun refreshNetwork(session: ExpertNativeSession) {
@@ -655,13 +594,7 @@ class ExpertAndroidEngine internal constructor(
     private suspend fun receiveStatus(raw: String, loss: ExpertServiceLoss, route: AppTraffic.Handover.Check) {
         val body = ExpertNativeJson.objectValue(raw, 2_000_000, "Native Expert status")
         val previous = nativeAck ?: return
-        val actual = ExpertNativeAck.decode(
-            JsonObject(
-                body.filterKeys {
-                    it in setOf("instance_id", "interface_id", "revision")
-                }
-            ).toString()
-        )
+        val actual = acknowledgement(body)
         check(actual.instanceId == previous.instanceId && actual.interfaceId == previous.interfaceId) {
             "Native Expert status reports a changed TUN"
         }
@@ -678,72 +611,49 @@ class ExpertAndroidEngine internal constructor(
         if (report.state == ExpertServiceReport.State.STOPPED) {
             val reason = ExpertNativeJson.string(body, "stop_reason")?.let(::nativeReason)
                 ?: context.getString(R.string.expert_platform_native_stopped)
-            signalLost(loss, reason)
-            return
+            return signalLost(loss, reason)
         }
         check(report.state == ExpertServiceReport.State.RUNNING) { "Native Expert status is unconfirmed" }
         requireOwnedTun()
         val networkCode = if (underlayMissing) "expert_underlay_unavailable" else report.networkFailure
-        if (!route.resolve(networkCode == null && !underlayResetPending.get(), report.networkChanged)) return
-        tun?.let {
-            mutableEvents.emit(
-                ExpertBackendEvent.RetiredCleanupSnapshot(
-                    SharedNativeStatusEvidence.retiredCleanupFailures(body), it, actual.revision,
-                )
-            )
+        if (route.resolve(networkCode == null && !underlayResetPending.get(), report.networkChanged)) {
+            publishNetwork(body, owner, actual, report, networkCode)
+            publishActivity(body, owner, actual)
         }
-        tun?.let {
-            mutableEvents.emit(
-                ExpertBackendEvent.NetworkStatus(
-                    it, actual.revision, networkCode?.let(::nativeReason),
-                    recovering = networkCode == "expert_underlay_unavailable",
-                )
+    }
+
+    private suspend fun publishNetwork(
+        body: JsonObject,
+        owner: TunIdentity,
+        actual: ExpertNativeAck,
+        report: ExpertServiceReport,
+        networkCode: String?,
+    ) {
+        mutableEvents.emit(
+            ExpertBackendEvent.RetiredCleanupSnapshot(
+                ExpertNativeStatusEvidence.retiredCleanupFailures(body), owner, actual.revision,
             )
-        }
+        )
+        mutableEvents.emit(
+            ExpertBackendEvent.NetworkStatus(
+                owner, actual.revision, networkCode?.let(::nativeReason),
+                recovering = networkCode == "expert_underlay_unavailable",
+            )
+        )
         observedNetworkEpoch = report.networkEpoch
         if (report.networkChanged) {
             mutableEvents.emit(ExpertBackendEvent.NetworkChanged(owner, actual.revision, requireNotNull(report.networkEpoch)))
         }
-        val exits = body["exits"] as? JsonArray ?: JsonArray(emptyList())
-        require(exits.size <= 10_000) { "Native Expert returned too many physical exits" }
-        val flows = body["flows"] as? JsonArray ?: JsonArray(emptyList())
-        require(flows.size <= 500) { "Native Expert returned too many tracked flows" }
-        // Removed physical exits remain visible while native drains their sockets. Keep the
-        // binding for retained historical observations too, then prune after native eviction.
-        val presentTags = buildSet {
-            addAll(exitTags.values)
-            exits.mapNotNullTo(this) { (it as? JsonObject)?.let { row -> ExpertNativeJson.string(row, "tag") } }
-            flows.mapNotNullTo(this) {
-                (it as? JsonObject)?.let { row ->
-                    ExpertNativeJson.string(row, "selected_outbound") ?: ExpertNativeJson.string(row, "outbound")
-                }
-            }
-        }
-        tagBindings.keys.retainAll(presentTags)
+    }
+
+    private suspend fun publishActivity(body: JsonObject, owner: TunIdentity, actual: ExpertNativeAck) {
+        val exits = ExpertExitSnapshot.read(body, tagBindings, exitTags.values, ::nativeReason)
+        tagBindings.keys.retainAll(exits.retainedTags)
         val byTag = tagBindings.toMap()
-        val exitStates = mutableListOf<ExpertExitState>()
-        for (entry in exits) {
-            val exit = entry as? JsonObject ?: continue
-            val key = ExpertNativeJson.string(exit, "tag")?.let(byTag::get) ?: continue
-            val phase = ExpertNativeStatusEvidence.exitPhase(
-                ExpertNativeJson.string(exit, "phase"), ExpertNativeJson.string(exit, "health"),
-            )
-            val active = ExpertNativeJson.int(exit, "active_flows")?.coerceAtLeast(0) ?: 0
-            exitStates += ExpertExitState(
-                key = key,
-                phase = phase,
-                latencyMs = ExpertNativeJson.long(exit, "latency_ms")?.takeIf { it > 0 },
-                reason = ExpertNativeJson.string(exit, "reason")?.let(::nativeReason),
-                activeFlows = active,
-                drainingFlows = SharedNativeStatusEvidence.drainingFlows(exit, active),
-                pendingFlows = ExpertNativeJson.int(exit, "pending_flows")?.coerceAtLeast(0) ?: 0,
-                lastCheckMs = ExpertNativeJson.long(exit, "last_check_ms")?.takeIf { it > 0 },
-            )
-        }
         val selected = appliedSnapshot?.takeIf { it.ack == actual }?.folders?.selected(body).orEmpty()
         mutableEvents.emit(
             ExpertBackendEvent.ExitsSnapshot(
-                exitStates, identity = tun, revision = actual.revision,
+                exits.states, identity = owner, revision = actual.revision,
                 selections = selected
             )
         )
@@ -770,6 +680,10 @@ class ExpertAndroidEngine internal constructor(
         check(ExpertNativeJson.boolean(body, "running") == true) {
             context.getString(R.string.expert_platform_native_stopped)
         }
+        return acknowledgement(body)
+    }
+
+    private fun acknowledgement(body: JsonObject): ExpertNativeAck {
         val identityFields = body.filterKeys { it in setOf("instance_id", "interface_id", "revision") }
         return ExpertNativeAck.decode(JsonObject(identityFields).toString())
     }

@@ -106,7 +106,6 @@ fun LazyListScope.reportChanges(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ComparisonPlate(
     comparison: ReportComparison,
@@ -159,24 +158,7 @@ private fun ComparisonPlate(
             }
         }
         if (refresh == null) return@InstrumentPlate
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            InstrumentKey(refresh, Modifier.testTag("comparison-refresh"), enabled = !busy) {
-                Text(if (busy) "Снимаем…" else "Снять ещё")
-            }
-            if (toggle != null) {
-                InstrumentAuxKey(toggle, Modifier.testTag("comparison-pin"), enabled = !busy) {
-                    Text(if (pinned) "Открепить" else "Закрепить текущий")
-                }
-            }
-        }
-        Text(
-            if (pinned) {
-                "Обновление сохранит первый снимок. После открепления сравним два последних."
-            } else {
-                "Закрепите снимок, чтобы сравнить с ним несколько подключений."
-            },
-            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-        )
+        ComparisonActions(pinned, busy, refresh, toggle)
     }
 }
 
@@ -258,7 +240,7 @@ private fun ComparisonFilters(comparison: ReportComparison) {
 private fun ChangeReading(change: SnapshotChange, diff: SnapshotComparison, index: Int) {
     var open by remember(change, diff) { mutableStateOf(false) }
     val fields = change.changedFields
-    val original = diff.rowsFor(change)
+    val original = remember(change, diff) { diff.rowsFor(change) }
     val feature = fields.map { ObservationGuide.field(it).label }.take(3).joinToString()
     val subhead = listOf(
         diff.title(change.sourceId),
@@ -299,48 +281,7 @@ private fun ChangeReading(change: SnapshotChange, diff: SnapshotComparison, inde
         HorizontalDivider(color = LightGuide.rim)
     }
     if (open) {
-        InstrumentDialog({ open = false }, title = {
-            Text(change.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }, text = {
-            DialogList(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item {
-                    Text(diff.title(change.sourceId), style = MaterialTheme.typography.labelLarge, color = LightGuide.accent)
-                    Text(
-                        ObservationGuide.source(change.sourceId, diff.current.platform).meaning,
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                }
-                if (change.kind == ChangeKind.VALUE && original != null) {
-                    val a = original.before.single()
-                    val b = original.after.single()
-                    if (a.title != b.title) item { BeforeAfter(a.title, b.title) }
-                    items(fields) { key ->
-                        val field = ObservationGuide.field(key)
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(field.label, style = MaterialTheme.typography.titleSmall)
-                            BeforeAfter(displayValue(key, a.fields[key]), displayValue(key, b.fields[key]))
-                            Text(field.meaning, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
-                        }
-                    }
-                } else if (change.kind == ChangeKind.GROUP) {
-                    item {
-                        Text("У нескольких записей один идентификатор. Показаны обе группы без догадки, какая строка чему соответствует.")
-                    }
-                } else if (change.kind == ChangeKind.SOURCE || original == null) {
-                    item { BeforeAfter(change.before, change.after) }
-                }
-                original?.let {
-                    sourceRows("Было", it.before)
-                    sourceRows("Стало", it.after)
-                }
-                item {
-                    Text(
-                        "Снимки показывают разницу. По ним нельзя установить, кто изменил настройку и как это повлияло на связь.",
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                }
-            }
-        }, confirmButton = { InstrumentKey({ open = false }) { Text("К изменениям") } })
+        ChangeDialog(change, diff) { open = false }
     }
 }
 
@@ -383,4 +324,75 @@ private fun BeforeAfter(before: String, after: String) {
             Text(after, style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ComparisonActions(pinned: Boolean, busy: Boolean, refresh: () -> Unit, toggle: (() -> Unit)?) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        InstrumentKey(refresh, Modifier.testTag("comparison-refresh"), enabled = !busy) {
+            Text(if (busy) "Снимаем…" else "Снять ещё")
+        }
+        if (toggle != null) {
+            InstrumentAuxKey(toggle, Modifier.testTag("comparison-pin"), enabled = !busy) {
+                Text(if (pinned) "Открепить" else "Закрепить текущий")
+            }
+        }
+    }
+    Text(
+        if (pinned) {
+            "Обновление сохранит первый снимок. После открепления сравним два последних."
+        } else {
+            "Закрепите снимок, чтобы сравнить с ним несколько подключений."
+        },
+        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+    )
+}
+
+@Composable
+private fun ChangeDialog(change: SnapshotChange, diff: SnapshotComparison, close: () -> Unit) {
+    val fields = change.changedFields
+    val original = remember(change, diff) { diff.rowsFor(change) }
+    InstrumentDialog(close, title = {
+        Text(change.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }, text = {
+        DialogList(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Text(diff.title(change.sourceId), style = MaterialTheme.typography.labelLarge, color = LightGuide.accent)
+                Text(
+                    ObservationGuide.source(change.sourceId, diff.current.platform).meaning,
+                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                )
+            }
+            if (change.kind == ChangeKind.VALUE && original != null) {
+                val a = original.before.single()
+                val b = original.after.single()
+                if (a.title != b.title) item { BeforeAfter(a.title, b.title) }
+                items(fields) { key ->
+                    val field = ObservationGuide.field(key)
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(field.label, style = MaterialTheme.typography.titleSmall)
+                        BeforeAfter(displayValue(key, a.fields[key]), displayValue(key, b.fields[key]))
+                        Text(field.meaning, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
+                    }
+                }
+            } else if (change.kind == ChangeKind.GROUP) {
+                item {
+                    Text("У нескольких записей один идентификатор. Показаны обе группы без догадки, какая строка чему соответствует.")
+                }
+            } else if (change.kind == ChangeKind.SOURCE || original == null) {
+                item { BeforeAfter(change.before, change.after) }
+            }
+            original?.let {
+                sourceRows("Было", it.before)
+                sourceRows("Стало", it.after)
+            }
+            item {
+                Text(
+                    "Снимки показывают разницу. По ним нельзя установить, кто изменил настройку и как это повлияло на связь.",
+                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                )
+            }
+        }
+    }, confirmButton = { InstrumentKey(close) { Text("К изменениям") } })
 }

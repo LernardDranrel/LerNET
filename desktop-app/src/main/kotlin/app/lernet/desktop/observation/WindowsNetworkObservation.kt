@@ -5,21 +5,12 @@ import app.lernet.engine.net.observation.EvidenceRow
 import app.lernet.engine.net.observation.NetworkObservationAnalysis
 import app.lernet.engine.net.observation.NetworkSnapshot
 import app.lernet.engine.net.observation.ObservationSource
-import app.lernet.engine.net.observation.ObservedAdapter
-import app.lernet.engine.net.observation.ObservedListener
-import app.lernet.engine.net.observation.ObservedRoute
 import app.lernet.engine.net.observation.SourceState
-import app.lernet.engine.net.observation.socketTitle
 import app.lernet.engine.text.UserText
 import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 
 internal data class WindowsObservationDefinition(val id: String, val title: String, val explanation: String, val timeoutMs: Long = 15_000)
@@ -315,191 +306,13 @@ internal class WindowsNetworkObservation(private val runner: ObservationCommandR
             } catch (error: Exception) {
                 return source(definition, SourceState.ERROR, detail = observationJsonProblem(error)).copy(complete = false)
             }
-            fun malformed() = source(
+            return WindowsSourceRows(definition).decode(value) ?: source(
                 definition, SourceState.ERROR,
                 detail = "Источник вернул JSON с неожиданной структурой. Повторите сбор."
             ).copy(complete = false)
-            val state = SourceState.entries.firstOrNull { it.name == (value["state"] as? JsonPrimitive)?.content } ?: return malformed()
-            val received = value["rows"] as? JsonArray ?: return malformed()
-            if (state != SourceState.AVAILABLE && received.isNotEmpty()) return malformed()
-            if ("id" in value && (value["id"] as? JsonPrimitive)?.content != definition.id) return malformed()
-            val complete = if ("complete" in value) {
-                (value["complete"] as? JsonPrimitive)?.takeUnless { it.isString }
-                    ?.booleanOrNull ?: return malformed()
-            } else {
-                true
-            }
-            val note = when (val detail = value["detail"]) {
-                null, JsonNull -> ""
-                is JsonPrimitive -> detail.content
-                else -> return malformed()
-            }
-            var clipped = false
-            val rows = received.mapIndexed { index, item ->
-                if (item !is JsonObject) return malformed()
-                val fields = item.mapValues { (_, field) ->
-                    when (field) {
-                        JsonNull -> ""
-                        is JsonPrimitive -> field.content
-                        is JsonArray -> field.joinToString(", ") { if (it is JsonPrimitive) it.content else it.toString() }
-                        else -> field.toString()
-                    }
-                }.filterValues { it.isNotBlank() }.mapValues { (_, field) ->
-                    if (field.length > 16_384) clipped = true
-                    field.take(16_384)
-                }
-                val key = stableId(definition.id, fields, index)
-                val title = listOf(
-                    "DisplayName", "Name", "DeviceName", "InterfaceAlias", "DestinationPrefix", "LocalAddress",
-                    "Namespace", "Entry", "FilterId"
-                )
-                    .firstNotNullOfOrNull { fields[it]?.takeIf(String::isNotBlank) } ?: definition.title
-                EvidenceRow(key, title, fields)
-            }
-            // Wi-Fi: the raw netsh text stays as is; a parsed «wifi» row goes in front for the summary table.
-            val wifi = if (definition.id == "wlan") {
-                rows.flatMap {
-                    WindowsWlanText.parse(it.fields["Interfaces"].orEmpty())
-                }
-            } else {
-                emptyList()
-            }
-            return source(
-                definition, if (state == SourceState.AVAILABLE && rows.isEmpty()) SourceState.EMPTY else state,
-                wifi + rows,
-                listOfNotNull(
-                    note.takeIf { it.isNotBlank() },
-                    if (clipped) "Длинные значения сокращены до 16 384 символов." else null
-                ).joinToString(" ")
-            )
-                .copy(complete = complete && !clipped)
         }
 
-        private fun stableId(source: String, fields: Map<String, String>, index: Int): String {
-            val keys = when (source) {
-                "adapters" -> listOf("InterfaceGuid")
-                "addresses" -> listOf("InterfaceIndex", "IPAddress", "CompartmentId")
-                "interfaces", "dns" -> listOf("InterfaceIndex", "AddressFamily", "CompartmentId")
-                "routes", "persistent-routes" -> listOf("DestinationPrefix", "NextHop", "InterfaceIndex", "CompartmentId", "PolicyStore")
-                "processes" -> listOf("ProcessId")
-                "connections" -> listOf("LocalAddress", "LocalPort", "RemoteAddress", "RemotePort", "OwningProcess")
-                "listeners", "udp-endpoints" -> listOf("LocalAddress", "LocalPort", "OwningProcess")
-                "drivers" -> listOf("DeviceID")
-                "bindings" -> listOf("Name", "ComponentID")
-                "adapter-properties" -> listOf("Name", "RegistryKeyword")
-                "neighbors" -> listOf("InterfaceIndex", "IPAddress", "CompartmentId")
-                "wfp" -> listOf("FilterKey")
-                "firewall-rules" -> listOf("Name", "PolicyStoreSource")
-                "firewall-applications", "firewall-ports", "firewall-addresses" -> listOf("InstanceID")
-                "compartments" -> listOf("CompartmentId")
-                "nat-mappings" -> listOf("NatName", "Protocol", "ExternalIPAddress", "ExternalPort", "InternalIPAddress", "InternalPort")
-                "installed-apps" -> listOf("PSPath")
-                "ipsec" -> listOf("Name", "LocalEndpoint", "RemoteEndpoint", "LocalPort", "RemotePort", "Direction", "IpProtocol")
-                else -> listOf("Name", "InterfaceIndex", "Namespace", "Entry", "Configuration", "Catalog", "Interfaces", "UserSID")
-            }
-            return source + ":" + keys.mapNotNull { fields[it]?.takeIf(String::isNotBlank) }.joinToString("|").ifBlank { index.toString() }
-        }
-
-        internal fun assemble(sources: List<ObservationSource>, started: Long, elevated: Boolean): NetworkSnapshot {
-            fun rows(id: String) = sources.firstOrNull { it.id == id }?.rows.orEmpty()
-            fun EvidenceRow.f(key: String) = fields[key].orEmpty()
-            fun EvidenceRow.n(key: String) = f(key).toIntOrNull() ?: 0
-            val interfaces = rows("interfaces")
-            val statusValues = setOf("up", "down", "disabled", "disconnected", "not present", "notpresent", "lowerlayerdown")
-            val adapters = rows("adapters").mapNotNull { row ->
-                val index = row.f("ifIndex").toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
-                if (row.f("Status").lowercase() !in statusValues) return@mapNotNull null
-                val ip = interfaces.singleOrNull {
-                    it.n("InterfaceIndex") == index &&
-                        it.f("AddressFamily") in setOf("2", "IPv4") && it.f("CompartmentId") in setOf("", "1")
-                }
-                ObservedAdapter(
-                    row.f("InterfaceGuid").ifBlank { "interface:$index" }, index, row.f("Name"), row.f("InterfaceDescription"),
-                    row.f("Status").equals("Up", true),
-                    row.f("Virtual").equals("true", true) || row.f("HardwareInterface").equals("false", true),
-                    rows("addresses").filter { it.n("InterfaceIndex") == index }.map { it.f("IPAddress") + "/" + it.f("PrefixLength") },
-                    rows("dns").filter {
-                        it.n("InterfaceIndex") == index
-                    }.flatMap { it.f("ServerAddresses").split(", ").filter(String::isNotBlank) },
-                    ip?.n("InterfaceMetric") ?: 0, ip?.f("NlMtu")?.toIntOrNull()
-                )
-            }
-            val ambiguousAdapters = adapters.size != rows("adapters").size ||
-                adapters.distinctBy { it.index }.size != adapters.size || adapters.distinctBy { it.id }.size != adapters.size
-            val routes = (rows("routes") + rows("persistent-routes")).map { row ->
-                val index = row.n("InterfaceIndex")
-                val family = if (':' in row.f("DestinationPrefix")) setOf("23", "IPv6") else setOf("2", "IPv4")
-                val ip = interfaces.singleOrNull {
-                    it.n("InterfaceIndex") == index && it.f("AddressFamily") in family && it.f("CompartmentId") == row.f("CompartmentId")
-                }
-                ObservedRoute(
-                    row.f("DestinationPrefix"), row.f("NextHop"),
-                    adapters.singleOrNull { it.index == index }?.id
-                        ?: "interface:$index",
-                    index,
-                    row.n("RouteMetric"),
-                    ip?.n("InterfaceMetric")
-                        ?: 0,
-                    row.f("PolicyStore"), row.f("CompartmentId"),
-                    metricsKnown = index > 0 && row.f("RouteMetric")
-                        .toIntOrNull()?.let { it >= 0 } == true && ip?.f("InterfaceMetric")?.toIntOrNull()?.let { it >= 0 } == true
-                )
-            }
-            val processById = rows("processes").associateBy { it.f("ProcessId") }
-            val listeners = rows("listeners").map { row ->
-                ObservedListener(
-                    row.f("LocalAddress"), row.n("LocalPort"),
-                    row.f("OwningProcess").toLongOrNull() ?: -1, processById[row.f("OwningProcess")]?.f("Name").orEmpty()
-                )
-            }
-            val stableSources = sources.map { source ->
-                val checked = if (ambiguousAdapters && source.id == "adapters") {
-                    source.copy(
-                        complete = false,
-                        detail = (source.detail + " Для части адаптеров не удалось однозначно определить номер или состояние.").trim()
-                    )
-                } else {
-                    source
-                }
-                checked.copy(
-                    rows = source.rows.map { row ->
-                        var current = row
-                        if (source.id in setOf(
-                                "addresses", "interfaces", "dns", "dns-suffix", "routes", "persistent-routes",
-                                "network-profiles", "neighbors"
-                            )
-                        ) {
-                            val index = row.n("InterfaceIndex")
-                            val adapterId = adapters.singleOrNull { it.index == index }?.id ?: "interface:$index"
-                            val distinguishing = when (source.id) {
-                                "routes", "persistent-routes" -> listOf("DestinationPrefix", "NextHop", "CompartmentId", "PolicyStore")
-                                "addresses", "neighbors" -> listOf("IPAddress", "CompartmentId")
-                                else -> listOf("AddressFamily", "CompartmentId")
-                            }
-                            current = current.copy(id = source.id + ":" + adapterId + "|" + distinguishing.joinToString("|") { row.f(it) })
-                        }
-                        if (source.id in setOf("connections", "listeners", "udp-endpoints")) {
-                            val process = processById[row.f("OwningProcess")]
-                            if (process != null) {
-                                current = current.copy(
-                                    fields = current.fields + mapOf(
-                                        "ProcessName" to process.f("Name"), "ExecutablePath" to process.f("ExecutablePath"),
-                                        "ParentProcessId" to process.f("ParentProcessId")
-                                    )
-                                )
-                            }
-                            current = current.copy(title = current.socketTitle(source.id))
-                        }
-                        current
-                    }
-                )
-            }
-            return NetworkSnapshot(
-                platform = "Windows ${System.getProperty("os.version")}",
-                startedAt = started, finishedAt = System.currentTimeMillis(),
-                elevated = elevated, userContext = rows("user-proxy").firstOrNull()?.f("UserSID").orEmpty(),
-                adapters = adapters, routes = routes, listeners = listeners, sources = stableSources
-            )
-        }
+        internal fun assemble(sources: List<ObservationSource>, started: Long, elevated: Boolean): NetworkSnapshot =
+            WindowsSnapshotProjection(sources).snapshot(started, elevated)
     }
 }

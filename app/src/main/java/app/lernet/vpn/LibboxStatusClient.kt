@@ -17,6 +17,7 @@ import app.lernet.engine.redact.LerNetLog
 import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandClientHandler
 import io.nekohasekai.libbox.CommandClientOptions
+import io.nekohasekai.libbox.ConnectionEvent
 import io.nekohasekai.libbox.ConnectionEvents
 import io.nekohasekai.libbox.DnsQuery
 import io.nekohasekai.libbox.Libbox
@@ -113,32 +114,34 @@ internal class LibboxStatusClient private constructor(
             val rows = mutableListOf<LiveConn>()
             if (events.reset) tracker.reset()
             while (iterator != null && iterator.hasNext()) {
-                val event = iterator.next()
-                val connection = event.connection
-                val id = event.id.orEmpty()
-                // Updates carry only the id and byte deltas: rebuild the row from the last full one,
-                // so a connection that stalls half-way is visible before it closes.
-                val row = when {
-                    connection != null -> tracker.onRow(
-                        LiveConnMapper.from(connection).let { row ->
-                            row.copy(closedAt = row.closedAt ?: event.closedAt.takeIf { it > 0L })
-                        },
-                        closed = connection.closedAt > 0L || event.type.toLong() == Libbox.ConnectionEventClosed,
-                    )
-                    event.type.toLong() == Libbox.ConnectionEventUpdate -> tracker.onUpdate(id, event.uplinkDelta, event.downlinkDelta)
-                    event.type.toLong() == Libbox.ConnectionEventClosed -> tracker.onClosed(id, event.closedAt.takeIf { it > 0L })
-                    else -> null
-                } ?: continue
-                // The initial daemon snapshot includes the core's ring of closed connections.
-                // Replaying it could restore cleared history and claim old replies as new ones.
-                if (retry && events.reset && row.status != LiveConnStatus.OPEN) continue
-                rows += row
+                val row = track(iterator.next()) ?: continue
+                // The reset ring includes old closed connections. Replaying these after reconnection
+                // would restore erased history and count old replies as new ones.
+                if (!retry || !events.reset || row.status == LiveConnStatus.OPEN) rows += row
             }
             if (rows.isEmpty() && !events.reset) return
             emit(EngineEvent.Connections(reset = events.reset, rows = rows))
         }.onFailure {
             lost()
             LerNetLog.w(TAG, "writeConnectionEvents failed: ${it.message}", it)
+        }
+    }
+
+    private fun track(event: ConnectionEvent): LiveConn? {
+        val connection = event.connection
+        val id = event.id.orEmpty()
+        // Updates carry only the id and byte deltas: rebuild the row from the last full one,
+        // so a connection that stalls half-way is visible before it closes.
+        return when {
+            connection != null -> tracker.onRow(
+                LiveConnMapper.from(connection).let { row ->
+                    row.copy(closedAt = row.closedAt ?: event.closedAt.takeIf { it > 0L })
+                },
+                closed = connection.closedAt > 0L || event.type.toLong() == Libbox.ConnectionEventClosed,
+            )
+            event.type.toLong() == Libbox.ConnectionEventUpdate -> tracker.onUpdate(id, event.uplinkDelta, event.downlinkDelta)
+            event.type.toLong() == Libbox.ConnectionEventClosed -> tracker.onClosed(id, event.closedAt.takeIf { it > 0L })
+            else -> null
         }
     }
 
@@ -196,9 +199,10 @@ internal class LibboxStatusClient private constructor(
                 if (message.isBlank()) continue
                 // The first new record can still be inside a secret opened in the saved ring.
                 val safe = messages.record(message)
-                if (replay) continue
-                LerNetLog.i(TAG, safe)
-                emit(EngineEvent.LogLine(safe))
+                if (!replay) {
+                    LerNetLog.i(TAG, safe)
+                    emit(EngineEvent.LogLine(safe))
+                }
             }
         }.onFailure { LerNetLog.w(TAG, "writeLogs failed: ${it.message}", it) }
     }

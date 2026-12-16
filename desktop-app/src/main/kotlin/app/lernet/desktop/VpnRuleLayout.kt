@@ -42,7 +42,7 @@ internal object VpnRuleLayout {
     }
 
     /** Include a spare socket brought in by Android even if no live branch feeds it yet. */
-    fun channels(draft: DesktopController.RuleDraft): Set<String> = buildSet {
+    fun channels(draft: DesktopRouteDraft): Set<String> = buildSet {
         draft.layout.keys.mapNotNullTo(this, ::channelName)
         draft.extras.keys.forEach { key ->
             val raw = key.removePrefix("pin:")
@@ -51,12 +51,12 @@ internal object VpnRuleLayout {
     }
 
     /** Preserve the idle socket when the last connection to a named channel is unplugged. */
-    fun keepingSocket(draft: DesktopController.RuleDraft, name: String): DesktopController.RuleDraft {
+    fun keepingSocket(draft: DesktopRouteDraft, name: String): DesktopRouteDraft {
         if (name.isBlank() || name in channels(draft)) return draft
         return draft.copy(extras = draft.extras + ("pipe:$name" to PolicyCanvasPoint(620f, 36f + 170f * channels(draft).size)))
     }
 
-    fun withoutSocket(draft: DesktopController.RuleDraft, name: String): DesktopController.RuleDraft {
+    fun withoutSocket(draft: DesktopRouteDraft, name: String): DesktopRouteDraft {
         if (!namedChannelSources(draft.rules, draft.rules.firstOrNull()?.profileId.orEmpty())[name].isNullOrEmpty()) {
             return draft
         }
@@ -70,7 +70,7 @@ internal object VpnRuleLayout {
 
     fun extras(state: StoredState, owner: String) = extras(TransferBoard.pointMap(raw(state, owner)))
 
-    fun archive(draft: DesktopController.RuleDraft): Map<String, PolicyCanvasPoint> {
+    fun archive(draft: DesktopRouteDraft): Map<String, PolicyCanvasPoint> {
         val ids = draft.rules.mapTo(mutableSetOf()) { it.id }
         val points = draft.layout.mapNotNull { (key, point) ->
             archiveKey(key, ids)?.let { it to point }
@@ -79,10 +79,10 @@ internal object VpnRuleLayout {
     }
 
     fun import(
-        draft: DesktopController.RuleDraft,
+        draft: DesktopRouteDraft,
         rules: List<StoredRule>,
         coords: Map<String, PolicyCanvasPoint>
-    ): DesktopController.RuleDraft {
+    ): DesktopRouteDraft {
         val points = buildMap {
             TransferBoard.positions(coords).forEach { (key, point) -> boardKey(key)?.let { put(it, point) } }
             readChannelPins(coords)

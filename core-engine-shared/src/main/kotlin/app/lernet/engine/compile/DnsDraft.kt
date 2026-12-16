@@ -230,22 +230,19 @@ object DnsDraft {
             val port = draft.port.toIntOrNull()
             if (port == null) fields.remove("server_port") else fields["server_port"] = JsonPrimitive(port)
         }
-        if (usesTls(draft)) {
-            val tls = (fields["tls"] as? JsonObject) ?: JsonObject(emptyMap())
-            if (text(tls, "server_name") != draft.tlsName) {
-                val next = tls.toMutableMap()
-                if (draft.tlsName.isBlank()) {
-                    next.remove("server_name")
-                } else {
-                    next["server_name"] = JsonPrimitive(editedHost(draft.tlsName))
-                }
-                if (next.isEmpty()) fields.remove("tls") else fields["tls"] = JsonObject(next)
-            }
-        }
+        if (usesTls(draft)) writeTls(fields, draft.tlsName)
         if (usesHttp(draft) && draft.path != (fields["path"] as? JsonPrimitive)?.contentOrNull.orEmpty()) {
             if (draft.path.isEmpty()) fields.remove("path") else fields["path"] = JsonPrimitive(draft.path)
         }
         return JsonObject(fields)
+    }
+
+    private fun writeTls(fields: MutableMap<String, JsonElement>, name: String) {
+        val tls = (fields["tls"] as? JsonObject) ?: JsonObject(emptyMap())
+        if (text(tls, "server_name") == name) return
+        val next = tls.toMutableMap()
+        if (name.isBlank()) next.remove("server_name") else next["server_name"] = JsonPrimitive(editedHost(name))
+        if (next.isEmpty()) fields.remove("tls") else fields["tls"] = JsonObject(next)
     }
 
     private fun emptyDns(): JsonObject = buildJsonObject {

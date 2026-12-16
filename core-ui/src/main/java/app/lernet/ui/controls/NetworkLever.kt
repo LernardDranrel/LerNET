@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,46 +50,29 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-enum class NetworkLeverLamp { OFF, PENDING, HEALTHY, ERROR }
-
 /** Dragging previews the mechanism; only acknowledged engine state lights the lamp. */
 @Composable
 fun NetworkLever(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    accessibleName: String,
-    stateLabel: String,
-    lamp: NetworkLeverLamp,
-    lampDescription: String,
+    reading: LeverReading,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     reducedMotion: Boolean = false,
-    modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
     // Replacing the state holder cancels a preview when the caller changes state or disables input.
-    var preview by remember(checked, enabled) { mutableStateOf<Float?>(null) }
-    val callback by rememberUpdatedState(onCheckedChange)
+    val preview = remember(checked, enabled) { mutableStateOf<Float?>(null) }
     val position by animateFloatAsState(
-        preview ?: if (checked) 1f else 0f,
-        tween(if (reducedMotion || preview != null) 0 else 260, easing = FastOutSlowInEasing),
+        preview.value ?: if (checked) 1f else 0f,
+        tween(if (reducedMotion || preview.value != null) 0 else 260, easing = FastOutSlowInEasing),
         label = "network-lever-position",
     )
-    val currentPosition by rememberUpdatedState(position)
-    val travelPx = with(LocalDensity.current) { 68.dp.toPx() }
-    val lampColor by animateColorAsState(
-        when (lamp) {
-            NetworkLeverLamp.OFF -> LightGuide.bevel
-            NetworkLeverLamp.PENDING -> LightGuide.warning
-            NetworkLeverLamp.HEALTHY -> LightGuide.success
-            NetworkLeverLamp.ERROR -> LightGuide.problem
-        },
-        tween(if (reducedMotion) 0 else 180), label = "network-lever-lamp",
-    )
     val depth by animateFloatAsState(
-        if (enabled && (pressed || preview != null)) {
+        if (enabled && (pressed || preview.value != null)) {
             1f
         } else if (enabled && hovered) {
             .35f
@@ -97,8 +81,6 @@ fun NetworkLever(
         },
         tween(if (reducedMotion) 0 else 100), label = "network-lever-grip",
     )
-    val bed = instrumentPlate("breaker-well")
-    val handle = instrumentPlate("breaker-handle")
     val shape = RoundedCornerShape(10.dp)
     Column(
         modifier.width(120.dp).clip(shape)
@@ -115,67 +97,99 @@ fun NetworkLever(
                 shape,
             )
             .hoverable(interaction, enabled)
-            .onPreviewKeyEvent { key ->
-                val target = when (key.key) {
-                    Key.DirectionUp -> true
-                    Key.DirectionDown -> false
-                    else -> return@onPreviewKeyEvent false
-                }
-                if (!enabled) return@onPreviewKeyEvent false
-                if (key.type == KeyEventType.KeyUp && target != checked) callback(target)
-                true
-            }
-            .pointerInput(checked, enabled, travelPx) {
-                if (enabled) {
-                    detectVerticalDragGestures(
-                        onDragStart = { preview = currentPosition },
-                        onDragCancel = { preview = null },
-                        onDragEnd = {
-                            val target = NetworkLeverTravel.target(preview ?: currentPosition, checked)
-                            preview = null
-                            if (target != checked) callback(target)
-                        },
-                        onVerticalDrag = { change, delta ->
-                            change.consume()
-                            preview = NetworkLeverTravel.move(preview ?: currentPosition, -delta, travelPx)
-                        },
-                    )
-                }
-            }
+            .leverGestures(checked, enabled, preview, position, onCheckedChange)
             .toggleable(
                 value = checked, enabled = enabled, role = Role.Switch,
                 interactionSource = interaction, indication = null, onValueChange = onCheckedChange,
             )
             .semantics {
-                contentDescription = accessibleName
-                stateDescription = "$stateLabel. $lampDescription"
+                contentDescription = reading.accessibleName
+                stateDescription = "${reading.stateLabel}. ${reading.lampDescription}"
             }
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Canvas(Modifier.size(103.dp, 140.dp)) {
-            drawImage(bed, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
-            val handleWidth = size.width * (.54f - .013f * depth)
-            val handleHeight = size.height * .24f
-            val top = size.height * (.68f - .53f * position.coerceIn(0f, 1f))
-            drawImage(
-                handle, dstOffset = IntOffset((center.x - handleWidth / 2f).roundToInt(), top.roundToInt()),
-                dstSize = IntSize(handleWidth.roundToInt(), handleHeight.roundToInt())
-            )
-            val lampX = size.width * .8115f
-            for ((on, y) in listOf(true to .236f, false to .578f)) {
-                val point = Offset(lampX, size.height * y)
-                val radius = size.width * .020f
-                val lit = on == checked && lamp != NetworkLeverLamp.OFF
-                drawCircle(LightGuide.well, radius * 1.50f, point)
-                drawCircle(if (lit) lampColor.copy(alpha = .31f) else LightGuide.outlineMuted, radius * 1.27f, point)
-                drawCircle(if (lit) lampColor else LightGuide.bevel, radius * .75f, point)
+        LeverFace(checked, reading, position, depth, reducedMotion)
+    }
+}
+
+@Composable
+private fun Modifier.leverGestures(
+    checked: Boolean,
+    enabled: Boolean,
+    preview: MutableState<Float?>,
+    position: Float,
+    onCheckedChange: (Boolean) -> Unit,
+): Modifier {
+    val callback by rememberUpdatedState(onCheckedChange)
+    val currentPosition by rememberUpdatedState(position)
+    val travelPx = with(LocalDensity.current) { 68.dp.toPx() }
+    return this
+        .onPreviewKeyEvent { key ->
+            val target = when (key.key) {
+                Key.DirectionUp -> true
+                Key.DirectionDown -> false
+                else -> return@onPreviewKeyEvent false
+            }
+            if (!enabled) return@onPreviewKeyEvent false
+            if (key.type == KeyEventType.KeyUp && target != checked) callback(target)
+            true
+        }
+        .pointerInput(checked, enabled, travelPx) {
+            if (enabled) {
+                detectVerticalDragGestures(
+                    onDragStart = { preview.value = currentPosition },
+                    onDragCancel = { preview.value = null },
+                    onDragEnd = {
+                        val target = NetworkLeverTravel.target(preview.value ?: currentPosition, checked)
+                        preview.value = null
+                        if (target != checked) callback(target)
+                    },
+                    onVerticalDrag = { change, delta ->
+                        change.consume()
+                        preview.value = NetworkLeverTravel.move(preview.value ?: currentPosition, -delta, travelPx)
+                    },
+                )
             }
         }
-        Text(
-            stateLabel,
-            color = if (lamp == NetworkLeverLamp.OFF) MaterialTheme.colorScheme.onSurfaceVariant else lampColor,
-            style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+}
+
+@Composable
+private fun LeverFace(checked: Boolean, reading: LeverReading, position: Float, depth: Float, reducedMotion: Boolean) {
+    val lamp = reading.lamp
+    val lampColor by animateColorAsState(
+        when (lamp) {
+            NetworkLeverLamp.OFF -> LightGuide.bevel
+            NetworkLeverLamp.PENDING -> LightGuide.warning
+            NetworkLeverLamp.HEALTHY -> LightGuide.success
+            NetworkLeverLamp.ERROR -> LightGuide.problem
+        },
+        tween(if (reducedMotion) 0 else 180), label = "network-lever-lamp",
+    )
+    val bed = instrumentPlate("breaker-well")
+    val handle = instrumentPlate("breaker-handle")
+    Canvas(Modifier.size(103.dp, 140.dp)) {
+        drawImage(bed, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+        val handleWidth = size.width * (.54f - .013f * depth)
+        val handleHeight = size.height * .24f
+        val top = size.height * (.68f - .53f * position.coerceIn(0f, 1f))
+        drawImage(
+            handle, dstOffset = IntOffset((center.x - handleWidth / 2f).roundToInt(), top.roundToInt()),
+            dstSize = IntSize(handleWidth.roundToInt(), handleHeight.roundToInt())
         )
+        val lampX = size.width * .8115f
+        for ((on, y) in listOf(true to .236f, false to .578f)) {
+            val point = Offset(lampX, size.height * y)
+            val radius = size.width * .020f
+            val lit = on == checked && lamp != NetworkLeverLamp.OFF
+            drawCircle(LightGuide.well, radius * 1.50f, point)
+            drawCircle(if (lit) lampColor.copy(alpha = .31f) else LightGuide.outlineMuted, radius * 1.27f, point)
+            drawCircle(if (lit) lampColor else LightGuide.bevel, radius * .75f, point)
+        }
     }
+    Text(
+        reading.stateLabel,
+        color = if (lamp == NetworkLeverLamp.OFF) MaterialTheme.colorScheme.onSurfaceVariant else lampColor,
+        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+    )
 }

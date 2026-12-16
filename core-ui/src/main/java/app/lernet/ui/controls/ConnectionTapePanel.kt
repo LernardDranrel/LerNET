@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lernet.engine.site.ConnectionTape
 import app.lernet.engine.site.SiteObservation
@@ -173,22 +174,14 @@ fun ConnectionTapePanel(
         val wide = maxWidth >= 740.dp * scale
         val short = maxHeight < 570.dp * scale
         val compact = maxWidth < 338.dp * scale
-        val counter = (index + 1).toString() + " / " + tape.entries.size
+        val height = when {
+            short -> 78.dp
+            wide -> 148.dp
+            else -> 112.dp
+        }
         val gap = if (maxWidth < 380.dp) 6.dp else 10.dp
         Column(Modifier.widthIn(max = 920.dp).fillMaxHeight().padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-            Row(
-                Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Лента связи", color = LightGuide.ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (tape.demo) "ДЕМО  /  БЕЗ СЕТИ" else "СНИМОК ЖУРНАЛА", color = LightGuide.warning,
-                        style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace
-                    )
-                }
-                InstrumentAuxKey(onClose, Modifier.heightIn(min = 45.dp).testTag("tape_close")) { Text("Назад") }
-            }
+            TapeHeading(tape.demo, onClose)
             Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(gap)
@@ -197,72 +190,14 @@ fun ConnectionTapePanel(
                     Modifier.fillMaxWidth().instrumentPlate(fasteners = true).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Column(
-                        Modifier.fillMaxWidth().phosphorDisplay().padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            InstrumentLamp(item.mark.tint())
-                            Text(
-                                item.address.host, color = LightGuide.phosphor, fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("tape_host")
-                            )
-                            if (!compact) {
-                                Text(
-                                    item.clock(), color = LightGuide.paper, style = MaterialTheme.typography.labelLarge,
-                                    fontFamily = FontFamily.Monospace, maxLines = 1
-                                )
-                            }
-                        }
-                        if (compact) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Readout(item.clock(), LightGuide.paper)
-                                Readout(counter, LightGuide.muted)
-                            }
-                        }
-                        TapeScope(
-                            tape, index,
-                            Modifier.fillMaxWidth().height(
-                                if (short) {
-                                    78.dp
-                                } else if (wide) {
-                                    148.dp
-                                } else {
-                                    112.dp
-                                }
-                            ),
-                            seek
-                        )
-                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Readout("↓ " + TrafficUnits.bytes(item.download), TransferMark.RECEIVED.tint())
-                            if (!compact) Readout(counter, LightGuide.muted)
-                            Readout("↑ " + TrafficUnits.bytes(item.upload), LightGuide.warning)
-                        }
-                    }
+                    TapeDisplay(position, compact, height, seek)
                     TapeTransport(index, tape.entries.size, playing, {
                         if (!playing && index == tape.entries.lastIndex) position.seek(0)
                         playing = !playing
                     }, seek)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        InstrumentChoice(
-                            position.focused, {
-                                playing = false
-                                position.toggleHost()
-                            },
-                            { Text(if (position.focused) "Все адреса" else "Только этот адрес") },
-                            Modifier.weight(1f).heightIn(min = 44.dp).testTag("tape_focus")
-                        )
-                        InstrumentKey(
-                            { tape.nextSilent(index)?.let(seek) },
-                            Modifier.weight(1f).heightIn(min = 44.dp).testTag("tape_silent"),
-                            enabled = tape.silent.any { it != index }
-                        ) {
-                            Text(
-                                "Без ответа · " + tape.silent.size,
-                                color = if (tape.silent.isEmpty()) LightGuide.muted else LightGuide.problem
-                            )
-                        }
+                    TapeFilters(position, seek) {
+                        playing = false
+                        position.toggleHost()
                     }
                 }
                 TapeEvidence(tape, index, wide, seek)
@@ -272,19 +207,7 @@ fun ConnectionTapePanel(
                         onCheckSite(item)
                     }, Modifier.fillMaxWidth())
                 }
-                Text(
-                    if (tape.demo &&
-                        position.focused
-                    ) {
-                        "Теперь видны только соединения с этим адресом. Нажмите «Раньше» или «Позже», чтобы сравнить выходы."
-                    } else if (tape.demo) {
-                        "Проведите по шкале. Каждый столбец — одно соединение. Сверху полученные байты, снизу отправленные."
-                    } else {
-                        "Столбцы идут по порядку соединений. Сверху полученные байты, снизу отправленные. Высота — в логарифмической " +
-                            "шкале. Снимок не обновляется во время просмотра."
-                    },
-                    color = LightGuide.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = gap)
-                )
+                TapeGuide(tape.demo, position.focused, gap)
             }
         }
     }
@@ -381,4 +304,101 @@ private fun Neighbour(label: String, tag: String, item: SiteObservation, go: () 
         }
         KeyIcon(KeyGlyph.Next, tint = LightGuide.muted)
     }
+}
+
+@Composable
+private fun TapeHeading(demo: Boolean, onClose: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Лента связи", color = LightGuide.ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                if (demo) "ДЕМО  /  БЕЗ СЕТИ" else "СНИМОК ЖУРНАЛА", color = LightGuide.warning,
+                style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace
+            )
+        }
+        InstrumentAuxKey(onClose, Modifier.heightIn(min = 45.dp).testTag("tape_close")) { Text("Назад") }
+    }
+}
+
+@Composable
+private fun TapeDisplay(position: TapePosition, compact: Boolean, height: Dp, seek: (Int) -> Unit) {
+    val item = position.item
+    val tape = position.tape
+    val index = position.index
+    val counter = "${index + 1} / ${tape.entries.size}"
+    Column(
+        Modifier.fillMaxWidth().phosphorDisplay().padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            InstrumentLamp(item.mark.tint())
+            Text(
+                item.address.host, color = LightGuide.phosphor, fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("tape_host")
+            )
+            if (!compact) {
+                Text(
+                    item.clock(), color = LightGuide.paper, style = MaterialTheme.typography.labelLarge,
+                    fontFamily = FontFamily.Monospace, maxLines = 1
+                )
+            }
+        }
+        if (compact) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Readout(item.clock(), LightGuide.paper)
+                Readout(counter, LightGuide.muted)
+            }
+        }
+        TapeScope(
+            tape, index,
+            Modifier.fillMaxWidth().height(height), seek
+        )
+        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Readout("↓ " + TrafficUnits.bytes(item.download), TransferMark.RECEIVED.tint())
+            if (!compact) Readout(counter, LightGuide.muted)
+            Readout("↑ " + TrafficUnits.bytes(item.upload), LightGuide.warning)
+        }
+    }
+}
+
+@Composable
+private fun TapeFilters(position: TapePosition, seek: (Int) -> Unit, toggle: () -> Unit) {
+    val tape = position.tape
+    val index = position.index
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        InstrumentChoice(
+            position.focused, toggle,
+            { Text(if (position.focused) "Все адреса" else "Только этот адрес") },
+            Modifier.weight(1f).heightIn(min = 44.dp).testTag("tape_focus")
+        )
+        InstrumentKey(
+            { tape.nextSilent(index)?.let(seek) },
+            Modifier.weight(1f).heightIn(min = 44.dp).testTag("tape_silent"),
+            enabled = tape.silent.any { it != index }
+        ) {
+            Text(
+                "Без ответа · " + tape.silent.size,
+                color = if (tape.silent.isEmpty()) LightGuide.muted else LightGuide.problem
+            )
+        }
+    }
+}
+
+@Composable
+private fun TapeGuide(demo: Boolean, focused: Boolean, gap: Dp) {
+    Text(
+        if (demo && focused) {
+            "Теперь видны только соединения с этим адресом. Нажмите «Раньше» или «Позже», чтобы сравнить выходы."
+        } else if (demo) {
+            "Проведите по шкале. Каждый столбец — одно соединение. Сверху полученные байты, снизу отправленные."
+        } else {
+            "Столбцы идут по порядку соединений. Сверху полученные байты, снизу отправленные. Высота — в логарифмической " +
+                "шкале. Снимок не обновляется во время просмотра."
+        },
+        color = LightGuide.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = gap)
+    )
 }

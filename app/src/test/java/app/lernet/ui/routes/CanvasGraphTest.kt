@@ -35,12 +35,15 @@ class CanvasGraphTest {
     fun manualPinMovesJustOneBlockAcrossDensitiesAndLeavesRulePriorityAlone() {
         val rules = listOf(rule("mail"), rule("other"), rule("child", parentId = "mail", pipeName = "office"))
         val key = CanvasIds.rule("child")
-        val ordinary = CanvasGraph.layout(rules, listOf("office"), emptyMap())
-        val pin = mapOf(CanvasIds.pin(key) to CanvasPoint(145f, -72f))
-        val fitted = CanvasGraph.layout(rules, listOf("office"), pin, pixelsPerDp = 2f)
-        assertThat(fitted).isEqualTo(ordinary + (key to CanvasPoint(290f, -144f)))
-        assertThat(CanvasGraph.layout(rules, listOf("office"), CanvasGraph.decode(CanvasGraph.encode(pin)))[key])
-            .isEqualTo(CanvasPoint(145f, -72f))
+        val ordinary = layout(rules, listOf("office"), emptyMap())
+        val pin = mapOf(CanvasIds.pin(key) to CanvasPoint.mounted(145f, -72f, 4f, -2f))
+        val decoded = CanvasGraph.decode(CanvasGraph.encode(pin))
+        val fitted = layout(rules, listOf("office"), decoded, density = 2f)
+        val old = ordinary.getValue(key)
+        assertThat(fitted[key]).isEqualTo(CanvasPoint((old.x + 4f) * 2f, (old.y - 2f) * 2f))
+        val moved = layout(rules, listOf("office"), decoded)
+        assertThat(moved).isEqualTo(ordinary + (key to CanvasPoint(old.x + 4f, old.y - 2f)))
+        assertThat(fitted[CanvasIds.pipe("office")]).isNotNull()
         assertThat(CanvasGraph.links(rules)).contains(CanvasLink(CanvasIds.rule("mail"), key))
     }
 
@@ -159,7 +162,7 @@ class CanvasGraphTest {
     @Test
     fun layoutLeavesSortIndexAlone() {
         val nodes = listOf(rule("b", sort = 1), rule("a", sort = 0))
-        val placed = CanvasGraph.layout(nodes, emptyList(), emptyMap())
+        val placed = layout(nodes, emptyList(), emptyMap())
         assertThat(nodes.map { it.id to it.sortIndex }).containsExactly("b" to 1, "a" to 0).inOrder()
         assertThat(placed.getValue(CanvasIds.rule("a")).x).isLessThan(placed.getValue(CanvasIds.rule("b")).x)
     }
@@ -187,46 +190,44 @@ class CanvasGraphTest {
         )
         val encoded = CanvasGraph.encode(saved)
         val decoded = CanvasGraph.decode(encoded)
-        val placed = CanvasGraph.layout(emptyList(), listOf(""), decoded)
-        assertThat(placed[CanvasIds.ROOT]).isEqualTo(CanvasPoint(40f, 36f))
+        val placed = layout(emptyList(), listOf(""), decoded)
+        assertThat(placed).isEqualTo(layout(emptyList(), listOf(""), emptyMap()))
+        assertThat(placed[CanvasIds.ROOT]).isNotEqualTo(saved[CanvasIds.ROOT])
         assertThat(placed[CanvasIds.SYSTEM]).isEqualTo(CanvasPoint(40f, 8f))
         assertThat(CanvasGraph.savedPipeNames(decoded)).containsExactly("free")
     }
 
     @Test
-    fun layoutPitchSeparatesSiblingsByTheGivenColumn() {
-        val placed = CanvasGraph.layout(
-            listOf(rule("a"), rule("b", sort = 1)),
-            emptyList(),
-            emptyMap(),
-            column = 900f,
-            row = 800f,
-        )
-        val left = placed.getValue(CanvasIds.rule("a"))
-        val right = placed.getValue(CanvasIds.rule("b"))
-        assertThat(right.x - left.x).isWithin(0.01f).of(900f)
-        assertThat(left.y).isEqualTo(right.y)
+    fun siblingLanesLeaveRoomBetweenTheirCardsAtEveryDensity() {
+        val rules = listOf(rule("a"), rule("b", sort = 1))
+        val board = board(rules, emptyList(), emptyMap())
+        val left = board.cards.getValue(CanvasIds.rule("a"))
+        val right = board.cards.getValue(CanvasIds.rule("b"))
+        assertThat(right.left).isGreaterThan(left.right)
+        assertThat(left.top).isEqualTo(right.top)
+        val large = layout(rules, emptyList(), emptyMap(), density = 3f)
+        val pitch = large.getValue(CanvasIds.rule("b")).x - large.getValue(CanvasIds.rule("a")).x
+        assertThat(pitch).isWithin(0.01f).of((right.left - left.left) * 3f)
     }
 
     @Test
-    fun namedPipeSitsBelowTheTreeAndUnderItsSourceRule() {
+    fun namedPipeSitsBelowTheTreeAndReceivesTheWireFromItsSourceRule() {
         val nodes = listOf(
             rule("leaf", pipeName = "video"),
             rule("fork", sort = 1),
             rule("deep", parentId = "fork"),
         )
-        val placed = CanvasGraph.layout(nodes, listOf("video"), emptyMap())
-        val source = placed.getValue(CanvasIds.rule("leaf"))
-        val deepest = placed.getValue(CanvasIds.rule("deep"))
-        val pipe = placed.getValue(CanvasIds.pipe("video"))
-
-        assertThat(pipe.x + 90f).isEqualTo(source.x + 105f)
-        assertThat(pipe.y).isGreaterThan(deepest.y)
+        val shape = RouteTopology(nodes, listOf("video"))
+        val placed = board(nodes, listOf("video"), emptyMap())
+        val deepest = placed.cards.getValue(CanvasIds.rule("deep"))
+        val pipe = placed.cards.getValue(CanvasIds.pipe("video"))
+        assertThat(pipe.top).isGreaterThan(deepest.bottom)
+        assertThat(shape.edges.any { it.from == CanvasIds.rule("leaf") && it.to == CanvasIds.pipe("video") }).isTrue()
     }
 
     @Test
     fun missingAxisReflowsRootAboveTheChild() {
-        val placed = CanvasGraph.layout(listOf(rule("a")), listOf(""), emptyMap())
+        val placed = layout(listOf(rule("a")), listOf(""), emptyMap())
         val root = placed.getValue(CanvasIds.ROOT)
         val child = placed.getValue(CanvasIds.rule("a"))
         assertThat(placed[CanvasIds.AXIS]).isEqualTo(CanvasPoint(1f, 0f))
@@ -251,11 +252,32 @@ class CanvasGraphTest {
             rule("direct", action = "direct", pipeName = "work"),
         )
         val names = CanvasGraph.pipeNames(RouteFolders.attached(nodes), emptyList())
-        val positions = CanvasGraph.layout(RouteFolders.attached(nodes), names, emptyMap())
+        val positions = layout(RouteFolders.attached(nodes), names, emptyMap())
 
         assertThat(names).containsExactly("work")
         assertThat(positions.keys.count { it == CanvasIds.pipe("work") }).isEqualTo(1)
         assertThat(channelSources(nodes, "work").map { it.id }).containsExactly("left", "right").inOrder()
+    }
+
+    private fun board(
+        rules: List<RuleNodeRecord>,
+        pipes: List<String>,
+        saved: Map<String, CanvasPoint>,
+    ): AndroidPcbBoard {
+        val shape = RouteTopology(rules, pipes)
+        val plan = shape.plan(shape.visible.associate { it.id to it.id })
+        return plan.place(RoutePins(saved).mounts) { _, _ -> 100f }
+    }
+
+    private fun layout(
+        rules: List<RuleNodeRecord>,
+        pipes: List<String>,
+        saved: Map<String, CanvasPoint>,
+        density: Float = 1f,
+    ): Map<String, CanvasPoint> {
+        val capture = LayoutCapture()
+        capture.record(board(rules, pipes, saved), density)
+        return capture.latest
     }
 
     private fun rule(

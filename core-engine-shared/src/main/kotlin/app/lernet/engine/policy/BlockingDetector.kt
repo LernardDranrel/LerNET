@@ -55,33 +55,40 @@ class BlockingDetector(
             flows.keys.retainAll(alive)
         }
         var found = false
-        rows.forEach { row ->
-            if (!row.proxied || !row.open) {
-                flows.remove(row.id)
-                return@forEach
-            }
-            val flow = flows[row.id]
-            if (flow == null || row.startedAt > 0L && flow.startedAt != row.startedAt) {
-                if (flow == null && flows.size >= MAX_TRACKED) return@forEach
-                flows[row.id] = Flow(row.startedAt, row.downlink, row.uplink)
-                return@forEach
-            }
-            // Idle time belongs to the previous, answered request. A new wait can start only
-            // when additional upload is actually observed. A reset is a new baseline too.
-            if (row.downlink != flow.down || row.uplink < flow.up) {
-                flow.waitingSince = null
-            } else if (row.uplink > flow.up && flow.waitingSince == null && row.downlink in band) {
-                flow.waitingSince = nowMs
-            }
-            flow.down = row.downlink
-            flow.up = row.uplink
-            val since = flow.waitingSince ?: return@forEach
-            if (!flow.flagged && nowMs - since >= stallMs) {
-                flow.flagged = true
-                if (record(frozenAt, nowMs, flowsToFlag)) found = true
-            }
+        // Always consume the full batch so later sockets retain their baselines after the first incident.
+        for (row in rows) {
+            if (newlyFrozen(row, nowMs) && record(frozenAt, nowMs, flowsToFlag)) found = true
         }
         return if (found) BlockingSign.FROZEN_AFTER_16KB else null
+    }
+
+    private fun newlyFrozen(row: FlowSample, nowMs: Long): Boolean {
+        if (!row.proxied || !row.open) {
+            flows.remove(row.id)
+            return false
+        }
+        val flow = flows[row.id]
+        if (flow == null || row.startedAt > 0L && flow.startedAt != row.startedAt) {
+            if (flow != null || flows.size < MAX_TRACKED) flows[row.id] = Flow(row.startedAt, row.downlink, row.uplink)
+            return false
+        }
+        return flow.recordSample(row, nowMs)
+    }
+
+    private fun Flow.recordSample(row: FlowSample, nowMs: Long): Boolean {
+        // Idle time belongs to the previous, answered request. A new wait can start only
+        // when additional upload is actually observed. A reset is a new baseline too.
+        if (row.downlink != down || row.uplink < up) {
+            waitingSince = null
+        } else if (row.uplink > up && waitingSince == null && row.downlink in band) {
+            waitingSince = nowMs
+        }
+        down = row.downlink
+        up = row.uplink
+        val since = waitingSince ?: return false
+        if (flagged || nowMs - since < stallMs) return false
+        flagged = true
+        return true
     }
 
     /** Feeds one core log line. */
@@ -144,85 +151,5 @@ class BlockingDetector(
                 "Повторяются обрывы в начале защищённого соединения (TLS). " +
                     "Причина может быть в сервере, сети или фильтрации. Проверьте путь через VPN."
         }
-    }
-}
-
-/**
- * Monotonic counters of traffic through the VPN exit only, built from connection snapshots
- * (connections come and go, so plain sums would jump back). Direct traffic never counts: sites
- * the rules send past the tunnel say nothing about the tunnel.
- */
-class ProxiedTraffic {
-    private class Counters(val start: Long, var sent: Long = 0, var received: Long = 0)
-    private val seen = HashMap<String, Counters>()
-    private var overflow = false
-    private var interrupted = false
-
-    var uplink: Long = 0
-        private set
-
-    /** Grows by one for every snapshot in which some proxied connection received new bytes. */
-    var replies: Long = 0
-        private set
-
-    /** Individual growth events, for the Android connection feed. */
-    var receivedUpdates: Long = 0
-        private set
-
-    /** The next complete observation will include bytes from an unknown interval. */
-    fun interrupt() {
-        interrupted = true
-    }
-
-    fun observe(rows: List<FlowSample>, complete: Boolean = true, baseline: Boolean = false) {
-        if (complete) {
-            val alive = rows.mapTo(HashSet()) { it.id }
-            seen.keys.retainAll(alive)
-        }
-        var grew = false
-        var omitted = false
-        for (row in rows) {
-            if (!row.proxied) {
-                seen.remove(row.id)
-                continue
-            }
-            val previous = seen[row.id]?.takeIf { row.startedAt == 0L || it.start == row.startedAt }
-            if (previous == null && row.open && seen.size >= MAX_TRACKED && row.id !in seen) {
-                omitted = true
-                continue
-            }
-            // Retain tracked baselines during overload. When space returns, a previously omitted
-            // socket may still carry old bytes. Its first reading cannot count as a fresh reply.
-            val startHere = baseline || interrupted || previous == null && overflow
-            val last = previous ?: Counters(row.startedAt)
-            if (startHere) {
-                last.sent = row.uplink.coerceAtLeast(0)
-                last.received = row.downlink.coerceAtLeast(0)
-            } else {
-                if (row.uplink > last.sent) {
-                    uplink += (row.uplink - last.sent).coerceAtMost(Long.MAX_VALUE - uplink)
-                    last.sent = row.uplink
-                }
-                if (row.downlink > last.received) {
-                    grew = true
-                    if (receivedUpdates < Long.MAX_VALUE) receivedUpdates++
-                    last.received = row.downlink
-                }
-            }
-            if (row.open) seen[row.id] = last else seen.remove(row.id)
-        }
-        if (grew && replies < Long.MAX_VALUE) replies++
-        overflow = omitted || !complete && overflow
-        if (complete) interrupted = false
-    }
-
-    fun clear() {
-        seen.clear()
-        overflow = false
-        interrupted = false
-    }
-
-    private companion object {
-        const val MAX_TRACKED = 4_096
     }
 }

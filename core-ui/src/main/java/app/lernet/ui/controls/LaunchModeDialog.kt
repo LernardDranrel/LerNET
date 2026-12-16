@@ -27,9 +27,16 @@ fun rememberQuickModeGate(owner: Any, expert: Boolean): QuickModeGate {
     if (!expert) {
         pending?.let { offer ->
             LaunchModeDialog(
-                offer.profile, offer.folder, offer.mode, offer.boost,
-                dismiss = { gate.reply(offer, false) }, confirm = { gate.reply(offer, true) },
-                modifier = Modifier.testTag("quick_mode_change"), replacing = true
+                LaunchTarget(
+                    offer.profile,
+                    folder = offer.folder,
+                    mode = offer.mode,
+                    boost = offer.boost,
+                ),
+                dismiss = { gate.reply(offer, false) },
+                confirm = { gate.reply(offer, true) },
+                modifier = Modifier.testTag("quick_mode_change"),
+                replacing = true,
             )
         }
     }
@@ -39,21 +46,18 @@ fun rememberQuickModeGate(owner: Any, expert: Boolean): QuickModeGate {
 /** Tell the user what the resolved member will actually start, before touching the current session. */
 @Composable
 fun LaunchModeDialog(
-    profile: String,
-    folder: String?,
-    mode: RunMode,
-    boost: Boolean,
+    target: LaunchTarget,
     dismiss: () -> Unit,
     confirm: () -> Unit,
     modifier: Modifier = Modifier,
     replacing: Boolean = false,
     requestRights: (() -> Unit)? = null,
 ) {
-    val proxy = mode == RunMode.PROXY
+    val proxy = target.mode == RunMode.PROXY
     val action = if (proxy) "Включить прокси" else "Включить VPN"
     InstrumentDialog(
         onDismissRequest = dismiss,
-        modifier = modifier,
+        layout = DialogLayout(modifier = modifier),
         title = {
             Text(
                 when {
@@ -69,7 +73,7 @@ fun LaunchModeDialog(
                 Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                Text(listOfNotNull(folder, profile).joinToString("  /  "), style = MaterialTheme.typography.titleMedium)
+                Text(listOfNotNull(target.folder, target.profile).joinToString("  /  "), style = MaterialTheme.typography.titleMedium)
                 if (requestRights != null) {
                     Text("После перезапуска с правами нажми «Подключить».")
                 }
@@ -79,7 +83,7 @@ fun LaunchModeDialog(
                     else -> "Локальный прокси отключится. "
                 }
                 val traffic = if (requestRights == null) {
-                    modeDescription(proxy, boost)
+                    modeDescription(proxy, target.boost)
                 } else {
                     "Прокси на один сеанс охватит только приложения с адресом $proxyAddress. Режим VPN в настройках сохранится."
                 }

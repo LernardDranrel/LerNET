@@ -31,33 +31,44 @@ class FlowTrafficSampler {
         previous.keys.retainAll(ids.keys)
         rates.keys.retainAll(ids.keys)
         flows.forEach { point ->
-            val start = point.startedAtMs
-            val stamp = point.observedAtMs
             val id = point.id
-            if (stamp == null || start == null || start <= 0 || stamp < start || id.isBlank() || ids[id] != 1 ||
-                point.uploadedBytes < 0 || point.downloadedBytes < 0
-            ) {
+            if (id.isBlank() || ids[id] != 1 || !point.usable()) {
                 previous.remove(id)
                 rates.remove(id)
-                return@forEach
-            }
-            val before = previous[id]
-            // A recomposition can reuse an identical snapshot. Equal timestamps with
-            // different counters have no measurable duration and must lose the old rate.
-            if (point == before) return@forEach
-            val elapsed = before?.observedAtMs?.let { stamp - it } ?: 0L
-            if (elapsed < 0) previous.remove(id) else previous[id] = point
-            if (before == null || elapsed !in 1L..SessionTrail.MAX_MS || before.startedAtMs != start ||
-                point.uploadedBytes < before.uploadedBytes || point.downloadedBytes < before.downloadedBytes
-            ) {
-                rates.remove(id)
             } else {
-                rates[id] = FlowTrafficRate(
-                    ((point.uploadedBytes - before.uploadedBytes).toDouble() * 1000 / elapsed).toLong(),
-                    ((point.downloadedBytes - before.downloadedBytes).toDouble() * 1000 / elapsed).toLong(),
-                )
+                measure(point)
             }
         }
         return rates.toMap()
+    }
+
+    private fun FlowCounters.usable(): Boolean {
+        val start = startedAtMs ?: return false
+        val stamp = observedAtMs ?: return false
+        return start > 0 && stamp >= start && uploadedBytes >= 0 && downloadedBytes >= 0
+    }
+
+    private fun measure(point: FlowCounters) {
+        val id = point.id
+        val stamp = requireNotNull(point.observedAtMs)
+        val before = previous[id]
+        // A recomposition can reuse an identical snapshot. Equal timestamps with
+        // different counters have no measurable duration and must lose the old rate.
+        if (point == before) return
+        val elapsed = before?.observedAtMs?.let { stamp - it } ?: 0L
+        if (elapsed < 0) previous.remove(id) else previous[id] = point
+        val sameLifetime = before?.startedAtMs == point.startedAtMs && elapsed in 1L..SessionTrail.MAX_MS
+        if (!sameLifetime ||
+            before == null ||
+            point.uploadedBytes < before.uploadedBytes ||
+            point.downloadedBytes < before.downloadedBytes
+        ) {
+            rates.remove(id)
+            return
+        }
+        rates[id] = FlowTrafficRate(
+            ((point.uploadedBytes - before.uploadedBytes).toDouble() * 1000 / elapsed).toLong(),
+            ((point.downloadedBytes - before.downloadedBytes).toDouble() * 1000 / elapsed).toLong(),
+        )
     }
 }

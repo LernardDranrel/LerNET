@@ -9,9 +9,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,6 +55,8 @@ import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
+import app.lernet.ui.controls.PcbDirectory
+import app.lernet.ui.controls.PcbLocatorDialog
 import app.lernet.ui.controls.PcbLocatorKey
 import app.lernet.ui.controls.pcbZoomLabel
 import io.github.xingray.compose.infinitecanvas.CanvasMode
@@ -164,56 +168,45 @@ internal fun SchemaCanvas(
 }
 
 @Composable
-internal fun SchemaCanvasControls(
-    state: InfiniteCanvasState,
-    onCenter: () -> Unit,
-    modifier: Modifier = Modifier,
-    frameLabel: String = stringResource(R.string.branch_map_fit),
-    onAlign: (() -> Unit)? = null,
-    zoomAnchor: Offset = Offset.Zero,
-    wiring: Boolean = false,
-    wireInputs: (() -> Unit)? = null,
-    afterZoom: () -> Unit = {},
-    workspace: PcbWorkspaceActions? = null,
-    viewportWidth: Float,
-    locator: (@Composable (close: () -> Unit) -> Unit)?,
+internal fun BoxScope.SchemaCanvasControls(
+    view: PcbViewport,
+    navigation: AndroidPcbNavigation,
+    selectedKey: String?,
+    controls: PcbControlActions,
+    outletTitles: @Composable () -> List<String>,
 ) {
+    val board = view.board
+    val plan = board.plan
+    val workspace = controls.workspace
+    val state = view.canvas
     var locating by rememberSaveable { mutableStateOf(false) }
-    if (locating && locator != null) locator { locating = false }
+    val hasLocator = board.layout.rules.isNotEmpty() || plan.sockets.isNotEmpty()
+    if (locating && hasLocator) {
+        PcbLocatorDialog(
+            board.layout, board.branchKeys, PcbDirectory(plan.panels, plan.parents, outletTitles()),
+            onPart = {
+                navigation.locate(it)
+                controls.onLocate(it)
+            },
+            onFit = { navigation.pick(it, whole = true) },
+            onDismiss = { locating = false },
+        )
+    }
     var localMenu by remember { mutableStateOf(false) }
-    val wireActive = wiring && state.canvasMode == CanvasMode.Select
+    val wireActive = controls.wiring && state.canvasMode == CanvasMode.Select
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val fitsKey = !wireActive && viewportWidth >= (if (workspace == null) 302 else 254) + 32 * (scale - 1f)
+    val fitsKey = !wireActive && view.width >= (if (workspace == null) 302 else 254) + 32 * (scale - 1f)
     val close = { if (workspace != null) workspace.closeCameraMenu() else localMenu = false }
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (wireActive) {
-            if (wireInputs != null) {
-                InstrumentIconKey(wireInputs, Modifier.testTag("wire_inputs")) {
-                    KeyIcon(KeyGlyph.Branch, description = stringResource(R.string.wire_inputs))
-                }
-            }
-            InstrumentAuxKey(
-                { state.switchMode(CanvasMode.Pan) },
-                Modifier.testTag("pcb-end-wire")
-                    .semantics { contentDescription = "Завершить соединение" }
-            ) {
-                if (viewportWidth < 271 * scale) {
-                    KeyIcon(KeyGlyph.Close)
-                } else {
-                    Text(if (viewportWidth < 465 * scale) "Завершить" else "Завершить соединение")
-                }
-            }
-        } else if (workspace?.addFirst != null) {
-            InstrumentCommand(workspace.addFirst, Modifier.testTag("pcb-first-rule")) {
-                KeyIcon(KeyGlyph.Add, description = if (viewportWidth < 236 * scale) "Добавить правило" else null)
-                if (viewportWidth >= 236 * scale) Text(if (viewportWidth > 420 * scale) "Добавить первое правило" else "Правило")
-            }
-        } else if (fitsKey && locator != null) {
-            PcbLocatorKey { locating = true }
-        }
+    val onCenter = {
+        workspace?.clear?.invoke()
+        navigation.show(null)
+    }
+    val dock = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+    Row(dock, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        BoardEditKeys(view, scale, wireActive, controls, fitsKey && hasLocator) { locating = true }
         Box {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                InstrumentAuxKey(onCenter, Modifier.testTag("branch-map-fit").semantics { contentDescription = frameLabel }) {
+                InstrumentAuxKey(onCenter, Modifier.testTag("branch-map-fit").semantics { contentDescription = "Вся плата" }) {
                     KeyIcon(KeyGlyph.FitView)
                     Text(pcbZoomLabel(state.viewport.scale), style = MaterialTheme.typography.labelLarge)
                 }
@@ -224,49 +217,104 @@ internal fun SchemaCanvasControls(
                 }
             }
             InstrumentMenu(workspace?.cameraMenuOpen ?: localMenu, close) {
-                if (locator != null && (!fitsKey || workspace?.addFirst != null)) {
-                    InstrumentMenuItem({ Text("Найти на плате") }, {
-                        close()
-                        locating = true
-                    }, Modifier.testTag("pcb-locate"))
-                }
-                InstrumentMenuItem(
-                    { Text(stringResource(R.string.expert_graph_zoom_in)) },
-                    {
-                        zoomBoard(state, 1.25f, zoomAnchor)
-                        afterZoom()
-                        close()
-                    },
-                    Modifier.testTag("branch-map-zoom-in"), enabled = state.viewport.scale < 2.65f
-                )
-                InstrumentMenuItem(
-                    { Text(stringResource(R.string.expert_graph_zoom_out)) },
-                    {
-                        zoomBoard(state, .8f, zoomAnchor)
-                        afterZoom()
-                        close()
-                    },
-                    Modifier.testTag("branch-map-zoom-out"), enabled = state.viewport.scale > BOARD_MIN_ZOOM
-                )
-                if (wiring && workspace?.addFirst == null) {
-                    InstrumentMenuItem({
-                        Text(if (wireActive) "Завершить соединение" else "Соединить платы")
-                    }, {
-                        state.switchMode(if (wireActive) CanvasMode.Pan else CanvasMode.Select)
-                        close()
-                    }, Modifier.testTag("pcb-wire-mode"))
-                }
-                if (onAlign != null) {
-                    InstrumentMenuItem(
-                        { Text(stringResource(R.string.expert_align_graph)) }, {
-                            close()
-                            onAlign()
-                        },
-                        Modifier.testTag("branch-map-arrange")
-                    )
+                val locate = hasLocator && (!fitsKey || workspace?.addFirst != null)
+                CameraMenu(state, controls, wireActive, locate, { locating = true }, close) {
+                    zoomBoard(state, it, view.zoomAnchor(selectedKey))
+                    navigation.constrain()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BoardEditKeys(
+    view: PcbViewport,
+    scale: Float,
+    wireActive: Boolean,
+    controls: PcbControlActions,
+    showLocator: Boolean,
+    locate: () -> Unit,
+) {
+    val viewportWidth = view.width
+    val workspace = controls.workspace
+    val wireInputs = controls.wireInputs
+    if (wireActive) {
+        if (wireInputs != null) {
+            InstrumentIconKey(wireInputs, Modifier.testTag("wire_inputs")) {
+                KeyIcon(KeyGlyph.Branch, description = stringResource(R.string.wire_inputs))
+            }
+        }
+        InstrumentAuxKey(
+            { view.canvas.switchMode(CanvasMode.Pan) },
+            Modifier.testTag("pcb-end-wire")
+                .semantics { contentDescription = "Завершить соединение" }
+        ) {
+            if (viewportWidth < 271 * scale) {
+                KeyIcon(KeyGlyph.Close)
+            } else {
+                Text(if (viewportWidth < 465 * scale) "Завершить" else "Завершить соединение")
+            }
+        }
+    } else if (workspace?.addFirst != null) {
+        InstrumentCommand(workspace.addFirst, Modifier.testTag("pcb-first-rule")) {
+            KeyIcon(KeyGlyph.Add, description = if (viewportWidth < 236 * scale) "Добавить правило" else null)
+            if (viewportWidth >= 236 * scale) Text(if (viewportWidth > 420 * scale) "Добавить первое правило" else "Правило")
+        }
+    } else if (showLocator) {
+        PcbLocatorKey(locate)
+    }
+}
+
+@Composable
+private fun CameraMenu(
+    state: InfiniteCanvasState,
+    controls: PcbControlActions,
+    wireActive: Boolean,
+    showLocator: Boolean,
+    locate: () -> Unit,
+    close: () -> Unit,
+    zoom: (Float) -> Unit,
+) {
+    val onAlign = controls.onAlign
+    if (showLocator) {
+        InstrumentMenuItem({ Text("Найти на плате") }, {
+            close()
+            locate()
+        }, Modifier.testTag("pcb-locate"))
+    }
+    InstrumentMenuItem(
+        { Text(stringResource(R.string.expert_graph_zoom_in)) },
+        {
+            zoom(1.25f)
+            close()
+        },
+        Modifier.testTag("branch-map-zoom-in"), enabled = state.viewport.scale < 2.65f
+    )
+    InstrumentMenuItem(
+        { Text(stringResource(R.string.expert_graph_zoom_out)) },
+        {
+            zoom(.8f)
+            close()
+        },
+        Modifier.testTag("branch-map-zoom-out"), enabled = state.viewport.scale > BOARD_MIN_ZOOM
+    )
+    if (controls.wiring && controls.workspace?.addFirst == null) {
+        InstrumentMenuItem({
+            Text(if (wireActive) "Завершить соединение" else "Соединить платы")
+        }, {
+            state.switchMode(if (wireActive) CanvasMode.Pan else CanvasMode.Select)
+            close()
+        }, Modifier.testTag("pcb-wire-mode"))
+    }
+    if (onAlign != null) {
+        InstrumentMenuItem(
+            { Text(stringResource(R.string.expert_align_graph)) }, {
+                close()
+                onAlign()
+            },
+            Modifier.testTag("branch-map-arrange")
+        )
     }
 }
 

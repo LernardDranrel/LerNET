@@ -41,18 +41,19 @@ class SettingsTrail private constructor(initial: List<Stop>) {
     internal fun encode() = stops.map { "${it.panel?.screenId.orEmpty()}:${it.offset}" }
 
     companion object {
+        private fun decode(record: String, first: Boolean): Stop? {
+            val key = record.substringBefore(':')
+            val offset = record.substringAfter(':').toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            if (first && key.isEmpty()) return Stop(null, offset)
+            val panel = SettingPanel.entries.firstOrNull { it.screenId == key } ?: return null
+            return Stop(panel, offset)
+        }
+
         internal fun restore(saved: List<String>): SettingsTrail {
             val stops = mutableListOf<Stop>()
             for (record in saved.take(SettingPanel.entries.size + 1)) {
-                val key = record.substringBefore(':')
-                val offset = record.substringAfter(':').toIntOrNull()?.takeIf { it >= 0 } ?: break
-                val panel = if (stops.isEmpty() && key.isEmpty()) {
-                    null
-                } else {
-                    SettingPanel.entries.firstOrNull { it.screenId == key } ?: break
-                }
-                if (stops.any { it.panel == panel }) break
-                stops += Stop(panel, offset)
+                val stop = decode(record, stops.isEmpty())?.takeUnless { next -> stops.any { it.panel == next.panel } } ?: break
+                stops += stop
             }
             return if (stops.firstOrNull()?.panel == null && stops.isNotEmpty()) SettingsTrail(stops) else SettingsTrail()
         }

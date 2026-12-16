@@ -48,28 +48,10 @@ fun Modifier.pcbOverviewControl(
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
     val navigate by rememberUpdatedState(aim)
-    val left = Offset(-1f, 0f)
-    val right = Offset(1f, 0f)
-    val up = Offset(0f, -1f)
-    val down = Offset(0f, 1f)
     return this.testTag("branch-map-overview")
         .then(if (focused) Modifier.border(2.dp, LightGuide.accent, RoundedCornerShape(4.dp)) else Modifier)
         .onFocusChanged { focused = it.isFocused }
-        .onPreviewKeyEvent {
-            if (it.type != KeyEventType.KeyDown || it.isCtrlPressed || it.isAltPressed) {
-                false
-            } else {
-                when (it.key) {
-                    Key.Enter, Key.NumPadEnter, Key.Spacebar -> fit()
-                    Key.DirectionLeft -> step(left)
-                    Key.DirectionRight -> step(right)
-                    Key.DirectionUp -> step(up)
-                    Key.DirectionDown -> step(down)
-                    else -> return@onPreviewKeyEvent false
-                }
-                true
-            }
-        }
+        .overviewKeys(fit, step)
         .semantics {
             role = Role.Button
             contentDescription = label
@@ -77,24 +59,12 @@ fun Modifier.pcbOverviewControl(
                 fit()
                 true
             }
-            customActions = listOf(
-                CustomAccessibilityAction("Камера влево") {
-                    step(left)
+            customActions = cameraMoves.map { move ->
+                CustomAccessibilityAction(move.label) {
+                    step(move.delta)
                     true
-                },
-                CustomAccessibilityAction("Камера вправо") {
-                    step(right)
-                    true
-                },
-                CustomAccessibilityAction("Камера вверх") {
-                    step(up)
-                    true
-                },
-                CustomAccessibilityAction("Камера вниз") {
-                    step(down)
-                    true
-                },
-            )
+                }
+            }
         }.focusable()
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -104,10 +74,8 @@ fun Modifier.pcbOverviewControl(
                 start.consume()
                 var dragging = false
                 do {
-                    val event = awaitPointerEvent()
-                    if (event.changes.size != 1) break
-                    val pointer = event.changes.single()
-                    if (pointer.id != start.id || pointer.isConsumed) break
+                    val pointer = awaitPointerEvent().changes.singleOrNull() ?: return@awaitEachGesture
+                    if (pointer.id != start.id || pointer.isConsumed) return@awaitEachGesture
                     if ((pointer.position - start.position).getDistance() >= viewConfiguration.touchSlop) dragging = true
                     if (dragging || !pointer.pressed) {
                         navigate(
@@ -122,4 +90,25 @@ fun Modifier.pcbOverviewControl(
                 } while (pointer.pressed)
             }
         }
+}
+
+private data class CameraMove(val key: Key, val label: String, val delta: Offset)
+
+private val cameraMoves = listOf(
+    CameraMove(Key.DirectionLeft, "Камера влево", Offset(-1f, 0f)),
+    CameraMove(Key.DirectionRight, "Камера вправо", Offset(1f, 0f)),
+    CameraMove(Key.DirectionUp, "Камера вверх", Offset(0f, -1f)),
+    CameraMove(Key.DirectionDown, "Камера вниз", Offset(0f, 1f)),
+)
+
+private fun Modifier.overviewKeys(fit: () -> Unit, step: (Offset) -> Unit): Modifier = onPreviewKeyEvent { event ->
+    if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed) return@onPreviewKeyEvent false
+    when (event.key) {
+        Key.Enter, Key.NumPadEnter, Key.Spacebar -> fit()
+        else -> {
+            val move = cameraMoves.firstOrNull { it.key == event.key } ?: return@onPreviewKeyEvent false
+            step(move.delta)
+        }
+    }
+    true
 }

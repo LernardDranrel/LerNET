@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -28,15 +29,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.lernet.config.model.ProfileFacts
-
-/** Resolve facts lazily for the two chosen cassettes, even in a large subscription. */
-class ComparisonSlot(
-    val id: String,
-    val name: String,
-    val folder: String,
-    val protocol: String,
-    val facts: () -> ProfileFacts
-)
 
 @Composable
 fun CompareProfiles(firstId: String, profiles: List<ComparisonSlot>, close: () -> Unit) {
@@ -68,81 +60,11 @@ fun CompareProfiles(firstId: String, profiles: List<ComparisonSlot>, close: () -
     InstrumentDialog(
         close, title = { Text("Сравнение конфигов") }, text = {
             if (other == null) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("С чем сравнить «" + first.name + "»?", style = MaterialTheme.typography.titleSmall, maxLines = 2)
-                    InstrumentSearch(
-                        query,
-                        { query = it },
-                        "Имя, папка или протокол",
-                        Modifier.fillMaxWidth(),
-                        inputModifier = Modifier.testTag("compare_search")
-                    )
-                    DialogList(Modifier.weight(1f, fill = false).testTag("compare_choices"), state = shelf) {
-                        if (options.isEmpty()) {
-                            item {
-                                Text("Совпадений нет. Измените запрос или очистите поиск.", style = MaterialTheme.typography.bodyMedium)
-                                InstrumentAuxKey({ query = "" }, Modifier.fillMaxWidth()) { Text("Сбросить поиск") }
-                            }
-                        }
-                        items(options, key = { it.id }) { item ->
-                            InstrumentJackRow(
-                                item.name, item.folder, item.protocol, { secondId = item.id },
-                                Modifier.testTag("compare_pick_" + item.id)
-                            )
-                        }
-                    }
-                }
+                ComparisonPicker(first, options, shelf, query, { query = it }) { secondId = it }
             } else {
                 val a = if (swapped) other else first
                 val b = if (swapped) first else other
-                val left = remember(a) { a.facts() }
-                val right = remember(b) { b.facts() }
-                val rows = remember(left, right) { left.against(right) }
-                val changed = rows.count { it.different }
-                DialogList(
-                    state = table, modifier = Modifier.fillMaxWidth().testTag("compare_table"),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    item {
-                        Column(Modifier.fillMaxWidth().phosphorDisplay().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf("А" to a, "Б" to b).forEach { (mark, slot) ->
-                                Text(
-                                    mark + "   " + slot.name + "  ·  " + slot.folder, color = LightGuide.phosphor,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        Text(
-                            "Различий · " + changed + " из " + rows.size, style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("compare_count")
-                        )
-                        Text(
-                            "Сравниваются выбранные выходы и настройки профиля. Пароли, ключи, содержимое DNS и расширений исключены.",
-                            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                        )
-                        if (!left.readable || !right.readable) {
-                            Text("Не удалось прочитать один из выходов. Сравнение неполное.", color = LightGuide.warning)
-                        }
-                    }
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            InstrumentAuxKey({ differencesOnly = !differencesOnly }, Modifier.weight(1f).testTag("compare_toggle")) {
-                                Text(if (differencesOnly) "Все поля" else "Только различия")
-                            }
-                            InstrumentAuxKey({ swapped = !swapped }, Modifier.weight(1f).testTag("compare_swap")) {
-                                Text("Поменять А и Б")
-                            }
-                        }
-                    }
-                    if (differencesOnly && changed == 0) {
-                        item {
-                            Text("По видимым параметрам конфиги совпадают.", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    items(rows.filter { !differencesOnly || it.different }, key = { it.name }) { row -> ComparisonRow(row) }
-                }
+                ComparisonTable(a, b, table, differencesOnly, { differencesOnly = !differencesOnly }, { swapped = !swapped })
             }
         }, confirmButton = {
             InstrumentCommand(close, Modifier.testTag("compare_close")) { Text("Закрыть") }
@@ -160,6 +82,100 @@ fun CompareProfiles(firstId: String, profiles: List<ComparisonSlot>, close: () -
                 )
         }
     )
+}
+
+@Composable
+private fun ComparisonPicker(
+    first: ComparisonSlot,
+    options: List<ComparisonSlot>,
+    shelf: LazyListState,
+    query: String,
+    search: (String) -> Unit,
+    pick: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("С чем сравнить «" + first.name + "»?", style = MaterialTheme.typography.titleSmall, maxLines = 2)
+        InstrumentSearch(
+            query,
+            search,
+            "Имя, папка или протокол",
+            Modifier.fillMaxWidth(),
+            inputModifier = Modifier.testTag("compare_search")
+        )
+        DialogList(Modifier.weight(1f, fill = false).testTag("compare_choices"), state = shelf) {
+            if (options.isEmpty()) {
+                item {
+                    Text("Совпадений нет. Измените запрос или очистите поиск.", style = MaterialTheme.typography.bodyMedium)
+                    InstrumentAuxKey({ search("") }, Modifier.fillMaxWidth()) { Text("Сбросить поиск") }
+                }
+            }
+            items(options, key = { it.id }) { item ->
+                InstrumentJackRow(
+                    item.name, item.folder, item.protocol, { pick(item.id) },
+                    Modifier.testTag("compare_pick_" + item.id)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComparisonTable(
+    a: ComparisonSlot,
+    b: ComparisonSlot,
+    table: LazyListState,
+    differencesOnly: Boolean,
+    toggle: () -> Unit,
+    swap: () -> Unit,
+) {
+    val left = remember(a) { a.facts() }
+    val right = remember(b) { b.facts() }
+    val rows = remember(left, right) { left.against(right) }
+    val changed = rows.count { it.different }
+    DialogList(
+        state = table, modifier = Modifier.fillMaxWidth().testTag("compare_table"),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        item {
+            Column(Modifier.fillMaxWidth().phosphorDisplay().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("А" to a, "Б" to b).forEach { (mark, slot) ->
+                    Text(
+                        mark + "   " + slot.name + "  ·  " + slot.folder, color = LightGuide.phosphor,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+            }
+        }
+        item {
+            Text(
+                "Различий · " + changed + " из " + rows.size, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("compare_count")
+            )
+            Text(
+                "Сравниваются выбранные выходы и настройки профиля. Пароли, ключи, содержимое DNS и расширений исключены.",
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+            )
+            if (!left.readable || !right.readable) {
+                Text("Не удалось прочитать один из выходов. Сравнение неполное.", color = LightGuide.warning)
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                InstrumentAuxKey(toggle, Modifier.weight(1f).testTag("compare_toggle")) {
+                    Text(if (differencesOnly) "Все поля" else "Только различия")
+                }
+                InstrumentAuxKey(swap, Modifier.weight(1f).testTag("compare_swap")) {
+                    Text("Поменять А и Б")
+                }
+            }
+        }
+        if (differencesOnly && changed == 0) {
+            item {
+                Text("По видимым параметрам конфиги совпадают.", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        items(rows.filter { !differencesOnly || it.different }, key = { it.name }) { row -> ComparisonRow(row) }
+    }
 }
 
 @Composable

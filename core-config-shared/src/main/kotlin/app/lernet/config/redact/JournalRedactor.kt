@@ -76,19 +76,22 @@ class JournalRedactor {
                 index = SecretRedactor.nextValue(text, index) ?: break
                 waiting = true
             } else {
-                val next = text[index++]
-                if (next == '\\') {
-                    slashes++
-                    continue
-                }
-                val prefix = slashes
-                slashes = 0
-                when {
-                    quote != null -> quoted(next, prefix)
-                    waiting && next.isWhitespace() && prefix == 0 -> Unit
-                    else -> value(next, prefix)
-                }
+                scanValueCharacter(text[index++])
             }
+        }
+    }
+
+    private fun scanValueCharacter(next: Char) {
+        if (next == '\\') {
+            slashes++
+            return
+        }
+        val prefix = slashes
+        slashes = 0
+        when {
+            quote != null -> quoted(next, prefix)
+            waiting && next.isWhitespace() && prefix == 0 -> Unit
+            else -> value(next, prefix)
         }
     }
 

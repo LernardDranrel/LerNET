@@ -9,6 +9,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.lernet.engine.policy.TunnelReachability
 import app.lernet.settings.SettingsStore
 import app.lernet.ui.controls.InstrumentAppearance
+import app.lernet.ui.home.HomeLibraryNavigation
+import app.lernet.ui.home.HomeNavigation
+import app.lernet.ui.home.HomeReadings
 import app.lernet.ui.home.HomeScreen
 import app.lernet.ui.home.HomeViewModel
 import app.lernet.ui.theme.LerNetTheme
@@ -76,8 +79,14 @@ internal class GuestReserve(private val activity: ComponentActivity) {
             LerNetTheme {
                 InstrumentAppearance(100, true) {
                     HomeScreen(
-                        state, home::onIntent, {}, {}, {}, {}, onOpenConfig = {},
-                        boostRuntime = home.boostRuntime
+                        state,
+                        home::onIntent,
+                        HomeNavigation(
+                            HomeLibraryNavigation({}, onOpenConfig = {}),
+                            onOpenSettings = {},
+                            onOpenDiag = {},
+                        ),
+                        HomeReadings({}, boostRuntime = home.diagnostics.boostRuntime),
                     )
                 }
             }

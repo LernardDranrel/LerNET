@@ -22,116 +22,149 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
-/** The shelf opens a single service panel; each operation has its own visible control. */
-@Composable
-fun CassetteBench(
-    name: String,
-    protocol: String,
-    location: String,
-    measurement: String,
-    probing: Boolean,
-    close: () -> Unit,
-    probe: () -> Unit,
-    copy: () -> Unit,
-    edit: (() -> Unit)?,
-    rules: (() -> Unit)?,
-    rename: ((String) -> Unit)?,
-    move: (() -> Unit)?,
-    remove: (() -> Unit)?,
-    select: (() -> Unit)? = null,
-    earlier: (() -> Unit)? = null,
-    later: (() -> Unit)? = null,
-    measurementDetail: String? = null,
-    displayName: String = name,
-    compare: (() -> Unit)? = null,
-    subscription: (() -> Unit)? = null
+class CassetteDetails(
+    val name: String,
+    val protocol: String,
+    val location: String,
+    val measurement: String,
+    val probing: Boolean,
+    val displayName: String = name,
+    val measurementDetail: String? = null,
+)
+
+/** Only local cassettes can change their contents or position. */
+class LocalCassetteActions(
+    val rules: () -> Unit,
+    val rename: (String) -> Unit,
+    val move: () -> Unit,
+    val remove: () -> Unit,
+    val order: ShelfOrder,
+)
+
+class CassetteActions(
+    val close: () -> Unit,
+    val probe: () -> Unit,
+    val copy: () -> Unit,
+    val open: () -> Unit,
+    val compare: (() -> Unit)?,
+    val select: (() -> Unit)?,
+    val local: LocalCassetteActions?,
 ) {
-    var naming by remember(name) { mutableStateOf(false) }
-    var copying by remember { mutableStateOf(false) }
-    if (naming && rename != null) {
-        NameplateDialog("Имя конфига", name, "Сохранить", { naming = false }) {
-            rename(it)
+    internal fun launch(action: () -> Unit) {
+        close()
+        action()
+    }
+}
+
+@Composable
+fun CassetteBench(details: CassetteDetails, actions: CassetteActions) {
+    var naming by remember(details.name) { mutableStateOf(false) }
+    val local = actions.local
+    if (naming && local != null) {
+        NameplateDialog("Имя конфига", details.name, "Сохранить", { naming = false }) {
+            local.rename(it)
             naming = false
         }
         return
     }
-    InstrumentDialog(onDismissRequest = close, title = {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-            LibraryMediaGlyph(false)
-            Column(Modifier.weight(1f)) {
-                Text(displayName)
-                if (protocol.isNotBlank()) Text(protocol, style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+    InstrumentDialog(
+        onDismissRequest = actions.close,
+        title = { details.Title() },
+        scroll = rememberScrollState(),
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                InstrumentJackRow(
+                    if (local == null) "Папка" else "Переместить", "", details.location,
+                    { local?.let { actions.launch(it.move) } },
+                    Modifier.testTag("library_move_profile"), enabled = local != null,
+                )
+                details.Measurement(actions.probe)
+                actions.Settings()
+                actions.Library { naming = true }
+            }
+        },
+        confirmButton = {
+            val select = actions.select
+            if (select != null) {
+                InstrumentCommand({ actions.launch(select) }, Modifier.fillMaxWidth()) { Text("На пульт") }
+            } else {
+                InstrumentAuxKey(actions.close, Modifier.fillMaxWidth()) { Text("Закрыть") }
+            }
+        },
+        dismissButton = if (actions.select == null) null else ({ InstrumentAuxKey(actions.close) { Text("Закрыть") } }),
+    )
+}
+
+@Composable
+private fun CassetteDetails.Title() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        LibraryMediaGlyph(false)
+        Column(Modifier.weight(1f)) {
+            Text(displayName)
+            if (protocol.isNotBlank()) Text(protocol, style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+        }
+    }
+}
+
+@Composable
+private fun CassetteDetails.Measurement(probe: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(LightGuide.well, InstrumentShapes.small)
+            .border(1.dp, LightGuide.rim, InstrumentShapes.small).clickable(
+                enabled = !probing, role = Role.Button,
+                onClickLabel = "Проверить связь", onClick = probe
+            ).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Text("ПРОВЕРКА СВЯЗИ", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+            Text(if (probing) "Измерение…" else measurement, color = LightGuide.phosphor)
+            if (!probing && !measurementDetail.isNullOrBlank() && measurementDetail != measurement) {
+                Text(measurementDetail, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
             }
         }
-    }, scroll = rememberScrollState(), text = {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            InstrumentJackRow(
-                if (move == null) "Папка" else "Переместить", "", location, move ?: {},
-                Modifier.testTag("library_move_profile"), enabled = move != null
-            )
-            Column(
-                Modifier.fillMaxWidth().background(LightGuide.well, InstrumentShapes.small)
-                    .border(1.dp, LightGuide.rim, InstrumentShapes.small).clickable(
-                        enabled = !probing, role = Role.Button,
-                        onClickLabel = "Проверить связь", onClick = probe
-                    ).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    Text("ПРОВЕРКА СВЯЗИ", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
-                    Text(if (probing) "Измерение…" else measurement, color = LightGuide.phosphor)
-                    if (!probing && !measurementDetail.isNullOrBlank() && measurementDetail != measurement) {
-                        Text(measurementDetail, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
-                    }
-                }
-                Text(
-                    "Проверить связь",
-                    Modifier.align(Alignment.End),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LightGuide.accent
-                )
-            }
-            GroupLegend("Настройка")
-            compare?.let {
-                InstrumentJackRow(
-                    "Сравнить с другим", "Выход и настройки", "А / Б", it,
-                    Modifier.testTag("profile_compare")
-                )
-            }
-            subscription?.let {
-                InstrumentJackRow(
-                    "Параметры кассеты", "Выход и подписка", "", it,
-                    Modifier.testTag("library_subscription_profile")
-                )
-            }
-            edit?.let {
-                InstrumentJackRow(
-                    "Изменить конфиг", "Сервер и транспорт", "", it,
-                    Modifier.testTag("library_profile_edit")
-                )
-            }
-            rules?.let { InstrumentJackRow("Правила", "Порядок и выходы", "", it) }
-            GroupLegend("Библиотека")
-            if (rename != null) InstrumentJackRow("Переименовать", "", "", { naming = true })
-            InstrumentJackRow(if (edit == null) "Скопировать себе" else "Создать копию", "", "", {
-                if (!copying) {
-                    copying = true
-                    copy()
-                }
-            }, Modifier.testTag("library_profile_copy"), enabled = !copying)
-            if (earlier != null || later != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    InstrumentAuxKey({ earlier?.invoke() }, Modifier.weight(1f), enabled = earlier != null) { Text("↑ Выше") }
-                    InstrumentAuxKey({ later?.invoke() }, Modifier.weight(1f), enabled = later != null) { Text("↓ Ниже") }
-                }
-            }
-            remove?.let { InstrumentAuxKey(it) { Text("Удалить конфиг", color = LightGuide.problem) } }
+        Text(
+            "Проверить связь",
+            Modifier.align(Alignment.End),
+            style = MaterialTheme.typography.labelMedium,
+            color = LightGuide.accent
+        )
+    }
+}
+
+@Composable
+private fun CassetteActions.Settings() {
+    GroupLegend("Настройка")
+    compare?.let {
+        InstrumentJackRow("Сравнить с другим", "Выход и настройки", "А / Б", { launch(it) }, Modifier.testTag("profile_compare"))
+    }
+    if (local == null) {
+        InstrumentJackRow(
+            "Параметры кассеты", "Выход и подписка", "", { launch(open) },
+            Modifier.testTag("library_subscription_profile")
+        )
+    } else {
+        InstrumentJackRow(
+            "Изменить конфиг", "Сервер и транспорт", "", { launch(open) },
+            Modifier.testTag("library_profile_edit")
+        )
+        InstrumentJackRow("Правила", "Порядок и выходы", "", { launch(local.rules) })
+    }
+}
+
+@Composable
+private fun CassetteActions.Library(startRename: () -> Unit) {
+    var copying by remember { mutableStateOf(false) }
+    GroupLegend("Библиотека")
+    if (local != null) InstrumentJackRow("Переименовать", "", "", startRename)
+    InstrumentJackRow(if (local == null) "Скопировать себе" else "Создать копию", "", "", {
+        if (!copying) {
+            copying = true
+            launch(copy)
         }
-    }, confirmButton = {
-        if (select != null) {
-            InstrumentCommand(select, Modifier.fillMaxWidth()) { Text("На пульт") }
-        } else {
-            InstrumentAuxKey(close, Modifier.fillMaxWidth()) { Text("Закрыть") }
-        }
-    }, dismissButton = if (select != null) ({ InstrumentAuxKey(close) { Text("Закрыть") } }) else null)
+    }, Modifier.testTag("library_profile_copy"), enabled = !copying)
+    if (local != null) {
+        local.order.Keys(close)
+        InstrumentAuxKey({ launch(local.remove) }) { Text("Удалить конфиг", color = LightGuide.problem) }
+    }
 }

@@ -24,8 +24,8 @@ class PlatformRuleContractTest {
 
     @Test fun windowsProcessRuleIsInactiveOnAndroid() {
         val assembled = ConfigAssembler.assemble(
-            outbound, route(RuleMatch(processes = listOf("browser.exe"))),
-            RunMode.FULL_VPN, "info", platform = EnginePlatform.ANDROID
+            outbound, route(RuleMatch(processes = listOf("browser.exe"))), RunMode.FULL_VPN, "info",
+            options = AssemblyOptions(platform = EnginePlatform.ANDROID),
         )
         assertThat(assembled.isValid).isTrue()
         assertThat(assembled.json).doesNotContain("browser.exe")
@@ -35,8 +35,8 @@ class PlatformRuleContractTest {
 
     @Test fun androidPackageRuleIsInactiveOnWindows() {
         val assembled = ConfigAssembler.assemble(
-            outbound, route(RuleMatch(apps = listOf("com.example.app"))),
-            RunMode.FULL_VPN, "info", platform = EnginePlatform.WINDOWS
+            outbound, route(RuleMatch(apps = listOf("com.example.app"))), RunMode.FULL_VPN, "info",
+            options = AssemblyOptions(platform = EnginePlatform.WINDOWS),
         )
         assertThat(assembled.isValid).isTrue()
         assertThat(assembled.json).doesNotContain("com.example.app")

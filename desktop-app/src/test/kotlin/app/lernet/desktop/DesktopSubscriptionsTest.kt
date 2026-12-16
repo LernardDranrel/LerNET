@@ -76,14 +76,16 @@ class DesktopSubscriptionsTest {
             SimpleTunnelGuard(
                 { error("No firewall") }, { error("No adapters") }, { error("No DHCP") }
             ),
-            readDiagnostics = { CoreDiagnostics() }, physicalConnected = { true },
-            networkSignature = { "fixture" }
+            runtime = WindowsRuntime(readDiagnostics = { CoreDiagnostics() }),
+            checks = WindowsLinkChecks(networkSignature = { "fixture" }, physicalConnected = { true }),
         ).use { controller ->
             val baseline = controller.state.value.saved
             val start = baseline.profiles.single()
             val choice = start.copy(selectedOutboundId = "B")
-            assertEquals(ProfileWrite.SAVED, controller.saveEditedProfile(start, choice, controller.previewDraft(baseline, choice)))
-            assertEquals(ProfileWrite.PROFILE_CHANGED, controller.saveEditedProfile(start, start, controller.previewDraft(baseline, start)))
+            val chosen = controller.assembly.previewDraft(baseline, choice)
+            val original = controller.assembly.previewDraft(baseline, start)
+            assertEquals(ProfileWrite.SAVED, controller.library.saveEditedProfile(start, choice, chosen))
+            assertEquals(ProfileWrite.PROFILE_CHANGED, controller.library.saveEditedProfile(start, start, original))
             val current = store.load()
             assertEquals("B", current.profiles.single().selectedOutboundId)
             val updated = DesktopSubscriptions.install(
@@ -98,8 +100,8 @@ class DesktopSubscriptionsTest {
             val saved = updated.state.profiles.single()
             assertEquals(listOf("B", "A"), saved.outbounds.map { it.id })
             assertEquals("B", saved.selectedOutboundId)
-            assertTrue(controller.preview(saved.id).json.contains("4442"))
-            assertTrue(!controller.preview(saved.id).json.contains("4441"))
+            assertTrue(controller.assembly.preview(saved.id).json.contains("4442"))
+            assertTrue(!controller.assembly.preview(saved.id).json.contains("4441"))
         }
     }
 
@@ -163,7 +165,7 @@ class DesktopSubscriptionsTest {
         val store = DesktopStore(dir)
         store.save(StoredState(profiles = listOf(profile("a", "DE", "de.example", group = null))))
         DesktopController(store).use { controller ->
-            controller.duplicateProfile("a")
+            controller.library.duplicateProfile("a")
             val copy = controller.state.value.saved.profiles.first { it.id != "a" }
             assertNull(copy.subscriptionUrl)
             assertNull(copy.groupId)

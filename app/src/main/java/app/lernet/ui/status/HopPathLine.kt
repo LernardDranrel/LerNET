@@ -32,6 +32,7 @@ import app.lernet.engine.net.HopCard
 import app.lernet.engine.net.HopNetworkDetails
 import app.lernet.engine.net.HopPath
 import app.lernet.engine.net.HopSilence
+import app.lernet.engine.net.HopStop
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.ui.components.InstrumentSheet
 import app.lernet.ui.controls.InstrumentAuxKey
@@ -40,6 +41,7 @@ import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.RouteWorldMap
 import app.lernet.ui.controls.TraceReferenceControls
 import app.lernet.ui.controls.TraceRequestBar
+import app.lernet.ui.controls.TraceRequestLabels
 import app.lernet.ui.controls.TraceTime
 import app.lernet.ui.controls.rememberTraceReferences
 import app.lernet.ui.routes.RouteMapHop
@@ -57,7 +59,6 @@ fun HopPathLine(
     onCancel: (() -> Unit)? = null,
 ) {
     var sheetOpen by rememberSaveable(snapshot.hopHost, snapshot.hopFinishedAt, snapshot.hopRunning) { mutableStateOf(false) }
-    val channelUp = snapshot.vpnStatus == VpnStatus.ONLINE
     val probing = snapshot.hopRunning
     val addresses = remember(snapshot.hops, probing, snapshot.hopIssue) {
         if (probing || snapshot.hopIssue == HopIssue.NETWORK_CHANGED) {
@@ -74,40 +75,16 @@ fun HopPathLine(
         references.reading(stop.address, recorded)?.let { index + 1 to it }
     }.toMap()
     val rows = remember(snapshot.hops, networks) {
-        snapshot.hops.mapIndexed { index, stop ->
-            val info = networks[index + 1]
-            if (info?.source == null) {
-                stop
-            } else {
-                stop.copy(
-                    asn = info.asn,
-                    org = info.displayHolder,
-                    prefix = info.prefix ?: stop.prefix,
-                    name = info.ptr ?: stop.name,
-                    registeredTo = info.registeredTo ?: stop.registeredTo,
-                )
-            }
-        }
-    }
-    val issue = when (snapshot.hopIssue) {
-        HopIssue.UNREACHABLE -> R.string.hop_unreachable
-        HopIssue.NETWORK_CHANGED -> R.string.hop_old_path
-        HopIssue.CANCELLED -> R.string.hop_cancelled
-        HopIssue.RESOLUTION_FAILED -> R.string.hop_dns_error
-        HopIssue.UNAVAILABLE -> R.string.hop_tool_error
-        null -> null
-    }
-    val note = if (!probing && snapshot.hops.isNotEmpty() && issue == null) {
-        HopPath.silence(snapshot.hops, channelUp)
-    } else {
-        null
+        snapshot.hops.mapIndexed { index, stop -> stop.withReference(networks[index + 1]) }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         TraceRequestBar(
             host = snapshot.hopHost,
-            title = stringResource(R.string.home_hop_title),
-            notice = stringResource(R.string.home_hop_start_hint),
-            action = stringResource(if (probing) R.string.home_hop_checking else R.string.home_hop_check),
+            labels = TraceRequestLabels(
+                title = stringResource(R.string.home_hop_title),
+                notice = stringResource(R.string.home_hop_start_hint),
+                action = stringResource(if (probing) R.string.home_hop_checking else R.string.home_hop_check),
+            ),
             running = probing,
             start = onRefresh,
             cancel = onCancel,
@@ -119,33 +96,7 @@ fun HopPathLine(
             }
         }
         RouteWorldMap(mapped, target = snapshot.hopHost, probing = probing, details = networks)
-        TraceTime(snapshot.hopFinishedAt)
-        if (issue != null) {
-            Text(
-                stringResource(issue), style = MaterialTheme.typography.bodyMedium,
-                color = if (snapshot.hopIssue == HopIssue.CANCELLED) LightGuide.muted else LightGuide.warning
-            )
-        }
-        when (note) {
-            HopSilence.PARTIAL -> Text(
-                stringResource(R.string.hop_channel_ok_partial),
-                style = MaterialTheme.typography.bodySmall,
-                color = LightGuide.muted,
-            )
-            HopSilence.ALL -> Text(
-                stringResource(R.string.hop_channel_ok_silent),
-                style = MaterialTheme.typography.bodySmall,
-                color = LightGuide.muted,
-            )
-            null -> Unit
-        }
-        if (issue == null && snapshot.hops.any { it.synthetic && !it.timedOut }) {
-            Text(
-                stringResource(R.string.hop_tcp_path_partial),
-                style = MaterialTheme.typography.bodySmall,
-                color = LightGuide.muted,
-            )
-        }
+        HopOutcome(snapshot)
         TraceReferenceControls(references)
         if (snapshot.hops.isNotEmpty() && !probing) {
             InstrumentAuxKey(onClick = { sheetOpen = true }, modifier = Modifier.lernetButton().testTag("trace_details")) {
@@ -236,28 +187,7 @@ private fun HopCardRow(card: HopCard) {
             Modifier.padding(LerNetDimens.contentPadding),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                if (card.synthetic) stringResource(R.string.hop_cards_tcp) else stringResource(R.string.hop_card_index, card.index),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            when {
-                card.timedOut -> Text(
-                    stringResource(R.string.hop_timeout),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                card.synthetic -> Text(
-                    stringResource(R.string.hop_cards_destination),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                else -> {
-                    val title = card.title ?: card.address ?: stringResource(R.string.hop_opaque_chip)
-                    Text(
-                        listOfNotNull(card.country?.let(HopPath::flagEmoji), title).joinToString(" "),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-            }
+            HopTitle(card)
             card.country?.let { cc ->
                 Text(
                     stringResource(R.string.hop_card_country, cc),
@@ -272,24 +202,114 @@ private fun HopCardRow(card: HopCard) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            card.address?.takeIf { card.synthetic || card.timedOut || card.title != null && card.title != it }?.let { ip ->
-                Text(stringResource(R.string.hop_ip, ip), style = MaterialTheme.typography.bodyMedium)
-            }
-            card.name?.takeIf { it != card.title }?.let { name ->
-                Text(stringResource(R.string.hop_ptr, name), style = MaterialTheme.typography.bodyMedium)
-            }
-            card.asn?.let { asn ->
-                Text(stringResource(R.string.hop_asn, asn), style = MaterialTheme.typography.bodyMedium)
-            }
-            card.org?.let { org ->
-                Text(stringResource(R.string.hop_operator, org), style = MaterialTheme.typography.bodyMedium)
-            }
-            card.registeredTo?.let { name ->
-                Text(stringResource(R.string.hop_registered_to, name), style = MaterialTheme.typography.bodyMedium)
-            }
-            card.prefix?.let { prefix ->
-                Text(stringResource(R.string.hop_prefix, prefix), style = MaterialTheme.typography.bodyMedium)
-            }
+            HopIdentifiers(card)
         }
     }
+}
+
+@Composable
+private fun HopOutcome(snapshot: ConnectionSnapshot) {
+    val channelUp = snapshot.vpnStatus == VpnStatus.ONLINE
+    val probing = snapshot.hopRunning
+    val issue = issueMessage(snapshot.hopIssue)
+    val note = if (!probing && snapshot.hops.isNotEmpty() && issue == null) {
+        HopPath.silence(snapshot.hops, channelUp)
+    } else {
+        null
+    }
+    TraceTime(snapshot.hopFinishedAt)
+    if (issue != null) {
+        Text(
+            stringResource(issue), style = MaterialTheme.typography.bodyMedium,
+            color = if (snapshot.hopIssue == HopIssue.CANCELLED) LightGuide.muted else LightGuide.warning
+        )
+    }
+    when (note) {
+        HopSilence.PARTIAL -> Text(
+            stringResource(R.string.hop_channel_ok_partial),
+            style = MaterialTheme.typography.bodySmall,
+            color = LightGuide.muted,
+        )
+        HopSilence.ALL -> Text(
+            stringResource(R.string.hop_channel_ok_silent),
+            style = MaterialTheme.typography.bodySmall,
+            color = LightGuide.muted,
+        )
+        null -> Unit
+    }
+    if (issue == null && snapshot.hops.any { it.synthetic && !it.timedOut }) {
+        Text(
+            stringResource(R.string.hop_tcp_path_partial),
+            style = MaterialTheme.typography.bodySmall,
+            color = LightGuide.muted,
+        )
+    }
+}
+
+@Composable
+private fun HopTitle(card: HopCard) {
+    Text(
+        if (card.synthetic) stringResource(R.string.hop_cards_tcp) else stringResource(R.string.hop_card_index, card.index),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    when {
+        card.timedOut -> Text(
+            stringResource(R.string.hop_timeout),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        card.synthetic -> Text(
+            stringResource(R.string.hop_cards_destination),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        else -> {
+            val title = card.title ?: card.address ?: stringResource(R.string.hop_opaque_chip)
+            Text(
+                listOfNotNull(card.country?.let(HopPath::flagEmoji), title).joinToString(" "),
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+    }
+}
+
+@Composable
+private fun HopIdentifiers(card: HopCard) {
+    card.address?.takeIf { card.synthetic || card.timedOut || card.title != null && card.title != it }?.let { ip ->
+        Text(stringResource(R.string.hop_ip, ip), style = MaterialTheme.typography.bodyMedium)
+    }
+    card.name?.takeIf { it != card.title }?.let { name ->
+        Text(stringResource(R.string.hop_ptr, name), style = MaterialTheme.typography.bodyMedium)
+    }
+    card.asn?.let { asn ->
+        Text(stringResource(R.string.hop_asn, asn), style = MaterialTheme.typography.bodyMedium)
+    }
+    card.org?.let { org ->
+        Text(stringResource(R.string.hop_operator, org), style = MaterialTheme.typography.bodyMedium)
+    }
+    card.registeredTo?.let { name ->
+        Text(stringResource(R.string.hop_registered_to, name), style = MaterialTheme.typography.bodyMedium)
+    }
+    card.prefix?.let { prefix ->
+        Text(stringResource(R.string.hop_prefix, prefix), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+private fun HopStop.withReference(info: HopNetworkDetails?): HopStop {
+    if (info?.source == null) return this
+    return copy(
+        asn = info.asn,
+        org = info.displayHolder,
+        prefix = info.prefix ?: prefix,
+        name = info.ptr ?: name,
+        registeredTo = info.registeredTo ?: registeredTo,
+    )
+}
+
+private fun issueMessage(issue: HopIssue?): Int? = when (issue) {
+    HopIssue.UNREACHABLE -> R.string.hop_unreachable
+    HopIssue.NETWORK_CHANGED -> R.string.hop_old_path
+    HopIssue.CANCELLED -> R.string.hop_cancelled
+    HopIssue.RESOLUTION_FAILED -> R.string.hop_dns_error
+    HopIssue.UNAVAILABLE -> R.string.hop_tool_error
+    null -> null
 }

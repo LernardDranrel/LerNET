@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -75,131 +76,26 @@ internal fun TrafficCompareDialog(
             if (selected == null) {
                 item {
                     InstrumentTabs(
-                        TrafficWindows.DURATIONS, minutes, { "$it мин" }, { minutes = it },
-                        tag = { "period_minutes_$it" }
+                        TrafficWindows.DURATIONS,
+                        minutes,
+                        { "$it мин" },
+                        { minutes = it },
+                        options = TabOptions(tag = { "period_minutes_$it" }),
                     )
                 }
-                item {
-                    Column(
-                        Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            current.clockRange(), Modifier.testTag("period_range"), style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold, color = LightGuide.phosphor
-                        )
-                        PeriodChart(series, step, move)
-                        PeriodCounts(earlier.group, current.group, Modifier.testTag("period_stats"))
-                    }
-                }
-                item {
-                    val older = series.older(step)
-                    val newer = series.newer(step)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        InstrumentAuxKey(
-                            { older?.let(move) }, Modifier.weight(1f).testTag("period_older"),
-                            enabled = older != null
-                        ) { Text("‹ Раньше") }
-                        InstrumentAuxKey(
-                            { newer?.let(move) }, Modifier.weight(1f).testTag("period_newer"),
-                            enabled = newer != null
-                        ) { Text("Позже ›") }
-                    }
-                }
-                item {
-                    Text(
-                        COMPARE_CHART_GUIDE,
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                    if (series.undated > 0) {
-                        Text(
-                            "Без времени начала · ${series.undated}. Эти записи остались в сводке.",
-                            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                        )
-                    }
-                    if (partial) {
-                        Text(
-                            "Показаны доступные записи. Часть истории может отсутствовать.",
-                            style = MaterialTheme.typography.bodySmall, color = LightGuide.warning
-                        )
-                    }
-                }
+                periodChart(series, step, partial, move)
                 item {
                     InstrumentTabs(
-                        snapshot.dimensions, dimension, { it.title() }, { dimension = it },
-                        tag = { "period_" + it.name }
+                        snapshot.dimensions,
+                        dimension,
+                        { it.title() },
+                        { dimension = it },
+                        options = TabOptions(tag = { "period_" + it.name }),
                     )
                 }
-                if (changes.isEmpty()) {
-                    item {
-                        Text("В обоих отрезках нет записей. Выбери другую полосу или перейди к ближайшим соединениям.")
-                    }
-                }
-                itemsIndexed(changes) { index, change ->
-                    Column(
-                        Modifier.fillMaxWidth().testTag("period_group_$index")
-                            .clickable(role = Role.Button, onClickLabel = "Открыть соединения") { detail = change }
-                            .padding(vertical = 5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(change.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            Text("›", color = LightGuide.accent)
-                        }
-                        PeriodCounts(change.earlier, change.later)
-                        PrintedDivider()
-                    }
-                }
-                item {
-                    Text(
-                        TRAFFIC_WINDOW_GUIDE,
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                }
+                periodChanges(changes) { detail = it }
             } else {
-                item { Text(selected.label, Modifier.testTag("period_title"), style = MaterialTheme.typography.titleMedium) }
-                for ((side, pair) in listOf(current to selected.later, earlier to selected.earlier).withIndex()) {
-                    val (span, group) = pair
-                    item {
-                        Text(
-                            (if (side == 0) "Выбрано" else "Перед этим") + " · " + span.clockRange(),
-                            color = if (side == 0) LightGuide.phosphor else LightGuide.accent,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        if (group.entries.isEmpty()) {
-                            Text(
-                                "Нет записей", color = LightGuide.muted,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                    itemsIndexed(group.entries.sortedByDescending { it.startedAtMs }) { index, row ->
-                        val title = if (dimension == BreakdownBy.DESTINATION) row.application else row.destination
-                        val hint = listOfNotNull(
-                            row.startedAtMs?.let { time(it) }, row.route.takeIf(String::isNotBlank),
-                            row.policyRevision?.let { "Версия $it" },
-                            when {
-                                row.blocked -> "Запрет"
-                                row.failed -> "Ошибка"
-                                row.silent -> "Без ответа"
-                                row.active == true -> "Активно"
-                                row.active == null -> "Итог неизвестен"
-                                else -> null
-                            },
-                            if (row.countersKnown) TrafficUnits.bytes(row.total) else null
-                        ).joinToString(" · ")
-                        InstrumentJackRow(
-                            title.ifBlank { "Соединение" }, hint, "", { select(row) },
-                            Modifier.testTag("period_entry_${side}_$index")
-                        )
-                    }
-                }
-                item {
-                    Text(
-                        "Байты относятся ко всей записи соединения.", style = MaterialTheme.typography.bodySmall,
-                        color = LightGuide.muted
-                    )
-                }
+                periodDetails(selected, current, earlier, dimension, select)
             }
         }
     }, confirmButton = {
@@ -269,5 +165,136 @@ private fun PeriodChart(series: TrafficWindows, step: Long, choose: (Long) -> Un
             }
             if (column == index) drawLine(focus, Offset(x - cell / 2, h - px), Offset(x + cell / 2, h - px), 2 * px)
         }
+    }
+}
+
+private fun LazyListScope.periodChart(series: TrafficWindows, step: Long, partial: Boolean, move: (Long) -> Unit) {
+    val current = series.at(step)
+    val earlier = series.at(step + 1)
+    item {
+        Column(
+            Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                current.clockRange(), Modifier.testTag("period_range"), style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold, color = LightGuide.phosphor
+            )
+            PeriodChart(series, step, move)
+            PeriodCounts(earlier.group, current.group, Modifier.testTag("period_stats"))
+        }
+    }
+    item {
+        val older = series.older(step)
+        val newer = series.newer(step)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            InstrumentAuxKey(
+                { older?.let(move) }, Modifier.weight(1f).testTag("period_older"),
+                enabled = older != null
+            ) { Text("‹ Раньше") }
+            InstrumentAuxKey(
+                { newer?.let(move) }, Modifier.weight(1f).testTag("period_newer"),
+                enabled = newer != null
+            ) { Text("Позже ›") }
+        }
+    }
+    item {
+        Text(
+            COMPARE_CHART_GUIDE,
+            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+        )
+        if (series.undated > 0) {
+            Text(
+                "Без времени начала · ${series.undated}. Эти записи остались в сводке.",
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+            )
+        }
+        if (partial) {
+            Text(
+                "Показаны доступные записи. Часть истории может отсутствовать.",
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.warning
+            )
+        }
+    }
+}
+
+private fun LazyListScope.periodChanges(changes: List<TrafficWindows.Change>, choose: (TrafficWindows.Change) -> Unit) {
+    if (changes.isEmpty()) {
+        item {
+            Text("В обоих отрезках нет записей. Выбери другую полосу или перейди к ближайшим соединениям.")
+        }
+    }
+    itemsIndexed(changes) { index, change ->
+        Column(
+            Modifier.fillMaxWidth().testTag("period_group_$index")
+                .clickable(role = Role.Button, onClickLabel = "Открыть соединения") { choose(change) }
+                .padding(vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(change.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text("›", color = LightGuide.accent)
+            }
+            PeriodCounts(change.earlier, change.later)
+            PrintedDivider()
+        }
+    }
+    item {
+        Text(
+            TRAFFIC_WINDOW_GUIDE,
+            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+        )
+    }
+}
+
+private fun LazyListScope.periodDetails(
+    selected: TrafficWindows.Change,
+    current: Window,
+    earlier: Window,
+    dimension: BreakdownBy,
+    select: (TrafficEntry) -> Unit,
+) {
+    item { Text(selected.label, Modifier.testTag("period_title"), style = MaterialTheme.typography.titleMedium) }
+    for ((side, pair) in listOf(current to selected.later, earlier to selected.earlier).withIndex()) {
+        val (span, group) = pair
+        item {
+            Text(
+                (if (side == 0) "Выбрано" else "Перед этим") + " · " + span.clockRange(),
+                color = if (side == 0) LightGuide.phosphor else LightGuide.accent,
+                style = MaterialTheme.typography.labelLarge
+            )
+            if (group.entries.isEmpty()) {
+                Text(
+                    "Нет записей", color = LightGuide.muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        itemsIndexed(group.entries.sortedByDescending { it.startedAtMs }) { index, row ->
+            val title = if (dimension == BreakdownBy.DESTINATION) row.application else row.destination
+            val hint = listOfNotNull(
+                row.startedAtMs?.let { time(it) }, row.route.takeIf(String::isNotBlank),
+                row.policyRevision?.let { "Версия $it" },
+                when {
+                    row.blocked -> "Запрет"
+                    row.failed -> "Ошибка"
+                    row.silent -> "Без ответа"
+                    row.active == true -> "Активно"
+                    row.active == null -> "Итог неизвестен"
+                    else -> null
+                },
+                if (row.countersKnown) TrafficUnits.bytes(row.total) else null
+            ).joinToString(" · ")
+            InstrumentJackRow(
+                title.ifBlank { "Соединение" }, hint, "", { select(row) },
+                Modifier.testTag("period_entry_${side}_$index")
+            )
+        }
+    }
+    item {
+        Text(
+            "Байты относятся ко всей записи соединения.", style = MaterialTheme.typography.bodySmall,
+            color = LightGuide.muted
+        )
     }
 }

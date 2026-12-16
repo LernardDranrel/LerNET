@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.lernet.ui.controls.ExpertDnsDialog
+import app.lernet.ui.controls.ExpertDnsState
 import app.lernet.ui.controls.rememberExpertDismiss
 
 @Composable
@@ -26,7 +27,14 @@ internal fun ExpertDnsSettings(state: ExpertUiState, onIntent: (ExpertIntent) ->
         if (error == null) onDismiss()
     }
     ExpertDnsDialog(
-        draft = draft,
+        ExpertDnsState(
+            draft,
+            networkNote = "Используется DNS текущего подключения к сети. При смене подключения учитываются его настройки.",
+            saving = pending != null,
+            editable = !state.busy && !changedElsewhere,
+            failure = if (changedElsewhere) "DNS уже изменён в другом окне. Закрой форму и открой её снова." else failure,
+            reducedMotion = state.reducedMotion,
+        ),
         onChange = {
             draft = it
             failure = null
@@ -43,10 +51,5 @@ internal fun ExpertDnsSettings(state: ExpertUiState, onIntent: (ExpertIntent) ->
             }
         },
         onDismiss = rememberExpertDismiss(draft != original, pending != null, onDismiss),
-        networkNote = "Используется DNS текущего подключения к сети. При смене подключения учитываются его настройки.",
-        saving = pending != null,
-        editable = !state.busy && !changedElsewhere,
-        failure = if (changedElsewhere) "DNS уже изменён в другом окне. Закрой форму и открой её снова." else failure,
-        reducedMotion = state.reducedMotion,
     )
 }

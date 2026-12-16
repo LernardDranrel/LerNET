@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import app.lernet.routing.policy.PolicySimulationInput
 import app.lernet.routing.policy.SimulationAddress
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 @Composable
@@ -34,34 +35,13 @@ fun SimulationAddressField(
     val invalid = !SimulationAddress.domain(value)
     Column(Modifier.fillMaxWidth()) {
         InstrumentField(
-            value, { next ->
-                val structured = next.trim().let {
-                    ':' in it ||
-                        '=' in it ||
-                        it.count { ch -> ch == '.' } == 3 &&
-                        it.all { ch -> ch in "0123456789." }
-                }
-                val paste = if (structured &&
-                    next.length > 1 &&
-                    (
-                        next.length > value.length + 1 ||
-                            next.length < value.length - 1 ||
-                            "://" in next &&
-                            "://" !in value
-                        )
-                ) {
-                    SimulationAddress.pasted(next)
-                } else {
-                    null
-                }
+            value,
+            { next ->
+                val paste = pastedAddress(value, next)
                 when {
                     paste != null -> {
                         onPaste(paste)
-                        note = when {
-                            paste.domain != null && paste.destinationIp != null -> "Домен и IP подставлены"
-                            paste.destinationPort != null -> "Адрес и порт подставлены"
-                            else -> "Адрес подставлен"
-                        }
+                        note = paste.description()
                     }
                     next.length > 255 || next.any { it.isISOControl() || it in "@?#/=\\" } -> {
                         note = "Вставь один адрес без реквизитов"
@@ -71,8 +51,11 @@ fun SimulationAddressField(
                         onChange(next)
                     }
                 }
-            }, Modifier.fillMaxWidth().testTag("simulation_domain"), label = { Text(label) },
-            singleLine = true, enabled = enabled, isError = invalid
+            },
+            Modifier.fillMaxWidth().testTag("simulation_domain"),
+            input = FieldInput(enabled = enabled, singleLine = true),
+            content = FieldContent(label = { Text(label) }),
+            feedback = FieldFeedback(isError = invalid),
         )
         if (invalid) {
             Text(
@@ -86,4 +69,18 @@ fun SimulationAddressField(
             )
         }
     }
+}
+
+private fun PolicySimulationInput.description() = when {
+    domain != null && destinationIp != null -> "Домен и IP подставлены"
+    destinationPort != null -> "Адрес и порт подставлены"
+    else -> "Адрес подставлен"
+}
+
+internal fun pastedAddress(previous: String, next: String): PolicySimulationInput? {
+    val input = next.trim()
+    val ipv4 = input.count { it == '.' } == 3 && input.all { it in "0123456789." }
+    val structured = ipv4 || ':' in input || '=' in input
+    val replaced = abs(next.length - previous.length) > 1 || ("://" in next && "://" !in previous)
+    return if (structured && next.length > 1 && replaced) SimulationAddress.pasted(next) else null
 }

@@ -49,31 +49,35 @@ internal object ImportSources {
             // Content providers can yield a different stream on the next open. Read only once.
             val bytes = resolver.openInputStream(uri)?.use { ImportText.readBytes(it, ImportText.QR_LIMIT, checkActive) }
                 ?: return Result.Unreadable
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = ImportText.qrSample(bounds.outWidth, bounds.outHeight)
-            }
-            checkActive()
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return Result.Unreadable
-            try {
-                val w = bitmap.width
-                val h = bitmap.height
-                if (w !in 1..ImportText.QR_SIDE || h !in 1..ImportText.QR_SIDE) return Result.Unreadable
-                val pixels = IntArray(w * h)
-                bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-                checkActive()
-                val text = QrDecoder.decode(pixels, w, h)
-                if (text.isNullOrBlank()) Result.NoQr else Result.Text(text.trim())
-            } finally {
-                bitmap.recycle()
-            }
+            decodePicture(bytes, checkActive)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: ImportText.TooLarge) {
             Result.PictureTooLarge
         } catch (_: Exception) {
             Result.Unreadable
+        }
+    }
+
+    private fun decodePicture(bytes: ByteArray, checkActive: () -> Unit): Result {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = ImportText.qrSample(bounds.outWidth, bounds.outHeight)
+        }
+        checkActive()
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return Result.Unreadable
+        return try {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w !in 1..ImportText.QR_SIDE || h !in 1..ImportText.QR_SIDE) return Result.Unreadable
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            checkActive()
+            val text = QrDecoder.decode(pixels, w, h)
+            if (text.isNullOrBlank()) Result.NoQr else Result.Text(text.trim())
+        } finally {
+            bitmap.recycle()
         }
     }
 }

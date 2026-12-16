@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -107,125 +108,23 @@ private fun TrafficSummaryDialog(snapshot: TrafficGroup, partial: Boolean, close
                 item {
                     if (current == null) {
                         InstrumentTabs(
-                            snapshot.dimensions, groupBy, { it.title() }, { groupBy = it },
-                            tag = { "breakdown_" + it.name }
+                            snapshot.dimensions,
+                            groupBy,
+                            { it.title() },
+                            { groupBy = it },
+                            options = TabOptions(tag = { "breakdown_" + it.name }),
                         )
                     } else {
                         Text(current.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                item {
-                    Column(Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            "Соединений · " + summary.entries.size + "     Активных · " + summary.active,
-                            Modifier.testTag("breakdown_total"), color = LightGuide.phosphor
-                        )
-                        if (summary.missingCounters < summary.entries.size) Volume(summary.upload, summary.download, summary.total)
-                        if (summary.missingCounters > 0) {
-                            Text(
-                                "Без полных счётчиков · " + summary.missingCounters,
-                                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                            )
-                        }
-                        if (summary.failures > 0 || summary.blocks > 0) {
-                            Text(
-                                "Ошибок · ${summary.failures}     Запретов · ${summary.blocks}",
-                                style = MaterialTheme.typography.bodySmall, color = LightGuide.warning
-                            )
-                        }
-                        if (summary.unknown > 0) {
-                            Text(
-                                "Состояние неизвестно · " + summary.unknown,
-                                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                            )
-                        }
-                        if (summary.sentWithoutIncoming > 0) {
-                            Text(
-                                "Была отправка без входящих данных · " + summary.sentWithoutIncoming,
-                                style = MaterialTheme.typography.bodySmall, color = LightGuide.warning
-                            )
-                        }
-                    }
-                }
-                item {
-                    Text(
-                        if (partial) {
-                            "В сводке только доступные записи. Часть истории может отсутствовать."
-                        } else {
-                            "Снимок текущей выборки. Объём за время жизни соединений, без пересчёта в скорость."
-                        },
-                        color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
-                    )
-                    if (summary.sentWithoutIncoming > 0) {
-                        Text(
-                            "Отсутствие входящих данных само по себе не доказывает сбой.",
-                            color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
+                trafficTotals(summary, partial)
                 if (current == null) {
-                    if (groups.size > 7) {
-                        item {
-                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                InstrumentSearch(
-                                    filter, { filter = it.take(128) }, "Найти в сводке", Modifier.fillMaxWidth(),
-                                    inputModifier = Modifier.testTag("flow_summary_search")
-                                )
-                                if (filter.isNotBlank()) {
-                                    Text(
-                                        "Групп · ${matches.size} из ${groups.size}. Итоги выше по всей выборке.",
-                                        Modifier.testTag("flow_summary_matches"),
-                                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    if (groups.size > 7) item { GroupFilter(filter, groups.size, matches.size) { filter = it } }
                     if (matches.isEmpty()) item { Text(if (groups.isEmpty()) "В выборке нет подходящих записей" else "Нет совпадений") }
-                    itemsIndexed(matches) { index, group ->
-                        Column(
-                            Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Открыть соединения") {
-                                selected = group
-                            }.testTag("breakdown_group_" + index).padding(vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(group.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                                Text(group.entries.size.toString() + "  ›", color = LightGuide.accent)
-                            }
-                            if (group.missingCounters == group.entries.size) {
-                                Text(
-                                    "Нет счётчиков", color = LightGuide.muted,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            } else {
-                                Volume(group.upload, group.download, snapshot.total)
-                            }
-                            if (groupBy != BreakdownBy.ROUTE && group.routes.size > 1) {
-                                Text(
-                                    "Разных выходов · " + group.routes.size,
-                                    color = LightGuide.muted,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            PrintedDivider()
-                        }
-                    }
+                    groupChoices(matches, groupBy, snapshot.total) { selected = it }
                 } else {
-                    itemsIndexed(current.entries.sortedByDescending { it.startedAtMs ?: 0L }) { index, entry ->
-                        val time = entry.startedAtMs?.takeIf { it > 0L }?.let {
-                            SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(it))
-                        } ?: "Время неизвестно"
-                        val title = if (groupBy == BreakdownBy.DESTINATION) entry.application else entry.destination
-                        val hint = listOfNotNull(
-                            time, entry.route, if (entry.countersKnown) TrafficUnits.bytes(entry.total) else null,
-                            entry.policyRevision?.let { "Версия $it" }
-                        ).filter { it.isNotBlank() }.joinToString(" · ")
-                        InstrumentJackRow(
-                            title.ifBlank { "Соединение" }, hint, "", { select(entry) },
-                            Modifier.testTag("breakdown_entry_" + index)
-                        )
-                    }
+                    trafficEntries(current, groupBy, select)
                 }
             }
         }, confirmButton = { InstrumentCommand(close, Modifier.testTag("breakdown_close")) { Text("Закрыть") } },
@@ -266,5 +165,123 @@ private fun Volume(upload: Long, download: Long, total: Long) {
         strip(0f, sent, sendingInk)
         strip(sent, all, receivingInk)
         for (i in 1 until 40) drawLine(Color(0x65102020), Offset(w * i / 40, 0f), Offset(w * i / 40, h))
+    }
+}
+
+private fun LazyListScope.trafficTotals(summary: TrafficGroup, partial: Boolean) {
+    item {
+        Column(Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+                "Соединений · " + summary.entries.size + "     Активных · " + summary.active,
+                Modifier.testTag("breakdown_total"), color = LightGuide.phosphor
+            )
+            if (summary.missingCounters < summary.entries.size) Volume(summary.upload, summary.download, summary.total)
+            if (summary.missingCounters > 0) {
+                Text(
+                    "Без полных счётчиков · " + summary.missingCounters,
+                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                )
+            }
+            if (summary.failures > 0 || summary.blocks > 0) {
+                Text(
+                    "Ошибок · ${summary.failures}     Запретов · ${summary.blocks}",
+                    style = MaterialTheme.typography.bodySmall, color = LightGuide.warning
+                )
+            }
+            if (summary.unknown > 0) {
+                Text(
+                    "Состояние неизвестно · " + summary.unknown,
+                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                )
+            }
+            if (summary.sentWithoutIncoming > 0) {
+                Text(
+                    "Была отправка без входящих данных · " + summary.sentWithoutIncoming,
+                    style = MaterialTheme.typography.bodySmall, color = LightGuide.warning
+                )
+            }
+        }
+    }
+    item {
+        Text(
+            if (partial) {
+                "В сводке только доступные записи. Часть истории может отсутствовать."
+            } else {
+                "Снимок текущей выборки. Объём за время жизни соединений, без пересчёта в скорость."
+            },
+            color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
+        )
+        if (summary.sentWithoutIncoming > 0) {
+            Text(
+                "Отсутствие входящих данных само по себе не доказывает сбой.",
+                color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupFilter(filter: String, total: Int, visible: Int, change: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        InstrumentSearch(
+            filter, { change(it.take(128)) }, "Найти в сводке", Modifier.fillMaxWidth(),
+            inputModifier = Modifier.testTag("flow_summary_search")
+        )
+        if (filter.isNotBlank()) {
+            Text(
+                "Групп · $visible из $total. Итоги выше по всей выборке.",
+                Modifier.testTag("flow_summary_matches"),
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+            )
+        }
+    }
+}
+
+private fun LazyListScope.groupChoices(matches: List<TrafficGroup>, groupBy: BreakdownBy, total: Long, choose: (TrafficGroup) -> Unit) {
+    itemsIndexed(matches) { index, group ->
+        Column(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Открыть соединения") {
+                choose(group)
+            }.testTag("breakdown_group_" + index).padding(vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(group.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text(group.entries.size.toString() + "  ›", color = LightGuide.accent)
+            }
+            if (group.missingCounters == group.entries.size) {
+                Text(
+                    "Нет счётчиков", color = LightGuide.muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else {
+                Volume(group.upload, group.download, total)
+            }
+            if (groupBy != BreakdownBy.ROUTE && group.routes.size > 1) {
+                Text(
+                    "Разных выходов · " + group.routes.size,
+                    color = LightGuide.muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            PrintedDivider()
+        }
+    }
+}
+
+private fun LazyListScope.trafficEntries(current: TrafficGroup, groupBy: BreakdownBy, select: (TrafficEntry) -> Unit) {
+    itemsIndexed(current.entries.sortedByDescending { it.startedAtMs ?: 0L }) { index, entry ->
+        val time = entry.startedAtMs?.takeIf { it > 0L }?.let {
+            SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(it))
+        } ?: "Время неизвестно"
+        val title = if (groupBy == BreakdownBy.DESTINATION) entry.application else entry.destination
+        val hint = listOfNotNull(
+            time, entry.route, if (entry.countersKnown) TrafficUnits.bytes(entry.total) else null,
+            entry.policyRevision?.let { "Версия $it" }
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+        InstrumentJackRow(
+            title.ifBlank { "Соединение" }, hint, "", { select(entry) },
+            Modifier.testTag("breakdown_entry_" + index)
+        )
     }
 }

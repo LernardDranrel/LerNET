@@ -144,8 +144,12 @@ class DnsLoopbackTest {
                     }
                 }
                 val controller = ConnectionController(
-                    guarded, scope, outboundDialer = AndroidProtectedDialer(),
-                    l7UrlTestEnabled = false
+                    guarded,
+                    scope,
+                    probes = ConnectionProbes(
+                        outboundDialer = AndroidProtectedDialer(),
+                        l7UrlTestEnabled = false,
+                    ),
                 )
                 val profile = Profile(
                     "test", "DNS", 0, 0, ProfileSource.JSON_PASTE, peer.outbound.id,
@@ -157,7 +161,12 @@ class DnsLoopbackTest {
                 )
                 runBlocking {
                     try {
-                        controller.connect(profile, listOf(rule), RunMode.FULL_VPN, defaults = EngineDefaults(directDnsServer = A))
+                        controller.connect(
+                            profile,
+                            listOf(rule),
+                            RunMode.FULL_VPN,
+                            settings = ConnectionSettings(defaults = EngineDefaults(directDnsServer = A)),
+                        )
                         val state = withTimeout(12_000) {
                             controller.snapshot.first { it.state == ConnectionState.CONNECTED || it.state == ConnectionState.FAILED }
                         }

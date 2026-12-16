@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -89,63 +90,9 @@ fun ConditionCircuit(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(
-            Modifier.fillMaxWidth().clip(InstrumentShapes.medium).background(LightGuide.well)
-                .border(1.dp, LightGuide.rim, InstrumentShapes.medium).padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            GroupLegend("Связь условий")
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val wide = maxWidth >= 405.dp
-                Column {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (conditions.blocks.isEmpty()) {
-                            Text(
-                                "Условий пока нет", Modifier.weight(1f).padding(8.dp),
-                                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                            )
-                        } else {
-                            LazyColumn(Modifier.weight(1f).heightIn(max = 166.dp).testTag("condition-contacts"), state = list) {
-                                itemsIndexed(conditions.blocks) { index, block ->
-                                    InputContact(block, index, conditions.blocks.lastIndex, paged && index == current) {
-                                        focus = index
-                                        scope.launch { editors[if (paged) 0 else index].bringIntoView() }
-                                    }
-                                }
-                            }
-                        }
-                        Trace(Modifier.width(10.dp))
-                        GateSwitch(conditions.join) { onChange(conditions.copy(join = it)) }
-                        if (wide) {
-                            Trace(Modifier.width(10.dp))
-                            OutputContacts(destination, Modifier.weight(.94f))
-                        }
-                    }
-                    if (!wide) {
-                        Canvas(Modifier.fillMaxWidth().height(9.dp)) {
-                            val gate = size.width - 33.5.dp.toPx()
-                            val feed = 5.dp.toPx()
-                            val turn = Path().apply {
-                                moveTo(gate, 0f)
-                                lineTo(gate, center.y)
-                                lineTo(feed, center.y)
-                                lineTo(feed, size.height)
-                            }
-                            drawPath(turn, LightGuide.metal, style = Stroke(1.3.dp.toPx()))
-                        }
-                        OutputContacts(destination, Modifier.fillMaxWidth(), feedFromTop = true)
-                    }
-                }
-            }
-            Text(
-                when {
-                    count == 0 -> "Добавьте условие, чтобы ограничить действие правила."
-                    count == 1 -> "«И» и «ИЛИ» связывают разные блоки."
-                    conditions.join == MatchJoin.AND -> "Должны совпасть все блоки · всего $count"
-                    else -> "Достаточно одного блока · всего $count"
-                },
-                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-            )
+        ConditionOverview(conditions, destination, list, current.takeIf { paged }, onChange) { index ->
+            focus = index
+            scope.launch { editors[if (paged) 0 else index].bringIntoView() }
         }
         if (paged) {
             Row(
@@ -345,5 +292,75 @@ private fun OutputContacts(destination: String, modifier: Modifier, feedFromTop:
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ConditionOverview(
+    conditions: RuleConditions,
+    destination: String,
+    list: LazyListState,
+    active: Int?,
+    onChange: (RuleConditions) -> Unit,
+    select: (Int) -> Unit,
+) {
+    val count = conditions.blocks.size
+    Column(
+        Modifier.fillMaxWidth().clip(InstrumentShapes.medium).background(LightGuide.well)
+            .border(1.dp, LightGuide.rim, InstrumentShapes.medium).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        GroupLegend("Связь условий")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 405.dp
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (conditions.blocks.isEmpty()) {
+                        Text(
+                            "Условий пока нет", Modifier.weight(1f).padding(8.dp),
+                            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                        )
+                    } else {
+                        LazyColumn(Modifier.weight(1f).heightIn(max = 166.dp).testTag("condition-contacts"), state = list) {
+                            itemsIndexed(conditions.blocks) { index, block ->
+                                InputContact(block, index, conditions.blocks.lastIndex, index == active) {
+                                    select(index)
+                                }
+                            }
+                        }
+                    }
+                    Trace(Modifier.width(10.dp))
+                    GateSwitch(conditions.join) { onChange(conditions.copy(join = it)) }
+                    if (wide) {
+                        Trace(Modifier.width(10.dp))
+                        OutputContacts(destination, Modifier.weight(.94f))
+                    }
+                }
+                if (!wide) {
+                    Canvas(Modifier.fillMaxWidth().height(9.dp)) {
+                        val gate = size.width - 33.5.dp.toPx()
+                        val feed = 5.dp.toPx()
+                        val turn = Path().apply {
+                            moveTo(gate, 0f)
+                            lineTo(gate, center.y)
+                            lineTo(feed, center.y)
+                            lineTo(feed, size.height)
+                        }
+                        drawPath(turn, LightGuide.metal, style = Stroke(1.3.dp.toPx()))
+                    }
+                    OutputContacts(destination, Modifier.fillMaxWidth(), feedFromTop = true)
+                }
+            }
+        }
+        Text(
+            when {
+                count == 0 -> "Добавьте условие, чтобы ограничить действие правила."
+                count == 1 -> "«И» и «ИЛИ» связывают разные блоки."
+                conditions.join == MatchJoin.AND -> "Должны совпасть все блоки · всего $count"
+                else -> "Достаточно одного блока · всего $count"
+            },
+            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+        )
     }
 }

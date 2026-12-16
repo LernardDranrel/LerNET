@@ -81,40 +81,11 @@ fun pathReadings(
             InspectorReading(trafficLabel, waiting)
         )
     }
-    val server = when {
-        delay != null -> InspectorReading(
-            serverLabel, "Ответ за $delay мс", LightGuide.success,
-            if (serverMs != null) {
-                "Измерено время установки соединения до сервера в текущем сеансе."
-            } else {
-                "Последний прямой замер до сервера выбранного конфига."
-            },
-            ServerDelay(delay)
-        )
-        lastEndpoint is EndpointObservation.Checking -> InspectorReading(
-            serverLabel, "Проверяем сервер…", LightGuide.warning,
-            "Идёт проверка выбранного конфига.", ServerDelay(null)
-        )
-        lastEndpoint is EndpointObservation.NoAnswer -> InspectorReading(
-            serverLabel, "Сервер не отвечает", LightGuide.problem,
-            lastEndpoint.detail?.takeIf { it.isNotBlank() } ?: "При последней прямой проверке выбранного конфига ответ не получен.",
-            ServerDelay(null)
-        )
-        else -> InspectorReading(serverLabel, "Нет измерения", serverDelay = ServerDelay(null))
-    }
-    val tunnel = when (reachability) {
-        TunnelReachability.UNCHECKED -> InspectorReading(trafficLabel, "Нет измерения")
-        TunnelReachability.RETRYING -> InspectorReading(trafficLabel, "Повторная проверка", LightGuide.warning)
-        TunnelReachability.NO_REPLY -> InspectorReading(
-            trafficLabel, "Нет ответа", LightGuide.problem,
-            "Контрольный запрос через выбранный выход завершился без ответа."
-        )
-        TunnelReachability.VERIFIED -> InspectorReading(
-            trafficLabel, tunnelMs?.let { "Ответ за $it мс" } ?: "Ответ получен",
-            LightGuide.success, "Ядро получило ответ на контрольный запрос через выбранный выход."
-        )
-    }
-    return listOf(network, server, tunnel)
+    return listOf(
+        network,
+        serverReading(serverLabel, delay, serverMs != null, lastEndpoint),
+        tunnelReading(trafficLabel, reachability, tunnelMs)
+    )
 }
 
 @Composable
@@ -184,51 +155,9 @@ fun SessionInspector(
                     )
                 }
                 readings.forEach { reading ->
-                    val detail = reading.evidence
-                    val open = expanded == reading.label
-                    val inspect = when {
-                        reading.open != null -> Modifier.clickable(
-                            role = Role.Button,
-                            onClickLabel = "Открыть " + reading.label, onClick = reading.open
-                        ).testTag("inspect_" + reading.label)
-                        detail != null -> Modifier.clickable(
-                            role = Role.Button,
-                            onClickLabel = if (open) "Свернуть" else "Подробнее"
-                        ) {
-                            expanded = if (open) null else reading.label
-                        }.semantics { stateDescription = if (open) "Развёрнуто" else "Свёрнуто" }
-                            .testTag("evidence_" + reading.label)
-                        else -> Modifier
+                    InspectorRow(reading, expanded == reading.label) {
+                        expanded = if (expanded == reading.label) null else reading.label
                     }
-                    Row(
-                        Modifier.fillMaxWidth().then(inspect).padding(vertical = 10.dp), verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        InstrumentLamp(reading.tone, Modifier.padding(top = 5.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(reading.label, style = MaterialTheme.typography.labelLarge, color = LightGuide.ink)
-                            Text(reading.value, style = MaterialTheme.typography.bodySmall, color = LightGuide.phosphor)
-                            if (open && detail != null) {
-                                Text(
-                                    detail,
-                                    Modifier.padding(top = 5.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LightGuide.accent
-                                )
-                            }
-                        }
-                        if (reading.open != null || detail != null) {
-                            Text(
-                                when {
-                                    reading.open != null -> "›"
-                                    open -> "−"
-                                    else -> "+"
-                                },
-                                color = LightGuide.muted, style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = LightGuide.outlineMuted)
                 }
                 if (scrollActions) {
                     Column(
@@ -240,4 +169,92 @@ fun SessionInspector(
             if (!scrollActions) actions()
         }
     }
+}
+
+@Composable
+private fun InspectorRow(reading: InspectorReading, open: Boolean, toggle: () -> Unit) {
+    val detail = reading.evidence
+    val inspect = when {
+        reading.open != null -> Modifier.clickable(
+            role = Role.Button,
+            onClickLabel = "Открыть " + reading.label, onClick = reading.open
+        ).testTag("inspect_" + reading.label)
+        detail != null -> Modifier.clickable(
+            role = Role.Button,
+            onClickLabel = if (open) "Свернуть" else "Подробнее"
+        ) {
+            toggle()
+        }.semantics { stateDescription = if (open) "Развёрнуто" else "Свёрнуто" }
+            .testTag("evidence_" + reading.label)
+        else -> Modifier
+    }
+    Row(
+        Modifier.fillMaxWidth().then(inspect).padding(vertical = 10.dp), verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        InstrumentLamp(reading.tone, Modifier.padding(top = 5.dp))
+        Column(Modifier.weight(1f)) {
+            Text(reading.label, style = MaterialTheme.typography.labelLarge, color = LightGuide.ink)
+            Text(reading.value, style = MaterialTheme.typography.bodySmall, color = LightGuide.phosphor)
+            if (open && detail != null) {
+                Text(
+                    detail,
+                    Modifier.padding(top = 5.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LightGuide.accent
+                )
+            }
+        }
+        if (reading.open != null || detail != null) {
+            Text(
+                when {
+                    reading.open != null -> "›"
+                    open -> "−"
+                    else -> "+"
+                },
+                color = LightGuide.muted, style = MaterialTheme.typography.titleMedium,
+            )
+        }
+    }
+    HorizontalDivider(color = LightGuide.outlineMuted)
+}
+
+private fun serverReading(
+    serverLabel: String,
+    delay: Long?,
+    sessionMeasurement: Boolean,
+    lastEndpoint: EndpointObservation?,
+): InspectorReading = when {
+    delay != null -> InspectorReading(
+        serverLabel, "Ответ за $delay мс", LightGuide.success,
+        if (sessionMeasurement) {
+            "Измерено время установки соединения до сервера в текущем сеансе."
+        } else {
+            "Последний прямой замер до сервера выбранного конфига."
+        },
+        ServerDelay(delay)
+    )
+    lastEndpoint is EndpointObservation.Checking -> InspectorReading(
+        serverLabel, "Проверяем сервер…", LightGuide.warning,
+        "Идёт проверка выбранного конфига.", ServerDelay(null)
+    )
+    lastEndpoint is EndpointObservation.NoAnswer -> InspectorReading(
+        serverLabel, "Сервер не отвечает", LightGuide.problem,
+        lastEndpoint.detail?.takeIf { it.isNotBlank() } ?: "При последней прямой проверке выбранного конфига ответ не получен.",
+        ServerDelay(null)
+    )
+    else -> InspectorReading(serverLabel, "Нет измерения", serverDelay = ServerDelay(null))
+}
+
+private fun tunnelReading(trafficLabel: String, reachability: TunnelReachability, tunnelMs: Long?) = when (reachability) {
+    TunnelReachability.UNCHECKED -> InspectorReading(trafficLabel, "Нет измерения")
+    TunnelReachability.RETRYING -> InspectorReading(trafficLabel, "Повторная проверка", LightGuide.warning)
+    TunnelReachability.NO_REPLY -> InspectorReading(
+        trafficLabel, "Нет ответа", LightGuide.problem,
+        "Контрольный запрос через выбранный выход завершился без ответа."
+    )
+    TunnelReachability.VERIFIED -> InspectorReading(
+        trafficLabel, tunnelMs?.let { "Ответ за $it мс" } ?: "Ответ получен",
+        LightGuide.success, "Ядро получило ответ на контрольный запрос через выбранный выход."
+    )
 }

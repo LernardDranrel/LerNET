@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -66,6 +68,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.engine.net.HopNetworkDetails
+import app.lernet.ui.routes.MapPosition
 import app.lernet.ui.routes.RouteMapHop
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -87,43 +90,31 @@ fun RouteWorldMap(
     val reduced = LocalInstrumentMotionReduced.current
     val mapped = remember(hops) { hops.filter { it.position != null } }
     val legs = remember(hops) { mappedLegs(hops) }
-    val maximum = mapped.lastIndex.coerceAtLeast(0).toFloat()
-    var position by rememberSaveable(target) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-    var playing by remember(target) { mutableStateOf(false) }
-    var userChoice by rememberSaveable(target) { mutableStateOf<Int?>(null) }
-    var showObservations by rememberSaveable(target) { mutableStateOf(false) }
-    val cursor = position.coerceIn(0f, maximum)
-    val reached = mapped.getOrNull(cursor.toInt())
-    val active = userChoice?.let { number -> hops.find { it.number == number } }
-        ?: if (position.isFinite()) reached else mapped.firstOrNull() ?: hops.firstOrNull()
-    // The full path stays visible while inspecting a hop. Its end is not the playback position.
-    val playhead = if (position.isFinite()) {
-        cursor
-    } else {
-        val number = active?.number ?: 0
-        mapped.indexOfLast { it.number <= number }.coerceAtLeast(0).toFloat()
-    }
-    val listed = if (showObservations || mapped.isEmpty()) hops else mapped
-    val track = rememberLazyListState()
-    LaunchedEffect(probing) {
-        if (probing) {
-            playing = false
-            position = Float.POSITIVE_INFINITY
-            userChoice = null
+    val player = rememberTracePlayer(target)
+    val frame = TraceFrame(hops, mapped, player.position, player.userChoice)
+    val active = frame.active
+    TraceAnimation(player, frame, probing, reduced)
+    Column(
+        modifier.fillMaxWidth().testTag("route_world").instrumentPlate(fasteners = true).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val selected = mapped.indexOf(active).takeIf { it >= 0 }?.plus(1)
+        TraceDisplay(target, origin, probing, mapped.size, selected)
+        key(target, probing) {
+            TraceChart(frame, legs, target, player::choose)
         }
-    }
-    LaunchedEffect(playing, mapped, probing, reduced) {
-        if (!playing) return@LaunchedEffect
-        if (probing || reduced || mapped.size < 2) {
-            playing = false
-            position = Float.POSITIVE_INFINITY
-            return@LaunchedEffect
+        if (mapped.size > 1) {
+            TraceTransport(
+                frame, probing, player.playing, reduced,
+                toggle = { player.toggle(frame, reduced) }, onSeek = player::seek,
+            )
         }
-        val start = position.coerceIn(0f, maximum)
-        val duration = ((maximum - start) * 680f).roundToInt().coerceAtLeast(1)
-        animate(start, maximum, animationSpec = tween(duration, easing = LinearEasing)) { current, _ -> position = current }
-        playing = false
+        HopSelection(target, hops, frame, details, player)
     }
+}
+
+@Composable
+private fun FollowHop(track: LazyListState, listed: List<RouteMapHop>, active: RouteMapHop?) {
     LaunchedEffect(active?.number, listed) {
         val index = listed.indexOf(active)
         val layout = track.layoutInfo
@@ -132,60 +123,30 @@ fun RouteWorldMap(
         }
         if (index >= 0 && !visible) track.scrollToItem(index)
     }
-    val choose: (RouteMapHop) -> Unit = { hop ->
-        playing = false
-        position = Float.POSITIVE_INFINITY
-        userChoice = hop.number
+}
+
+@Composable
+private fun TraceAnimation(
+    player: TracePlayer,
+    frame: TraceFrame,
+    probing: Boolean,
+    reduced: Boolean,
+) {
+    LaunchedEffect(player, probing) {
+        if (probing) player.seek(Float.POSITIVE_INFINITY)
     }
-    Column(
-        modifier.fillMaxWidth().testTag("route_world").instrumentPlate(fasteners = true).padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        val selected = mapped.indexOf(active).takeIf { it >= 0 }?.plus(1)
-        TraceDisplay(target, origin, probing, mapped.size, selected)
-        key(target, probing) {
-            TraceChart(mapped, legs, cursor, position.isFinite() && cursor < maximum, reached?.number, active, target, choose)
+    LaunchedEffect(player, player.playing, frame.mapped, probing, reduced) {
+        if (!player.playing) return@LaunchedEffect
+        if (probing || reduced || frame.mapped.size < 2) {
+            player.playing = false
+            player.position = Float.POSITIVE_INFINITY
+            return@LaunchedEffect
         }
-        if (mapped.size > 1) {
-            val transport: () -> Unit = {
-                if (reduced) {
-                    position = maximum
-                    userChoice = mapped.last().number
-                } else if (playing) {
-                    playing = false
-                } else {
-                    position = if (playhead >= maximum) 0f else playhead
-                    userChoice = null
-                    playing = true
-                }
-            }
-            TraceTransport(playhead, maximum, probing, playing, reduced, transport, onReset = {
-                playing = false
-                position = 0f
-                userChoice = null
-            }, onSeek = {
-                playing = false
-                position = it
-                userChoice = null
-            })
+        val duration = ((frame.maximum - frame.cursor) * 680f).roundToInt().coerceAtLeast(1)
+        animate(frame.cursor, frame.maximum, animationSpec = tween(duration, easing = LinearEasing)) { current, _ ->
+            player.position = current
         }
-        if (mapped.isNotEmpty() && mapped.size < hops.size) {
-            InstrumentDisclosure(showObservations, "Все переходы измерения") {
-                showObservations = !showObservations
-                if (!showObservations && mapped.none { it.number == userChoice }) userChoice = null
-            }
-        }
-        if (listed.isNotEmpty()) {
-            LazyRow(
-                Modifier.fillMaxWidth().selectableGroup().testTag("trace_hops"), state = track,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                items(listed, key = { it.number }) { hop -> TraceKey(hop, active == hop) { choose(hop) } }
-            }
-        }
-        TraceDetails(active, mapped.isNotEmpty(), hops.isNotEmpty(), mapped.zipWithNext().any { (a, b) -> b.number != a.number + 1 })
-        TraceReferenceReading(active?.number?.let { details[it] })
-        if (active != null) TraceSamplesKey(active) { playing = false }
+        player.playing = false
     }
 }
 
@@ -216,15 +177,14 @@ private fun TraceDisplay(target: String, origin: String, probing: Boolean, count
 
 @Composable
 private fun TraceChart(
-    hops: List<RouteMapHop>,
+    frame: TraceFrame,
     legs: List<TraceLeg>,
-    cursor: Float,
-    inTransit: Boolean,
-    reached: Int?,
-    active: RouteMapHop?,
     target: String,
     choose: (RouteMapHop) -> Unit,
 ) {
+    val hops = frame.mapped
+    val reached = frame.reached?.number
+    val active = frame.active
     val base = instrumentPlate("route-world")
     val fitted = remember(hops) { RouteMapCamera.fit(hops) }
     var adjusted by remember(target) { mutableStateOf<RouteMapCamera?>(null) }
@@ -234,9 +194,6 @@ private fun TraceChart(
     val markers = remember(hops, reached) {
         hops.takeWhile { reached != null && it.number <= reached }.groupBy { requireNotNull(it.position) }
     }
-    val latestMarkers by rememberUpdatedState(markers)
-    val latestActive by rememberUpdatedState(active)
-    val chooseHop by rememberUpdatedState(choose)
     val drag = rememberTransformableState { zoom, pan, _ ->
         if (chartSize.width > 0f && chartSize.height > 0f) {
             val state = latestCamera.zoomBy(zoom)
@@ -259,17 +216,7 @@ private fun TraceChart(
                 .transformable(drag, canPan = { pan ->
                     latestCamera.zoom > 1f && (!narrow || abs(pan.x) >= abs(pan.y))
                 }, lockRotationOnZoomPan = true)
-                .pointerInput(target) {
-                    detectTapGestures { point ->
-                        val projection = latestCamera.project(Size(size.width.toFloat(), size.height.toFloat()))
-                        val nearest = latestMarkers.keys.minByOrNull { (point - projection.pixel(it)).getDistance() }
-                            ?: return@detectTapGestures
-                        if ((point - projection.pixel(nearest)).getDistance() <= 22.dp.toPx()) {
-                            val coincident = latestMarkers.getValue(nearest)
-                            chooseHop(coincident[(coincident.indexOf(latestActive) + 1) % coincident.size])
-                        }
-                    }
-                }
+                .inspectHop(target, camera, markers, active, choose)
         ) {
             val projection = camera.project(size)
             if (projection.world.width <= 0f || projection.world.height <= 0f) return@Canvas
@@ -279,62 +226,56 @@ private fun TraceChart(
                     dstSize = IntSize(projection.world.width.roundToInt(), projection.world.height.roundToInt())
                 )
                 drawRect(Color(0x26143C2B))
-                var movingPoint: Offset? = null
-                legs.forEach { leg ->
-                    val progress = (cursor - leg.step).coerceIn(0f, 1f)
-                    val current = inTransit && leg.step == cursor.toInt()
-                    if (progress > 0f || current) {
-                        val point = drawLeg(leg, projection, progress)
-                        if (current) movingPoint = point
-                    }
-                }
-                for (location in markers.keys) {
-                    val lit = location == active?.position
-                    val point = projection.pixel(location)
-                    drawCircle(chartSea, 5.dp.toPx(), point)
-                    drawCircle(if (lit) chartBrass else chartGlow, 3.dp.toPx(), point)
-                    if (lit) drawCircle(chartBrass, 7.dp.toPx(), point, style = Stroke(1.3.dp.toPx()))
-                }
-                movingPoint?.let { point ->
-                    drawCircle(chartGlow.copy(alpha = .26f), 8.dp.toPx(), point)
-                    drawCircle(chartGlow, 3.2.dp.toPx(), point)
-                }
+                drawItinerary(frame, legs, projection, markers.keys)
                 val location = active?.position
-                if (location != null && label != null) {
-                    val point = projection.pixel(location)
-                    val pad = 4.dp.toPx()
-                    val end = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                    if (point.x in 0f..size.width && point.y in 0f..size.height) {
-                        val width = label.size.width + 2 * pad
-                        val height = label.size.height + pad
-                        val anchor = Offset(
-                            (point.x + 8.dp.toPx()).coerceIn(1f, (end.width - width - 1f).coerceAtLeast(1f)),
-                            (point.y - height - 4.dp.toPx()).coerceIn(1f, (end.height - height - 1f).coerceAtLeast(1f)),
-                        )
-                        drawRoundRect(chartBrass, anchor, Size(width, height), CornerRadius(pad))
-                        drawText(label, topLeft = anchor + Offset(pad, pad / 2f))
-                    }
-                }
+                if (location != null && label != null) drawHopCaption(projection.pixel(location), label)
                 drawRect(Brush.radialGradient(listOf(Color.Transparent, Color(0x55203023)), center, size.maxDimension * .68f))
             }
         }
-        Text(
-            "Natural Earth", color = chartGlow, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
-        )
-        Row(
-            Modifier.align(Alignment.BottomEnd).padding(5.dp).instrumentPlate().padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            TraceChartKey("−", "Отдалить карту", "trace_zoom_out", camera.zoom > 1f) { adjusted = camera.zoomBy(1f / 1.4f) }
-            TraceChartKey("+", "Приблизить карту", "trace_zoom_in", camera.zoom < RouteMapCamera.MAX_ZOOM) {
-                adjusted = camera.zoomBy(1.4f)
-            }
-            val world = adjusted?.zoom == 1f
-            TraceChartKey(if (world) "Путь" else "Мир", if (world) "Показать весь путь" else "Показать весь мир", "trace_world_fit") {
-                adjusted = if (world) null else RouteMapCamera()
-            }
+        ChartTools(camera, adjusted?.zoom == 1f) { adjusted = it }
+    }
+}
+
+private fun DrawScope.drawItinerary(
+    frame: TraceFrame,
+    legs: List<TraceLeg>,
+    projection: RouteMapProjection,
+    markers: Set<MapPosition>,
+) {
+    var movingPoint: Offset? = null
+    legs.forEach { leg ->
+        val progress = (frame.cursor - leg.step).coerceIn(0f, 1f)
+        val current = frame.inTransit && leg.step == frame.cursor.toInt()
+        if (progress > 0f || current) {
+            val point = drawLeg(leg, projection, progress)
+            if (current) movingPoint = point
         }
+    }
+    for (location in markers) {
+        val lit = location == frame.active?.position
+        val point = projection.pixel(location)
+        drawCircle(chartSea, 5.dp.toPx(), point)
+        drawCircle(if (lit) chartBrass else chartGlow, 3.dp.toPx(), point)
+        if (lit) drawCircle(chartBrass, 7.dp.toPx(), point, style = Stroke(1.3.dp.toPx()))
+    }
+    movingPoint?.let { point ->
+        drawCircle(chartGlow.copy(alpha = .26f), 8.dp.toPx(), point)
+        drawCircle(chartGlow, 3.2.dp.toPx(), point)
+    }
+}
+
+private fun DrawScope.drawHopCaption(point: Offset, label: TextLayoutResult) {
+    val pad = 4.dp.toPx()
+    val end = IntSize(size.width.roundToInt(), size.height.roundToInt())
+    if (point.x in 0f..size.width && point.y in 0f..size.height) {
+        val width = label.size.width + 2 * pad
+        val height = label.size.height + pad
+        val anchor = Offset(
+            (point.x + 8.dp.toPx()).coerceIn(1f, (end.width - width - 1f).coerceAtLeast(1f)),
+            (point.y - height - 4.dp.toPx()).coerceIn(1f, (end.height - height - 1f).coerceAtLeast(1f)),
+        )
+        drawRoundRect(chartBrass, anchor, Size(width, height), CornerRadius(pad))
+        drawText(label, topLeft = anchor + Offset(pad, pad / 2f))
     }
 }
 
@@ -371,13 +312,11 @@ private fun DrawScope.drawLeg(leg: TraceLeg, projection: RouteMapProjection, pro
 
 @Composable
 private fun TraceTransport(
-    cursor: Float,
-    maximum: Float,
+    frame: TraceFrame,
     probing: Boolean,
     playing: Boolean,
     reduced: Boolean,
     toggle: () -> Unit,
-    onReset: () -> Unit,
     onSeek: (Float) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -402,7 +341,7 @@ private fun TraceTransport(
                 }
                 Text(label, minLines = lines)
             }
-            TraceChartKey("⏮", "К началу записи", "trace_reset", !probing, onReset)
+            TraceChartKey("⏮", "К началу записи", "trace_reset", !probing) { onSeek(0f) }
         }
         if (stacked) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -410,7 +349,7 @@ private fun TraceTransport(
                     Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp), content = keys
                 )
-                TraceScrubber(cursor, maximum, !probing, onSeek, Modifier.fillMaxWidth())
+                TraceScrubber(frame.playhead, frame.maximum, !probing, onSeek, Modifier.fillMaxWidth())
             }
         } else {
             Row(
@@ -418,7 +357,7 @@ private fun TraceTransport(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 keys()
-                TraceScrubber(cursor, maximum, !probing, onSeek, Modifier.weight(1f))
+                TraceScrubber(frame.playhead, frame.maximum, !probing, onSeek, Modifier.weight(1f))
             }
         }
     }
@@ -468,4 +407,82 @@ private fun TraceDetails(hop: RouteMapHop?, mapped: Boolean, hasObservations: Bo
         }
         Text(note, color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
     }
+}
+
+@Composable
+private fun BoxScope.ChartTools(camera: RouteMapCamera, world: Boolean, adjust: (RouteMapCamera?) -> Unit) {
+    Text(
+        "Natural Earth", color = chartGlow, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall,
+        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+    )
+    Row(
+        Modifier.align(Alignment.BottomEnd).padding(5.dp).instrumentPlate().padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        TraceChartKey("−", "Отдалить карту", "trace_zoom_out", camera.zoom > 1f) { adjust(camera.zoomBy(1f / 1.4f)) }
+        TraceChartKey("+", "Приблизить карту", "trace_zoom_in", camera.zoom < RouteMapCamera.MAX_ZOOM) {
+            adjust(camera.zoomBy(1.4f))
+        }
+        TraceChartKey(if (world) "Путь" else "Мир", if (world) "Показать весь путь" else "Показать весь мир", "trace_world_fit") {
+            adjust(if (world) null else RouteMapCamera())
+        }
+    }
+}
+
+@Composable
+private fun Modifier.inspectHop(
+    target: String,
+    camera: RouteMapCamera,
+    markers: Map<MapPosition, List<RouteMapHop>>,
+    active: RouteMapHop?,
+    choose: (RouteMapHop) -> Unit,
+): Modifier {
+    val latestCamera by rememberUpdatedState(camera)
+    val latestMarkers by rememberUpdatedState(markers)
+    val latestActive by rememberUpdatedState(active)
+    val chooseHop by rememberUpdatedState(choose)
+    return pointerInput(target) {
+        detectTapGestures { point ->
+            val projection = latestCamera.project(Size(size.width.toFloat(), size.height.toFloat()))
+            val nearest = latestMarkers.keys.minByOrNull { (point - projection.pixel(it)).getDistance() }
+                ?: return@detectTapGestures
+            if ((point - projection.pixel(nearest)).getDistance() <= 22.dp.toPx()) {
+                val coincident = latestMarkers.getValue(nearest)
+                chooseHop(coincident[(coincident.indexOf(latestActive) + 1) % coincident.size])
+            }
+        }
+    }
+}
+
+@Composable
+private fun HopSelection(
+    target: String,
+    hops: List<RouteMapHop>,
+    frame: TraceFrame,
+    details: Map<Int, HopNetworkDetails>,
+    player: TracePlayer,
+) {
+    var showObservations by rememberSaveable(target) { mutableStateOf(false) }
+    val active = frame.active
+    val mapped = frame.mapped
+    val listed = if (showObservations || mapped.isEmpty()) hops else mapped
+    val track = rememberLazyListState()
+    FollowHop(track, listed, active)
+    if (mapped.isNotEmpty() && mapped.size < hops.size) {
+        InstrumentDisclosure(showObservations, "Все переходы измерения") {
+            showObservations = !showObservations
+            if (!showObservations && mapped.none { it.number == player.userChoice }) player.userChoice = null
+        }
+    }
+    if (listed.isNotEmpty()) {
+        LazyRow(
+            Modifier.fillMaxWidth().selectableGroup().testTag("trace_hops"), state = track,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(listed, key = { it.number }) { hop -> TraceKey(hop, active == hop) { player.choose(hop) } }
+        }
+    }
+    TraceDetails(active, mapped.isNotEmpty(), hops.isNotEmpty(), mapped.zipWithNext().any { (a, b) -> b.number != a.number + 1 })
+    TraceReferenceReading(active?.number?.let { details[it] })
+    if (active != null) TraceSamplesKey(active) { player.playing = false }
 }

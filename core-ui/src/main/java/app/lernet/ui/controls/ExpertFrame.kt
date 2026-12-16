@@ -159,9 +159,30 @@ fun DrawScope.drawExpertFrame(spec: ExpertFrameSpec, lit: Float) {
     val i = spec.inset.toPx()
     val wide = spec.wideChamfer != null && size.width >= spec.wideFrom.toPx()
     val c = (if (wide) spec.wideChamfer else spec.chamfer).toPx()
-    val path = chamferPath(size, i, c)
-    val corners = listOf(Offset(i, i), Offset(size.width - i, i), Offset(size.width - i, size.height - i), Offset(i, size.height - i))
-    val reach = c + spec.glowLength.toPx() * lit.coerceAtLeast(0.05f)
+    drawBevelPlates(i, c)
+    val rail = if (spec.style == ExpertFrameStyle.DOUBLE_SLOT) chamferPath(size, i, c) else null
+    if (rail != null) {
+        drawPath(rail, Graphite, style = Stroke(width = 1.2.dp.toPx()))
+    } else {
+        drawCornerStubs(i, c)
+    }
+    drawBevelEdges(i, c, lit)
+    if (rail != null) {
+        val reach = c + spec.glowLength.toPx() * lit.coerceAtLeast(0.05f)
+        drawRailGlow(rail, i, c, lit, reach)
+    }
+    val r = spec.lampRadius.toPx() * if (wide) 1.15f else 1f
+    chamferLampCentres(size, i, c).forEachIndexed { index, centre ->
+        val angle = if (index % 2 == 0) -45f else 45f
+        translate(centre.x, centre.y) {
+            rotate(angle, pivot = Offset.Zero) {
+                drawFrameLamp(spec.style, r, lit)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawBevelPlates(i: Float, c: Float) {
     // Bevel plates: the cut-off corner reads as a dark sloped surface, so the 45° cut is visible
     // even with the lamps off.
     val w = size.width
@@ -180,27 +201,31 @@ fun DrawScope.drawExpertFrame(spec: ExpertFrameSpec, lit: Float) {
         }
         drawPath(plate, BevelPlate)
     }
-    // Phone (LINE_ROUND): corner warning triangles + lamps only — no continuous side rails.
-    // Windows (DOUBLE_SLOT): full chamfered frame with inner line.
-    if (spec.style == ExpertFrameStyle.DOUBLE_SLOT) {
-        drawPath(path, Graphite, style = Stroke(width = 1.2.dp.toPx()))
-    } else {
-        // Short edge stubs from each chamfer so the lamp reads as a corner marker, not a full rail.
-        val stub = c * 1.35f
-        val stubs = listOf(
-            Offset(i + c, i) to Offset(i + c + stub, i),
-            Offset(i, i + c) to Offset(i, i + c + stub),
-            Offset(w - i - c, i) to Offset(w - i - c - stub, i),
-            Offset(w - i, i + c) to Offset(w - i, i + c + stub),
-            Offset(w - i - c, h - i) to Offset(w - i - c - stub, h - i),
-            Offset(w - i, h - i - c) to Offset(w - i, h - i - c - stub),
-            Offset(i + c, h - i) to Offset(i + c + stub, h - i),
-            Offset(i, h - i - c) to Offset(i, h - i - c - stub),
-        )
-        stubs.forEach { (a, b) ->
-            drawLine(Graphite.copy(alpha = 0.85f), a, b, strokeWidth = 1.2.dp.toPx())
-        }
+}
+
+private fun DrawScope.drawCornerStubs(i: Float, c: Float) {
+    val w = size.width
+    val h = size.height
+    // Short edge stubs from each chamfer so the lamp reads as a corner marker, not a full rail.
+    val stub = c * 1.35f
+    val stubs = listOf(
+        Offset(i + c, i) to Offset(i + c + stub, i),
+        Offset(i, i + c) to Offset(i, i + c + stub),
+        Offset(w - i - c, i) to Offset(w - i - c - stub, i),
+        Offset(w - i, i + c) to Offset(w - i, i + c + stub),
+        Offset(w - i - c, h - i) to Offset(w - i - c - stub, h - i),
+        Offset(w - i, h - i - c) to Offset(w - i, h - i - c - stub),
+        Offset(i + c, h - i) to Offset(i + c + stub, h - i),
+        Offset(i, h - i - c) to Offset(i, h - i - c - stub),
+    )
+    stubs.forEach { (a, b) ->
+        drawLine(Graphite.copy(alpha = 0.85f), a, b, strokeWidth = 1.2.dp.toPx())
     }
+}
+
+private fun DrawScope.drawBevelEdges(i: Float, c: Float, lit: Float) {
+    val w = size.width
+    val h = size.height
     // The cut edges themselves: a warm metal line, brighter when the lamps are lit.
     val edges = listOf(
         Offset(i + c, i) to Offset(i, i + c),
@@ -212,75 +237,71 @@ fun DrawScope.drawExpertFrame(spec: ExpertFrameSpec, lit: Float) {
         drawLine(BevelEdge, a, b, strokeWidth = 1.6.dp.toPx())
         drawLine(Amber.copy(alpha = 0.85f * lit), a, b, strokeWidth = 1.6.dp.toPx())
     }
-    if (spec.style == ExpertFrameStyle.DOUBLE_SLOT) {
-        corners.forEach { corner ->
-            drawPath(
-                path,
+}
+
+private fun DrawScope.drawRailGlow(path: Path, i: Float, c: Float, lit: Float, reach: Float) {
+    val corners = listOf(Offset(i, i), Offset(size.width - i, i), Offset(size.width - i, size.height - i), Offset(i, size.height - i))
+    corners.forEach { corner ->
+        drawPath(
+            path,
+            Brush.radialGradient(
+                0f to Amber.copy(alpha = 0.9f * lit),
+                0.35f to AmberDeep.copy(alpha = 0.35f * lit),
+                1f to AmberDeep.copy(alpha = 0f),
+                center = corner, radius = reach,
+            ),
+            style = Stroke(width = 1.dp.toPx()),
+        )
+    }
+    val inner = chamferPath(size, i + 3.5.dp.toPx(), c + 1.5.dp.toPx())
+    drawPath(inner, Graphite.copy(alpha = 0.45f), style = Stroke(width = 0.6.dp.toPx()))
+}
+
+private fun DrawScope.drawFrameLamp(style: ExpertFrameStyle, r: Float, lit: Float) {
+    drawCircle(
+        Brush.radialGradient(
+            listOf(Amber.copy(alpha = 0.55f * lit), Amber.copy(alpha = 0f)),
+            center = Offset.Zero,
+            radius = r * 3.4f
+        ),
+        radius = r * 3.4f, center = Offset.Zero
+    )
+    when (style) {
+        ExpertFrameStyle.LINE_ROUND -> {
+            drawCircle(Recess, radius = r + 1.8.dp.toPx(), center = Offset.Zero)
+            drawCircle(LampOff, radius = r, center = Offset.Zero)
+            drawCircle(
                 Brush.radialGradient(
-                    0f to Amber.copy(alpha = 0.9f * lit),
-                    0.35f to AmberDeep.copy(alpha = 0.35f * lit),
-                    1f to AmberDeep.copy(alpha = 0f),
-                    center = corner, radius = reach,
+                    listOf(LampCore, Amber, LampDark),
+                    center = Offset(-r * 0.2f, -r * 0.25f),
+                    radius = r * 1.4f
                 ),
-                style = Stroke(width = 1.dp.toPx()),
+                radius = r, center = Offset.Zero, alpha = lit
             )
         }
-        val inner = chamferPath(size, i + 3.5.dp.toPx(), c + 1.5.dp.toPx())
-        drawPath(inner, Graphite.copy(alpha = 0.45f), style = Stroke(width = 0.6.dp.toPx()))
-    }
-    // Phone: no perimeter glow stroke (that recreated side rails). Lamps below carry the corner light.
-    val r = spec.lampRadius.toPx() * if (wide) 1.15f else 1f
-    chamferLampCentres(size, i, c).forEachIndexed { index, centre ->
-        val angle = if (index % 2 == 0) -45f else 45f
-        translate(centre.x, centre.y) {
-            rotate(angle, pivot = Offset.Zero) {
-                drawCircle(
-                    Brush.radialGradient(
-                        listOf(Amber.copy(alpha = 0.55f * lit), Amber.copy(alpha = 0f)),
-                        center = Offset.Zero,
-                        radius = r * 3.4f
-                    ),
-                    radius = r * 3.4f, center = Offset.Zero
-                )
-                when (spec.style) {
-                    ExpertFrameStyle.LINE_ROUND -> {
-                        drawCircle(Recess, radius = r + 1.8.dp.toPx(), center = Offset.Zero)
-                        drawCircle(LampOff, radius = r, center = Offset.Zero)
-                        drawCircle(
-                            Brush.radialGradient(
-                                listOf(LampCore, Amber, LampDark),
-                                center = Offset(-r * 0.2f, -r * 0.25f),
-                                radius = r * 1.4f
-                            ),
-                            radius = r, center = Offset.Zero, alpha = lit
-                        )
-                    }
-                    ExpertFrameStyle.DOUBLE_SLOT -> {
-                        val a = r * 2.6f
-                        val b = r * 0.95f
-                        val pad = 1.8.dp.toPx()
-                        drawRoundRect(
-                            Recess,
-                            topLeft = Offset(-a - pad, -b - pad),
-                            size = Size(2 * (a + pad), 2 * (b + pad)),
-                            cornerRadius = CornerRadius(b + pad)
-                        )
-                        drawRoundRect(
-                            LampOff,
-                            topLeft = Offset(-a, -b),
-                            size = Size(2 * a, 2 * b),
-                            cornerRadius = CornerRadius(b)
-                        )
-                        drawRoundRect(
-                            Brush.radialGradient(listOf(LampCore, Amber, LampDark), center = Offset.Zero, radius = a),
-                            topLeft = Offset(-a, -b),
-                            size = Size(2 * a, 2 * b),
-                            cornerRadius = CornerRadius(b),
-                            alpha = lit
-                        )
-                    }
-                }
-            }
+        ExpertFrameStyle.DOUBLE_SLOT -> {
+            val a = r * 2.6f
+            val b = r * 0.95f
+            val pad = 1.8.dp.toPx()
+            drawRoundRect(
+                Recess,
+                topLeft = Offset(-a - pad, -b - pad),
+                size = Size(2 * (a + pad), 2 * (b + pad)),
+                cornerRadius = CornerRadius(b + pad)
+            )
+            drawRoundRect(
+                LampOff,
+                topLeft = Offset(-a, -b),
+                size = Size(2 * a, 2 * b),
+                cornerRadius = CornerRadius(b)
+            )
+            drawRoundRect(
+                Brush.radialGradient(listOf(LampCore, Amber, LampDark), center = Offset.Zero, radius = a),
+                topLeft = Offset(-a, -b),
+                size = Size(2 * a, 2 * b),
+                cornerRadius = CornerRadius(b),
+                alpha = lit
+            )
         }
     }
 }

@@ -30,6 +30,7 @@ import app.lernet.engine.net.observation.Collected
 import app.lernet.engine.net.observation.NetworkParamSection
 import app.lernet.engine.net.observation.NetworkRouteSelection
 import app.lernet.engine.net.observation.NetworkSnapshot
+import app.lernet.engine.net.observation.PathEvidence
 import app.lernet.engine.net.observation.PathReason
 import app.lernet.engine.net.observation.SnapshotPath
 import java.text.SimpleDateFormat
@@ -60,10 +61,16 @@ fun SnapshotRoutePanel(snapshot: NetworkSnapshot) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 677.dp * LocalDensity.current.fontScale
             val entry: @Composable () -> Unit = {
-                NetworkHostField("IP", address, {
-                    address = it
-                    inspected = null
-                }, numericOnly = true, onSubmit = ::inspect)
+                NetworkHostField(
+                    "IP",
+                    address,
+                    {
+                        address = it
+                        inspected = null
+                    },
+                    options = HostOptions(numericOnly = true),
+                    onSubmit = ::inspect,
+                )
             }
             val keys: @Composable () -> Unit = {
                 if (example != null && (address.isBlank() || wide)) {
@@ -92,90 +99,7 @@ fun SnapshotRoutePanel(snapshot: NetworkSnapshot) {
             }
         }
         val host = inspected ?: return@InstrumentPlate
-        val report = remember(snapshot, host) { SnapshotPath.inspect(snapshot, host) }
-        val baseline = snapshot.baseline
-        var earlier by remember(snapshot.id, host) { mutableStateOf(false) }
-        if (baseline != null) {
-            InstrumentTabs(
-                listOf(false, true), earlier, { if (it) "Предыдущий" else "Этот снимок" }, {
-                    earlier = it
-                    details = false
-                },
-                tag = { "snapshot_earlier_" + it }
-            )
-        }
-        val source = if (earlier && baseline != null) baseline else snapshot
-        val result = if (source == snapshot) report else remember(source, host) { SnapshotPath.inspect(source, host) }
-        val primary = result.rows.filter { it.reason in setOf(PathReason.PREFERRED, PathReason.VISIBLE, PathReason.TIE) }
-        val count = primary.size.takeIf { it > 0 } ?: 1
-        val maximum = if (details) 48 else count.coerceAtMost(3)
-        val time = remember(source.finishedAt) {
-            SimpleDateFormat("d MMM · HH:mm:ss", Locale.forLanguageTag("ru"))
-                .format(Date(source.finishedAt))
-        }
-        Column(
-            Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp).testTag("snapshot_result")
-                .semantics { liveRegion = LiveRegionMode.Polite },
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Text(host + "   ·   " + time, color = LightGuide.muted, style = MaterialTheme.typography.labelMedium)
-            Text(
-                result.note,
-                color = if (result.reliable) LightGuide.phosphor else LightGuide.ink,
-                style = MaterialTheme.typography.bodySmall
-            )
-            result.rows.take(maximum).forEachIndexed { index, item ->
-                PrintedDivider()
-                val route = item.route
-                val next = route.nextHop.takeUnless { it.isBlank() || it == "::" || it == "0.0.0.0" }
-                val tone = when (item.reason) {
-                    PathReason.PREFERRED -> receivingInk
-                    PathReason.DOWN -> LightGuide.warning
-                    PathReason.VISIBLE, PathReason.TIE -> LightGuide.accent
-                    else -> LightGuide.muted
-                }
-                SelectionContainer {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            item.reason.caption(), Modifier.testTag("path_reason_" + index), color = tone,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        Text(item.adapter + "   ·   " + route.prefix, color = LightGuide.ink, style = MaterialTheme.typography.titleSmall)
-                        if (next != null) {
-                            Text(
-                                "Следующий узел  →  " + next,
-                                color = LightGuide.ink,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        if (route.metricsKnown && !source.platform.equals("Android", true)) {
-                            Text(
-                                "Метрика пути и интерфейса  " + route.metric + " + " + route.interfaceMetric + " = " +
-                                    (route.metric.toLong() + route.interfaceMetric),
-                                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (result.rows.size > count.coerceAtMost(3)) {
-            InstrumentAuxKey({ details = !details }, Modifier.fillMaxWidth().testTag("snapshot_alternatives")) {
-                Text(if (details) "Свернуть" else "Другие совпадения · " + (result.rows.size - maximum))
-            }
-            if (details && result.rows.size > maximum) {
-                Text(
-                    "Показаны первые " + maximum + " из " + result.rows.size +
-                        ". Остальные записи доступны в таблице.",
-                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                )
-            }
-        }
-        Text(
-            "Снимок показывает настройки. Доступность узла не проверялась.",
-            color = LightGuide.muted,
-            style = MaterialTheme.typography.bodySmall
-        )
+        SnapshotRoutes(snapshot, host, details) { details = it }
     }
 }
 
@@ -251,4 +175,100 @@ fun NetworkReadings(section: NetworkParamSection, modifier: Modifier = Modifier,
         }
         footer()
     }
+}
+
+@Composable
+private fun PathEvidenceRow(index: Int, item: PathEvidence, platform: String) {
+    PrintedDivider()
+    val route = item.route
+    val next = route.nextHop.takeUnless { it.isBlank() || it == "::" || it == "0.0.0.0" }
+    val tone = when (item.reason) {
+        PathReason.PREFERRED -> receivingInk
+        PathReason.DOWN -> LightGuide.warning
+        PathReason.VISIBLE, PathReason.TIE -> LightGuide.accent
+        else -> LightGuide.muted
+    }
+    SelectionContainer {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                item.reason.caption(), Modifier.testTag("path_reason_" + index), color = tone,
+                style = MaterialTheme.typography.labelMedium
+            )
+            Text(item.adapter + "   ·   " + route.prefix, color = LightGuide.ink, style = MaterialTheme.typography.titleSmall)
+            if (next != null) {
+                Text(
+                    "Следующий узел  →  " + next,
+                    color = LightGuide.ink,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (route.metricsKnown && !platform.equals("Android", true)) {
+                Text(
+                    "Метрика пути и интерфейса  " + route.metric + " + " + route.interfaceMetric + " = " +
+                        (route.metric.toLong() + route.interfaceMetric),
+                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SnapshotRoutes(snapshot: NetworkSnapshot, host: String, details: Boolean, expand: (Boolean) -> Unit) {
+    val report = remember(snapshot, host) { SnapshotPath.inspect(snapshot, host) }
+    val baseline = snapshot.baseline
+    var earlier by remember(snapshot.id, host) { mutableStateOf(false) }
+    if (baseline != null) {
+        InstrumentTabs(
+            listOf(false, true),
+            earlier,
+            { if (it) "Предыдущий" else "Этот снимок" },
+            {
+                earlier = it
+                expand(false)
+            },
+            options = TabOptions(tag = { "snapshot_earlier_" + it }),
+        )
+    }
+    val source = if (earlier && baseline != null) baseline else snapshot
+    val result = if (source == snapshot) report else remember(source, host) { SnapshotPath.inspect(source, host) }
+    val primary = result.rows.filter { it.reason in setOf(PathReason.PREFERRED, PathReason.VISIBLE, PathReason.TIE) }
+    val count = primary.size.takeIf { it > 0 } ?: 1
+    val maximum = if (details) 48 else count.coerceAtMost(3)
+    val time = remember(source.finishedAt) {
+        SimpleDateFormat("d MMM · HH:mm:ss", Locale.forLanguageTag("ru"))
+            .format(Date(source.finishedAt))
+    }
+    Column(
+        Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp).testTag("snapshot_result")
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Text(host + "   ·   " + time, color = LightGuide.muted, style = MaterialTheme.typography.labelMedium)
+        Text(
+            result.note,
+            color = if (result.reliable) LightGuide.phosphor else LightGuide.ink,
+            style = MaterialTheme.typography.bodySmall
+        )
+        result.rows.take(maximum).forEachIndexed { index, item ->
+            PathEvidenceRow(index, item, source.platform)
+        }
+    }
+    if (result.rows.size > count.coerceAtMost(3)) {
+        InstrumentAuxKey({ expand(!details) }, Modifier.fillMaxWidth().testTag("snapshot_alternatives")) {
+            Text(if (details) "Свернуть" else "Другие совпадения · " + (result.rows.size - maximum))
+        }
+        if (details && result.rows.size > maximum) {
+            Text(
+                "Показаны первые " + maximum + " из " + result.rows.size +
+                    ". Остальные записи доступны в таблице.",
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+            )
+        }
+    }
+    Text(
+        "Снимок показывает настройки. Доступность узла не проверялась.",
+        color = LightGuide.muted,
+        style = MaterialTheme.typography.bodySmall
+    )
 }

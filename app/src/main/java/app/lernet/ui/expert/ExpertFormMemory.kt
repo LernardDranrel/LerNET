@@ -35,7 +35,7 @@ internal class ExpertFormMemory(private val owner: CoroutineScope? = null) {
 
     val passwords = mutableMapOf<String, MutableState<String>>()
     val preview = mutableStateOf<Pair<NetworkPolicy, PolicyRoutePreview>?>(null)
-    var simulationInputs: List<Any?>? = null
+    var simulationInputs: SimulationRequest? = null
 
     /**
      * The Android saved-state registry receives only an opaque key. The retained ViewModel can

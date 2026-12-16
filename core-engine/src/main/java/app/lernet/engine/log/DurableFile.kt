@@ -1,10 +1,9 @@
 package app.lernet.engine.log
 
+import app.lernet.config.store.replaceSyncedFile
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 object DurableFile {
     fun write(target: File, text: String) {
@@ -28,11 +27,7 @@ object DurableFile {
 
     @Synchronized
     internal fun replace(temp: File, target: File) {
-        try {
-            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+        replaceSyncedFile(temp.toPath(), target.toPath())
     }
 
     private fun writeSynced(target: File, text: String) {

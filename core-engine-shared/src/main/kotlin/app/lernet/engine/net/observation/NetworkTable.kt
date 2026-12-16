@@ -51,14 +51,36 @@ object NetworkTable {
             ?: connected.firstOrNull { !it.virtual } ?: connected.firstOrNull()
     }
 
-    fun build(snapshot: NetworkSnapshot, adapterId: String? = null): List<NetworkParamSection> {
-        val android = snapshot.isAndroid()
-        val main = if (adapterId == null) preferredAdapter(snapshot) else snapshot.adapters.singleOrNull { it.id == adapterId }
-        val mine = snapshot.defaults().filter { it.adapterId == main?.id }
-        fun source(id: String) = snapshot.sources.firstOrNull { it.id == id }
-        fun field(sourceId: String, name: String) = source(sourceId)?.rows?.singleOrNull { it.id == main?.id }?.fields?.get(name)
-        fun status(id: String) = source(id)?.takeUnless { it.hasReadableContents() }?.availabilityDescription()
-        val connection = buildList {
+    fun build(snapshot: NetworkSnapshot, adapterId: String? = null): List<NetworkParamSection> =
+        Table(snapshot, adapterId).sections()
+
+    private class Table(private val snapshot: NetworkSnapshot, private val adapterId: String?) {
+        private val android = snapshot.isAndroid()
+        private val main = if (adapterId == null) {
+            preferredAdapter(snapshot)
+        } else {
+            snapshot.adapters.singleOrNull { it.id == adapterId }
+        }
+        private val mine = snapshot.defaults().filter { it.adapterId == main?.id }
+
+        private fun source(id: String) = snapshot.sources.firstOrNull { it.id == id }
+
+        private fun field(sourceId: String, name: String) =
+            source(sourceId)?.rows?.singleOrNull { it.id == main?.id }?.fields?.get(name)
+
+        private fun status(id: String) = source(id)?.takeUnless { it.hasReadableContents() }?.availabilityDescription()
+
+        fun sections(): List<NetworkParamSection> = listOf(
+            NetworkParamSection("Подключение", connection()),
+            NetworkParamSection("IP-адреса", addresses()),
+            NetworkParamSection("DNS", dns()),
+            NetworkParamSection("Маршруты", routes()),
+            NetworkParamSection("Прокси", proxy()),
+            NetworkParamSection(if (android) "VPN на устройстве" else "Встроенные VPN Windows", vpn()),
+            NetworkParamSection(if (android) "Wi-Fi и мобильная сеть" else "Wi-Fi", wifi()),
+        ).filter { it.rows.isNotEmpty() }
+
+        private fun connection(): List<NetworkParam> = buildList {
             add(
                 NetworkParam(
                     if (main != null && snapshot.activeId() == main.id) "Сеть LerNET по умолчанию" else "Интерфейс в таблице",
@@ -82,7 +104,8 @@ object NetworkTable {
                 )
             }
         }
-        val addresses = buildList {
+
+        private fun addresses(): List<NetworkParam> = buildList {
             val list = main?.addresses.orEmpty()
             for (v6 in listOf(false, true)) {
                 val family = if (v6) "IPv6" else "IPv4"
@@ -103,7 +126,8 @@ object NetworkTable {
                 add(NetworkParam("MTU", "$mtu байт", if (typical) "1500" else "", unusual = typical && mtu < 1500))
             } ?: add(NetworkParam("MTU", "Не передан", collected = Collected.UNAVAILABLE))
         }
-        val dns = buildList {
+
+        private fun dns(): List<NetworkParam> = buildList {
             val servers = main?.dns.orEmpty().distinct()
             add(
                 NetworkParam(
@@ -113,7 +137,8 @@ object NetworkTable {
             )
             field("dns", "Частный DNS")?.let { add(NetworkParam("Частный DNS", it)) }
         }
-        val routes = buildList {
+
+        private fun routes(): List<NetworkParam> = buildList {
             val incomplete = status("routes") ?: status("interfaces") ?: status("adapters")
             val missing = mine.isEmpty() && incomplete == null && main?.up == true && !main.virtual
             add(
@@ -130,13 +155,15 @@ object NetworkTable {
                 add(NetworkParam("Всего маршрутов в снимке", snapshot.routes.size.toString()))
             }
         }
-        val proxy = buildList {
+
+        private fun proxy(): List<NetworkParam> = buildList {
             field("dns", "Прокси")?.let { value ->
                 val set = !value.startsWith("Не указан")
                 add(NetworkParam("HTTP-прокси сети", value, "Не задан", unusual = set))
             }
         }
-        val vpn = buildList {
+
+        private fun vpn(): List<NetworkParam> = buildList {
             if (android) {
                 val vpn = source("vpn")
                 val rows = vpn?.rows.orEmpty()
@@ -170,40 +197,36 @@ object NetworkTable {
                 }
             }
         }
-        val wlan = source("wlan")
-        val radioRows = wlan?.rows?.filter { it.id == "wifi" || it.id == "cellular" }.orEmpty()
-        val wifi = radioRows.flatMap { row ->
-            row.fields.entries.map { (name, value) ->
-                NetworkParam(
-                    if (radioRows.size > 1) "${row.title} · $name" else name, value,
-                    collected = when {
-                        value.startsWith("Скрыто") -> Collected.HIDDEN
-                        value.startsWith("Не передан") || value.startsWith("Android не сообщил") -> Collected.UNAVAILABLE
-                        else -> Collected.YES
-                    }
-                )
-            }
-        }.ifEmpty {
-            when {
-                wlan != null && !wlan.hasReadableContents() -> listOf(
+
+        private fun wifi(): List<NetworkParam> {
+            val wlan = source("wlan")
+            val radioRows = wlan?.rows?.filter { it.id == "wifi" || it.id == "cellular" }.orEmpty()
+            return radioRows.flatMap { row ->
+                row.fields.entries.map { (name, value) ->
                     NetworkParam(
-                        "Доступ к данным", wlan.availabilityDescription(),
-                        collected = if (wlan.state == SourceState.ACCESS_DENIED) Collected.HIDDEN else Collected.UNAVAILABLE
+                        if (radioRows.size > 1) "${row.title} · $name" else name, value,
+                        collected = when {
+                            value.startsWith("Скрыто") -> Collected.HIDDEN
+                            value.startsWith("Не передан") || value.startsWith("Android не сообщил") -> Collected.UNAVAILABLE
+                            else -> Collected.YES
+                        }
                     )
-                )
-                android && wlan == null -> listOf(NetworkParam("Источник", "Не прочитан в этом снимке", collected = Collected.UNAVAILABLE))
-                else -> emptyList()
+                }
+            }.ifEmpty {
+                when {
+                    wlan != null && !wlan.hasReadableContents() -> listOf(
+                        NetworkParam(
+                            "Доступ к данным", wlan.availabilityDescription(),
+                            collected = if (wlan.state == SourceState.ACCESS_DENIED) Collected.HIDDEN else Collected.UNAVAILABLE
+                        )
+                    )
+                    android && wlan == null -> listOf(
+                        NetworkParam("Источник", "Не прочитан в этом снимке", collected = Collected.UNAVAILABLE)
+                    )
+                    else -> emptyList()
+                }
             }
         }
-        return listOf(
-            NetworkParamSection("Подключение", connection),
-            NetworkParamSection("IP-адреса", addresses),
-            NetworkParamSection("DNS", dns),
-            NetworkParamSection("Маршруты", routes),
-            NetworkParamSection("Прокси", proxy),
-            NetworkParamSection(if (android) "VPN на устройстве" else "Встроенные VPN Windows", vpn),
-            NetworkParamSection(if (android) "Wi-Fi и мобильная сеть" else "Wi-Fi", wifi),
-        ).filter { it.rows.isNotEmpty() }
     }
 
     fun unusualCount(sections: List<NetworkParamSection>): Int = sections.sumOf { section -> section.rows.count { it.unusual } }

@@ -3,6 +3,7 @@ package app.lernet.desktop
 import app.lernet.engine.policy.PolicyControlCapabilities
 import app.lernet.engine.policy.expertNativeFailureExplanation
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -61,43 +62,51 @@ internal class ExpertControlClient(
         connection.setRequestProperty("Authorization", "Bearer $bearerToken")
         connection.setRequestProperty("Accept", "application/json")
         try {
-            if (payload != null) {
-                val bytes = payload.toString().toByteArray(Charsets.UTF_8)
-                require(bytes.size <= MAX_REQUEST_BYTES) { "План маршрутизации превышает лимит управления ядром" }
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                connection.setFixedLengthStreamingMode(bytes.size)
-                connection.outputStream.use { it.write(bytes) }
-            }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val response = stream?.use { input ->
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count == -1) break
-                    check(output.size() <= maxResponseBytes - count) { "Ответ ядра превышает допустимый размер" }
-                    output.write(buffer, 0, count)
-                }
-                output.toString(Charsets.UTF_8.name())
-            }.orEmpty()
-            val objectBody = runCatching { Json.parseToJsonElement(response) as? JsonObject }.getOrNull()
-            if (status !in 200..299) {
-                // Never print raw JSON: an error body can contain private configuration data.
-                val explanation = (objectBody?.get("error") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-                    ?.takeIf { it.length <= 256 && it.none(Char::isISOControl) }
-                    ?.replace(bearerToken, "***")?.let(::expertNativeFailureExplanation)
-                val routeDetails = objectBody?.let(::captureRouteFailureDetails).orEmpty()
-                throw ExpertControlRejectedException(
-                    status, "Ядро отклонило операцию ($status)${explanation?.let { ": $it" }.orEmpty()}$routeDetails",
-                )
-            }
-            return requireNotNull(objectBody) { "Ядро вернуло некорректный ответ управления" }
+            if (payload != null) connection.writePlan(payload)
+            return connection.readReply()
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun HttpURLConnection.writePlan(payload: JsonObject) {
+        val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_REQUEST_BYTES) { "План маршрутизации превышает лимит управления ядром" }
+        requestMethod = "POST"
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        setFixedLengthStreamingMode(bytes.size)
+        outputStream.use { it.write(bytes) }
+    }
+
+    private fun HttpURLConnection.readReply(): JsonObject {
+        val status = responseCode
+        val stream = if (status in 200..299) inputStream else errorStream
+        val response = stream?.use(::boundedText).orEmpty()
+        val objectBody = runCatching { Json.parseToJsonElement(response) as? JsonObject }.getOrNull()
+        if (status !in 200..299) {
+            // Never print raw JSON: an error body can contain private configuration data.
+            val explanation = (objectBody?.get("error") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                ?.takeIf { it.length <= 256 && it.none(Char::isISOControl) }
+                ?.replace(bearerToken, "***")?.let(::expertNativeFailureExplanation)
+            val routeDetails = objectBody?.let(::captureRouteFailureDetails).orEmpty()
+            throw ExpertControlRejectedException(
+                status, "Ядро отклонило операцию ($status)${explanation?.let { ": $it" }.orEmpty()}$routeDetails",
+            )
+        }
+        return requireNotNull(objectBody) { "Ядро вернуло некорректный ответ управления" }
+    }
+
+    private fun boundedText(input: InputStream): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count == -1) break
+            check(output.size() <= maxResponseBytes - count) { "Ответ ядра превышает допустимый размер" }
+            output.write(buffer, 0, count)
+        }
+        return output.toString(Charsets.UTF_8.name())
     }
 
     fun acknowledgement(body: JsonObject): ExpertNativeAck {

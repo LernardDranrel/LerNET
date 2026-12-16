@@ -87,29 +87,7 @@ object EndpointProbe {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(endpoint.server, port), timeoutMs)
                 socket.soTimeout = timeoutMs
-                if (protocol == "TLS") {
-                    val context = SSLContext.getInstance("TLS")
-                    // Probe only: detect a TLS response without changing sing-box certificate checks.
-                    context.init(
-                        null,
-                        arrayOf<TrustManager>(object : X509TrustManager {
-                            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
-                            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
-                        }),
-                        SecureRandom()
-                    )
-                    val sni = endpoint.sni.ifBlank { endpoint.server }
-                    (context.socketFactory.createSocket(socket, endpoint.server, port, false) as SSLSocket).use { ssl ->
-                        ssl.soTimeout = timeoutMs
-                        if (sni.isNotBlank()) {
-                            runCatching { SNIHostName(sni) }.getOrNull()?.let { name ->
-                                ssl.sslParameters = ssl.sslParameters.apply { serverNames = listOf(name) }
-                            }
-                        }
-                        ssl.startHandshake()
-                    }
-                }
+                if (protocol == "TLS") probeHandshake(socket, endpoint.server, port, endpoint.sni, timeoutMs)
             }
             ProbeResult(
                 latencyMs = started.elapsedNow().inWholeMilliseconds.coerceAtLeast(1),
@@ -125,6 +103,28 @@ object EndpointProbe {
         }
     }
 
+    /** Only measures whether the endpoint speaks TLS. No credentials or application data are sent here. */
+    private fun probeHandshake(socket: Socket, server: String, port: Int, sni: String, timeoutMs: Int) {
+        val context = SSLContext.getInstance("TLS")
+        // Probe only: detect a TLS response without changing sing-box certificate checks.
+        context.init(
+            null,
+            arrayOf<TrustManager>(object : X509TrustManager {
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+            }),
+            SecureRandom()
+        )
+        (context.socketFactory.createSocket(socket, server, port, false) as SSLSocket).use { ssl ->
+            ssl.soTimeout = timeoutMs
+            runCatching { SNIHostName(sni.ifBlank { server }) }.getOrNull()?.let { name ->
+                ssl.sslParameters = ssl.sslParameters.apply { serverNames = listOf(name) }
+            }
+            ssl.startHandshake()
+        }
+    }
+
     /** UDP-based configs cannot pass a CONNECT on the local listener. */
     fun isTcp(profile: StoredProfile): Boolean {
         val type = profile.selectedOutbound?.singBoxJson?.let { raw ->
@@ -133,10 +133,7 @@ object EndpointProbe {
         return type !in setOf("hysteria", "hysteria2", "tuic", "wireguard")
     }
 
-    /**
-     * Legacy CONNECT through the running tunnel. Not used for non-active «Проверить» any more
-     * (that only proved the active path). Kept for any remaining call site that still needs it.
-     */
+    /** A CONNECT through the active tunnel verifies that path, independently of a direct server check. */
     fun checkThroughTunnel(profile: StoredProfile, access: LocalProxyAccess, timeoutMs: Int = 15_000): ProbeResult {
         val protocol = protocol(profile)
         val outbound = profile.selectedOutbound ?: return ProbeResult(message = "Нет выбранного сервера")

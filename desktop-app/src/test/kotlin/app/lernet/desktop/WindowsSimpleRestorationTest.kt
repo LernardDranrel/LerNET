@@ -11,13 +11,18 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /** Process doubles never execute the bundled core or touch the host network. */
 class WindowsSimpleRestorationTest {
+    @get:Rule val temporary = TemporaryFolder()
+
     private val saved = StoredState(
         profiles = listOf(StoredProfile("original", "Original", "test", emptyList(), "out")),
         selectedProfileId = "original",
@@ -182,6 +187,42 @@ class WindowsSimpleRestorationTest {
         } finally {
             fake.exit()
             tunnel.stop(waitForExit = true)
+        }
+    }
+
+    @Test
+    fun stopDuringReadinessRemovesOnlyTheExitedChildsConfiguration() = runBlocking {
+        val directory = temporary.newFolder("stop-before-ready").toPath()
+        val created = CountDownLatch(1)
+        val child = FakeProcess(terminateOnDestroy = false)
+        val sentinel = Files.writeString(directory.resolve("other.json"), "different launch")
+        lateinit var active: Path
+        val tunnel = WindowsBoxProcess(
+            directory,
+            { _, file ->
+                active = file
+                created.countDown()
+                child
+            },
+            { _, args -> if (args.first() == "version") WindowsBoxProcess.PINNED_CORE_VERSION else "" },
+            readinessDelayMs = 250,
+        )
+        try {
+            tunnel.start(launch)
+            check(created.await(10, TimeUnit.SECONDS))
+            assertThat(tunnel.stop(waitForExit = true)).isFalse()
+            assertThat(tunnel.state.value.failure).isEqualTo(TunnelFailure.STOP_UNCONFIRMED)
+            assertThat(Files.readString(active)).isEqualTo(launch.config)
+            child.exit()
+            withTimeout(10_000) {
+                tunnel.state.first { it.status == TunnelStatus.STOPPED }
+                while (Files.exists(active)) delay(10)
+            }
+            assertThat(Files.readString(sentinel)).isEqualTo("different launch")
+            assertThat(tunnel.captureRunningLaunch()).isNull()
+        } finally {
+            child.exit()
+            tunnel.close()
         }
     }
 

@@ -126,6 +126,7 @@ class PlatformTextParityTest {
         same("apps_review_hint", SettingsWords.APPS_REVIEW_HINT)
         same("apps_search", SettingsWords.APPS_SEARCH)
         same("apps_all_on", SettingsWords.APPS_ALL_ON)
+        assertEquals(SettingsWords.appsSome(3), strings.getValue("settings_apps_some").replace("%1\$d", "3"))
         same("settings_boot_row", SettingsWords.BOOT)
         same("settings_boot_hint", SettingsWords.BOOT_HINT)
         same("settings_dns_row", SettingsWords.DNS)
@@ -145,6 +146,10 @@ class PlatformTextParityTest {
         same("settings_core_row", SettingsWords.CORE)
         same("settings_copy", SettingsWords.COPY)
         same("settings_copied", SettingsWords.COPIED)
+    }
+
+    @Test
+    fun engineSettingsWordsMatchWindows() {
         same("settings_defaults_scope", SettingsWords.EXPERTS_SCOPE)
         same("settings_auto_apply", SettingsWords.AUTO_APPLY)
         same("settings_dns_section", SettingsWords.DNS_SECTION)
@@ -172,6 +177,10 @@ class PlatformTextParityTest {
         same("settings_key_share_hybrid", SettingsWords.KEY_SHARE_HYBRID)
         same("settings_key_share_classical", SettingsWords.KEY_SHARE_CLASSICAL)
         same("settings_key_share_help", SettingsWords.KEY_SHARE_HELP)
+    }
+
+    @Test
+    fun journalAndLogSettingsWordsMatchWindows() {
         same("settings_journal", SettingsWords.JOURNAL)
         same("settings_journal_help", SettingsWords.JOURNAL_HELP)
         same("settings_journal_limit", SettingsWords.JOURNAL_LIMIT)
@@ -186,7 +195,6 @@ class PlatformTextParityTest {
         same("log_info_help", SettingsWords.LOG_INFO_HELP)
         same("log_debug_help", SettingsWords.LOG_DEBUG_HELP)
         same("log_redact_hint", SettingsWords.LOG_REDACT)
-        assertEquals(SettingsWords.appsSome(3), strings.getValue("settings_apps_some").replace("%1\$d", "3"))
         assertEquals(SettingsWords.journalConfirm(20), strings.getValue("settings_journal_confirm_body").replace("%1\$d", "20"))
     }
 

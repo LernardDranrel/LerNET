@@ -44,27 +44,28 @@ internal fun flowTimestamp(atMs: Long?): String? = atMs?.takeIf { it > 0 }?.let 
         .format(Date(it))
 }
 
-internal fun flowErrorMeaning(code: String): String = when (code) {
-    "timeout" -> "За отведённое время ответ не получен"
-    "name_not_found" -> "DNS сообщил, что такого имени нет"
-    "resolution_failed" -> "Не удалось получить адрес назначения через DNS"
-    "network_error" -> "Сетевая операция завершилась ошибкой"
-    "system_route_unavailable" -> "Windows не нашла прямой путь к этому адресу вне нашего туннеля"
-    "system_route_ipv4_unavailable" -> "Вне туннеля нет доступного маршрута IPv4 к этому адресу"
-    "system_route_ipv6_unavailable" -> "Вне туннеля нет доступного маршрута IPv6 к этому адресу. IPv6 через VPN проверяется отдельно"
-    "system_route_manager_unavailable" -> "Система сейчас не даёт управлять маршрутами"
-    "system_route_snapshot_failed" -> "Не удалось прочитать актуальную таблицу маршрутов Windows"
-    "system_route_bind_failed" -> "Windows не разрешила привязать соединение к выбранному адаптеру"
-    "ingress_not_ready" -> "Туннель ещё не подтвердил готовность своего адаптера"
-    "ingress_ready_timeout" -> "Туннель не подтвердил готовность маршрутизации за отведённое время"
-    "system_route_destination_invalid" -> "Адрес не подходит для выбора системного маршрута"
-    "system_route_changed" -> "Системный путь изменился во время подключения"
-    "interface_binding_invalid" -> "В настройках выхода некорректно указан адаптер"
-    "interface_binding_unavailable" -> "Нужный адаптер сейчас недоступен"
-    "interface_binding_identity_changed" -> "Адаптер больше не соответствует сохранённой привязке"
-    "interface_binding_owned_ingress" -> "Выход указывает на собственный туннель LerNET. Это создало бы петлю"
-    else -> "Причина не определена"
-}
+internal fun flowErrorMeaning(code: String): String = flowErrors[code] ?: "Причина не определена"
+
+private val flowErrors = mapOf(
+    "timeout" to "За отведённое время ответ не получен",
+    "name_not_found" to "DNS сообщил, что такого имени нет",
+    "resolution_failed" to "Не удалось получить адрес назначения через DNS",
+    "network_error" to "Сетевая операция завершилась ошибкой",
+    "system_route_unavailable" to "Windows не нашла прямой путь к этому адресу вне нашего туннеля",
+    "system_route_ipv4_unavailable" to "Вне туннеля нет доступного маршрута IPv4 к этому адресу",
+    "system_route_ipv6_unavailable" to "Вне туннеля нет доступного маршрута IPv6 к этому адресу. IPv6 через VPN проверяется отдельно",
+    "system_route_manager_unavailable" to "Система сейчас не даёт управлять маршрутами",
+    "system_route_snapshot_failed" to "Не удалось прочитать актуальную таблицу маршрутов Windows",
+    "system_route_bind_failed" to "Windows не разрешила привязать соединение к выбранному адаптеру",
+    "ingress_not_ready" to "Туннель ещё не подтвердил готовность своего адаптера",
+    "ingress_ready_timeout" to "Туннель не подтвердил готовность маршрутизации за отведённое время",
+    "system_route_destination_invalid" to "Адрес не подходит для выбора системного маршрута",
+    "system_route_changed" to "Системный путь изменился во время подключения",
+    "interface_binding_invalid" to "В настройках выхода некорректно указан адаптер",
+    "interface_binding_unavailable" to "Нужный адаптер сейчас недоступен",
+    "interface_binding_identity_changed" to "Адаптер больше не соответствует сохранённой привязке",
+    "interface_binding_owned_ingress" to "Выход указывает на собственный туннель LerNET. Это создало бы петлю",
+)
 
 internal fun flowStageMeaning(stage: String): String = when (stage) {
     "dns" -> "Разрешение имени"

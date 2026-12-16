@@ -27,19 +27,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import app.lernet.engine.boost.BoostActivity
 import app.lernet.engine.boost.BoostNetwork
 import app.lernet.engine.boost.BoostPhase
 import app.lernet.engine.boost.BoostProbeIndex
 import app.lernet.engine.boost.BoostServiceReading
-
-internal class BoostCatalogue(
-    val index: BoostProbeIndex,
-    val setup: BoostSetup,
-    val fingerprints: Map<String, String?>,
-    val activity: BoostActivity?,
-    val automaticOnly: Boolean,
-)
 
 @Composable
 internal fun CurrentBoostPath(path: BoostProbeIndex.LivePath?, names: Map<String, String>) {
@@ -79,38 +70,30 @@ internal fun BoostServicesDialog(
     pick: (String, BoostNetwork?) -> Unit,
 ) {
     val index = catalogue.index
-    val setup = catalogue.setup
-    val fingerprints = catalogue.fingerprints
-    val automaticOnly = catalogue.automaticOnly
-    val activity = catalogue.activity
-    var network by remember { mutableStateOf(initialNetwork) }
-    var chooseSource by remember { mutableStateOf(false) }
-    var failures by remember { mutableStateOf(false) }
-    var search by remember { mutableStateOf("") }
+    val filters = remember { ServiceFilters(initialNetwork) }
     val list = rememberLazyListState()
-    if (chooseSource) {
-        ChoiceSheet(
-            "Исходная сеть", listOf("" to "Все сети") + index.networks.map { it.id to it.label },
-            { chooseSource = false }, chosen = network?.id.orEmpty()
-        ) { key ->
-            network = index.networks.firstOrNull { it.id == key }
-            chooseSource = false
+    val automaticOnly = catalogue.automaticOnly
+    if (filters.chooseSource) {
+        BoostNetworkPicker(index.networks, filters.network, { filters.chooseSource = false }) {
+            filters.network = it
+            filters.chooseSource = false
         }
         return
     }
-    val source = index.networks.firstOrNull { it.id == network?.id } ?: network
-    val paths = remember(index, activity, source?.id) { index.livePaths(activity, source?.id) }
-    val allRows = remember(index, source, setup.members, fingerprints) { index.services(source?.id, setup.members, fingerprints) }
+    val source = index.networks.firstOrNull { it.id == filters.network?.id } ?: filters.network
+    val paths = remember(index, catalogue.activity, source?.id) { index.livePaths(catalogue.activity, source?.id) }
+    val allRows = remember(index, source, catalogue.setup.members, catalogue.fingerprints) {
+        index.services(source?.id, catalogue.setup.members, catalogue.fingerprints)
+    }
     val rows = if (automaticOnly) allRows.filter { paths[it.key]?.automatic == true } else allRows
     val failed = rows.count { it.hasFailures }
-    val visible = remember(rows, failures, search) {
-        val query = search.trim()
-        rows.filter { (!failures || it.hasFailures) && it.label.contains(query, ignoreCase = true) }
-    }
+    val search = filters.search
+    val failures = filters.failures
+    val visible = remember(rows, failures, search) { filters.visible(rows) }
     LaunchedEffect(search, failures, source?.id) { list.scrollToItem(0) }
     val filter: @Composable () -> Unit = {
         InstrumentSearch(
-            search, { search = it }, if (automaticOnly) "Найти домен" else "Найти сервис",
+            search, { filters.search = it }, if (automaticOnly) "Найти домен" else "Найти сервис",
             Modifier.fillMaxWidth(), inputModifier = Modifier.testTag("choice_search")
         )
     }
@@ -127,38 +110,10 @@ internal fun BoostServicesDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (searchable && !fixed) item("search") { filter() }
-                    item("scope") {
-                        Text("HTTPS · последние 24 часа", style = MaterialTheme.typography.labelMedium, color = LightGuide.muted)
-                        if (!automaticOnly && (index.networks.size > 1 || source != null)) {
-                            InstrumentAuxKey(
-                                { chooseSource = true },
-                                Modifier.fillMaxWidth().testTag("boost_services_network")
-                            ) {
-                                Text(source?.label ?: "Все сети")
-                            }
-                        }
-                        if (failed > 0 || failures) {
-                            InstrumentCheckLine(
-                                "Только со сбоями · $failed", failures,
-                                modifier = Modifier.testTag("boost_services_failures")
-                            ) { failures = it }
-                        }
-                    }
-                    if (visible.isEmpty()) {
-                        item("none") {
-                            Text(
-                                when {
-                                    search.isNotBlank() -> "Совпадений нет"
-                                    failures -> "Здесь нет сервисов со сбоями."
-                                    automaticOnly -> "В текущем подключении нет найденных доменов."
-                                    else -> "Нет сервисов."
-                                },
-                                style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted
-                            )
-                        }
-                    }
+                    item("scope") { filters.Scope(catalogue, source, failed) }
+                    if (visible.isEmpty()) item("none") { filters.Empty(automaticOnly) }
                     items(visible, key = { it.key }) { row ->
-                        ServiceKey(row, row.key == chosen, paths[row.key], setup.names) { pick(row.key, source) }
+                        ServiceKey(row, row.key == chosen, paths[row.key], catalogue.setup.names) { pick(row.key, source) }
                     }
                     if (visible.any { it.mostReplies != null }) {
                         item("basis") {
@@ -174,6 +129,63 @@ internal fun BoostServicesDialog(
     }, confirmButton = {
         InstrumentAuxKey(close, Modifier.testTag("boost_services_back")) { Text("Назад") }
     })
+}
+
+@Composable
+internal fun BoostNetworkPicker(
+    networks: List<BoostNetwork>,
+    selected: BoostNetwork?,
+    close: () -> Unit,
+    select: (BoostNetwork?) -> Unit,
+) {
+    ChoiceSheet(
+        "Исходная сеть", listOf("" to "Все сети") + networks.map { it.id to it.label },
+        close, chosen = selected?.id.orEmpty()
+    ) { key -> select(networks.firstOrNull { it.id == key }) }
+}
+
+private class ServiceFilters(initial: BoostNetwork?) {
+    var network by mutableStateOf(initial)
+    var chooseSource by mutableStateOf(false)
+    var failures by mutableStateOf(false)
+    var search by mutableStateOf("")
+
+    fun visible(rows: List<BoostServiceReading>): List<BoostServiceReading> {
+        val query = search.trim()
+        return rows.filter { (!failures || it.hasFailures) && it.label.contains(query, ignoreCase = true) }
+    }
+}
+
+@Composable
+private fun ServiceFilters.Scope(catalogue: BoostCatalogue, source: BoostNetwork?, failed: Int) {
+    Text("HTTPS · последние 24 часа", style = MaterialTheme.typography.labelMedium, color = LightGuide.muted)
+    if (!catalogue.automaticOnly && (catalogue.index.networks.size > 1 || source != null)) {
+        InstrumentAuxKey(
+            { chooseSource = true },
+            Modifier.fillMaxWidth().testTag("boost_services_network")
+        ) {
+            Text(source?.label ?: "Все сети")
+        }
+    }
+    if (failed > 0 || failures) {
+        InstrumentCheckLine(
+            "Только со сбоями · $failed", failures,
+            modifier = Modifier.testTag("boost_services_failures")
+        ) { failures = it }
+    }
+}
+
+@Composable
+private fun ServiceFilters.Empty(automaticOnly: Boolean) {
+    Text(
+        when {
+            search.isNotBlank() -> "Совпадений нет"
+            failures -> "Здесь нет сервисов со сбоями."
+            automaticOnly -> "В текущем подключении нет найденных доменов."
+            else -> "Нет сервисов."
+        },
+        style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted
+    )
 }
 
 @Composable

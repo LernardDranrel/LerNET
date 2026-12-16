@@ -27,6 +27,7 @@ import java.nio.file.Path
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,48 +65,19 @@ internal fun LibraryProtectionDialog(
     recover: (GuardReading) -> Unit,
     close: () -> Unit,
 ) {
-    var reading by remember { mutableStateOf<GuardReading?>(null) }
-    var checked by remember { mutableStateOf("") }
-    var checking by remember { mutableStateOf(false) }
-    var changing by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    var confirmation by remember { mutableStateOf<GuardReading?>(null) }
+    val session = remember { GuardReview() }
     val scope = rememberCoroutineScope()
-    fun refresh(approved: GuardReading? = null) {
-        if (checking || changing) return
-        checking = approved == null
-        changing = approved != null
-        failure = null
-        reading = null
-        scope.launch {
-            try {
-                if (approved != null) {
-                    try {
-                        withContext(Dispatchers.IO) { recover(approved) }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        failure = UserText.withReason("Не удалось снять защиту", error)
-                    }
-                }
-                reading = withContext(Dispatchers.IO) { inspect() }
-                checked = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (failure == null) failure = "Не удалось прочитать состояние защиты Windows."
-            } finally {
-                checking = false
-                changing = false
-            }
-        }
-    }
+    fun refresh(approved: GuardReading? = null) = session.refresh(scope, approved, inspect, recover)
+    val checking = session.checking
+    val changing = session.changing
+    val checked = session.checked
+    val failure = session.failure
     LaunchedEffect(Unit) { refresh() }
-    val visible = reading
+    val visible = session.reading
     val current = visible?.present(ExpertProtection(), checked)
     val canRestore = administrator && visible?.report != null && current?.canRecover == true
     val idle = !checking && !changing
-    val request = confirmation
+    val request = session.confirmation
     if (request != null) {
         ExpertConfirm(
             "Снять защиту Windows?",
@@ -113,9 +85,9 @@ internal fun LibraryProtectionDialog(
                 "Это затронет и другие версии LerNET. Автоматический запуск последнего туннеля Эксперта будет отменён. " +
                 "Файлы библиотеки останутся без изменений.",
             "Снять защиту", {
-                confirmation = null
+                session.confirmation = null
                 refresh(request)
-            }, { confirmation = null },
+            }, { session.confirmation = null },
         )
         return
     }
@@ -141,7 +113,7 @@ internal fun LibraryProtectionDialog(
                 }
                 if (canRestore) {
                     InstrumentKey(
-                        { confirmation = visible }, Modifier.fillMaxWidth().testTag("recovery_guard_restore"),
+                        { session.confirmation = visible }, Modifier.fillMaxWidth().testTag("recovery_guard_restore"),
                         enabled = idle
                     ) { Text("Снять защиту…") }
                 }
@@ -155,3 +127,49 @@ internal fun LibraryProtectionDialog(
         },
     )
 }
+
+private class GuardReview {
+    var reading by mutableStateOf<GuardReading?>(null)
+    var checked by mutableStateOf("")
+    var checking by mutableStateOf(false)
+    var changing by mutableStateOf(false)
+    var failure by mutableStateOf<String?>(null)
+    var confirmation by mutableStateOf<GuardReading?>(null)
+
+    fun refresh(
+        scope: CoroutineScope,
+        approved: GuardReading?,
+        inspect: () -> GuardReading,
+        recover: (GuardReading) -> Unit,
+    ) {
+        if (checking || changing) return
+        checking = approved == null
+        changing = approved != null
+        failure = null
+        reading = null
+        scope.launch {
+            try {
+                if (approved != null) failure = tryGuardRecovery(approved, recover)
+                reading = withContext(Dispatchers.IO) { inspect() }
+                checked = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (failure == null) failure = "Не удалось прочитать состояние защиты Windows."
+            } finally {
+                checking = false
+                changing = false
+            }
+        }
+    }
+}
+
+private suspend fun tryGuardRecovery(approved: GuardReading, recover: (GuardReading) -> Unit): String? =
+    try {
+        withContext(Dispatchers.IO) { recover(approved) }
+        null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        UserText.withReason("Не удалось снять защиту", error)
+    }

@@ -75,38 +75,55 @@ internal class DesktopInstance private constructor(
                 .take(16).joinToString("") { "%02x".format(it) }
             val directory = Files.createDirectories(root.resolve(key))
             val channel = FileChannel.open(directory.resolve("instance.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
-            var request: Path? = null
+            val activation = ActivationRequest(directory, allowForeground)
             var transferred = false
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
             try {
                 while (true) {
-                    val lock = try {
-                        channel.tryLock()
-                    } catch (_: OverlappingFileLockException) {
-                        null
-                    }
+                    val lock = channel.tryAcquire()
                     if (lock != null) {
                         val instance = DesktopInstance(directory, channel, lock)
                         transferred = true
                         return instance
                     }
-                    val owner = runCatching { Files.readString(directory.resolve("pid")).toLongOrNull() }.getOrNull()
-                    if (previousPid == null || previousPid != owner) {
-                        if (background) return null
-                        if (request == null && owner != null) {
-                            allowForeground(owner)
-                            request = Files.createFile(directory.resolve("${UUID.randomUUID()}.open"))
-                        } else if (request != null && !Files.exists(request)) {
-                            return null
-                        }
-                    }
+                    if (activation.canExit(previousPid, background)) return null
                     check(System.nanoTime() < deadline) { "Окно LerNET этой версии не ответило за 30 секунд." }
                     Thread.sleep(35)
                 }
             } finally {
                 if (!transferred) channel.close()
-                request?.let { Files.deleteIfExists(it) }
+                activation.close()
             }
+        }
+
+        private fun FileChannel.tryAcquire(): FileLock? = try {
+            tryLock()
+        } catch (_: OverlappingFileLockException) {
+            null
+        }
+    }
+
+    private class ActivationRequest(private val directory: Path, private val allowForeground: (Long) -> Unit) : AutoCloseable {
+        private var pending: Path? = null
+
+        fun canExit(previousPid: Long?, background: Boolean): Boolean {
+            val owner = runCatching { Files.readString(directory.resolve("pid")).toLongOrNull() }.getOrNull()
+            val request = pending
+            return when {
+                previousPid != null && previousPid == owner -> false
+                background -> true
+                request != null -> !Files.exists(request)
+                owner == null -> false
+                else -> {
+                    allowForeground(owner)
+                    pending = Files.createFile(directory.resolve("${UUID.randomUUID()}.open"))
+                    false
+                }
+            }
+        }
+
+        override fun close() {
+            pending?.let { Files.deleteIfExists(it) }
         }
     }
 }

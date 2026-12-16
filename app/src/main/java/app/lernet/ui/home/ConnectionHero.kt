@@ -15,77 +15,88 @@ import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.VpnTone
 import app.lernet.ui.controls.ConnectionConsole
 import app.lernet.ui.controls.ConnectionPowerButton
-import app.lernet.ui.controls.ConsoleLink
+import app.lernet.ui.controls.ConsolePower
+import app.lernet.ui.controls.ConsoleReading
+import app.lernet.ui.controls.ConsoleSource
 import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.PowerReading
 import app.lernet.ui.controls.sessionElapsed
 import app.lernet.ui.motion.rememberReduceMotion
 
 @Composable
 internal fun ConnectionHero(
-    vpn: VpnStatus,
-    status: String,
+    reading: HeroReading,
     enabled: Boolean,
     onToggle: () -> Unit,
-    // Holding and failure already offer the action next to their explanation.
     showAction: Boolean = true,
-    runningSinceEpochMs: Long? = null,
-    connectionHint: String? = null,
-    link: ConsoleLink? = null,
     meter: (@Composable () -> Unit)? = null,
     sourceControl: (@Composable (Modifier) -> Unit)? = null,
-    delayed: Boolean = false,
     source: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val signal = if (delayed && vpn == VpnStatus.ONLINE) {
-        LightGuide.hold
-    } else {
-        when (vpn.tone) {
-            VpnTone.OFF -> LightGuide.muted
-            VpnTone.PROGRESS -> LightGuide.accent
-            VpnTone.WARNING -> LightGuide.hold
-            VpnTone.GOOD -> LightGuide.success
-            VpnTone.BAD -> LightGuide.problem
-        }
-    }
-    val action = when (vpn.action) {
+    val signal = reading.vpn.signal(reading.delayed)
+    val action = when (reading.vpn.action) {
         VpnAction.CONNECT -> stringResource(R.string.connect)
         VpnAction.DISCONNECT -> stringResource(R.string.disconnect)
-        VpnAction.WAIT -> vpn.text
+        VpnAction.WAIT -> reading.vpn.text
     }
     var lockedUntil by remember { mutableLongStateOf(0L) }
-    val hint = connectionHint ?: when {
-        vpn == VpnStatus.WAITING_NETWORK -> "Ждём восстановления сети"
-        vpn == VpnStatus.ONLINE -> "Туннель активен"
-        vpn.action == VpnAction.WAIT || !showAction -> null
-        !enabled -> stringResource(R.string.home_choose_before_connect)
-        vpn == VpnStatus.OFF -> "Кассета установлена"
-        else -> null
-    }
+    val hint = reading.hint(enabled, showAction)
     ConnectionConsole(
-        status, hint,
-        if (vpn == VpnStatus.OFF) scheme.onSurface else signal, source = source,
-        link = link,
-        meter = meter, sourceControl = sourceControl,
-        actionLabel = action.takeIf { enabled && showAction && vpn.action != VpnAction.WAIT },
-        elapsed = sessionElapsed(runningSinceEpochMs), power = { diameter ->
-            ConnectionPowerButton(
-                action = action,
-                status = status,
-                signal = signal,
-                lit = vpn != VpnStatus.OFF,
-                pending = vpn.isAwaitingResult,
-                enabled = enabled,
-                diameter = diameter,
-                reducedMotion = rememberReduceMotion(),
-                onClick = {
-                    val now = SystemClock.uptimeMillis()
-                    if (now >= lockedUntil) {
-                        lockedUntil = now + 320
-                        onToggle()
-                    }
-                },
-            )
-        }
+        ConsoleReading(
+            status = reading.status,
+            hint = hint,
+            signal = if (reading.vpn == VpnStatus.OFF) scheme.onSurface else signal,
+            elapsed = sessionElapsed(reading.runningSinceEpochMs),
+            link = reading.link,
+        ),
+        controls = ConsolePower(
+            power = { diameter ->
+                ConnectionPowerButton(
+                    PowerReading(
+                        action = action,
+                        status = reading.status,
+                        signal = signal,
+                        lit = reading.vpn != VpnStatus.OFF,
+                        pending = reading.vpn.isAwaitingResult,
+                    ),
+                    enabled = enabled,
+                    diameter = diameter,
+                    reducedMotion = rememberReduceMotion(),
+                    onClick = {
+                        val now = SystemClock.uptimeMillis()
+                        if (now >= lockedUntil) {
+                            lockedUntil = now + 320
+                            onToggle()
+                        }
+                    },
+                )
+            },
+            actionLabel = action.takeIf { enabled && showAction && reading.vpn.action != VpnAction.WAIT },
+            meter = meter,
+        ),
+        slot = ConsoleSource(source = source, sourceControl = sourceControl),
     )
+}
+
+private fun VpnStatus.signal(delayed: Boolean) = if (delayed && this == VpnStatus.ONLINE) {
+    LightGuide.hold
+} else {
+    when (tone) {
+        VpnTone.OFF -> LightGuide.muted
+        VpnTone.PROGRESS -> LightGuide.accent
+        VpnTone.WARNING -> LightGuide.hold
+        VpnTone.GOOD -> LightGuide.success
+        VpnTone.BAD -> LightGuide.problem
+    }
+}
+
+@Composable
+private fun HeroReading.hint(enabled: Boolean, showAction: Boolean): String? = connectionHint ?: when {
+    vpn == VpnStatus.WAITING_NETWORK -> "Ждём восстановления сети"
+    vpn == VpnStatus.ONLINE -> "Туннель активен"
+    vpn.action == VpnAction.WAIT || !showAction -> null
+    !enabled -> stringResource(R.string.home_choose_before_connect)
+    vpn == VpnStatus.OFF -> "Кассета установлена"
+    else -> null
 }

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -52,23 +53,13 @@ class TransportDefaultsTest {
                         settings = AppSettings(engineDefaults = defaults.value, defaultDnsPolicy = dnsPolicy.value)
                     ),
                     { intent ->
-                        val d = defaults.value
-                        defaults.value = when (intent) {
-                            is SettingsIntent.SetXmuxSingleChannel -> d.copy(
-                                xmuxChannels =
-                                if (intent.enabled) XhttpMode.SINGLE_CHANNEL else XhttpMode.DEFAULT_CHANNELS
-                            )
-                            is SettingsIntent.SetTlsRecordFragment -> d.copy(tlsRecordFragment = intent.enabled)
-                            is SettingsIntent.SetRealityKeyShare -> d.copy(realityKeyShare = intent.value.storage)
-                            is SettingsIntent.SetDefaultDnsPolicy -> {
-                                dnsPolicy.value = intent.value
-                                d
-                            }
-                            is SettingsIntent.SetTunMtu -> d.copy(tunMtu = intent.value)
-                            is SettingsIntent.SetDirectDnsServer -> d.copy(directDnsServer = intent.value)
+                        when (intent) {
+                            is SettingsIntent.EngineEdit -> defaults.value = intent.applyTo(defaults.value)
+                            is SettingsIntent.SetDefaultDnsPolicy -> dnsPolicy.value = intent.value
                             else -> error("Unexpected settings command")
                         }
-                    }, onBack = {}, onShareLogs = {}
+                    },
+                    navigation = SettingsNavigation(onBack = {}, onShareLogs = {}),
                 )
             }
         }
@@ -80,34 +71,13 @@ class TransportDefaultsTest {
         second.assertIsOff()
         val top = first.fetchSemanticsNode().boundsInWindow
         val bottom = second.fetchSemanticsNode().boundsInWindow
-        fun photograph(state: String) {
-            rule.mainClock.advanceTimeBy(300)
-            rule.waitForIdle()
-            rule.runOnIdle {
-                val view = rule.activity.window.decorView
-                val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                view.draw(Canvas(image))
-                recordFrame("android-transport-$state.png", view)
-                val rows = Bitmap.createBitmap(
-                    image, top.left.roundToInt(), top.top.roundToInt(),
-                    top.width.roundToInt(), (bottom.bottom - top.top).roundToInt()
-                )
-                for ((name, bitmap) in listOf("transport" to image, "switch" to rows)) {
-                    val target = File("build/reports/ui/android-$name-$state.png")
-                    target.parentFile?.mkdirs()
-                    target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }
-                rows.recycle()
-                image.recycle()
-            }
-        }
-        photograph("off")
+        photograph("off", top, bottom)
         first.performClick().assertIsOn()
         second.assertIsOff().performClick().assertIsOn()
         first.assertIsOn()
         assertEquals(top, first.fetchSemanticsNode().boundsInWindow)
         assertEquals(bottom, second.fetchSemanticsNode().boundsInWindow)
-        photograph("on")
+        photograph("on", top, bottom)
         rule.onNodeWithTag("settings_reality_key_share").performClick()
         rule.onNodeWithText("Классический").performClick()
         first.performClick().assertIsOff()
@@ -132,6 +102,28 @@ class TransportDefaultsTest {
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.onNodeWithTag("settings_open_defaults").assertExists()
         assertEquals(EngineDefaults().tunMtu + 1, defaults.value.tunMtu)
+    }
+
+    private fun photograph(state: String, top: Rect, bottom: Rect) {
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        rule.runOnIdle {
+            val view = rule.activity.window.decorView
+            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(image))
+            recordFrame("android-transport-$state.png", view)
+            val rows = Bitmap.createBitmap(
+                image, top.left.roundToInt(), top.top.roundToInt(),
+                top.width.roundToInt(), (bottom.bottom - top.top).roundToInt()
+            )
+            for ((name, bitmap) in listOf("transport" to image, "switch" to rows)) {
+                val target = File("build/reports/ui/android-$name-$state.png")
+                target.parentFile?.mkdirs()
+                target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            rows.recycle()
+            image.recycle()
+        }
     }
 
     @Test fun quickSuccessiveChangesKeepTheOtherDelaysAndRejectUntrustedControlUrls() = runBlocking {

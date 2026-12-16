@@ -86,6 +86,22 @@ data class BoostService(
             others: List<BoostService> = emptyList(),
             defaultName: Boolean = true,
         ): BoostServiceReview {
+            val parsed = reviewDomains(domains)
+            if (parsed.problem != null) return parsed
+            val hosts = parsed.hosts
+            val label = name.trim().ifEmpty { if (defaultName) hosts.first() else "" }
+            return when {
+                others.any { it.id != id && it.domains.any(hosts::contains) } ->
+                    BoostServiceReview(problem = BoostInputProblem.DUPLICATE, hosts = hosts)
+                !validLabel(label) || !validLabel(id) ->
+                    BoostServiceReview(problem = BoostInputProblem.NAME, hosts = hosts)
+                else -> reviewAddress(id, label, hosts, probeUrl.trim().ifEmpty { "https://${hosts.first()}/" })
+            }
+        }
+
+        private fun validLabel(value: String) = value.isNotBlank() && value.length <= 80 && value.none(Char::isISOControl)
+
+        private fun reviewDomains(domains: String): BoostServiceReview {
             if (domains.length > 4096) return BoostServiceReview(problem = BoostInputProblem.TOO_LONG)
             val hosts = linkedSetOf<String>()
             for (part in domains.split(Regex("[\\s,]+"))) {
@@ -97,36 +113,32 @@ data class BoostService(
                 hosts += host
                 if (hosts.size > 24) return BoostServiceReview(problem = BoostInputProblem.TOO_MANY)
             }
-            val list = hosts.toList()
-            fun issue(problem: BoostInputProblem) = BoostServiceReview(problem = problem, hosts = list)
-            if (hosts.isEmpty()) return issue(BoostInputProblem.REQUIRED)
-            if (others.any { other -> other.id != id && other.domains.any(hosts::contains) }) {
-                return issue(BoostInputProblem.DUPLICATE)
-            }
-            val label = name.trim().ifEmpty { if (defaultName) hosts.first() else "" }
-            if (label.isEmpty() ||
-                label.length > 80 ||
-                label.any(Char::isISOControl) ||
-                id.isBlank() ||
-                id.length > 80 ||
-                id.any(Char::isISOControl)
-            ) {
-                return issue(BoostInputProblem.NAME)
-            }
-            val url = probeUrl.trim().ifEmpty { "https://${hosts.first()}/" }
+            return BoostServiceReview(
+                hosts = hosts.toList(),
+                problem = if (hosts.isEmpty()) BoostInputProblem.REQUIRED else null
+            )
+        }
+
+        private fun reviewAddress(id: String, label: String, hosts: List<String>, url: String): BoostServiceReview {
+            fun issue(problem: BoostInputProblem) = BoostServiceReview(problem = problem, hosts = hosts)
             if (url.length > 512) return issue(BoostInputProblem.ADDRESS_SIZE)
-            val uri = runCatching { URI(url) }.getOrNull() ?: return issue(BoostInputProblem.ADDRESS)
-            if (!uri.scheme.equals("https", true) || uri.rawQuery != null || uri.rawFragment != null) {
-                return issue(BoostInputProblem.ADDRESS)
-            }
-            val host = authorityHost(uri) ?: return issue(BoostInputProblem.ADDRESS)
+            val uri = runCatching { URI(url) }.getOrNull()
+            val host = uri?.takeIf(::isProbe)?.let(::authorityHost) ?: return issue(BoostInputProblem.ADDRESS)
             if (hosts.none { host == it || host.endsWith(".$it") }) return issue(BoostInputProblem.FOREIGN)
-            val path = runCatching { URI(uri.toASCIIString()).rawPath.ifEmpty { "/" } }
-                .getOrNull() ?: return issue(BoostInputProblem.ADDRESS)
+            val address = probeAddress(uri, host)
+            return when {
+                address == null -> issue(BoostInputProblem.ADDRESS)
+                address.length > 512 -> issue(BoostInputProblem.ADDRESS_SIZE)
+                else -> BoostServiceReview(BoostService(id, label, hosts, address), hosts = hosts)
+            }
+        }
+
+        private fun isProbe(uri: URI) = uri.scheme.equals("https", true) && uri.rawQuery == null && uri.rawFragment == null
+
+        private fun probeAddress(uri: URI, host: String): String? {
+            val path = runCatching { URI(uri.toASCIIString()).rawPath.ifEmpty { "/" } }.getOrNull() ?: return null
             val authority = host + if (uri.rawAuthority.endsWith(":443")) ":443" else ""
-            val address = "https://$authority$path"
-            if (address.length > 512) return issue(BoostInputProblem.ADDRESS_SIZE)
-            return BoostServiceReview(BoostService(id, label, list, address), hosts = list)
+            return "https://$authority$path"
         }
 
         // java.net.URI.host is null for a Unicode hostname, including its user/port accessors.

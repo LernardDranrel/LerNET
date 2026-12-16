@@ -117,8 +117,13 @@ object NetworkReportFile {
         ) {
             throw Invalid(Problem.SIZE)
         }
+        validateSources(s.sources)
+        require(s.sources.isNotEmpty() || s.findings.isNotEmpty() || s.diagnosticLog.isNotEmpty())
+    }
+
+    private fun validateSources(sources: List<ObservationSource>) {
         val seen = hashSetOf<String>()
-        for (source in s.sources) {
+        for (source in sources) {
             require(source.id.length in 1..128 && seen.add(source.id) && source.title.length <= 512)
             require(source.rows.all { it.fields.size <= 256 && it.title.length <= 16_384 })
             // Empty Windows event channels still carry one metadata row per channel.
@@ -129,7 +134,6 @@ object NetworkReportFile {
                     source.rows.all { it.id.startsWith("channel:") }
             )
         }
-        require(s.sources.isNotEmpty() || s.findings.isNotEmpty() || s.diagnosticLog.isNotEmpty())
     }
 
     private class CheckedBuffer : ByteArrayOutputStream(16 * 1024) {

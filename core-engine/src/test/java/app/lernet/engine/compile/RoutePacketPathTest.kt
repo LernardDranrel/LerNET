@@ -27,7 +27,7 @@ class RoutePacketPathTest {
             CompiledRoute(rules = emptyList(), finalAction = RouteAction.PROXY, errors = emptyList()),
             RunMode.FULL_VPN,
             "info",
-            dnsPolicy = DnsPolicy.UNDERLAY,
+            dns = ProfileDns(policy = DnsPolicy.UNDERLAY),
         )
         val root = json.parseToJsonElement(assembled.json).jsonObject
         assertThat(DnsDependency.dangling(root)).isEmpty()

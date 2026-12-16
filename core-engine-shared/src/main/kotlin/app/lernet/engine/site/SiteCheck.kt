@@ -230,15 +230,13 @@ class SiteCheck(
     }
 
     fun start(displayed: SiteCheckState = state.value) {
-        if (active != null) return
         val snapshot = state.value
         // A release from the previous frame must not authorize requests for different sockets.
-        if (snapshot != displayed || snapshot.session !== displayed.session) return
+        if (active != null || snapshot != displayed || snapshot.session !== displayed.session) return
         val session = snapshot.session ?: return
         val address = snapshot.address ?: return
-        if (snapshot.pastMeasurement || snapshot.restriction != null) return
         val exits = listOfNotNull(session.primary, snapshot.reserve)
-        if (exits.any { !session.current(it.id) }) return
+        if (snapshot.pastMeasurement || snapshot.restriction != null || exits.any { !session.current(it.id) }) return
         val turn = ++epoch
         val measurement = SiteMeasurement(address, session.context, exits, startedAtMs = now())
         mutable.value = snapshot.copy(measured = measurement)

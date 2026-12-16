@@ -43,11 +43,7 @@ fun ConnectionNetworkEditor(value: ConnectionNetworkSelector?, onChange: (Connec
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         NetworkFields(value ?: ConnectionNetworkSelector(""), inventory, onChange)
         val current = inventory.current.asSelector()
-        val identified = current.ssid.isNotEmpty() ||
-            current.adapter.isNotEmpty() ||
-            current.profile.isNotEmpty() ||
-            current.subscription.isNotEmpty() ||
-            current.simSlot != null
+        val identified = current.hasIdentity()
         val sameTransport = value == null || value.transport == current.transport
         if (identified && sameTransport && current.valid() && current != value) {
             InstrumentAuxKey({ onChange(current) }, Modifier.fillMaxWidth().testTag("network_use_current")) {
@@ -59,14 +55,25 @@ fun ConnectionNetworkEditor(value: ConnectionNetworkSelector?, onChange: (Connec
                 Text("Выбрать текущее подключение · $description", Modifier.testTag("network_current_label"))
             }
         }
-        val accessHint = inventory.accessHints[value?.transport]
-        val hint = accessHint ?: inventory.identityHint.takeIf { sameTransport }.orEmpty()
-        if (hint.isNotBlank()) {
-            NetworkHint(hint)
-            if (accessHint != null && value != null) {
-                LocalRequestConnectionNetworkAccess.current?.let { request ->
-                    InstrumentAuxKey({ request(value.transport) }, Modifier.fillMaxWidth()) { Text("Доступ к сведениям о сети") }
-                }
+        ConnectionAccess(inventory, value, sameTransport)
+    }
+}
+
+private fun ConnectionNetworkSelector.hasIdentity(): Boolean {
+    val wired = adapter.isNotEmpty() || profile.isNotEmpty()
+    val mobile = subscription.isNotEmpty() || simSlot != null
+    return ssid.isNotEmpty() || wired || mobile
+}
+
+@Composable
+private fun ConnectionAccess(inventory: ConnectionNetworkInventory, value: ConnectionNetworkSelector?, sameTransport: Boolean) {
+    val accessHint = inventory.accessHints[value?.transport]
+    val hint = accessHint ?: inventory.identityHint.takeIf { sameTransport }.orEmpty()
+    if (hint.isNotBlank()) {
+        NetworkHint(hint)
+        if (accessHint != null && value != null) {
+            LocalRequestConnectionNetworkAccess.current?.let { request ->
+                InstrumentAuxKey({ request(value.transport) }, Modifier.fillMaxWidth()) { Text("Доступ к сведениям о сети") }
             }
         }
     }
@@ -96,53 +103,76 @@ private fun NetworkFields(
         }, { if (it == UNSPECIFIED) clear() else onChange(ConnectionNetworkSelector(it)) }, "network_transport"
     )
     when (value.transport) {
-        "wifi" -> {
-            InstrumentField(
-                value.ssid, { onChange(value.copy(ssid = it)) },
-                Modifier.fillMaxWidth().testTag("network_ssid"), singleLine = true,
-                label = { Text("Имя сети Wi-Fi (SSID)") },
-                placeholder = { Text(if (simulation) "Имя неизвестно" else "Любая сеть Wi-Fi") },
-                isError = !value.valid()
-            )
-            val bytes = value.ssid.toByteArray(Charsets.UTF_8).size
-            NetworkHint(
-                when {
-                    !value.valid() -> "Имя Wi-Fi занимает $bytes из 32 байт. Убери лишние байты и управляющие символы."
-                    simulation -> "Пустое имя моделирует скрытый или недоступный SSID."
-                    else -> "Регистр важен. У разных точек доступа может быть одно имя."
-                }
-            )
+        "wifi" -> WirelessFields(value, simulation, onChange)
+        "ethernet" -> EthernetFields(value, inventory, simulation, onChange)
+        "cellular" -> CellularFields(value, inventory, simulation, onChange)
+    }
+}
+
+@Composable
+private fun WirelessFields(value: ConnectionNetworkSelector, simulation: Boolean, onChange: (ConnectionNetworkSelector) -> Unit) {
+    InstrumentField(
+        value.ssid,
+        { onChange(value.copy(ssid = it)) },
+        Modifier.fillMaxWidth().testTag("network_ssid"),
+        input = FieldInput(singleLine = true),
+        content = FieldContent(
+            label = { Text("Имя сети Wi-Fi (SSID)") },
+            placeholder = { Text(if (simulation) "Имя неизвестно" else "Любая сеть Wi-Fi") },
+        ),
+        feedback = FieldFeedback(isError = !value.valid()),
+    )
+    val bytes = value.ssid.toByteArray(Charsets.UTF_8).size
+    NetworkHint(
+        when {
+            !value.valid() -> "Имя Wi-Fi занимает $bytes из 32 байт. Убери лишние байты и управляющие символы."
+            simulation -> "Пустое имя моделирует скрытый или недоступный SSID."
+            else -> "Регистр важен. У разных точек доступа может быть одно имя."
         }
-        "ethernet" -> {
-            NetworkIdentity(
-                "Сетевой адаптер", if (simulation) "Неизвестен" else "Любой адаптер", value.adapter,
-                value.adapterName, inventory.adapters, "network_adapter"
-            ) { id, label ->
-                onChange(value.copy(adapter = id, adapterName = label))
-            }
-            NetworkIdentity(
-                "Профиль сети Windows", if (simulation) "Неизвестен" else "Любой профиль", value.profile,
-                value.profileName, inventory.profiles, "network_profile"
-            ) { id, label ->
-                onChange(value.copy(profile = id, profileName = label))
-            }
-            if (!simulation) NetworkHint("Для офисной сети можно выбрать и адаптер, и профиль. Тогда должны совпасть оба.")
-        }
-        "cellular" -> {
-            SimSlotPicker(value.simSlot, simulation) { onChange(value.copy(simSlot = it)) }
-            NetworkIdentity(
-                "SIM или профиль eSIM", if (simulation) "Неизвестна" else "Любая SIM", value.subscription,
-                value.subscriptionName, inventory.subscriptions, "network_subscription"
-            ) { id, label ->
-                onChange(value.copy(subscription = id, subscriptionName = label))
-            }
-            if (!simulation) {
-                Text(
-                    value.simHint(inventory), Modifier.testTag("network_sim_hint"),
-                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                )
-            }
-        }
+    )
+}
+
+@Composable
+private fun EthernetFields(
+    value: ConnectionNetworkSelector,
+    inventory: ConnectionNetworkInventory,
+    simulation: Boolean,
+    onChange: (ConnectionNetworkSelector) -> Unit,
+) {
+    NetworkIdentity(
+        "Сетевой адаптер", if (simulation) "Неизвестен" else "Любой адаптер", value.adapter,
+        value.adapterName, inventory.adapters, "network_adapter"
+    ) { id, label ->
+        onChange(value.copy(adapter = id, adapterName = label))
+    }
+    NetworkIdentity(
+        "Профиль сети Windows", if (simulation) "Неизвестен" else "Любой профиль", value.profile,
+        value.profileName, inventory.profiles, "network_profile"
+    ) { id, label ->
+        onChange(value.copy(profile = id, profileName = label))
+    }
+    if (!simulation) NetworkHint("Для офисной сети можно выбрать и адаптер, и профиль. Тогда должны совпасть оба.")
+}
+
+@Composable
+private fun CellularFields(
+    value: ConnectionNetworkSelector,
+    inventory: ConnectionNetworkInventory,
+    simulation: Boolean,
+    onChange: (ConnectionNetworkSelector) -> Unit,
+) {
+    SimSlotPicker(value.simSlot, simulation) { onChange(value.copy(simSlot = it)) }
+    NetworkIdentity(
+        "SIM или профиль eSIM", if (simulation) "Неизвестна" else "Любая SIM", value.subscription,
+        value.subscriptionName, inventory.subscriptions, "network_subscription"
+    ) { id, label ->
+        onChange(value.copy(subscription = id, subscriptionName = label))
+    }
+    if (!simulation) {
+        Text(
+            value.simHint(inventory), Modifier.testTag("network_sim_hint"),
+            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+        )
     }
 }
 
@@ -180,11 +210,17 @@ private fun SimSlotPicker(value: Int?, simulation: Boolean, change: (Int?) -> Un
         val slot = shown.toIntOrNull()?.takeIf { it > 0 }
         InstrumentDialog(cancel, title = { Text("Номер слота SIM") }, text = {
             InstrumentField(
-                number, { next ->
+                number,
+                { next ->
                     if (next.length <= 16 && next.all { it in '0'..'9' }) number = next
-                }, Modifier.fillMaxWidth().testTag("network_sim_number"), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                label = { Text("Нумерация начинается с 1") }, isError = number.isNotEmpty() && slot == null
+                },
+                Modifier.fillMaxWidth().testTag("network_sim_number"),
+                input = FieldInput(
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                ),
+                content = FieldContent(label = { Text("Нумерация начинается с 1") }),
+                feedback = FieldFeedback(isError = number.isNotEmpty() && slot == null),
             )
         }, confirmButton = {
             key(shown) {

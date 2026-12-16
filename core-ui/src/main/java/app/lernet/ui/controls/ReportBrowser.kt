@@ -86,66 +86,75 @@ fun LazyListScope.reportSearch(
             Text(match.section, style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
         }
         if (selected) {
-            val source = match.source
-            val finding = match.finding
-            val row = match.row
-            val dismiss = { selected = false }
-            InstrumentDialog(
-                dismiss, title = {
-                    Text(
-                        if (finding == null) match.title else "Основания из снимка", maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }, text = {
-                    if (finding != null) {
-                        val explained = remember(snapshot, finding) { ObservationFindingGuide.explain(snapshot, finding) }
-                        EvidenceSheet(explained, snapshot.sources.associate { it.id to it.title }) {
-                            dismiss()
-                            onSource(it)
-                        }
-                    } else if (source != null) {
-                        DialogList(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item {
-                                Text(
-                                    "${source.title} · ${DateFormat.getTimeInstance().format(Date(source.capturedAt))}",
-                                    style = MaterialTheme.typography.labelMedium, color = LightGuide.accent
-                                )
-                                Text(source.availabilityDescription(), color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (row != null) {
-                                itemsIndexed(row.fields.entries.toList()) { _, (key, value) ->
-                                    val label = ObservationGuide.field(key).label
-                                    HorizontalDivider(color = LightGuide.rim)
-                                    Text(
-                                        if (label == key) key else "$label · $key",
-                                        style = MaterialTheme.typography.labelSmall, color = LightGuide.muted
-                                    )
-                                    SelectionContainer { Text(value) }
-                                }
-                            } else {
-                                item {
-                                    if (source.explanation.isNotBlank()) Text(source.explanation)
-                                    Text("Записей в этом снимке · ${source.rows.size}")
-                                }
-                            }
-                        }
-                    }
-                }, confirmButton = {
-                    InstrumentAuxKey(dismiss, Modifier.testTag("report-hit-close")) { Text("К поиску") }
-                },
-                dismissButton = if (source == null) {
-                    null
-                } else {
-                    (
-                        {
-                            InstrumentKey({
-                                dismiss()
-                                onSource(source.id)
-                            }, Modifier.testTag("report-hit-source")) { Text("К источнику") }
-                        }
-                        )
-                }
-            )
+            ReportMatchDialog(snapshot, match, onSource) { selected = false }
         }
     }
+}
+
+@Composable
+private fun ReportMatchDialog(
+    snapshot: NetworkSnapshot,
+    match: ReportEntry,
+    onSource: (String) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val source = match.source
+    val finding = match.finding
+    val row = match.row
+    InstrumentDialog(
+        dismiss, title = {
+            Text(
+                if (finding == null) match.title else "Основания из снимка", maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }, text = {
+            if (finding != null) {
+                val explained = remember(snapshot, finding) { ObservationFindingGuide.explain(snapshot, finding) }
+                EvidenceSheet(explained, snapshot.sources.associate { it.id to it.title }) {
+                    dismiss()
+                    onSource(it)
+                }
+            } else if (source != null) {
+                DialogList(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        Text(
+                            "${source.title} · ${DateFormat.getTimeInstance().format(Date(source.capturedAt))}",
+                            style = MaterialTheme.typography.labelMedium, color = LightGuide.accent
+                        )
+                        Text(source.availabilityDescription(), color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (row != null) {
+                        itemsIndexed(row.fields.entries.toList()) { _, (key, value) ->
+                            val label = ObservationGuide.field(key).label
+                            HorizontalDivider(color = LightGuide.rim)
+                            Text(
+                                if (label == key) key else "$label · $key",
+                                style = MaterialTheme.typography.labelSmall, color = LightGuide.muted
+                            )
+                            SelectionContainer { Text(value) }
+                        }
+                    } else {
+                        item {
+                            if (source.explanation.isNotBlank()) Text(source.explanation)
+                            Text("Записей в этом снимке · ${source.rows.size}")
+                        }
+                    }
+                }
+            }
+        }, confirmButton = {
+            InstrumentAuxKey(dismiss, Modifier.testTag("report-hit-close")) { Text("К поиску") }
+        },
+        dismissButton = if (source == null) {
+            null
+        } else {
+            (
+                {
+                    InstrumentKey({
+                        dismiss()
+                        onSource(source.id)
+                    }, Modifier.testTag("report-hit-source")) { Text("К источнику") }
+                }
+                )
+        }
+    )
 }

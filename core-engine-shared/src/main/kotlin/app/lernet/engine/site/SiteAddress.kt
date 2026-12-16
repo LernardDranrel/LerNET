@@ -13,9 +13,8 @@ data class SiteAddress private constructor(val host: String) {
     companion object {
         fun parse(value: String): SiteAddress? {
             val text = value.trim()
-            if (text.isEmpty() || text.length > 1024 || text.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) {
-                return null
-            }
+            if (text.isEmpty() || text.length > 1024) return null
+            if (text.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return null
             // Brackets delimit an IPv6 literal. Never repair a malformed name into a network request.
             val bare = if (text.startsWith('[') && text.endsWith(']') && ':' in text) text.drop(1).dropLast(1) else text
             val host = PolicyDestinationAddress.normalize(bare) ?: fromUrl(text) ?: return null
@@ -29,7 +28,10 @@ data class SiteAddress private constructor(val host: String) {
                 uri.scheme.equals("http", true) -> "80"
                 else -> return null
             }
-            val authority = uri.rawAuthority ?: return null
+            return normalizedHost(uri.rawAuthority ?: return null, defaultPort)
+        }
+
+        private fun normalizedHost(authority: String, defaultPort: String): String? {
             if (authority.any { it == '@' || it == '%' }) return null
             val addressEnd = if (authority.startsWith("[")) {
                 val closing = authority.indexOf(']')

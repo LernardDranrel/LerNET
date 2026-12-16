@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,10 +33,6 @@ import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private const val SUBSCRIPTION_CHANGES_HINT =
     "При обновлении список в этой папке задаёт поставщик. " +
@@ -63,206 +60,182 @@ fun SubscriptionDetails(
     folder: String,
     url: String,
     count: Int,
-    read: (String) -> SubscriptionEntry?,
-    request: (String) -> Unit,
-    schedule: (suspend (String, Int?) -> SubscriptionEntry)? = null,
-    waitForConnection: (suspend (String, Boolean) -> SubscriptionEntry)? = null,
+    actions: SubscriptionActions,
     notices: SubscriptionNotices? = null,
     close: () -> Unit,
 ) {
-    var loading by remember(url) { mutableStateOf(true) }
-    var record by remember(url) { mutableStateOf<SubscriptionEntry?>(null) }
-    var failed by remember(url) { mutableStateOf(false) }
-    var saving by remember(url) { mutableStateOf(false) }
-    var scheduleOpen by remember(url) { mutableStateOf(false) }
-    var historyOpen by remember(url) { mutableStateOf(false) }
-    var scheduleFailed by remember(url) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val state = remember(url) { SubscriptionScheduleState() }
     val host = remember(url) { runCatching { URI(url).host }.getOrNull() }
-    LaunchedEffect(url, notices) {
-        val state = withContext(Dispatchers.IO) { runCatching { read(url) } }
-        record = state.getOrNull()
-        failed = state.isFailure
-        loading = false
-    }
-    val entry = record
-    val date = remember { SimpleDateFormat("dd.MM.yyyy  HH:mm", Locale.ROOT) }
+    LaunchedEffect(url, notices) { state.load { actions.read(url) } }
+    val entry = state.record
+    val date = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.ROOT) }
     fun time(value: Long) = if (value > 0) date.format(Date(value)) else "Нет данных"
-    val back = { if (!saving) close() }
+    val back = { if (!state.saving) close() }
+    val schedule = actions.schedule
     InstrumentDialog(
         back, title = { Text("Подписка") }, scroll = rememberScrollState(), text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(folder, style = MaterialTheme.typography.titleMedium)
-                Column(
-                    Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp).testTag("subscription_readings"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        InstrumentLamp(
-                            when {
-                                failed ||
-                                    entry?.waitingForIdle == true ||
-                                    entry?.failedSinceSuccess == true ||
-                                    entry?.needsReview == true -> LightGuide.warning
-                                entry != null && entry.lastSuccessMs > 0 -> LightGuide.phosphor
-                                else -> LightGuide.rim
-                            }
-                        )
-                        Text(host ?: "Источник подписки", color = LightGuide.phosphor)
-                    }
-                    Text("Кассет в папке · " + count, color = LightGuide.muted, style = MaterialTheme.typography.bodyMedium)
-                    when {
-                        loading -> Text("Читаем расписание…")
-                        failed -> Text("Не удалось прочитать расписание", color = LightGuide.warning)
-                        entry == null -> Text("Время обновления пока неизвестно")
-                        else -> {
-                            if (entry.failedSinceSuccess) Text("Последняя попытка не удалась", color = LightGuide.warning)
-                            if (entry.needsReview) {
-                                Text(
-                                    SubscriptionApproval.postponed(entry.history.first().reviewCounts),
-                                    Modifier.testTag("subscription_review_pending"), color = LightGuide.warning
-                                )
-                            }
-                            if (entry.waitingForIdle) {
-                                Text(
-                                    SubscriptionInUse.DESCRIPTION,
-                                    color = LightGuide.warning
-                                )
-                            }
-                            if (entry.lastSuccessMs > 0) {
-                                Text("Успешная загрузка  ·  " + time(entry.lastSuccessMs))
-                            } else {
-                                Text("На этом устройстве ещё не было успешной загрузки.")
-                            }
-                            if (entry.lastAttemptMs > entry.lastSuccessMs) Text("Последняя попытка  ·  " + time(entry.lastAttemptMs))
-                        }
-                    }
-                }
-                if (entry?.manualOnly == true) {
-                    Text("Только вручную", style = MaterialTheme.typography.titleSmall)
-                    Text("Папка останется без автоматических запросов. Чтобы получить новый список, нажмите «Обновить».")
-                } else if (entry != null) {
-                    val path by AppTraffic.bindings.collectAsState()
-                    val waiting = entry.waitForLerNet && path.route !is AppTraffic.Route.Through
-                    val retry = entry.failedSinceSuccess && entry.lastAttemptMs > 0
-                    val due = SubscriptionSchedule.dueAt(entry)
-                    Text(
-                        when {
-                            entry.waitingForIdle -> "Повтор после смены кассеты"
-                            entry.needsReview -> "Следующая сверка подписки"
-                            retry -> "Повтор после ошибки"
-                            else -> "Автообновление"
-                        },
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        when {
-                            waiting && due <= System.currentTimeMillis() ->
-                                "Срок наступил. Ждём обычный VPN или прокси LerNET."
-                            entry.waitingForIdle && due <= System.currentTimeMillis() ->
-                                "Срок наступил. Проверим список, когда кассета освободится."
-                            due <= System.currentTimeMillis() -> "Срок уже наступил. LerNET проверит подписку при ближайшем проходе."
-                            else -> "Не раньше " + time(due) + " по времени устройства."
-                        }
-                    )
-                    if (entry.waitForLerNet) {
-                        Text(
-                            "Автозагрузка только при обычном подключении LerNET. Кнопка «Обновить» использует текущую сеть.",
-                            Modifier.testTag("subscription_path_status"),
-                            color = LightGuide.phosphor,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    val hours = SubscriptionSchedule.intervalMs(entry.localHours ?: entry.intervalHours) / 3_600_000L
-                    Text(
-                        "Обычный интервал · " + hours + " ч. Время следующей попытки может сдвигаться.",
-                        color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                if (schedule != null) {
-                    InstrumentAuxKey(
-                        {
-                            scheduleFailed = false
-                            scheduleOpen = true
-                        },
-                        Modifier.fillMaxWidth().testTag("subscription_schedule"), enabled = !loading && !failed && !saving
-                    ) {
-                        Text(if (saving) "Сохраняем…" else "Изменить расписание")
-                    }
-                    if (scheduleFailed) Text("Не удалось сохранить расписание. Действуют прежние настройки.", color = LightGuide.warning)
-                }
-                if (!entry?.history.isNullOrEmpty()) {
-                    val events = entry.history
-                    InstrumentAuxKey(
-                        { historyOpen = !historyOpen },
-                        Modifier.fillMaxWidth().testTag("subscription_history")
-                    ) {
-                        Text(if (historyOpen) "Свернуть историю" else "История обновлений · ${events.size}")
-                    }
-                    if (historyOpen) {
-                        Column(
-                            Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            events.forEachIndexed { index, event ->
-                                if (index > 0) PrintedDivider()
-                                Text(time(event.timeMs), color = LightGuide.muted, style = MaterialTheme.typography.labelMedium)
-                                Text(
-                                    event.summary(),
-                                    color = if (event.readFailed ||
-                                        event.saveFailed ||
-                                        event.waitingForIdle ||
-                                        event.needsReview ||
-                                        event.kept ||
-                                        event.skipped > 0
-                                    ) {
-                                        LightGuide.warning
-                                    } else {
-                                        LightGuide.phosphor
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
+                state.Readings(host, count, ::time)
+                entry?.let { it.Schedule(::time) }
+                if (schedule != null) state.ScheduleKey()
+                if (!entry?.history.isNullOrEmpty()) key(url) { SubscriptionHistory(entry.history, ::time) }
                 PrintedDivider()
-                Text(
-                    SUBSCRIPTION_CHANGES_HINT,
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Text(SUBSCRIPTION_CHANGES_HINT, style = MaterialTheme.typography.bodyMedium)
             }
-        }, dismissButton = { InstrumentAuxKey(back, Modifier.testTag("subscription_close"), !saving) { Text("Закрыть") } },
+        }, dismissButton = { InstrumentAuxKey(back, Modifier.testTag("subscription_close"), !state.saving) { Text("Закрыть") } },
         confirmButton = {
             InstrumentCommand({
                 close()
-                request(url)
-            }, Modifier.testTag("subscription_refresh"), !saving) { Text("Обновить") }
+                actions.request(url)
+            }, Modifier.testTag("subscription_refresh"), !state.saving) { Text("Обновить") }
         }
     )
-    if (scheduleOpen && schedule != null) {
-        fun save(change: suspend () -> SubscriptionEntry) {
-            if (saving || !scheduleOpen) return
-            scheduleOpen = false
-            saving = true
-            scope.launch {
-                try {
-                    record = withContext(Dispatchers.IO) { change() }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    scheduleFailed = true
-                } finally {
-                    saving = false
-                }
-            }
-        }
+    val scope = rememberCoroutineScope()
+    if (state.open && schedule != null) {
         SubscriptionOptions(
             entry = entry,
-            cancel = { scheduleOpen = false },
-            selectHours = { hours -> save { schedule(url, hours) } },
-            pathChoice = waitForConnection?.let { write -> { enabled -> save { write(url, enabled) } } },
+            cancel = { state.open = false },
+            selectHours = { hours -> state.save(scope) { schedule(url, hours) } },
+            pathChoice = actions.waitForConnection?.let { write -> { enabled -> state.save(scope) { write(url, enabled) } } },
         )
     }
+}
+
+@Composable
+private fun SubscriptionScheduleState.ScheduleKey() {
+    InstrumentAuxKey(
+        ::edit,
+        Modifier.fillMaxWidth().testTag("subscription_schedule"), enabled = !loading && !failed && !saving
+    ) {
+        Text(if (saving) "Сохраняем…" else "Изменить расписание")
+    }
+    if (saveFailed) Text("Не удалось сохранить расписание. Действуют прежние настройки.", color = LightGuide.warning)
+}
+
+@Composable
+private fun SubscriptionScheduleState.Readings(host: String?, count: Int, time: (Long) -> String) {
+    val entry = record
+    Column(
+        Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp).testTag("subscription_readings"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            InstrumentLamp(
+                when {
+                    failed ||
+                        entry?.waitingForIdle == true ||
+                        entry?.failedSinceSuccess == true ||
+                        entry?.needsReview == true -> LightGuide.warning
+                    entry != null && entry.lastSuccessMs > 0 -> LightGuide.phosphor
+                    else -> LightGuide.rim
+                }
+            )
+            Text(host ?: "Источник подписки", color = LightGuide.phosphor)
+        }
+        Text("Кассет в папке · " + count, color = LightGuide.muted, style = MaterialTheme.typography.bodyMedium)
+        when {
+            loading -> Text("Читаем расписание…")
+            failed -> Text("Не удалось прочитать расписание", color = LightGuide.warning)
+            entry == null -> Text("Время обновления пока неизвестно")
+            else -> entry.LastRefresh(time)
+        }
+    }
+}
+
+@Composable
+private fun SubscriptionEntry.LastRefresh(time: (Long) -> String) {
+    if (failedSinceSuccess) Text("Последняя попытка не удалась", color = LightGuide.warning)
+    if (needsReview) {
+        Text(
+            SubscriptionApproval.postponed(history.first().reviewCounts),
+            Modifier.testTag("subscription_review_pending"), color = LightGuide.warning
+        )
+    }
+    if (waitingForIdle) {
+        Text(
+            SubscriptionInUse.DESCRIPTION,
+            color = LightGuide.warning
+        )
+    }
+    if (lastSuccessMs > 0) {
+        Text("Успешная загрузка  ·  " + time(lastSuccessMs))
+    } else {
+        Text("На этом устройстве ещё не было успешной загрузки.")
+    }
+    if (lastAttemptMs > lastSuccessMs) Text("Последняя попытка  ·  " + time(lastAttemptMs))
+}
+
+@Composable
+private fun SubscriptionEntry.Schedule(time: (Long) -> String) {
+    if (manualOnly) {
+        Text("Только вручную", style = MaterialTheme.typography.titleSmall)
+        Text("Папка останется без автоматических запросов. Чтобы получить новый список, нажмите «Обновить».")
+        return
+    }
+    val now = System.currentTimeMillis()
+    val path by AppTraffic.bindings.collectAsState()
+    val waiting = waitForLerNet && path.route !is AppTraffic.Route.Through
+    val due = SubscriptionSchedule.dueAt(this)
+    Text(scheduleLabel(), style = MaterialTheme.typography.titleSmall)
+    Text(
+        when {
+            waiting && due <= now ->
+                "Срок наступил. Ждём обычный VPN или прокси LerNET."
+            waitingForIdle && due <= now ->
+                "Срок наступил. Проверим список, когда кассета освободится."
+            due <= now -> "Срок уже наступил. LerNET проверит подписку при ближайшем проходе."
+            else -> "Не раньше " + time(due) + " по времени устройства."
+        }
+    )
+    if (waitForLerNet) {
+        Text(
+            "Автозагрузка только при обычном подключении LerNET. Кнопка «Обновить» использует текущую сеть.",
+            Modifier.testTag("subscription_path_status"),
+            color = LightGuide.phosphor,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    val hours = SubscriptionSchedule.intervalMs(localHours ?: intervalHours) / 3_600_000L
+    Text(
+        "Обычный интервал · " + hours + " ч. Время следующей попытки может сдвигаться.",
+        color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
+    )
+}
+
+private fun SubscriptionEntry.scheduleLabel() = when {
+    waitingForIdle -> "Повтор после смены кассеты"
+    needsReview -> "Следующая сверка подписки"
+    failedSinceSuccess && lastAttemptMs > 0 -> "Повтор после ошибки"
+    else -> "Автообновление"
+}
+
+@Composable
+private fun SubscriptionHistory(events: List<RefreshReceipt>, time: (Long) -> String) {
+    var historyOpen by remember { mutableStateOf(false) }
+    InstrumentAuxKey(
+        { historyOpen = !historyOpen },
+        Modifier.fillMaxWidth().testTag("subscription_history")
+    ) {
+        Text(if (historyOpen) "Свернуть историю" else "История обновлений · ${events.size}")
+    }
+    if (historyOpen) {
+        Column(
+            Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            events.forEachIndexed { index, event ->
+                if (index > 0) PrintedDivider()
+                Text(time(event.timeMs), color = LightGuide.muted, style = MaterialTheme.typography.labelMedium)
+                Text(event.summary(), color = if (event.warning()) LightGuide.warning else LightGuide.phosphor)
+            }
+        }
+    }
+}
+
+private fun RefreshReceipt.warning(): Boolean {
+    val incomplete = waitingForIdle || needsReview || kept || skipped > 0
+    return readFailed || saveFailed || incomplete
 }
 
 @Composable

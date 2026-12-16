@@ -1,12 +1,8 @@
 package app.lernet.engine.expert
 
-import app.lernet.engine.policy.ExitPhase
-import app.lernet.engine.policy.ExpertNativeStatusEvidence as SharedNativeStatusEvidence
 import app.lernet.engine.policy.PolicyControlCapabilities
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.PlatformInterface
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Method
 
 data class ExpertNativeAck(val instanceId: String, val interfaceId: String, val revision: Long) {
     companion object {
@@ -37,12 +33,6 @@ object ExpertNativeCapabilityProbe {
     }
 }
 
-/** Native protocol readiness and HTTPS health are separate evidence. */
-internal object ExpertNativeStatusEvidence {
-    fun exitPhase(phase: String?, health: String?): ExitPhase =
-        SharedNativeStatusEvidence.exitPhase(phase, health)
-}
-
 /** The service owns the platform while the bridge opens one native session for that lease. */
 interface ExpertSessionProvider {
     val capabilities: PolicyControlCapabilities
@@ -54,7 +44,7 @@ class ExpertNativeBridge : ExpertSessionProvider {
     override val capabilities: PolicyControlCapabilities
         get() = try {
             val method = Libbox::class.java.getMethod("expertCapabilities")
-            ExpertNativeCapabilityProbe.decode(invoke(method, null) as String)
+            ExpertNativeCapabilityProbe.decode(ExpertNativeMethods.invoke(method, null) as String)
         } catch (_: ReflectiveOperationException) {
             PolicyControlCapabilities.RESTART_ONLY
         } catch (_: IllegalArgumentException) {
@@ -69,30 +59,25 @@ class ExpertNativeBridge : ExpertSessionProvider {
 
     override fun create(ingressJson: String, platform: PlatformInterface): ExpertNativeSession {
         val factory = Libbox::class.java.getMethod("newExpertSession", String::class.java, PlatformInterface::class.java)
-        val session = invoke(factory, null, arrayOf(ingressJson, platform)) ?: error("Native Expert factory returned no session")
+        val session = ExpertNativeMethods.invoke(factory, null, ingressJson, platform)
+            ?: error("Native Expert factory returned no session")
         return ExpertNativeSession(session)
-    }
-
-    companion object {
-        internal fun invoke(method: Method, owner: Any?, arguments: Array<out Any?> = emptyArray()): Any? = try {
-            method.invoke(owner, *arguments)
-        } catch (error: InvocationTargetException) {
-            throw error.targetException
-        }
     }
 }
 
-class ExpertNativeSession(private val native: Any) {
-    private val type = native.javaClass
+class ExpertNativeSession(native: Any) {
+    private val methods = ExpertNativeMethods(native)
     private var closeConfirmed = false
     private var closeFailure: Throwable? = null
 
     fun start(revision: Long, policyJson: String, exitManifestJson: String): ExpertNativeAck =
-        ExpertNativeAck.decode(call("start", revision, policyJson, exitManifestJson) as String)
+        ExpertNativeAck.decode(methods.call("start", revision, policyJson, exitManifestJson) as String)
 
     fun apply(previous: ExpertNativeAck, revision: Long, policyJson: String, exitManifestJson: String): ExpertNativeAck =
         ExpertNativeAck.decode(
-            call("apply", previous.instanceId, previous.interfaceId, previous.revision, revision, policyJson, exitManifestJson) as String,
+            methods.call(
+                "apply", previous.instanceId, previous.interfaceId, previous.revision, revision, policyJson, exitManifestJson
+            ) as String,
         )
 
     @Synchronized
@@ -114,7 +99,7 @@ class ExpertNativeSession(private val native: Any) {
             throw IllegalStateException("Native Expert resource closure is unconfirmed", previous)
         }
         try {
-            call("close")
+            methods.call("close")
             closeConfirmed = true
         } catch (failure: Throwable) {
             closeFailure = failure
@@ -122,40 +107,29 @@ class ExpertNativeSession(private val native: Any) {
         }
     }
 
-    fun status(): String = call("status") as String
+    fun status(): String = methods.call("status") as String
 
     fun networkChanged() {
-        call("networkChanged")
+        methods.call("networkChanged")
     }
 
     fun clearHistory(previous: ExpertNativeAck, ids: List<Long>) {
         require(ids.size in 1..500 && ids.all { it > 0 } && ids.toSet().size == ids.size)
-        call("clearHistoryAt", previous.instanceId, previous.interfaceId, previous.revision, ids.joinToString(",", "[", "]"))
+        methods.call("clearHistoryAt", previous.instanceId, previous.interfaceId, previous.revision, ids.joinToString(",", "[", "]"))
     }
 
     fun wakeExit(previous: ExpertNativeAck, tag: String) {
-        call("wakeExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag)
+        methods.call("wakeExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag)
     }
 
     fun recoverExit(previous: ExpertNativeAck, tag: String) {
-        call("recoverExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag)
+        methods.call("recoverExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag)
     }
 
     fun sleepExit(previous: ExpertNativeAck, tag: String) {
-        call("sleepExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag)
+        methods.call("sleepExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag)
     }
 
     fun probeExit(previous: ExpertNativeAck, tag: String, url: String, timeoutMs: Long): String =
-        call("probeExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag, url, timeoutMs) as String
-
-    private fun call(name: String, vararg arguments: Any?): Any? {
-        val parameters = arguments.map { argument ->
-            when (argument) {
-                is Long -> Long::class.javaPrimitiveType!!
-                is String -> String::class.java
-                else -> error("Unsupported native Expert argument type")
-            }
-        }.toTypedArray()
-        return ExpertNativeBridge.invoke(type.getMethod(name, *parameters), native, arguments)
-    }
+        methods.call("probeExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag, url, timeoutMs) as String
 }

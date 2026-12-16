@@ -42,15 +42,16 @@ internal object AppIdentity {
         val exact = labeled.filter { (name, _) ->
             name in process || processPackages.any { raw -> raw.substringBefore(':').trim() == name }
         }.singleOrNull()
-        if (exact != null) return AppFace.Installed(exact.second, exact.first)
-        if (uid != null && uid >= APP_UID_START && maxOf(owned.size, labeled.size) > 1) {
-            // A launcher helps the reader recognise the group, but it does not identify a socket.
-            val candidates = labeled.map { AppFace.Installed(it.second, it.first) }
-                .sortedByDescending { hasLauncher(it.packageName) }
-            return AppFace.Shared(uid, candidates)
+        return when {
+            exact != null -> AppFace.Installed(exact.second, exact.first)
+            uid != null && uid >= APP_UID_START && maxOf(owned.size, labeled.size) > 1 -> {
+                // A launcher helps the reader recognise the group, but it does not identify a socket.
+                val candidates = labeled.map { AppFace.Installed(it.second, it.first) }
+                    .sortedByDescending { hasLauncher(it.packageName) }
+                AppFace.Shared(uid, candidates)
+            }
+            else -> labeled.singleOrNull()?.let { AppFace.Installed(it.second, it.first) } ?: unresolved(uid, pid)
         }
-        val only = labeled.singleOrNull() ?: return unresolved(uid, pid)
-        return AppFace.Installed(only.second, only.first)
     }
 
     /** Process paths and raw package names from libbox — never hostnames. */
@@ -66,14 +67,10 @@ internal object AppIdentity {
         "com", "net", "org", "edu", "gov", "io", "app", "dev", "ru", "uk", "de", "fr", "info", "biz",
     )
 
-    private fun looksLikePackage(value: String): Boolean {
-        if (!value.contains('.')) return false
-        if (value.contains('/') || value.contains(' ') || value.contains(':')) return false
-        if (!value.all { it.isLetterOrDigit() || it == '_' || it == '.' }) return false
-        val last = value.substringAfterLast('.').lowercase()
-        if (last in publicTlds) return false
-        return value.count { it == '.' } >= 1
-    }
+    private fun looksLikePackage(value: String): Boolean =
+        '.' in value &&
+            value.all { it.isLetterOrDigit() || it == '_' || it == '.' } &&
+            value.substringAfterLast('.').lowercase() !in publicTlds
 
     private fun labeledPackages(
         packages: List<String>,

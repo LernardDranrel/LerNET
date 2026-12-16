@@ -88,7 +88,10 @@ class RouteParents(entries: List<RouteParent>, moving: String) {
                 children[above].orEmpty().forEachIndexed { index, rule ->
                     if (!seen.add(rule.id) || rule.id in movingTree) return@forEachIndexed
                     val number = prefix + (index + 1)
-                    if (rule.available) add(Place(rule, path(above), number, rule.conditions.blocks.flatMap { it.displayValues() }))
+                    if (rule.available) {
+                        val tokens = rule.conditions.blocks.flatMap { it.displayValues() }
+                        add(Place(rule, path(above), number, tokens))
+                    }
                     walk(rule.id, "$number.", depth + 1)
                 }
             }
@@ -109,29 +112,13 @@ fun RouteParentPicker(
     var open by rememberSaveable(id) { mutableStateOf(false) }
     // A selected destination must remain distinguishable after the picker is closed.
     val detail = remember(id, selectedId, path) {
-        if (selectedId == null || selectedId == RouteTree.ORPHAN) {
-            null
-        } else {
-            val rows = catalog()
-            val parent = rows.firstOrNull { it.id == selectedId }
-            parent?.let { row ->
-                val duplicate = rows.any { it.id != row.id && it.caption.equals(row.caption, true) }
-                buildList {
-                    if (duplicate) {
-                        val peers = rows.filter { it.above == row.above }
-                            .sortedWith(compareBy<RouteParent> { it.otherwise }.thenBy { it.rank }.thenBy { it.id })
-                        val rank = peers.indexOfFirst { it.id == row.id } + 1
-                        add("№" + rank)
-                        row.conditions.blocks.firstNotNullOfOrNull { it.displayValues().firstOrNull() }
-                            ?.takeIf { it != row.caption }?.let(::add)
-                    }
-                    if (!row.enabled) add("Правило выключено")
-                }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-            }
-        }
+        parentDetail(selectedId, catalog)
     }
     if (!editable) {
-        Text("Родитель · $path" + detail?.let { "\n" + it }.orEmpty(), style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
+        Text(
+            "Родитель · $path" + detail?.let { "\n" + it }.orEmpty(),
+            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted,
+        )
         return
     }
     InstrumentKey({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("route_parent")) {
@@ -148,72 +135,7 @@ fun RouteParentPicker(
         KeyIcon(KeyGlyph.Search, description = "Переместить правило")
     }
     if (!open) return
-    val directory = remember(id) { RouteParents(catalog(), id) }
-    var raw by remember { mutableStateOf("") }
-    val query = raw.trim()
-    val choices = remember(directory, query) { directory.choices.filter { it.matches(query) } }
-    val root = "Корень схемы".contains(query, true)
-    val list = rememberLazyListState()
-    LaunchedEffect(query) { list.scrollToItem(0) }
-    fun pick(key: String?) {
-        open = false
-        if (key != selectedId) select(key)
-    }
-    InstrumentDialog({ open = false }, title = { Text("Куда вложить правило?") }, text = {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            InstrumentSearch(
-                raw, { raw = it }, "Название, номер или условие", Modifier.fillMaxWidth(),
-                inputModifier = Modifier.testTag("route_parent_search")
-            )
-            DialogList(
-                Modifier.fillMaxWidth().weight(1f, fill = false).testTag("route_parent_list"), state = list,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (root) {
-                    item {
-                        InstrumentKey(
-                            { pick(null) },
-                            Modifier.fillMaxWidth().testTag("route_parent_top")
-                                .semantics { selected = selectedId == null }
-                        ) {
-                            Text(if (selectedId == null) "Корень схемы · здесь" else "Корень схемы")
-                        }
-                    }
-                }
-                if (!root && choices.isEmpty()) {
-                    item {
-                        Text("Нет подходящих правил", Modifier.padding(8.dp), color = LightGuide.muted)
-                    }
-                }
-                items(choices, key = { it.rule.id }) { place ->
-                    val rule = place.rule
-                    val active = rule.id == selectedId
-                    InstrumentKey(
-                        { pick(rule.id) },
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .testTag("route_parent:" + rule.id).semantics { selected = active }
-                    ) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(place.number + " · " + rule.caption, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                (if (active) "Здесь · " else "") + place.path, style = MaterialTheme.typography.bodySmall,
-                                color = if (active) LightGuide.accent else LightGuide.muted
-                            )
-                            val token = place.tokens.firstOrNull { it.contains(query, true) } ?: place.tokens.firstOrNull()
-                            if (token != null && token != rule.caption) Text(token, style = MaterialTheme.typography.bodySmall)
-                            if (!rule.enabled) {
-                                Text(
-                                    "Правило выключено",
-                                    color = LightGuide.warning,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }, confirmButton = { InstrumentCommand({ open = false }, Modifier.testTag("route_parent_back")) { Text("Назад") } })
+    ParentDialog(id, selectedId, catalog, select) { open = false }
 }
 
 /** A reused name denotes the same separate VPN connection for every referring rule. */
@@ -223,17 +145,24 @@ fun NamedConnectionField(name: String, change: (String) -> Unit, names: List<Str
     val existing = remember(names) { names.map { it.trim() }.filter(String::isNotBlank).distinct().sorted() }
     val error = "Введите название или выберите существующее соединение"
     InstrumentField(
-        name, change, Modifier.fillMaxWidth().testTag("route_channel_name"),
-        label = { Text("Название отдельного соединения") }, singleLine = true,
-        supportingText = {
-            Text(
-                when {
-                    name.isBlank() -> error
-                    name.trim() in existing -> "Правила с таким именем используют общее соединение."
-                    else -> "Новое имя создаст ещё одно соединение с тем же сервером."
-                }
-            )
-        }, isError = name.isBlank(), validationMessage = error
+        name,
+        change,
+        Modifier.fillMaxWidth().testTag("route_channel_name"),
+        input = FieldInput(singleLine = true),
+        content = FieldContent(label = { Text("Название отдельного соединения") }),
+        feedback = FieldFeedback(
+            isError = name.isBlank(),
+            validationMessage = error,
+            supportingText = {
+                Text(
+                    when {
+                        name.isBlank() -> error
+                        name.trim() in existing -> "Правила с таким именем используют общее соединение."
+                        else -> "Новое имя создаст ещё одно соединение с тем же сервером."
+                    }
+                )
+            },
+        ),
     )
     if (existing.isEmpty()) return
     InstrumentAuxKey({ open = true }, Modifier.fillMaxWidth().testTag("route_channel_existing")) {
@@ -269,5 +198,106 @@ fun NamedConnectionField(name: String, change: (String) -> Unit, names: List<Str
                 }
             }
         }
-    }, confirmButton = { InstrumentCommand({ open = false }, Modifier.testTag("route_channel_back")) { Text("Назад") } })
+    }, confirmButton = {
+        InstrumentCommand({ open = false }, Modifier.testTag("route_channel_back")) { Text("Назад") }
+    })
+}
+
+private fun parentDetail(selectedId: String?, catalog: () -> List<RouteParent>): String? {
+    if (selectedId == null || selectedId == RouteTree.ORPHAN) return null
+    val rows = catalog()
+    val row = rows.firstOrNull { it.id == selectedId } ?: return null
+    val duplicate = rows.any { it.id != row.id && it.caption.equals(row.caption, true) }
+    return buildList {
+        if (duplicate) {
+            val peers = rows.filter { it.above == row.above }
+                .sortedWith(compareBy<RouteParent> { it.otherwise }.thenBy { it.rank }.thenBy { it.id })
+            val rank = peers.indexOfFirst { it.id == row.id } + 1
+            add("№" + rank)
+            row.conditions.blocks.firstNotNullOfOrNull { it.displayValues().firstOrNull() }
+                ?.takeIf { it != row.caption }?.let(::add)
+        }
+        if (!row.enabled) add("Правило выключено")
+    }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+@Composable
+private fun ParentDialog(
+    id: String,
+    selectedId: String?,
+    catalog: () -> List<RouteParent>,
+    select: (String?) -> Unit,
+    close: () -> Unit,
+) {
+    val directory = remember(id) { RouteParents(catalog(), id) }
+    var raw by remember { mutableStateOf("") }
+    val query = raw.trim()
+    val choices = remember(directory, query) { directory.choices.filter { it.matches(query) } }
+    val root = "Корень схемы".contains(query, true)
+    val list = rememberLazyListState()
+    LaunchedEffect(query) { list.scrollToItem(0) }
+    fun pick(key: String?) {
+        close()
+        if (key != selectedId) select(key)
+    }
+    InstrumentDialog(close, title = { Text("Куда вложить правило?") }, text = {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            InstrumentSearch(
+                raw, { raw = it }, "Название, номер или условие", Modifier.fillMaxWidth(),
+                inputModifier = Modifier.testTag("route_parent_search")
+            )
+            DialogList(
+                Modifier.fillMaxWidth().weight(1f, fill = false).testTag("route_parent_list"), state = list,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (root) {
+                    item {
+                        InstrumentKey(
+                            { pick(null) },
+                            Modifier.fillMaxWidth().testTag("route_parent_top")
+                                .semantics { selected = selectedId == null }
+                        ) {
+                            Text(if (selectedId == null) "Корень схемы · здесь" else "Корень схемы")
+                        }
+                    }
+                }
+                if (!root && choices.isEmpty()) {
+                    item {
+                        Text("Нет подходящих правил", Modifier.padding(8.dp), color = LightGuide.muted)
+                    }
+                }
+                items(choices, key = { it.rule.id }) { place ->
+                    ParentPlace(place, selectedId, query, ::pick)
+                }
+            }
+        }
+    }, confirmButton = { InstrumentCommand(close, Modifier.testTag("route_parent_back")) { Text("Назад") } })
+}
+
+@Composable
+private fun ParentPlace(place: RouteParents.Place, selectedId: String?, query: String, pick: (String?) -> Unit) {
+    val rule = place.rule
+    val active = rule.id == selectedId
+    InstrumentKey(
+        { pick(rule.id) },
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .testTag("route_parent:" + rule.id).semantics { selected = active }
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(place.number + " · " + rule.caption, style = MaterialTheme.typography.titleSmall)
+            Text(
+                (if (active) "Здесь · " else "") + place.path, style = MaterialTheme.typography.bodySmall,
+                color = if (active) LightGuide.accent else LightGuide.muted
+            )
+            val token = place.tokens.firstOrNull { it.contains(query, true) } ?: place.tokens.firstOrNull()
+            if (token != null && token != rule.caption) Text(token, style = MaterialTheme.typography.bodySmall)
+            if (!rule.enabled) {
+                Text(
+                    "Правило выключено",
+                    color = LightGuide.warning,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    }
 }

@@ -86,12 +86,16 @@ class PcbProbeCatalog(
             pending += board.defaultTarget
             board.nodes.forEach { if (it.enabled && !it.detached) pending += it.target }
         }
+        fun followChannel(id: String) {
+            if (channelsSeen.add(id)) links[id]?.let { pending += it.target }
+        }
+
         add(tree.scope)
         while (pending.isNotEmpty()) {
             when (val target = pending.removeFirst()) {
                 is PolicyTarget.Folder -> add(target.routeScope)
                 is PolicyTarget.Profile -> add(target.routeScope)
-                is PolicyTarget.Channel -> if (channelsSeen.add(target.id)) links[target.id]?.let { pending += it.target }
+                is PolicyTarget.Channel -> followChannel(target.id)
                 else -> Unit
             }
         }

@@ -3,6 +3,7 @@ package app.lernet.ui.controls
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,11 +48,7 @@ fun PolicyReviewKey(
     InstrumentAuxKey({ dialog = true }, modifier.testTag("expert_review_changes")) { Text("Что изменится") }
     if (!dialog) return
 
-    val stages = buildList {
-        if (pending && editing) add(ReviewStep.COMBINED)
-        if (pending) add(ReviewStep.PENDING)
-        if (editing) add(ReviewStep.EDITED)
-    }
+    val stages = reviewSteps(pending, editing)
     var tab by rememberSaveable(stages) { mutableStateOf(stages.first()) }
     val step = tab.takeIf { it in stages } ?: stages.first()
     val from = if (step == ReviewStep.EDITED) saved else applied ?: saved
@@ -64,89 +61,118 @@ fun PolicyReviewKey(
     val close = { dialog = false }
     InstrumentDialog(
         close, { InstrumentKey(close, Modifier.testTag("expert_review_close")) { Text("Закрыть") } },
-        modifier = Modifier.testTag("expert_review"), title = { Text("Что изменится") },
+        layout = DialogLayout(modifier = Modifier.testTag("expert_review")), title = { Text("Что изменится") },
         text = {
             key(step, from, to, profiles, folders) {
                 val result by produceState<PolicyChanges?>(null) {
                     value = withContext(Dispatchers.Default) { PolicyChanges.compare(from, to, profiles::get, folders::get) }
                 }
-                var query by rememberSaveable { mutableStateOf("") }
-                var onlyImportant by rememberSaveable { mutableStateOf(false) }
-                val all = result
-                val matching = remember(all, onlyImportant, query) {
-                    val term = query.trim()
-                    all?.entries.orEmpty().filter {
-                        (!onlyImportant || it.reviewProtection) && (term.isEmpty() || it.matches(term))
-                    }
+                ReviewChanges(result, stages, step, caption) { tab = it }
+            }
+        }
+    )
+}
+
+@Composable
+private fun ReviewChanges(
+    all: PolicyChanges?,
+    stages: List<ReviewStep>,
+    step: ReviewStep,
+    caption: String,
+    change: (ReviewStep) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var onlyImportant by rememberSaveable { mutableStateOf(false) }
+    val matching = remember(all, onlyImportant, query) {
+        val term = query.trim()
+        all?.entries.orEmpty().filter {
+            (!onlyImportant || it.reviewProtection) && (term.isEmpty() || it.matches(term))
+        }
+    }
+    DialogList(Modifier.fillMaxWidth().testTag("expert_review_list"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        reviewTabs(stages, step, change)
+        item { ReviewHeading(caption, all, step) }
+        if (all != null && all.entries.isNotEmpty()) {
+            if (all.attention > 0) {
+                item {
+                    InstrumentChoice(
+                        onlyImportant, { onlyImportant = !onlyImportant },
+                        label = { Text("Требуют внимания · ${all.attention}") },
+                        modifier = Modifier.testTag("review_attention")
+                    )
                 }
-                DialogList(Modifier.fillMaxWidth().testTag("expert_review_list"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (stages.size > 1) {
-                        item {
-                            InstrumentTabs(stages, step, { it.label }, { tab = it }, tag = { "review_" + it.name })
-                        }
-                    }
-                    item {
-                        Text(caption, color = LightGuide.accent, fontWeight = FontWeight.SemiBold)
+            }
+            if (all.entries.size >= 7) {
+                item {
+                    InstrumentSearch(
+                        query, { query = it }, "Поиск по изменениям", Modifier.fillMaxWidth(),
+                        inputModifier = Modifier.testTag("expert_review_search")
+                    )
+                }
+            }
+            if (matching.isEmpty()) {
+                item {
+                    InstrumentAuxKey({
+                        query = ""
+                        onlyImportant = false
+                    }) { Text("Совпадений нет · сбросить") }
+                }
+            }
+            itemsIndexed(matching) { index, entry ->
+                Column(
+                    Modifier.fillMaxWidth().testTag("review_change_$index").semantics(mergeDescendants = true) {},
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    PrintedDivider()
+                    val title = if (entry.reviewProtection) "Проверь · " + entry.subject else entry.subject
+                    Text(
+                        title, style = MaterialTheme.typography.titleSmall,
+                        color = if (entry.reviewProtection) LightGuide.hold else LightGuide.ink
+                    )
+                    entry.details.forEach { detail ->
                         Text(
-                            when {
-                                all == null -> "Сравниваем настройки…"
-                                all.entries.isEmpty() -> "Правила и настройки совпадают. Состав библиотеки проверяется отдельно."
-                                all.presentationOnly -> "Изменилось только оформление схемы. Условия и выходы совпадают."
-                                step == ReviewStep.EDITED -> "Сохранение обновит схему. Работающий туннель изменится после применения."
-                                else ->
-                                    "После применения новые соединения пойдут по обновлённой схеме. Открытые могут сохранить прежний путь."
-                            },
-                            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                            detail, color = if (entry.presentationOnly) LightGuide.muted else LightGuide.ink,
+                            style = MaterialTheme.typography.bodyMedium
                         )
-                    }
-                    if (all != null && all.entries.isNotEmpty()) {
-                        if (all.attention > 0) {
-                            item {
-                                InstrumentChoice(
-                                    onlyImportant, { onlyImportant = !onlyImportant },
-                                    label = { Text("Требуют внимания · ${all.attention}") },
-                                    modifier = Modifier.testTag("review_attention")
-                                )
-                            }
-                        }
-                        if (all.entries.size >= 7) {
-                            item {
-                                InstrumentSearch(
-                                    query, { query = it }, "Поиск по изменениям", Modifier.fillMaxWidth(),
-                                    inputModifier = Modifier.testTag("expert_review_search")
-                                )
-                            }
-                        }
-                        if (matching.isEmpty()) {
-                            item {
-                                InstrumentAuxKey({
-                                    query = ""
-                                    onlyImportant = false
-                                }) { Text("Совпадений нет · сбросить") }
-                            }
-                        }
-                        itemsIndexed(matching) { index, entry ->
-                            Column(
-                                Modifier.fillMaxWidth().testTag("review_change_$index").semantics(mergeDescendants = true) {},
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                PrintedDivider()
-                                val title = if (entry.reviewProtection) "Проверь · " + entry.subject else entry.subject
-                                Text(
-                                    title, style = MaterialTheme.typography.titleSmall,
-                                    color = if (entry.reviewProtection) LightGuide.hold else LightGuide.ink
-                                )
-                                entry.details.forEach { detail ->
-                                    Text(
-                                        detail, color = if (entry.presentationOnly) LightGuide.muted else LightGuide.ink,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReviewHeading(caption: String, all: PolicyChanges?, step: ReviewStep) {
+    Text(caption, color = LightGuide.accent, fontWeight = FontWeight.SemiBold)
+    Text(
+        when {
+            all == null -> "Сравниваем настройки…"
+            all.entries.isEmpty() -> "Правила и настройки совпадают. Состав библиотеки проверяется отдельно."
+            all.presentationOnly -> "Изменилось только оформление схемы. Условия и выходы совпадают."
+            step == ReviewStep.EDITED -> "Сохранение обновит схему. Работающий туннель изменится после применения."
+            else ->
+                "После применения новые соединения пойдут по обновлённой схеме. Открытые могут сохранить прежний путь."
+        },
+        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
     )
+}
+
+private fun reviewSteps(pending: Boolean, editing: Boolean): List<ReviewStep> = buildList {
+    if (pending && editing) add(ReviewStep.COMBINED)
+    if (pending) add(ReviewStep.PENDING)
+    if (editing) add(ReviewStep.EDITED)
+}
+
+private fun LazyListScope.reviewTabs(stages: List<ReviewStep>, step: ReviewStep, change: (ReviewStep) -> Unit) {
+    if (stages.size > 1) {
+        item {
+            InstrumentTabs(
+                stages,
+                step,
+                { it.label },
+                change,
+                options = TabOptions(tag = { "review_" + it.name }),
+            )
+        }
+    }
 }

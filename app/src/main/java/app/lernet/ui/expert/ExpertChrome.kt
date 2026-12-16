@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import app.lernet.R
 import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.TabOptions
 import app.lernet.ui.controls.WorkspaceSectionKeys
 
 internal val ExpertBottomSections = listOf(
@@ -27,17 +28,23 @@ internal fun ExpertBottomMenu(section: ExpertSection, onSection: (ExpertSection)
         else -> section
     }
     WorkspaceSectionKeys(
-        ExpertBottomSections, selected, titles::getValue, onSection,
-        glyph = {
-            when (it) {
-                ExpertSection.OVERVIEW -> KeyGlyph.Deck
-                ExpertSection.SCHEMA -> KeyGlyph.Branch
-                else -> KeyGlyph.Pulse
-            }
-        }, compact = true,
+        ExpertBottomSections,
+        selected,
+        titles::getValue,
+        onSection,
         modifier = Modifier.navigationBarsPadding()
             .testTag("expert_bottom_menu").semantics { contentDescription = description },
-        tag = { "expert_tab_" + it.name.lowercase() },
-        reactivateSelected = selected != section
+        compact = true,
+        options = TabOptions(
+            glyph = {
+                when (it) {
+                    ExpertSection.OVERVIEW -> KeyGlyph.Deck
+                    ExpertSection.SCHEMA -> KeyGlyph.Branch
+                    else -> KeyGlyph.Pulse
+                }
+            },
+            tag = { "expert_tab_" + it.name.lowercase() },
+            reactivateSelected = selected != section,
+        ),
     )
 }

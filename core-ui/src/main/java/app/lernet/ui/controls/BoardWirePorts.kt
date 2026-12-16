@@ -65,7 +65,7 @@ internal fun contactTrack(from: Rect, to: Rect, cards: Collection<Rect>, density
     val lead = 12f * density
     val q = Offset(from.right + lead, a.y)
     val r = Offset(to.left - lead, b.y)
-    return pcbTrack(from, to, a, b, q, r, lead, cards.map { it.inflate(3f * density) })
+    return pcbTrack(PcbLead(from, a, q), PcbLead(to, b, r), lead, cards.map { it.inflate(3f * density) })
 }
 
 private fun freeLead(source: Rect, from: Offset, to: Offset, density: Float): List<Offset> {
@@ -112,28 +112,7 @@ fun BoardWirePorts(
     }
     tip?.let { pointer ->
         val target = hit(pointer)
-        val card = targets[target]
-        val path = remember(sourceCard, card, cards, density) {
-            card?.let { contactTrack(sourceCard, it, cards.values, density) }
-        }
-        val cue = if (target == null) {
-            Modifier.testTag("pcb-wire-moving")
-        } else {
-            Modifier.testTag("pcb-wire-preview:$target").semantics { contentDescription = inputs.getValue(target) }
-        }
-        Canvas(Modifier.fillMaxSize().zIndex(2f).then(cue)) {
-            if (card != null) {
-                val area = card.inflate(3.dp.toPx())
-                val corner = CornerRadius(6.dp.toPx())
-                drawRoundRect(Color(0x24FFCC7D), area.topLeft, area.size, corner)
-                drawRoundRect(Color(0xFF142C24), area.topLeft, area.size, corner, style = Stroke(4.dp.toPx()))
-                drawRoundRect(Color(0xFFFFD392), area.topLeft, area.size, corner, style = Stroke(2.dp.toPx()))
-            }
-            drawPcbCopper(path ?: freeLead(sourceCard, from, pointer, density), density, lit = true)
-            targets.forEach { (key, box) ->
-                drawPort(box.input(density), key == target, if (key == target) 11.dp.toPx() else 7.dp.toPx())
-            }
-        }
+        WirePreview(sourceCard, pointer, target, cards, targets, inputs)
     }
     if (screen.contains(from)) {
         WirePad(
@@ -196,5 +175,40 @@ private fun WirePad(
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.size(20.dp)) { drawPort(center, lit, 8.dp.toPx()) }
+    }
+}
+
+@Composable
+private fun WirePreview(
+    sourceCard: Rect,
+    pointer: Offset,
+    target: String?,
+    cards: Map<String, Rect>,
+    targets: Map<String, Rect>,
+    inputs: Map<String, String>,
+) {
+    val density = LocalDensity.current.density
+    val from = sourceCard.output(density)
+    val card = targets[target]
+    val path = remember(sourceCard, card, cards, density) {
+        card?.let { contactTrack(sourceCard, it, cards.values, density) }
+    }
+    val cue = if (target == null) {
+        Modifier.testTag("pcb-wire-moving")
+    } else {
+        Modifier.testTag("pcb-wire-preview:$target").semantics { contentDescription = inputs.getValue(target) }
+    }
+    Canvas(Modifier.fillMaxSize().zIndex(2f).then(cue)) {
+        if (card != null) {
+            val area = card.inflate(3.dp.toPx())
+            val corner = CornerRadius(6.dp.toPx())
+            drawRoundRect(Color(0x24FFCC7D), area.topLeft, area.size, corner)
+            drawRoundRect(Color(0xFF142C24), area.topLeft, area.size, corner, style = Stroke(4.dp.toPx()))
+            drawRoundRect(Color(0xFFFFD392), area.topLeft, area.size, corner, style = Stroke(2.dp.toPx()))
+        }
+        drawPcbCopper(path ?: freeLead(sourceCard, from, pointer, density), density, lit = true)
+        targets.forEach { (key, box) ->
+            drawPort(box.input(density), key == target, if (key == target) 11.dp.toPx() else 7.dp.toPx())
+        }
     }
 }

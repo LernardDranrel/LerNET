@@ -1,8 +1,10 @@
 package app.lernet.config.policy
 
 import app.lernet.config.transfer.TransferBundle
+import app.lernet.routing.policy.FolderPolicy
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyCanvasKeys
+import app.lernet.routing.policy.PolicyChannel
 import app.lernet.routing.policy.PolicyInventory
 import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
@@ -17,43 +19,86 @@ object PolicyWorkspaceReconcile {
         if (before.legacy.copy(scope = "all").withSelection(null, null) == canonical.withSelection(null, null)) {
             return PolicyReconcileResult(before.copy(legacy = canonical), emptyList())
         }
-        val oldMigration = PolicyMigration.migrate(before.legacy).saved
-        val newMigration = PolicyMigration.migrate(bundle).saved
-        val inventory = PolicyMigration.inventory(bundle)
+        val change = InventoryChange(
+            PolicyMigration.migrate(before.legacy).saved,
+            PolicyMigration.migrate(bundle).saved,
+            PolicyMigration.inventory(bundle),
+            nextRevision(before.saved.revision, before.draft.revision),
+        )
+        val saved = change.reconcile(before.saved)
+        val draft = if (before.draft == before.saved) saved else change.reconcile(before.draft)
+        val others = before.otherTemplates.map { template ->
+            val updated = change.reconcile(template.saved)
+            template.copy(saved = updated, draft = if (template.draft == template.saved) updated else change.reconcile(template.draft))
+        }
+        val workspace = before.copy(legacy = bundle, saved = saved, draft = draft, otherTemplates = others)
+        return PolicyReconcileResult(workspace, change.notes.toList())
+    }
+
+    private class InventoryChange(
+        oldMigration: NetworkPolicy,
+        private val newMigration: NetworkPolicy,
+        private val inventory: PolicyInventory,
+        private val revision: Long,
+    ) {
         val notes = linkedSetOf<String>()
-        val revision = nextRevision(before.saved.revision, before.draft.revision)
+        private val oldTrees = oldMigration.trees.associateBy { it.scope }
+        private val migratedTrees = newMigration.trees.associateBy { it.scope }
+        private val oldChannels = oldMigration.channels.associateBy { it.id }
+        private val oldFolderPolicies = oldMigration.folderPolicies.associateBy { it.folderId }
+        private val newFolderPolicies = newMigration.folderPolicies.associateBy { it.folderId }
+
         fun reconcile(policy: NetworkPolicy): NetworkPolicy {
-            val oldTrees = oldMigration.trees.associateBy { it.scope }
-            val migratedTrees = newMigration.trees.associateBy { it.scope }
-            val retained = policy.trees.filter { exists(it.scope, inventory) }.map { tree ->
-                val previous = oldTrees[tree.scope]
-                if (sameRoutes(tree, previous)) {
-                    val refreshed = migratedTrees.getValue(tree.scope)
-                    refreshed.copy(
-                        positions = if (tree.positions ==
-                            previous?.positions
-                        ) {
-                            refreshed.positions
-                        } else {
-                            refreshed.positions + tree.positions
-                        }
-                    )
-                } else {
-                    tree
-                }
-            }
+            val retained = policy.trees.filter { exists(it.scope, inventory) }.map(::refreshTree)
             val added = newMigration.trees.filter { tree -> retained.none { it.scope == tree.scope } }
+            val channels = mergeChannels(policy, retained, added)
+            val trees = retained + added
+            val targets = AvailableTargets(trees.map { it.scope }.toSet() + PolicyScope.Device, channels)
+            return policy.copy(
+                revision = revision,
+                device = targets.tree(policy.device),
+                trees = trees.map(targets::tree),
+                channels = channels.map { it.copy(target = targets.target(it.target, it.name)) },
+                folderPolicies = mergeFolders(policy),
+                profilePolicies = policy.profilePolicies.filter { it.profileId in inventory.profileIds },
+            )
+        }
+
+        private fun refreshTree(tree: PolicyTree): PolicyTree {
+            val previous = oldTrees[tree.scope]
+            if (!sameRoutes(tree, previous)) return tree
+            val refreshed = migratedTrees.getValue(tree.scope)
+            if (tree.positions == previous?.positions) return refreshed
+            return refreshed.copy(positions = refreshed.positions + tree.positions)
+        }
+
+        private fun mergeChannels(policy: NetworkPolicy, retained: List<PolicyTree>, added: List<PolicyTree>): List<PolicyChannel> {
+            val addedScopes = added.mapTo(hashSetOf()) { it.scope }
             val refreshedScopes = retained.filter { tree -> sameRoutes(tree, migratedTrees[tree.scope]) }.map { it.scope }.toSet()
-            val oldChannels = oldMigration.channels.associateBy { it.id }
             val retainedChannels = policy.channels.filter { exists(it.owner, inventory) }.filterNot { channel ->
                 channel.owner in refreshedScopes && channel == oldChannels[channel.id]
             }
-            val channels = retainedChannels + newMigration.channels.filter { channel ->
-                (channel.owner in refreshedScopes || channel.owner in added.map { it.scope }) &&
+            return retainedChannels + newMigration.channels.filter { channel ->
+                (channel.owner in refreshedScopes || channel.owner in addedScopes) &&
                     retainedChannels.none { it.id == channel.id }
             }
-            val scopes = (retained + added).map { it.scope }.toSet() + PolicyScope.Device
-            val channelIds = channels.map { it.id }.toSet()
+        }
+
+        private fun mergeFolders(policy: NetworkPolicy): List<FolderPolicy> {
+            val policies = policy.folderPolicies.filter { it.folderId in inventory.folderMembers }.map { folder ->
+                val refreshed = if (folder == oldFolderPolicies[folder.folderId]) newFolderPolicies.getValue(folder.folderId) else folder
+                val members = inventory.folderMembers.getValue(folder.folderId)
+                refreshed.copy(preferredProfileId = refreshed.preferredProfileId?.takeIf { it in members })
+            }
+            return policies + newMigration.folderPolicies.filter { fresh -> policies.none { it.folderId == fresh.folderId } }
+        }
+
+        private inner class AvailableTargets(
+            private val scopes: Set<PolicyScope>,
+            private val channels: List<PolicyChannel>,
+        ) {
+            private val channelIds = channels.mapTo(hashSetOf()) { it.id }
+
             fun target(target: PolicyTarget, label: String): PolicyTarget {
                 val valid = when (target) {
                     PolicyTarget.Direct, PolicyTarget.Block, PolicyTarget.CurrentExit -> true
@@ -69,6 +114,7 @@ object PolicyWorkspaceReconcile {
                 notes += "Ветка «$label» блокируется: её конфиг, папка или канал удалены либо перенесены. Выберите новый выход."
                 return PolicyTarget.Block
             }
+
             fun tree(tree: PolicyTree) = tree.copy(
                 defaultTarget = target(tree.defaultTarget, scopeLabel(tree.scope)),
                 nodes = tree.nodes.map { node -> node.copy(target = target(node.target, node.title.ifBlank { node.id })) },
@@ -78,33 +124,7 @@ object PolicyWorkspaceReconcile {
                         channels.any { it.owner == tree.scope && key == PolicyCanvasKeys.channel(it.id) }
                 },
             )
-            val oldFolderPolicies = oldMigration.folderPolicies.associateBy { it.folderId }
-            val newFolderPolicies = newMigration.folderPolicies.associateBy { it.folderId }
-            val policies = policy.folderPolicies.filter { it.folderId in inventory.folderMembers }.map { folder ->
-                val refreshed = if (folder == oldFolderPolicies[folder.folderId]) newFolderPolicies.getValue(folder.folderId) else folder
-                refreshed.copy(
-                    preferredProfileId = refreshed.preferredProfileId?.takeIf {
-                        it in
-                            inventory.folderMembers.getValue(folder.folderId)
-                    }
-                )
-            }
-            return policy.copy(
-                revision = revision,
-                device = tree(policy.device),
-                trees = (retained + added).map(::tree),
-                channels = channels.map { it.copy(target = target(it.target, it.name)) },
-                folderPolicies = policies + newMigration.folderPolicies.filter { fresh -> policies.none { it.folderId == fresh.folderId } },
-                profilePolicies = policy.profilePolicies.filter { it.profileId in inventory.profileIds },
-            )
         }
-        val saved = reconcile(before.saved)
-        val draft = if (before.draft == before.saved) saved else reconcile(before.draft)
-        val others = before.otherTemplates.map { template ->
-            val updated = reconcile(template.saved)
-            template.copy(saved = updated, draft = if (template.draft == template.saved) updated else reconcile(template.draft))
-        }
-        return PolicyReconcileResult(before.copy(legacy = bundle, saved = saved, draft = draft, otherTemplates = others), notes.toList())
     }
 
     private fun exists(scope: PolicyScope, inventory: PolicyInventory): Boolean = when (scope) {

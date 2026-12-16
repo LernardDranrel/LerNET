@@ -51,10 +51,20 @@ data class ProtectionPlan(
         const val SERVICE_NAME = "LerNETProtection"
 
         fun build(request: ProtectionRequest): ProtectionPlan {
+            val apps = request.protectedApplicationPaths.distinctBy { it.lowercase(Locale.ROOT) }
+            val errors = pathErrors(request, apps) + coverageErrors(request, apps)
+            val limits = limitations(request)
+            if (errors.isNotEmpty()) return ProtectionPlan(request.scope, emptyList(), errors, limits)
+            val filters = ProtectionLayer.entries.flatMap { layer -> LayerFilters(layer).build(request, apps) }
+            return ProtectionPlan(request.scope, filters, limitations = limits)
+        }
+
+        private fun validPath(path: String): Boolean =
+            Regex("^[A-Za-z]:\\\\[^\\u0000<>:\"|?*/]+\\.exe$", RegexOption.IGNORE_CASE).matches(path) &&
+                path.split('\\').none { it == ".." || it == "." }
+
+        private fun pathErrors(request: ProtectionRequest, apps: List<String>): List<String> {
             val errors = mutableListOf<String>()
-            fun validPath(path: String): Boolean =
-                Regex("^[A-Za-z]:\\\\[^\\u0000<>:\"|?*/]+\\.exe$", RegexOption.IGNORE_CASE).matches(path) &&
-                    path.split('\\').none { it == ".." || it == "." }
             if (!validPath(request.corePath) || !request.corePath.substringAfterLast('\\').equals("lernet-core.exe", true)) {
                 errors += "Защите нужен полный путь к собственному ядру lernet-core.exe"
             }
@@ -65,9 +75,13 @@ data class ProtectionPlan(
             if (request.dhcpServicePath?.let { !validPath(it) || !it.substringAfterLast('\\').equals("svchost.exe", true) } == true) {
                 errors += "Для служебного DHCP нужен полный путь к Windows svchost.exe"
             }
-            val apps = request.protectedApplicationPaths.distinctBy { it.lowercase(Locale.ROOT) }
             if (apps.any { !validPath(it) }) errors += "Защита программы требует полный путь к EXE, одного имени процесса недостаточно"
             if (apps.any { it.equals(request.corePath, true) }) errors += "Ядро LerNET нельзя выбрать как защищаемую программу"
+            return errors
+        }
+
+        private fun coverageErrors(request: ProtectionRequest, apps: List<String>): List<String> {
+            val errors = mutableListOf<String>()
             if (request.scope == ProtectionScope.APPLICATIONS && apps.isEmpty()) errors += "Не выбрана ни одна программа для защиты"
             if (request.scope == ProtectionScope.APPLICATIONS && request.unsupportedConditions.isNotEmpty()) {
                 errors += "WFP не подтверждает отдельную защиту доменов или сложных условий; выберите защиту всего устройства"
@@ -75,118 +89,132 @@ data class ProtectionPlan(
             if (request.scope == ProtectionScope.DEVICE && !request.acceptedDeviceCoverage) {
                 errors += "Подтвердите, что при остановке LerNET доступ в сеть будет закрыт для всего устройства"
             }
-            val limits = buildList {
-                add(
-                    "Фильтры защищают обычные IPv4 и IPv6 соединения Windows. " +
-                        "Они не заменяют защиту от администратора или стороннего драйвера."
-                )
-                add("Разрешён собственный lernet-core.exe: он выпускает трафик по вашей схеме, в том числе разрешённые прямые ветки.")
-                add(
-                    "Фильтры остаются после закрытия окна и сбоя ядра. " +
-                        "Windows возвращает их при запуске BFE, пока служба LerNET настроена на автоматический запуск."
-                )
-                add(
-                    "TUN принадлежит службе: разрешения снимаются до удаления адаптера. " +
-                        "После перезапуска BFE старые разрешения TUN не восстанавливаются."
-                )
-                add(
-                    "Ранний этап загрузки Windows и время, когда системная служба фильтрации BFE недоступна, " +
-                        "не покрыты защитой; это не загрузочный сетевой драйвер."
-                )
-                if (request.scope == ProtectionScope.APPLICATIONS) {
-                    add(
-                        "Защищён только выбранный путь EXE. " +
-                            "Общий Windows DNS и дочерние программы требуют отдельной защиты или режима всего устройства."
-                    )
-                }
-                if (request.dhcpServicePath != null) {
-                    add("Windows может обновить адрес сети через служебные DHCP порты; обычный DNS не исключён из защиты.")
-                }
-                if (request.unsupportedConditions.isNotEmpty()) {
-                    add("Домены и сложные условия защищаются на уровне ядра; после его сбоя запрет действует на всё устройство.")
-                }
-                if (request.scope == ProtectionScope.DEVICE) {
-                    add("Локальные подключения к localhost тоже ограничены: исключение есть только для управления LerNET.")
-                    add(
-                        "Защита всего устройства может заблокировать соединение другого VPN с его сервером. " +
-                            "Отдельные процессы корпоративного SSTP/IPsec не получают исключение LerNET."
-                    )
-                    add(
-                        "Разрешено служебное обнаружение IPv6 соседей и роутеров; " +
-                            "это не разрешает произвольный ICMP, DNS или соединения программ."
-                    )
-                }
-                add("Удаление собственных фильтров выполняется кнопкой восстановления. Правила других VPN и брандмауэров сохраняются.")
-            }
-            if (errors.isNotEmpty()) return ProtectionPlan(request.scope, emptyList(), errors, limits)
-            val filters = mutableListOf<ProtectionFilter>()
-            ProtectionLayer.entries.forEach { layer ->
-                fun add(id: String, action: ProtectionAction, weight: Long, conditions: List<ProtectionCondition>) {
-                    filters += ProtectionFilter(
-                        key = UUID.nameUUIDFromBytes(
-                            "LerNET protection v1|${layer.name}|$id".toByteArray(StandardCharsets.UTF_8)
-                        ).toString(),
-                        layer = layer, action = action, weight = weight, conditions = conditions,
-                        persistent = conditions.none { it is ProtectionCondition.Interface },
-                    )
-                }
-                // A soft permit within our sublayer skips our block, without overriding another firewall.
-                add(
-                    "core:${request.corePath.lowercase(Locale.ROOT)}", ProtectionAction.PERMIT, 1000,
-                    listOf(ProtectionCondition.Application(request.corePath))
-                )
-                if (request.tunLuid != null) {
-                    add(
-                        "tun:${request.tunLuid}", ProtectionAction.PERMIT, 900,
-                        listOf(ProtectionCondition.Interface(request.tunLuid, layer.outbound))
-                    )
-                }
-                request.ipc.distinctBy { it.applicationPath.lowercase(Locale.ROOT) to it.port }.forEach { ipc ->
-                    add(
-                        "ipc:${ipc.applicationPath.lowercase(Locale.ROOT)}:${ipc.port}", ProtectionAction.PERMIT, 800,
-                        listOf(
-                            ProtectionCondition.Application(ipc.applicationPath), ProtectionCondition.Protocol(6),
-                            ProtectionCondition.Address(if (layer.ipv6) "::1" else "127.0.0.1"),
-                            ProtectionCondition.Port(ipc.port, local = !layer.outbound),
-                        )
-                    )
-                }
-                if (request.scope == ProtectionScope.DEVICE) {
-                    request.dhcpServicePath?.let { path ->
-                        add(
-                            "dhcp", ProtectionAction.PERMIT, 700,
-                            listOf(
-                                ProtectionCondition.Application(path), ProtectionCondition.Protocol(17),
-                                ProtectionCondition.Port(if (layer.ipv6) 546 else 68, local = true),
-                                ProtectionCondition.Port(if (layer.ipv6) 547 else 67, local = false),
-                            )
-                        )
-                    }
-                    if (layer.ipv6) {
-                        // Neighbor/router discovery uses ICMPv6 type/code in the WFP port fields.
-                        // Never exempt all ICMPv6, which could carry arbitrary application data.
-                        for (type in 133..136) {
-                            add(
-                                "ndp:$type", ProtectionAction.PERMIT, 700,
-                                listOf(
-                                    ProtectionCondition.Protocol(58), ProtectionCondition.Port(type, local = true),
-                                    ProtectionCondition.Port(0, local = false),
-                                )
-                            )
-                        }
-                    }
-                    add("lockdown", ProtectionAction.BLOCK, 100, emptyList())
-                } else {
-                    apps.forEach { path ->
-                        add(
-                            "app:${path.lowercase(Locale.ROOT)}", ProtectionAction.BLOCK, 100,
-                            listOf(ProtectionCondition.Application(path))
-                        )
-                    }
-                }
-            }
-            return ProtectionPlan(request.scope, filters, limitations = limits)
+            return errors
         }
+
+        private fun limitations(request: ProtectionRequest): List<String> = buildList {
+            add(
+                "Фильтры защищают обычные IPv4 и IPv6 соединения Windows. " +
+                    "Они не заменяют защиту от администратора или стороннего драйвера."
+            )
+            add("Разрешён собственный lernet-core.exe: он выпускает трафик по вашей схеме, в том числе разрешённые прямые ветки.")
+            add(
+                "Фильтры остаются после закрытия окна и сбоя ядра. " +
+                    "Windows возвращает их при запуске BFE, пока служба LerNET настроена на автоматический запуск."
+            )
+            add(
+                "TUN принадлежит службе: разрешения снимаются до удаления адаптера. " +
+                    "После перезапуска BFE старые разрешения TUN не восстанавливаются."
+            )
+            add(
+                "Ранний этап загрузки Windows и время, когда системная служба фильтрации BFE недоступна, " +
+                    "не покрыты защитой; это не загрузочный сетевой драйвер."
+            )
+            if (request.scope == ProtectionScope.APPLICATIONS) {
+                add(
+                    "Защищён только выбранный путь EXE. " +
+                        "Общий Windows DNS и дочерние программы требуют отдельной защиты или режима всего устройства."
+                )
+            }
+            if (request.dhcpServicePath != null) {
+                add("Windows может обновить адрес сети через служебные DHCP порты; обычный DNS не исключён из защиты.")
+            }
+            if (request.unsupportedConditions.isNotEmpty()) {
+                add("Домены и сложные условия защищаются на уровне ядра; после его сбоя запрет действует на всё устройство.")
+            }
+            if (request.scope == ProtectionScope.DEVICE) {
+                add("Локальные подключения к localhost тоже ограничены: исключение есть только для управления LerNET.")
+                add(
+                    "Защита всего устройства может заблокировать соединение другого VPN с его сервером. " +
+                        "Отдельные процессы корпоративного SSTP/IPsec не получают исключение LerNET."
+                )
+                add(
+                    "Разрешено служебное обнаружение IPv6 соседей и роутеров; " +
+                        "это не разрешает произвольный ICMP, DNS или соединения программ."
+                )
+            }
+            add("Удаление собственных фильтров выполняется кнопкой восстановления. Правила других VPN и брандмауэров сохраняются.")
+        }
+    }
+}
+
+/** Build the same ordered set of rules for one address family and direction. */
+private class LayerFilters(private val layer: ProtectionLayer) {
+    private val filters = mutableListOf<ProtectionFilter>()
+
+    fun build(request: ProtectionRequest, apps: List<String>): List<ProtectionFilter> {
+        // A soft permit within our sublayer skips our block, without overriding another firewall.
+        add(
+            "core:${request.corePath.lowercase(Locale.ROOT)}", ProtectionAction.PERMIT, 1000,
+            listOf(ProtectionCondition.Application(request.corePath))
+        )
+        if (request.tunLuid != null) {
+            add(
+                "tun:${request.tunLuid}", ProtectionAction.PERMIT, 900,
+                listOf(ProtectionCondition.Interface(request.tunLuid, layer.outbound))
+            )
+        }
+        request.ipc.distinctBy { it.applicationPath.lowercase(Locale.ROOT) to it.port }.forEach { ipc ->
+            add(
+                "ipc:${ipc.applicationPath.lowercase(Locale.ROOT)}:${ipc.port}", ProtectionAction.PERMIT, 800,
+                listOf(
+                    ProtectionCondition.Application(ipc.applicationPath), ProtectionCondition.Protocol(6),
+                    ProtectionCondition.Address(if (layer.ipv6) "::1" else "127.0.0.1"),
+                    ProtectionCondition.Port(ipc.port, local = !layer.outbound),
+                )
+            )
+        }
+        when (request.scope) {
+            ProtectionScope.DEVICE -> coverDevice(request.dhcpServicePath)
+            ProtectionScope.APPLICATIONS -> coverApps(apps)
+        }
+        return filters
+    }
+
+    private fun coverDevice(dhcpServicePath: String?) {
+        dhcpServicePath?.let { path ->
+            add(
+                "dhcp", ProtectionAction.PERMIT, 700,
+                listOf(
+                    ProtectionCondition.Application(path), ProtectionCondition.Protocol(17),
+                    ProtectionCondition.Port(if (layer.ipv6) 546 else 68, local = true),
+                    ProtectionCondition.Port(if (layer.ipv6) 547 else 67, local = false),
+                )
+            )
+        }
+        if (layer.ipv6) {
+            // Neighbor/router discovery uses ICMPv6 type/code in the WFP port fields.
+            // Never exempt all ICMPv6, which could carry arbitrary application data.
+            for (type in 133..136) {
+                add(
+                    "ndp:$type", ProtectionAction.PERMIT, 700,
+                    listOf(
+                        ProtectionCondition.Protocol(58), ProtectionCondition.Port(type, local = true),
+                        ProtectionCondition.Port(0, local = false),
+                    )
+                )
+            }
+        }
+        add("lockdown", ProtectionAction.BLOCK, 100, emptyList())
+    }
+
+    private fun coverApps(apps: List<String>) {
+        apps.forEach { path ->
+            add(
+                "app:${path.lowercase(Locale.ROOT)}", ProtectionAction.BLOCK, 100,
+                listOf(ProtectionCondition.Application(path))
+            )
+        }
+    }
+
+    private fun add(id: String, action: ProtectionAction, weight: Long, conditions: List<ProtectionCondition>) {
+        filters += ProtectionFilter(
+            key = UUID.nameUUIDFromBytes(
+                "LerNET protection v1|${layer.name}|$id".toByteArray(StandardCharsets.UTF_8)
+            ).toString(),
+            layer = layer, action = action, weight = weight, conditions = conditions,
+            persistent = conditions.none { it is ProtectionCondition.Interface },
+        )
     }
 }
 

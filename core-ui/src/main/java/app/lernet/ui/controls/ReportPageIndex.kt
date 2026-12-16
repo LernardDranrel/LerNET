@@ -34,8 +34,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-data class ReportPage(val id: String, val title: String, val section: String)
-
 /** A report chapter gives direct access to its sheets through one tab. */
 @Composable
 fun ReportPageIndex(

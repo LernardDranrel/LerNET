@@ -80,70 +80,14 @@ fun DetachedBranches(
     close: () -> Unit,
 ) {
     val waiting = remember(rows) { rows.filter { it.above == RouteTree.ORPHAN }.sortedBy { it.rank } }
-    val attached = remember(rows) { RouteTree.keepAttached(rows, RouteParent::id, RouteParent::above) }
     val children = remember(rows) { rows.groupingBy { it.above }.eachCount() }
-    val fallbacks = remember(attached) { attached.filter { it.otherwise }.associateBy { it.above } }
     var selected by remember(rows) { mutableStateOf<String?>(null) }
     val moving = waiting.firstOrNull { it.id == selected }
     val list = rememberLazyListState()
     var raw by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(raw) { if (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0) list.scrollToItem(0) }
     if (moving != null) {
-        val places = remember(rows, moving) {
-            if (moving.otherwise) rows.map { it.copy(available = it.id in fallbacks) } else rows
-        }
-        val directory = remember(places, moving) { RouteParents(places, moving.id) }
-        var target by rememberSaveable(moving.id) {
-            mutableStateOf(
-                currentParent?.takeIf { id ->
-                    directory.choices.any { it.rule.id == id }
-                }
-            )
-        }
-        val eligible = target == null || directory.choices.any { it.rule.id == target }
-        val displaced = if (moving.otherwise) fallbacks[target] else null
-        val count = remember(rows, moving) {
-            RouteTree.descendants(rows, moving.id, RouteParent::id, RouteParent::above).size
-        }
-        InstrumentDialog(
-            { selected = null }, title = { Text("Вернуть в схему") }, scroll = rememberScrollState(), text = {
-                Column(
-                    Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Text(moving.caption, style = MaterialTheme.typography.titleMedium)
-                    Text(if (count > 0) "Вложенных правил · $count" else outcome(moving.id), color = LightGuide.muted)
-                    RouteParentPicker(moving.id, target, directory.path(target), true, { places }) { target = it }
-                    val explanation = when {
-                        !eligible -> "Место изменилось. Выберите родителя заново."
-                        displaced != null ->
-                            "Прежнее «Иначе» со всеми вложенными правилами перейдёт в раздел «Вне схемы». Сейчас выбрано «" +
-                                outcome(displaced.id) + "»."
-                        !moving.enabled -> "Эта ветка останется выключенной."
-                        moving.otherwise -> "Эта ветка сработает, если другие правила не подошли."
-                        else -> "Ветка встанет после остальных условий, перед «Иначе»."
-                    }
-                    Text(
-                        explanation, Modifier.testTag("detached_detail"), style = MaterialTheme.typography.bodyMedium,
-                        color = if (!eligible || displaced != null) LightGuide.warning else LightGuide.muted
-                    )
-                    InstrumentAuxKey({ edit(moving.id) }, Modifier.fillMaxWidth().testTag("detached_edit")) {
-                        Text("Изменить правило")
-                    }
-                    InstrumentAuxKey({ remove(moving.id) }, Modifier.fillMaxWidth().testTag("detached_delete")) {
-                        Text("Удалить ветку", color = LightGuide.problem)
-                    }
-                }
-            }, dismissButton = { InstrumentAuxKey({ selected = null }, Modifier.testTag("detached_back")) { Text("Назад") } },
-            confirmButton = {
-                InstrumentCommand(
-                    { attach(moving.id, target, displaced?.id) },
-                    Modifier.testTag("detached_place"), enabled = eligible
-                ) {
-                    Text(if (displaced == null) "Вернуть" else "Заменить «Иначе»")
-                }
-            }
-        )
+        ReturnBranch(rows, moving, currentParent, outcome, attach, BranchEdits(edit, remove)) { selected = null }
         return
     }
     val choices = remember(waiting, raw) {
@@ -192,3 +136,74 @@ fun DetachedBranches(
         }
     }, confirmButton = { InstrumentCommand(close, Modifier.testTag("detached_close")) { Text("Закрыть") } })
 }
+
+@Composable
+private fun ReturnBranch(
+    rows: List<RouteParent>,
+    moving: RouteParent,
+    currentParent: String?,
+    outcome: (String) -> String,
+    attach: (String, String?, String?) -> Unit,
+    edits: BranchEdits,
+    back: () -> Unit,
+) {
+    val attached = remember(rows) { RouteTree.keepAttached(rows, RouteParent::id, RouteParent::above) }
+    val fallbacks = remember(attached) { attached.filter { it.otherwise }.associateBy { it.above } }
+    val places = remember(rows, moving) {
+        if (moving.otherwise) rows.map { it.copy(available = it.id in fallbacks) } else rows
+    }
+    val directory = remember(places, moving) { RouteParents(places, moving.id) }
+    var target by rememberSaveable(moving.id) {
+        mutableStateOf(
+            currentParent?.takeIf { id ->
+                directory.choices.any { it.rule.id == id }
+            }
+        )
+    }
+    val eligible = target == null || directory.choices.any { it.rule.id == target }
+    val displaced = if (moving.otherwise) fallbacks[target] else null
+    val count = remember(rows, moving) {
+        RouteTree.descendants(rows, moving.id, RouteParent::id, RouteParent::above).size
+    }
+    InstrumentDialog(
+        back, title = { Text("Вернуть в схему") }, scroll = rememberScrollState(), text = {
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text(moving.caption, style = MaterialTheme.typography.titleMedium)
+                Text(if (count > 0) "Вложенных правил · $count" else outcome(moving.id), color = LightGuide.muted)
+                RouteParentPicker(moving.id, target, directory.path(target), true, { places }) { target = it }
+                val explanation = when {
+                    !eligible -> "Место изменилось. Выберите родителя заново."
+                    displaced != null ->
+                        "Прежнее «Иначе» со всеми вложенными правилами перейдёт в раздел «Вне схемы». Сейчас выбрано «" +
+                            outcome(displaced.id) + "»."
+                    !moving.enabled -> "Эта ветка останется выключенной."
+                    moving.otherwise -> "Эта ветка сработает, если другие правила не подошли."
+                    else -> "Ветка встанет после остальных условий, перед «Иначе»."
+                }
+                Text(
+                    explanation, Modifier.testTag("detached_detail"), style = MaterialTheme.typography.bodyMedium,
+                    color = if (!eligible || displaced != null) LightGuide.warning else LightGuide.muted
+                )
+                InstrumentAuxKey({ edits.edit(moving.id) }, Modifier.fillMaxWidth().testTag("detached_edit")) {
+                    Text("Изменить правило")
+                }
+                InstrumentAuxKey({ edits.remove(moving.id) }, Modifier.fillMaxWidth().testTag("detached_delete")) {
+                    Text("Удалить ветку", color = LightGuide.problem)
+                }
+            }
+        }, dismissButton = { InstrumentAuxKey(back, Modifier.testTag("detached_back")) { Text("Назад") } },
+        confirmButton = {
+            InstrumentCommand(
+                { attach(moving.id, target, displaced?.id) },
+                Modifier.testTag("detached_place"), enabled = eligible
+            ) {
+                Text(if (displaced == null) "Вернуть" else "Заменить «Иначе»")
+            }
+        }
+    )
+}
+
+private class BranchEdits(val edit: (String) -> Unit, val remove: (String) -> Unit)

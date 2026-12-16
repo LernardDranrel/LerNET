@@ -58,7 +58,7 @@ internal class SettingsStorageCase(private val app: LerNetApp) {
         val preferences = PreferenceDataStoreFactory.create(scope = disk) { file }
         val store = SettingsStore(preferences)
         val writer = SettingsWriter(app, store, scope) { error("Unexpected journal edit") }
-        val controller = ConnectionController(UnavailableBoxEngine(), scope, l7UrlTestEnabled = false)
+        val controller = ConnectionController(UnavailableBoxEngine(), scope)
         val library = LibraryMonitor(repository, store, scope)
         val lock = launch {
             preferences.edit {

@@ -54,10 +54,9 @@ class ExpertExitEvidence internal constructor(runtime: ExpertRuntimeState) {
 
     /** Only an observed HTTPS response via the selected sibling covers a failed backup. */
     fun coveredBySelection(key: ExpertExitKey): Boolean {
-        val chosen = member(key.folderId ?: return false, key.channelId) ?: return false
-        if (key == chosen) return false
+        val chosen = key.folderId?.let { member(it, key.channelId) } ?: return false
         val exit = byKey[chosen] ?: return false
-        return exit.phase == ExitPhase.READY && (exit.latencyMs ?: 0L) > 0
+        return chosen != key && exit.phase == ExitPhase.READY && (exit.latencyMs ?: 0L) > 0
     }
 
     val coveredFailures: Int = byKey.values.count { it.faulted && coveredBySelection(it.key) }

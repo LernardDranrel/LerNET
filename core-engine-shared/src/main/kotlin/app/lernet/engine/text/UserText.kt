@@ -24,29 +24,24 @@ object UserText {
     private fun sentence(raw: String?): String? = raw?.let(SecretRedactor::redact)?.takeIf(::isOurs)
 
     /** Plain reason for well-known system failures, or null. Walks the cause chain. */
-    fun reason(error: Throwable?): String? {
-        var current = error
-        var depth = 0
-        while (current != null && depth < 8) {
-            when (current.javaClass.name) {
-                "java.net.SocketTimeoutException", "java.util.concurrent.TimeoutException",
-                "kotlinx.coroutines.TimeoutCancellationException", "java.net.http.HttpTimeoutException",
-                "java.net.http.HttpConnectTimeoutException" -> return "время ожидания истекло"
-                "java.net.UnknownHostException" -> return "адрес сервера не найден"
-                "java.net.ConnectException" -> return "сервер не принимает подключение"
-                "java.net.NoRouteToHostException" -> return "нет пути до сервера"
-                "java.net.PortUnreachableException" -> return "сервер не принимает подключение"
-                "javax.net.ssl.SSLHandshakeException", "javax.net.ssl.SSLException",
-                "javax.net.ssl.SSLPeerUnverifiedException" -> return "защищённое соединение не установилось"
-                "java.nio.file.AccessDeniedException", "java.lang.SecurityException" -> return "нет доступа"
-                "java.io.FileNotFoundException", "java.nio.file.NoSuchFileException" -> return "файл не найден"
-                "java.net.SocketException" -> return "соединение прервалось"
-                "java.io.EOFException" -> return "соединение прервалось"
-            }
-            current = current.cause.takeIf { it !== current }
-            depth++
-        }
-        return null
+    fun reason(error: Throwable?): String? =
+        generateSequence(error) { it.cause }.take(8).firstNotNullOfOrNull { reasonForClass(it.javaClass.name) }
+
+    private fun reasonForClass(name: String): String? = when (name) {
+        "java.net.SocketTimeoutException", "java.util.concurrent.TimeoutException",
+        "kotlinx.coroutines.TimeoutCancellationException", "java.net.http.HttpTimeoutException",
+        "java.net.http.HttpConnectTimeoutException" -> "время ожидания истекло"
+        "java.net.UnknownHostException" -> "адрес сервера не найден"
+        "java.net.ConnectException" -> "сервер не принимает подключение"
+        "java.net.NoRouteToHostException" -> "нет пути до сервера"
+        "java.net.PortUnreachableException" -> "сервер не принимает подключение"
+        "javax.net.ssl.SSLHandshakeException", "javax.net.ssl.SSLException",
+        "javax.net.ssl.SSLPeerUnverifiedException" -> "защищённое соединение не установилось"
+        "java.nio.file.AccessDeniedException", "java.lang.SecurityException" -> "нет доступа"
+        "java.io.FileNotFoundException", "java.nio.file.NoSuchFileException" -> "файл не найден"
+        "java.net.SocketException" -> "соединение прервалось"
+        "java.io.EOFException" -> "соединение прервалось"
+        else -> null
     }
 
     /**

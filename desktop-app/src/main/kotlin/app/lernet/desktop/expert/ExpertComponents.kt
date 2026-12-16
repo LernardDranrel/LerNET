@@ -44,25 +44,13 @@ import androidx.compose.ui.unit.sp
 import app.lernet.config.policy.ExternalExitKind
 import app.lernet.engine.policy.ExitPhase
 import app.lernet.engine.text.TrafficUnits
+import app.lernet.ui.controls.DialogLayout
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCard
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.PrintedDivider
 import app.lernet.ui.controls.rememberDialogDecision
-
-internal object ExpertColors {
-    val background = LightGuide.background
-    val panel = LightGuide.panel
-    val border = LightGuide.outlineMuted
-    val text = LightGuide.ink
-    val muted = LightGuide.muted
-    val blue = LightGuide.accent
-    val green = LightGuide.success
-    val amber = LightGuide.warning
-    val red = LightGuide.problem
-}
 
 @Composable
 internal fun ExpertPanel(
@@ -156,14 +144,16 @@ internal fun ExpertConfirm(
     InstrumentDialog(
         onDismissRequest = cancel,
         // Enter belongs to the focused control, including «Отмена».
-        modifier = Modifier.onPreviewKeyEvent { event ->
-            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                cancel()
-                true
-            } else {
-                false
+        layout = DialogLayout(
+            Modifier.onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                    cancel()
+                    true
+                } else {
+                    false
+                }
             }
-        },
+        ),
         title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         scroll = rememberScrollState(), text = { Text(body) },
         confirmButton = {

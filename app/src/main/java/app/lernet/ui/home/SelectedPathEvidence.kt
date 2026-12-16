@@ -24,9 +24,11 @@ internal data class SelectedPathEvidence(
     }
     val server = session?.takeUnless { it.waitingForNetwork }?.serverTcpMs?.let { EndpointObservation.Answer(it) } ?: lastDirect
     val serverMs = (server as? EndpointObservation.Answer)?.millis
-    val tunnelMs = session?.takeIf { it.state == ConnectionState.CONNECTED && !it.waitingForNetwork }?.let {
-        probe?.takeIf { !it.running && !it.diagnostic && !it.interrupted }?.tunnelMs ?: it.tunnelLatencyMs
-    }
+    val connected = session?.state == ConnectionState.CONNECTED && !session.waitingForNetwork
+    private val finished = probe?.takeUnless { it.running || it.interrupted }
+    val liveCheck = finished?.takeIf { connected && !it.diagnostic }
+    val diagnostic = finished?.takeIf { it.diagnostic && it.tunnelChecked }
+    val tunnelMs = if (connected) liveCheck?.tunnelMs ?: session?.tunnelLatencyMs else null
 
     fun readings(noNetwork: Boolean) = pathReadings(
         noNetwork || session?.waitingForNetwork == true, session?.serverTcpMs,

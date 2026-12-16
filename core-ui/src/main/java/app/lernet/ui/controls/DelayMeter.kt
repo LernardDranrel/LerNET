@@ -20,9 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -67,36 +69,8 @@ internal fun DelayMeter(millis: Long?, inspect: (() -> Unit)?) {
                 drawImage(face, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
                 val unit = size.width / 720f
                 val pivot = Offset(360f, 329f) * unit
-                fun direction(progress: Float): Offset {
-                    val angle = Math.PI * (1.165 + .67 * progress)
-                    return Offset(cos(angle).toFloat(), sin(angle).toFloat())
-                }
-                val type = TextStyle(
-                    color = Color(0xffe6e3d3), fontFamily = FontFamily.Monospace,
-                    fontSize = (size.width.toSp().value * .034f).sp
-                )
-                for (i in 0..20) {
-                    val spoke = direction(i / 20f) * unit
-                    val major = i % 5 == 0
-                    drawLine(
-                        if (major) Color(0xffe1d3ac) else Color(0xffa1aaa5),
-                        pivot + spoke * (if (major) 197f else 211f), pivot + spoke * 224f,
-                        (if (major) 3f else 1.55f) * unit
-                    )
-                    if (major) {
-                        val mark = textMeasurer.measure((i / 20.0 * scale).toLong().toString(), type)
-                        val center = pivot + spoke * 168f
-                        drawText(mark, topLeft = center - Offset(mark.size.width / 2f, mark.size.height / 2f))
-                    }
-                }
-                val mark = textMeasurer.measure("ms", type.copy(color = LightGuide.muted))
-                drawText(mark, topLeft = Offset(pivot.x - mark.size.width / 2f, 250f * unit))
-                val tip = pivot + direction(fraction.value) * (224f * unit)
-                val shadow = Offset(4f, 5f) * unit
-                drawLine(Color(0xa0142222), pivot + shadow, tip + shadow, 8f * unit, StrokeCap.Round)
-                drawLine(if (sample == null) Color(0xff98a6a0) else Color(0xffeec786), pivot, tip, 5f * unit, StrokeCap.Round)
-                drawCircle(Color(0xffb49e79), 12f * unit, pivot)
-                drawCircle(Color(0xff566c61), 7f * unit, pivot)
+                drawScale(textMeasurer, scale, unit, pivot)
+                drawNeedle(fraction.value, sample != null, unit, pivot)
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
@@ -116,4 +90,41 @@ internal fun DelayMeter(millis: Long?, inspect: (() -> Unit)?) {
             }
         }
     }
+}
+
+private fun DrawScope.drawScale(textMeasurer: TextMeasurer, scale: Double, unit: Float, pivot: Offset) {
+    val type = TextStyle(
+        color = Color(0xffe6e3d3), fontFamily = FontFamily.Monospace,
+        fontSize = (size.width.toSp().value * .034f).sp
+    )
+    for (i in 0..20) {
+        val spoke = meterDirection(i / 20f) * unit
+        val major = i % 5 == 0
+        drawLine(
+            if (major) Color(0xffe1d3ac) else Color(0xffa1aaa5),
+            pivot + spoke * (if (major) 197f else 211f), pivot + spoke * 224f,
+            (if (major) 3f else 1.55f) * unit
+        )
+        if (major) {
+            val mark = textMeasurer.measure((i / 20.0 * scale).toLong().toString(), type)
+            val center = pivot + spoke * 168f
+            drawText(mark, topLeft = center - Offset(mark.size.width / 2f, mark.size.height / 2f))
+        }
+    }
+    val mark = textMeasurer.measure("ms", type.copy(color = LightGuide.muted))
+    drawText(mark, topLeft = Offset(pivot.x - mark.size.width / 2f, 250f * unit))
+}
+
+private fun DrawScope.drawNeedle(fraction: Float, measured: Boolean, unit: Float, pivot: Offset) {
+    val tip = pivot + meterDirection(fraction) * (224f * unit)
+    val shadow = Offset(4f, 5f) * unit
+    drawLine(Color(0xa0142222), pivot + shadow, tip + shadow, 8f * unit, StrokeCap.Round)
+    drawLine(if (!measured) Color(0xff98a6a0) else Color(0xffeec786), pivot, tip, 5f * unit, StrokeCap.Round)
+    drawCircle(Color(0xffb49e79), 12f * unit, pivot)
+    drawCircle(Color(0xff566c61), 7f * unit, pivot)
+}
+
+private fun meterDirection(progress: Float): Offset {
+    val angle = Math.PI * (1.165 + .67 * progress)
+    return Offset(cos(angle).toFloat(), sin(angle).toFloat())
 }

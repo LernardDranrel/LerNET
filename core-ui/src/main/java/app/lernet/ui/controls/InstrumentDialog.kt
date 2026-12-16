@@ -70,36 +70,42 @@ fun InstrumentWindow(onDismissRequest: () -> Unit, properties: DialogProperties,
     }
 }
 
+private class DialogMetrics(maxWidth: Dp, maxHeight: Dp, scale: Float) {
+    val wide = maxWidth >= 620.dp
+    val compact = maxHeight < 340.dp * scale.coerceAtLeast(1f)
+    val edge = if (wide) 22.dp else 16.dp
+    val height = if (compact) 9.dp else edge
+    val titleLimit = maxHeight * if (compact) .32f else .38f
+}
+
 /** The heading and commands stay in place. Pass the body's scroll state here to use the plate's margin. */
 @Composable
 fun InstrumentDialog(
     onDismissRequest: () -> Unit,
     confirmButton: @Composable () -> Unit,
-    modifier: Modifier = Modifier,
+    layout: DialogLayout = DialogLayout(),
     dismissButton: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     scroll: ScrollState? = null,
-    viewport: Modifier = Modifier,
     text: (@Composable () -> Unit)? = null,
 ) {
     InstrumentWindow(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         DialogSurface(onDismissRequest) {
-            val wide = maxWidth >= 620.dp
-            val compact = maxHeight < 340.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val edge = if (wide) 22.dp else 16.dp
-            val height = if (compact) 9.dp else edge
+            val metrics = DialogMetrics(maxWidth, maxHeight, LocalDensity.current.fontScale)
+            val compact = metrics.compact
+            val edge = metrics.edge
             val inset = Modifier.padding(end = edge)
             // A folder or server name can be longer than a landscape window. Keep
             // it readable without ever measuring the commands against zero height.
-            val titleLimit = maxHeight * if (compact) .32f else .38f
             Column(
-                modifier.widthIn(max = if (wide) 596.dp else 500.dp).fillMaxWidth().heightIn(max = maxHeight)
-                    .clip(InstrumentShapes.medium).instrumentPlate(fasteners = true).padding(start = edge, top = height, bottom = height),
+                layout.modifier.widthIn(max = if (metrics.wide) 596.dp else 500.dp).fillMaxWidth().heightIn(max = maxHeight)
+                    .clip(InstrumentShapes.medium).instrumentPlate(fasteners = true)
+                    .padding(start = edge, top = metrics.height, bottom = metrics.height),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 10.dp),
             ) {
                 if (title != null) {
                     val style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge
-                    val visible = headingHeight(titleLimit, style)
+                    val visible = headingHeight(metrics.titleLimit, style)
                     Box(Modifier.fillMaxWidth().heightIn(max = visible).dialogBody(rememberScrollState(), edge)) {
                         CompositionLocalProvider(LocalContentColor provides LightGuide.ink) {
                             ProvideTextStyle(style, title)
@@ -110,7 +116,7 @@ fun InstrumentDialog(
                 if (text != null) {
                     val slot = remember { DialogListSlot() }
                     val list = if (scroll == null) slot.active else null
-                    Box(Modifier.weight(1f, fill = false).fillMaxWidth().then(viewport).dialogBody(scroll, edge, list)) {
+                    Box(Modifier.weight(1f, fill = false).fillMaxWidth().then(layout.viewport).dialogBody(scroll, edge, list)) {
                         CompositionLocalProvider(LocalContentColor provides LightGuide.ink, LocalDialogList provides slot) {
                             ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
                         }

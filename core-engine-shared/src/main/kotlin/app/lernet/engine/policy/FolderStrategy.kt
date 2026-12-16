@@ -3,24 +3,6 @@ package app.lernet.engine.policy
 import kotlin.random.Random
 
 /**
- * Legacy thresholds of the removed «Самый быстрый» strategy. Kept for reading old manifests; selection
- * no longer leaves a healthy exit for speed (ТСПУ / «только мёртвый»).
- */
-@Deprecated("«Самый быстрый» removed; folder selection migrates to STABLE.")
-object FastSwitchRule {
-    const val MIN_GAIN_MS = 40L
-    const val MIN_GAIN_PERCENT = 25L
-    const val MIN_INTERVAL_MS = 10 * 60_000L
-
-    fun shouldSwitch(currentMs: Long, candidateMs: Long, lastSwitchAtMs: Long?, nowMs: Long): Boolean {
-        if (currentMs <= 0 || candidateMs <= 0) return false
-        val gain = currentMs - candidateMs
-        if (gain < MIN_GAIN_MS || gain * 100 < currentMs * MIN_GAIN_PERCENT) return false
-        return lastSwitchAtMs == null || nowMs - lastSwitchAtMs >= MIN_INTERVAL_MS
-    }
-}
-
-/**
  * «Самый стабильный»: rank exits by how often their recent checks succeeded, not by speed.
  * A healthy current exit is never left for a "more stable" one; the rank only orders the search
  * after a failure. Unknown exits sit in the middle (score 0.5), so a fresh server is tried before

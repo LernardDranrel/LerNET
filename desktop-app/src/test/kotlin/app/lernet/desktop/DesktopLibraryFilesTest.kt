@@ -92,11 +92,11 @@ class DesktopLibraryFilesTest {
         assertThat(store.inspect()).isEqualTo(LibraryAccess.Damaged)
         var requests = 0
         DesktopController(store).use { ui ->
-            ui.syncAutostart {
+            ui.settings.syncAutostart {
                 requests++
                 error("unreachable")
             }
-            ui.setTlsRecordFragment(true)
+            ui.settings.setTlsRecordFragment(true)
             assertThat(ui.state.value.startup).isNull()
         }
         assertThat(requests).isEqualTo(0)

@@ -5,20 +5,16 @@ import app.lernet.config.model.ProfileSource
 object SubscriptionParser {
     fun parse(body: String, subscriptionUrl: String, updateIntervalHours: Int? = null): ImportResult {
         val trimmed = body.removePrefix("\uFEFF").trim()
-        val jsonOrEmpty = when {
-            trimmed.isEmpty() ->
-                ImportResult.Failure(listOf(FieldError("subscription", "Пустой ответ подписки")))
+        return when {
+            trimmed.isEmpty() -> ImportResult.Failure(listOf(FieldError("subscription", "Пустой ответ подписки")))
             trimmed.startsWith("{") || trimmed.startsWith("[") ->
-                JsonConfigParser.parse(
-                    raw = trimmed,
-                    source = ProfileSource.SUBSCRIPTION,
-                    defaultName = "Подписка",
-                    subscriptionUrl = subscriptionUrl,
-                ).withInterval(updateIntervalHours)
-            else -> null
+                JsonConfigParser.parse(trimmed, ProfileSource.SUBSCRIPTION, "Подписка", subscriptionUrl)
+                    .withInterval(updateIntervalHours)
+            else -> parseLines(decodeMaybeBase64(trimmed), subscriptionUrl, updateIntervalHours)
         }
-        if (jsonOrEmpty != null) return jsonOrEmpty
-        val decoded = decodeMaybeBase64(trimmed)
+    }
+
+    private fun parseLines(decoded: String, subscriptionUrl: String, updateIntervalHours: Int?): ImportResult {
         val drafts = mutableListOf<ImportedProfileDraft>()
         val skipped = mutableListOf<SkippedLine>()
         // Index original lines, including blanks and comments. Keep the same library limit as archives.
@@ -33,14 +29,14 @@ object SubscriptionParser {
                 is ImportResult.Failure -> skipped += SkippedLine(index + 1, result.errors.joinToString("; ") { it.message })
             }
         }
-        if (drafts.isEmpty() && skipped.isEmpty()) {
-            return ImportResult.Failure(listOf(FieldError("subscription", "В подписке нет серверов")))
+        return when {
+            drafts.isNotEmpty() -> ImportResult.Success(drafts, skipped, updateIntervalHours)
+            skipped.isEmpty() -> ImportResult.Failure(listOf(FieldError("subscription", "В подписке нет серверов")))
+            else -> {
+                val reason = ImportReport.skipped(skipped) ?: "Не удалось разобрать ни одного сервера"
+                ImportResult.Failure(listOf(FieldError("subscription", reason)))
+            }
         }
-        if (drafts.isEmpty()) {
-            val reason = ImportReport.skipped(skipped) ?: "Не удалось разобрать ни одного сервера"
-            return ImportResult.Failure(listOf(FieldError("subscription", reason)))
-        }
-        return ImportResult.Success(drafts, skipped, updateIntervalHours)
     }
 
     private fun parseLine(line: String, index: Int, subscriptionUrl: String): ImportResult = when {

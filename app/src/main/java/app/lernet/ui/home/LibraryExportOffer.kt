@@ -29,36 +29,21 @@ internal class LibraryExportOffer private constructor(
         check(contents.allows(options) && profile == settings.activeProfileId && folder == settings.selectedFolderId) {
             ArchiveOptions.CHANGED
         }
-        val snapshot = repository.exportBundle(groupId, profile, folder, expected = library)
+        val snapshot = repository.archives.exportBundle(groupId, profile, folder, expected = library)
         val session = if (options.templates) readWorkspace(checkNotNull(workspace), snapshot) else null
         return options.encode(snapshot, session)
     }
 
     companion object {
         fun capture(groupId: String?, seen: HomeUiState, library: LibrarySnapshot?, visible: ExpertUiState): LibraryExportOffer? {
-            if (seen.loading ||
-                seen.libraryIssue != null ||
-                library == null ||
-                library.groups != seen.groups ||
-                library.profiles != seen.profiles
-            ) {
-                return null
-            }
+            if (library == null || !matchesVisibleLibrary(seen, library)) return null
             val group = if (groupId == null) null else library.groups.firstOrNull { it.id == groupId } ?: return null
             val groups = if (group == null) library.groups else listOf(group)
             val ids = group?.profileIds?.toHashSet()
             val profiles = if (ids == null) library.profiles else library.profiles.filter { it.id in ids }
             val subscriptions = (groups.mapNotNull { it.subscriptionUrl } + profiles.mapNotNull { it.subscriptionUrl })
                 .filter(String::isNotBlank).distinct()
-            val workspace = if (group == null &&
-                visible.storageError == null &&
-                visible.runtime != null &&
-                visible.inventory != null
-            ) {
-                ExpertExportOffer(visible)
-            } else {
-                null
-            }
+            val workspace = if (group == null) visible.exportOffer() else null
             val rules = if (group == null) {
                 library.rules.size
             } else {
@@ -71,6 +56,12 @@ internal class LibraryExportOffer private constructor(
             )
             return LibraryExportOffer(groupId, library, seen.settings.activeProfileId, seen.settings.selectedFolderId, workspace, contents)
         }
+
+        private fun matchesVisibleLibrary(seen: HomeUiState, library: LibrarySnapshot) =
+            !seen.loading && seen.libraryIssue == null && library == seen.inventory
+
+        private fun ExpertUiState.exportOffer(): ExpertExportOffer? =
+            if (storageError == null && runtime != null && inventory != null) ExpertExportOffer(this) else null
     }
 }
 

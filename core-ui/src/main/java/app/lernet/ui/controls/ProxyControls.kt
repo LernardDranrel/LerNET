@@ -121,13 +121,11 @@ fun ProxyCredentialsEditor(savedUser: String, savedPassword: String, commit: (St
     // Drafts stay in memory. Never carry the raw password in a saveable instance state.
     var user by remember { mutableStateOf(savedUser) }
     var password by remember { mutableStateOf(savedPassword) }
-    val cleared = user.isBlank() && password.isEmpty()
-    val userError = !cleared && !LocalProxyAccess.valid(user.trim())
-    val passwordError = !cleared && !LocalProxyAccess.valid(password)
+    val credentials = ProxyDraft(user, password)
     var sent by remember { mutableStateOf(savedUser to savedPassword) }
     val flush by rememberUpdatedState {
-        val draft = user.trim() to password
-        if (!userError && !passwordError && draft != sent) {
+        val draft = credentials.validPair()
+        if (draft != null && draft != sent) {
             sent = draft
             commit(draft.first, draft.second)
         }
@@ -142,18 +140,32 @@ fun ProxyCredentialsEditor(savedUser: String, savedPassword: String, commit: (St
         Text(SettingsWords.PROXY_HELP, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
         val login: @Composable (Modifier) -> Unit = { width ->
             InstrumentField(
-                user, { user = it }, width.testTag("proxy_username"),
-                singleLine = true, label = { Text(SettingsWords.LOGIN) }, isError = userError,
-                validationMessage = if (user.isBlank()) "Укажите логин" else SettingsWords.PROXY_RULES
+                user,
+                { user = it },
+                width.testTag("proxy_username"),
+                input = FieldInput(singleLine = true),
+                content = FieldContent(label = { Text(SettingsWords.LOGIN) }),
+                feedback = FieldFeedback(
+                    isError = credentials.userError,
+                    validationMessage = if (user.isBlank()) "Укажите логин" else SettingsWords.PROXY_RULES,
+                ),
             )
         }
         val secret: @Composable (Modifier) -> Unit = { width ->
             InstrumentField(
-                password, { password = it }, width.testTag("proxy_password"),
-                singleLine = true, label = { Text(SettingsWords.PASSWORD) }, isError = passwordError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                visualTransformation = PasswordVisualTransformation(),
-                validationMessage = if (password.isEmpty()) "Укажите пароль" else SettingsWords.PROXY_RULES
+                password,
+                { password = it },
+                width.testTag("proxy_password"),
+                input = FieldInput(
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                ),
+                content = FieldContent(label = { Text(SettingsWords.PASSWORD) }),
+                feedback = FieldFeedback(
+                    isError = credentials.passwordError,
+                    validationMessage = if (password.isEmpty()) "Укажите пароль" else SettingsWords.PROXY_RULES,
+                ),
             )
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -169,14 +181,24 @@ fun ProxyCredentialsEditor(savedUser: String, savedPassword: String, commit: (St
                 }
             }
         }
-        val reason = when {
-            userError && user.isBlank() -> "Укажите логин или очистите оба поля."
-            passwordError && password.isEmpty() -> "Укажите пароль или очистите оба поля."
-            user.trim().length > 64 || password.length > 64 -> "Не более 64 символов в каждом поле. Изменения не сохранены."
-            userError || passwordError -> "Проверьте символы. Предыдущие данные сохранены."
-            else -> null
-        }
+        val reason = credentials.issue
         if (reason != null) Text(reason, color = LightGuide.problem, style = MaterialTheme.typography.bodySmall)
         Text(SettingsWords.PROXY_RULES, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
     }
+}
+
+// Intentionally avoid a generated toString containing credentials.
+private class ProxyDraft(private val user: String, private val password: String) {
+    private val cleared = user.isBlank() && password.isEmpty()
+    val userError = !cleared && !LocalProxyAccess.valid(user.trim())
+    val passwordError = !cleared && !LocalProxyAccess.valid(password)
+    val issue = when {
+        userError && user.isBlank() -> "Укажите логин или очистите оба поля."
+        passwordError && password.isEmpty() -> "Укажите пароль или очистите оба поля."
+        user.trim().length > 64 || password.length > 64 -> "Не более 64 символов в каждом поле. Изменения не сохранены."
+        userError || passwordError -> "Проверьте символы. Предыдущие данные сохранены."
+        else -> null
+    }
+
+    fun validPair(): Pair<String, String>? = if (userError || passwordError) null else user.trim() to password
 }

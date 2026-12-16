@@ -25,13 +25,7 @@ class WindowsProbeWorkerTest {
             try {
                 assertTrue(
                     worker.start(old, 4L) {
-                        started.countDown()
-                        try {
-                            finish.await(5, TimeUnit.SECONDS)
-                        } catch (_: InterruptedException) {
-                            finish.await(5, TimeUnit.SECONDS)
-                        }
-                        WindowsProbeWorker.Node(true, "old", 0L)
+                        stalledReply(started, finish)
                     }
                 )
                 assertTrue(started.await(3, TimeUnit.SECONDS))
@@ -48,12 +42,7 @@ class WindowsProbeWorkerTest {
                 )
                 assertTrue(enteredNext.await(3, TimeUnit.SECONDS))
                 finish.countDown()
-                val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-                var result: WindowsProbeWorker.Result? = null
-                while (result == null && System.nanoTime() < until) {
-                    result = worker.take(latest, 4L)
-                    if (result == null) Thread.sleep(5)
-                }
+                val result = awaitReply(worker, latest)
                 assertSame(response, result)
                 assertNull(worker.take(latest, 4L))
                 assertTrue(worker.start(latest, 4L) { response })
@@ -63,5 +52,25 @@ class WindowsProbeWorkerTest {
                 finish.countDown()
             }
         }
+    }
+
+    private fun awaitReply(worker: WindowsProbeWorker, latest: WindowsSimpleConnection): WindowsProbeWorker.Result? {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        var result: WindowsProbeWorker.Result? = null
+        while (result == null && System.nanoTime() < until) {
+            result = worker.take(latest, 4L)
+            if (result == null) Thread.sleep(5)
+        }
+        return result
+    }
+
+    private fun stalledReply(started: CountDownLatch, finish: CountDownLatch): WindowsProbeWorker.Node {
+        started.countDown()
+        try {
+            finish.await(5, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            finish.await(5, TimeUnit.SECONDS)
+        }
+        return WindowsProbeWorker.Node(true, "old", 0L)
     }
 }

@@ -21,11 +21,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Exclude undated rows, even if they happen to sit next to a match in the retained buffer. */
-data class JournalMoment(val atMs: Long) {
-    fun includes(start: Long) = start > 0L && start - atMs in -30_000L..30_000L
-}
-
 @Composable
 fun JournalFocus(moment: JournalMoment, reset: () -> Unit) {
     val clock = remember(moment) { SimpleDateFormat("dd.MM HH:mm:ss", Locale.ROOT).format(Date(moment.atMs)) }
@@ -76,31 +71,22 @@ fun <T> ClearRequestHistory(
             )
             if (hidden > 0) {
                 InstrumentToggleRow(
-                    includeHidden, {
+                    includeHidden,
+                    {
                         val current = decision.options
                         decision.update(current, current.copy(hidden = it))
                     },
                     Modifier.fillMaxWidth().testTag("journal_clear_hidden"),
-                    role = Role.Checkbox, padding = PaddingValues(vertical = 6.dp)
+                    role = Role.Checkbox,
+                    layout = ToggleLayout(padding = PaddingValues(vertical = 6.dp)),
                 ) {
                     Text("Включить скрытые фильтром · $hidden", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 }
             }
             if (recorded > 0) {
-                InstrumentToggleRow(
-                    recording, {
-                        val current = decision.options
-                        decision.update(current, current.copy(recording = it))
-                    }, Modifier.fillMaxWidth().testTag("journal_clear_recording"),
-                    role = Role.Checkbox, padding = PaddingValues(vertical = 6.dp)
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Удалить живую запись · $recorded", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            "Все строки до открытия этого окна, независимо от фильтра.",
-                            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                        )
-                    }
+                ClearRecording(recorded, recording) {
+                    val current = decision.options
+                    decision.update(current, current.copy(recording = it))
                 }
             }
         }
@@ -128,4 +114,23 @@ fun <T> ClearRequestHistory(
             }
         }
     })
+}
+
+@Composable
+private fun ClearRecording(recorded: Int, recording: Boolean, toggle: (Boolean) -> Unit) {
+    InstrumentToggleRow(
+        recording,
+        toggle,
+        Modifier.fillMaxWidth().testTag("journal_clear_recording"),
+        role = Role.Checkbox,
+        layout = ToggleLayout(padding = PaddingValues(vertical = 6.dp)),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Удалить живую запись · $recorded", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Все строки до открытия этого окна, независимо от фильтра.",
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+            )
+        }
+    }
 }

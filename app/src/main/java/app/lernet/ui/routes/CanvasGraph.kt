@@ -1,9 +1,7 @@
 package app.lernet.ui.routes
 
 import app.lernet.config.repo.RuleNodeRecord
-import app.lernet.routing.RouteLayoutNode
 import app.lernet.routing.RouteTree
-import app.lernet.routing.RouteTreeLayout
 import app.lernet.routing.policy.PolicyCanvasPoint
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -42,8 +40,6 @@ object CanvasIds {
 
 object CanvasGraph {
     private val json = Json { ignoreUnknownKeys = true }
-    private const val COLUMN = 280f
-    private const val ROW = 170f
 
     fun pipeNames(nodes: List<RuleNodeRecord>, extra: List<String>): List<String> {
         val named = namedPipeLinks(nodes).map { CanvasIds.pipeKey(it.toId) }
@@ -57,7 +53,7 @@ object CanvasGraph {
     /**
      * Tree edges only. Action color is drawn on the node.
      * A blank pipe is the auto yellow stub, not a canvas node.
-     * Positions from [layout] are visual. [RuleNodeRecord.sortIndex] is the priority.
+     * Placement is purely visual. [RuleNodeRecord.sortIndex] is the priority.
      */
     fun links(nodes: List<RuleNodeRecord>): Set<CanvasLink> = buildSet {
         RouteFolders.attached(nodes).forEach { node ->
@@ -139,56 +135,6 @@ object CanvasGraph {
     }
 
     private data class ParentChoice(val parentId: String?, val cycle: Boolean, val terminal: Boolean)
-
-    fun layout(
-        nodes: List<RuleNodeRecord>,
-        pipes: List<String>,
-        saved: Map<String, CanvasPoint>,
-        column: Float = COLUMN,
-        row: Float = ROW,
-        ruleWidth: Float = 210f,
-        pipeWidth: Float = 180f,
-        pixelsPerDp: Float = 1f,
-    ): Map<String, CanvasPoint> {
-        val tree = RouteTreeLayout.vertical(
-            nodes.sortedWith(compareBy({ it.sortIndex }, { it.id }))
-                .map { RouteLayoutNode(it.id, it.parentId) },
-            column = column,
-            row = row,
-            left = 40f,
-            top = 36f,
-        )
-        val placed = LinkedHashMap<String, CanvasPoint>()
-        placed[CanvasIds.AXIS] = CanvasPoint(1f, 0f)
-        placed[CanvasIds.SYSTEM] = CanvasPoint(40f, 8f)
-        placed[CanvasIds.ROOT] = CanvasPoint(tree.root.x, tree.root.y)
-        tree.nodes.forEach { (id, point) ->
-            placed[CanvasIds.rule(id)] = CanvasPoint(point.x, point.y)
-        }
-        val pipeY = (tree.nodes.values.maxOfOrNull { it.y } ?: tree.root.y) + row
-        val sources = namedPipeLinks(nodes).groupBy { it.toId }
-        var previousX = Float.NEGATIVE_INFINITY
-        pipes.mapIndexed { index, name ->
-            val id = CanvasIds.pipe(name)
-            val sourceXs = sources[id].orEmpty().mapNotNull { placed[it.fromId]?.x?.plus((ruleWidth - pipeWidth) / 2f) }
-            val preferredX = if (sourceXs.isEmpty()) {
-                (tree.nodes.values.maxOfOrNull { it.x } ?: tree.root.x) + column * (index + 1)
-            } else {
-                sourceXs.average().toFloat()
-            }
-            id to preferredX
-        }.sortedBy { it.second }.forEach { (id, preferredX) ->
-            val x = preferredX.coerceAtLeast(previousX + column)
-            placed[id] = CanvasPoint(x, pipeY)
-            previousX = x
-        }
-        // Old snapshots contain automatically generated pixel positions. Only explicit dp pins override layout.
-        for (key in placed.keys) {
-            val point = saved[CanvasIds.pin(key)] ?: continue
-            if (point.isValid()) placed[key] = CanvasPoint(point.x * pixelsPerDp, point.y * pixelsPerDp)
-        }
-        return placed
-    }
 
     fun encode(layout: Map<String, CanvasPoint>): String = json.encodeToString(layout)
 

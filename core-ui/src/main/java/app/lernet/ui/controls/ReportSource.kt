@@ -48,79 +48,11 @@ fun LazyListScope.reportSource(
         }
     }
     item("guide:" + source.id) {
-        val guide = ObservationGuide.source(source.id, platform)
-        var open by rememberSaveable(source.id) { mutableStateOf(false) }
-        InstrumentJackRow(
-            "Как читать эти данные", ObservationGuide.availability(source), "", { open = true },
-            Modifier.testTag("network-guide-${source.id}")
-        )
-        if (open) {
-            InstrumentDialog({ open = false }, title = { Text(source.title) }, text = {
-                DialogList(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { ReportParagraph("Что показывает источник", guide.meaning) }
-                    if (steps.isNotEmpty()) {
-                        item {
-                            ReportParagraph("С чего начать", steps.mapIndexed { i, step -> "${i + 1}. $step" }.joinToString("\n\n"))
-                        }
-                    }
-                    if (source.detail.isNotBlank()) item { ReportParagraph("Результат чтения", source.detail) }
-                    item { ReportParagraph("На что смотрим", guide.inspect) }
-                    item { ReportParagraph("Когда стоит проверить", guide.attention) }
-                    item { ReportParagraph("Чего данные не доказывают", guide.limits) }
-                }
-            }, confirmButton = { InstrumentAuxKey({ open = false }) { Text("К записям") } })
-        }
+        SourceGuide(source, platform, steps)
     }
     if (rows.isEmpty()) item { Text(if (query.isBlank()) "Доступных записей нет." else "Совпадений нет.") }
     itemsIndexed(rows, key = { index, row -> "record:${source.id}:$index:${row.id}" }) { _, row ->
-        val reading = remember(snapshot, source.id, row) { ObservationGuide.row(source.id, row, snapshot) }
-        var open by rememberSaveable(snapshot?.id, source.id, row.id) { mutableStateOf(false) }
-        Column {
-            Row(
-                Modifier.fillMaxWidth().clickable(role = Role.Button) { open = true }
-                    .testTag("network-row-${row.id}").heightIn(min = 52.dp).padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                icon(row)
-                Column(Modifier.weight(1f)) {
-                    Text(row.title, style = MaterialTheme.typography.titleSmall)
-                    if (reading.summary != row.title) {
-                        Text(
-                            reading.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LightGuide.muted
-                        )
-                    }
-                }
-                Text("›", color = LightGuide.accent)
-            }
-            HorizontalDivider(color = LightGuide.rim)
-        }
-        if (open) {
-            InstrumentDialog({ open = false }, title = { Text(row.title) }, text = {
-                DialogList(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { ReportParagraph("Что означает эта запись", reading.interpretation) }
-                    items(row.fields.toList(), key = { it.first }) { (key, raw) ->
-                        val field = ObservationGuide.field(key)
-                        val value = ObservationGuide.fieldValue(key, raw)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            HorizontalDivider(color = LightGuide.rim)
-                            Text(field.label, style = MaterialTheme.typography.labelLarge, color = LightGuide.accent)
-                            SelectionContainer { Text(value) }
-                            Text(field.meaning, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
-                            if (key != field.label || raw != value) {
-                                SelectionContainer {
-                                    Text(
-                                        if (raw == value) "Поле ОС · $key" else "Поле ОС · $key · $raw",
-                                        style = MaterialTheme.typography.labelSmall, color = LightGuide.muted
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }, confirmButton = { InstrumentAuxKey({ open = false }) { Text("К записям") } })
-        }
+        ReportRecord(source, snapshot, row, icon)
     }
 }
 
@@ -129,5 +61,88 @@ private fun ReportParagraph(title: String, body: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.labelLarge, color = LightGuide.accent)
         SelectionContainer { Text(body, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+@Composable
+private fun SourceGuide(source: ObservationSource, platform: String, steps: List<String>) {
+    val guide = ObservationGuide.source(source.id, platform)
+    var open by rememberSaveable(source.id) { mutableStateOf(false) }
+    InstrumentJackRow(
+        "Как читать эти данные", ObservationGuide.availability(source), "", { open = true },
+        Modifier.testTag("network-guide-${source.id}")
+    )
+    if (open) {
+        InstrumentDialog({ open = false }, title = { Text(source.title) }, text = {
+            DialogList(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item { ReportParagraph("Что показывает источник", guide.meaning) }
+                if (steps.isNotEmpty()) {
+                    item {
+                        ReportParagraph("С чего начать", steps.mapIndexed { i, step -> "${i + 1}. $step" }.joinToString("\n\n"))
+                    }
+                }
+                if (source.detail.isNotBlank()) item { ReportParagraph("Результат чтения", source.detail) }
+                item { ReportParagraph("На что смотрим", guide.inspect) }
+                item { ReportParagraph("Когда стоит проверить", guide.attention) }
+                item { ReportParagraph("Чего данные не доказывают", guide.limits) }
+            }
+        }, confirmButton = { InstrumentAuxKey({ open = false }) { Text("К записям") } })
+    }
+}
+
+@Composable
+private fun ReportRecord(
+    source: ObservationSource,
+    snapshot: NetworkSnapshot?,
+    row: EvidenceRow,
+    icon: @Composable (EvidenceRow) -> Unit,
+) {
+    val reading = remember(snapshot, source.id, row) { ObservationGuide.row(source.id, row, snapshot) }
+    var open by rememberSaveable(snapshot?.id, source.id, row.id) { mutableStateOf(false) }
+    Column {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button) { open = true }
+                .testTag("network-row-${row.id}").heightIn(min = 52.dp).padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            icon(row)
+            Column(Modifier.weight(1f)) {
+                Text(row.title, style = MaterialTheme.typography.titleSmall)
+                if (reading.summary != row.title) {
+                    Text(
+                        reading.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LightGuide.muted
+                    )
+                }
+            }
+            Text("›", color = LightGuide.accent)
+        }
+        HorizontalDivider(color = LightGuide.rim)
+    }
+    if (open) {
+        InstrumentDialog({ open = false }, title = { Text(row.title) }, text = {
+            DialogList(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item { ReportParagraph("Что означает эта запись", reading.interpretation) }
+                items(row.fields.toList(), key = { it.first }) { (key, raw) ->
+                    val field = ObservationGuide.field(key)
+                    val value = ObservationGuide.fieldValue(key, raw)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        HorizontalDivider(color = LightGuide.rim)
+                        Text(field.label, style = MaterialTheme.typography.labelLarge, color = LightGuide.accent)
+                        SelectionContainer { Text(value) }
+                        Text(field.meaning, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
+                        if (key != field.label || raw != value) {
+                            SelectionContainer {
+                                Text(
+                                    if (raw == value) "Поле ОС · $key" else "Поле ОС · $key · $raw",
+                                    style = MaterialTheme.typography.labelSmall, color = LightGuide.muted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }, confirmButton = { InstrumentAuxKey({ open = false }) { Text("К записям") } })
     }
 }

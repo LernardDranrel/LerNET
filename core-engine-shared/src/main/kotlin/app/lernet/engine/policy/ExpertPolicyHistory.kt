@@ -58,9 +58,10 @@ class ExpertPolicyHistory private constructor(
         if (owner == tunnel) {
             for ((revision, version) in entries) {
                 if (keep.size == MAX_REVISIONS || budget < 1L) break
-                if (version.cost > budget || revision == policy.revision) continue
-                keep[revision] = version
-                budget -= version.cost
+                if (revision != policy.revision && version.cost <= budget) {
+                    keep[revision] = version
+                    budget -= version.cost
+                }
             }
         }
         return ExpertPolicyHistory(tunnel, keep)

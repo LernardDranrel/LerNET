@@ -591,6 +591,15 @@ class ConnectionPolicyMachine {
         }
         val current = state.snapshot.activeOutboundId ?: return failNow(state, ConnectionCause.FailoverExhausted("?"))
         if (event.withdrawn) return revisitCurrent(state, context, current)
+        return finishProbe(state, context, event, current)
+    }
+
+    private fun finishProbe(
+        state: MachineState,
+        context: MachineContext,
+        event: PolicyEvent.ProbeCompleted,
+        current: String,
+    ): Pair<MachineState, List<PolicyCommand>> {
         val group = context.group
         val now = context.nowMs()
         val winner = verifiedReplacement(context, current, now, event)

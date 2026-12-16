@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import app.lernet.ui.controls.LaunchModeDialog
+import app.lernet.ui.controls.LaunchTarget
 
 /** The console, tray and Retry key all ask about the same resolved member. */
 @Composable
@@ -15,8 +16,14 @@ internal fun WindowsStartReview(offer: WindowsSelection, controller: DesktopCont
     val tunnel by controller.tunnel.state.collectAsState()
     if (pending !== offer || offer.before != ui.saved || tunnel.attemptId != offer.attempt) return
     LaunchModeDialog(
-        offer.profile.name, offer.folder?.name, offer.mode, offer.target.boost,
-        dismiss = { controller.cancelStart(offer) }, confirm = { controller.confirmStart(offer) },
+        LaunchTarget(
+            offer.profile.name,
+            folder = offer.folder?.name,
+            mode = offer.mode,
+            boost = offer.target.boost,
+        ),
+        dismiss = { controller.cancelStart(offer) },
+        confirm = { controller.confirmStart(offer) },
         modifier = Modifier.testTag("folder_start_mode"),
         requestRights = if (offer.needsElevation) {
             (

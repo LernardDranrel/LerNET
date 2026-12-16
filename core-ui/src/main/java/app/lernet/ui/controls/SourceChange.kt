@@ -20,19 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import app.lernet.config.model.LibraryLabels
 import app.lernet.engine.RunMode
-
-class SourceCaption(val name: String, val folder: String?, private val owner: String?) {
-    fun label(moment: String): String = when {
-        folder != null -> "$moment · $folder"
-        owner != null -> "$moment · кассета из «$owner»"
-        else -> moment
-    }
-}
-
-fun LibraryLabels.sourceCaption(profileId: String, fallback: String, folderId: String?) =
-    SourceCaption(profiles[profileId] ?: fallback, folders[folderId], owner(profileId))
 
 @Composable
 fun SourceChange(current: SourceCaption?, next: SourceCaption, proxy: Boolean, boost: Boolean, currentMode: RunMode?) {
@@ -80,7 +68,10 @@ private fun CompactSource(label: String, source: SourceCaption, target: Boolean)
 private fun ChangeCassette(label: String, name: String, mode: String, tone: Color, modifier: Modifier) {
     Column(modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         // The print area can fit a mode at every supported size. Never clip a user-supplied name on it.
-        CassetteFace("", mode, "", modifier = Modifier.widthIn(max = 300.dp))
+        CassetteFace(
+            CassettePrint("", name = mode, detail = ""),
+            modifier = Modifier.widthIn(max = 300.dp),
+        )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             InstrumentLamp(tone)
             Text(label, color = tone, style = MaterialTheme.typography.labelLarge)
@@ -93,7 +84,7 @@ private fun ChangeCassette(label: String, name: String, mode: String, tone: Colo
 fun SourceChangeExpired(dismiss: () -> Unit) {
     val close = rememberDialogDecision().once(dismiss)
     InstrumentDialog(
-        onDismissRequest = close, modifier = Modifier.testTag("source_change_expired"),
+        onDismissRequest = close, layout = DialogLayout(modifier = Modifier.testTag("source_change_expired")),
         title = { Text("Выбор устарел") }, scroll = rememberScrollState(),
         text = { Text("Сеанс или библиотека изменились. Чтобы сменить подключение, выбери источник ещё раз.") },
         confirmButton = { LightGuideKey("Закрыть", close, Modifier.fillMaxWidth()) }
@@ -114,7 +105,7 @@ fun ModeChangeDialog(proxy: Boolean, dismiss: () -> Unit, confirm: () -> Unit) {
     val cancel = decision.once(dismiss)
     key(decision) {
         InstrumentDialog(
-            onDismissRequest = cancel, modifier = Modifier.testTag("mode_change_dialog"),
+            onDismissRequest = cancel, layout = DialogLayout(modifier = Modifier.testTag("mode_change_dialog")),
             title = { Text(if (proxy) "Включить прокси?" else "Включить VPN?") },
             scroll = rememberScrollState(), text = {
                 Column(Modifier.fillMaxWidth()) { SwitchImpact(proxy) }

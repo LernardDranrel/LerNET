@@ -26,13 +26,16 @@ data class RequestEndpoint(val host: String, val port: Int) {
             val split = text.lastIndexOf(':')
             if (split <= 0 || split == text.lastIndex) return withoutPort()
             val name = text.substring(0, split)
-            val bracketed = name.startsWith('[') && name.endsWith(']')
-            if ((':' in name) != bracketed) return withoutPort()
-            val host = name.removeSurrounding("[", "]")
-            if (host.isBlank() || host.any { it == '[' || it == ']' }) return withoutPort()
+            val host = parseHost(name) ?: return withoutPort()
             val token = text.substring(split + 1)
             if (token.any { it !in '0'..'9' }) return withoutPort()
             return RequestEndpoint(host, token.toIntOrNull()?.takeIf { it in 1..65535 } ?: 0)
+        }
+
+        private fun parseHost(name: String): String? {
+            val bracketed = name.startsWith('[') && name.endsWith(']')
+            if ((':' in name) != bracketed) return null
+            return name.removeSurrounding("[", "]").takeUnless { host -> host.isBlank() || host.any { it == '[' || it == ']' } }
         }
     }
 }

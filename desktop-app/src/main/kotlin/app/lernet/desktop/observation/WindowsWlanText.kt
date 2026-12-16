@@ -47,26 +47,32 @@ internal object WindowsWlanText {
     }
 
     private fun row(pairs: List<Pair<String, String>>, hidden: Boolean): EvidenceRow? {
-        fun find(predicate: (String, String) -> Boolean) = pairs.firstOrNull { (l, v) -> predicate(l, v) }?.second
-        val ssid = find { l, _ -> l.equals("SSID", ignoreCase = true) }
-        val signal = find { _, v -> SIGNAL.matches(v) }
-        val radio = find { _, v -> v.startsWith("802.11") }
+        val ssid = pairs.firstValue { l, _ -> l.equals("SSID", ignoreCase = true) }
+        val signal = pairs.firstValue { _, v -> SIGNAL.matches(v) }
         // An adapter that is not connected prints neither a signal nor a network name.
         if (ssid == null && signal == null) return null
         val fields = linkedMapOf<String, String>()
         fields["Имя сети"] = ssid?.takeIf { it.isNotBlank() } ?: if (hidden) NAME_HIDDEN else "Windows не сообщила имя сети"
         signal?.let { fields["Сигнал"] = "$it · ${signalWord(it.trimEnd('%').trim().toIntOrNull() ?: 0)}" }
-        find { _, v -> BAND.matches(v) }?.let { fields["Частота"] = it.replace("GHz", "ГГц").replace('.', ',') }
-        find { l, v -> l.lowercase() in CHANNEL && v.all(Char::isDigit) }?.let { fields["Канал"] = it }
-        radio?.let { fields["Стандарт"] = "$it · ${generation(it)}" }
-        find { l, _ ->
-            isRate(l) && RECEIVE.any { it in l.lowercase() }
-        }?.let { fields["Скорость связи с роутером"] = "$it Мбит/с (приём)" }
-        find { l, _ -> isRate(l) && TRANSMIT.any { it in l.lowercase() } }?.let { fields["Скорость передачи"] = "$it Мбит/с" }
-        find { l, _ -> l.lowercase() in AUTH }?.let { fields["Защита сети"] = it }
-        val title = find { l, _ -> isName(l) }?.takeIf { it.isNotBlank() } ?: "Wi-Fi"
+        addDetails(pairs, fields)
+        val title = pairs.firstValue { l, _ -> isName(l) }?.takeIf { it.isNotBlank() } ?: "Wi-Fi"
         return EvidenceRow("wifi", title, fields)
     }
+
+    private fun addDetails(pairs: List<Pair<String, String>>, fields: MutableMap<String, String>) {
+        val radio = pairs.firstValue { _, v -> v.startsWith("802.11") }
+        pairs.firstValue { _, v -> BAND.matches(v) }?.let { fields["Частота"] = it.replace("GHz", "ГГц").replace('.', ',') }
+        pairs.firstValue { l, v -> l.lowercase() in CHANNEL && v.all(Char::isDigit) }?.let { fields["Канал"] = it }
+        radio?.let { fields["Стандарт"] = "$it · ${generation(it)}" }
+        pairs.firstValue { l, _ ->
+            isRate(l) && RECEIVE.any { it in l.lowercase() }
+        }?.let { fields["Скорость связи с роутером"] = "$it Мбит/с (приём)" }
+        pairs.firstValue { l, _ -> isRate(l) && TRANSMIT.any { it in l.lowercase() } }?.let { fields["Скорость передачи"] = "$it Мбит/с" }
+        pairs.firstValue { l, _ -> l.lowercase() in AUTH }?.let { fields["Защита сети"] = it }
+    }
+
+    private fun List<Pair<String, String>>.firstValue(predicate: (String, String) -> Boolean) =
+        firstOrNull { (label, value) -> predicate(label, value) }?.second
 
     private fun isName(label: String) = label.lowercase() in NAME
     private fun isRate(label: String) = label.contains("Mbps", ignoreCase = true) || label.contains("Мбит/с", ignoreCase = true)

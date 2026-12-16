@@ -96,6 +96,29 @@ data class AssembledConfig(
     }
 }
 
+/** Resolver policy travels with its source. A preview and a running session must see the same pair. */
+class ProfileDns(val json: String? = null, val policy: DnsPolicy = DnsPolicy.DEFAULT)
+
+/** Platform resources and optional capabilities supplied by the session owner. */
+class AssemblyOptions(
+    val ruleSetDirectory: String = "",
+    val defaults: EngineDefaults = EngineDefaults(),
+    val platform: EnginePlatform = EnginePlatform.ANDROID,
+    /** Proxy mode only. Null asks for a fresh random login and password. */
+    val userProxy: LocalProxyAccess? = null,
+    /**
+     * LerNET's own requests while the connection is on. They always go to the VPN server,
+     * whatever the user's rules say. Null: no internal listener at all.
+     */
+    val appProxy: LocalProxyAccess? = null,
+    /**
+     * Folder backups to carry as extra outbounds, so a backup is checked by a real request through it
+     * (a full handshake with its server) while the running connection stays up. Nothing routes to them.
+     */
+    val standby: List<NormalizedOutbound> = emptyList(),
+    val boost: BoostRequest? = null,
+)
+
 object ConfigAssembler {
     const val SNIFF_TIMEOUT = "300ms"
     const val TUN_MTU = 1500
@@ -173,83 +196,111 @@ object ConfigAssembler {
         compiledRoute: CompiledRoute,
         mode: RunMode,
         logLevel: String,
-        dnsJson: String? = null,
-        dnsPolicy: DnsPolicy = DnsPolicy.DEFAULT,
-        ruleSetDirectory: String = "",
-        defaults: EngineDefaults = EngineDefaults(),
-        platform: EnginePlatform = EnginePlatform.ANDROID,
-        /** Proxy mode only. Null asks for a fresh random login and password. */
-        userProxy: LocalProxyAccess? = null,
-        /**
-         * LerNET's own requests while the connection is on. They always go to the VPN server,
-         * whatever the user's rules say. Null: no internal listener at all.
-         */
-        appProxy: LocalProxyAccess? = null,
-        /**
-         * Folder backups to carry as extra outbounds, so a backup is checked by a real request through it
-         * (a full handshake with its server) while the running connection stays up. Nothing routes to them.
-         */
-        standby: List<NormalizedOutbound> = emptyList(),
-        boost: BoostRequest? = null,
+        dns: ProfileDns = ProfileDns(),
+        options: AssemblyOptions = AssemblyOptions(),
     ): AssembledConfig {
         if (!compiledRoute.isValid) {
-            return AssembledConfig(
-                json = "",
-                proxyTag = outbound.tag,
-                errors = compiledRoute.errors.map { "${it.field}: ${it.message}" },
-            )
+            return AssembledConfig("", outbound.tag, compiledRoute.errors.map { "${it.field}: ${it.message}" })
         }
-        val outboundObj = runCatching { json.parseToJsonElement(outbound.singBoxJson).jsonObject }
-            .getOrElse {
-                return AssembledConfig("", outbound.tag, listOf("outbound: повреждённый JSON узла"))
-            }
-        if (ExternalExitProfiles.INTERFACE_FIELD in outboundObj) {
-            return AssembledConfig(
-                "", outbound.tag,
-                listOf(
-                    "Подтверждённый интерфейс Windows используется только в Эксперте. " +
-                        "Выберите его целью правила в «Эксперте»; обычный VPN этот выход не запускает.",
-                )
-            )
+        val source = runCatching { json.parseToJsonElement(outbound.singBoxJson).jsonObject }.getOrNull()
+            ?: return AssembledConfig("", outbound.tag, listOf("outbound: повреждённый JSON узла"))
+        if (ExternalExitProfiles.INTERFACE_FIELD in source) return expertOnly(outbound.tag)
+        val platform = when (options.platform) {
+            EnginePlatform.WINDOWS -> RoutePlatform.WINDOWS
+            EnginePlatform.ANDROID -> RoutePlatform.ANDROID
         }
-        val routingPlatform = if (platform == EnginePlatform.WINDOWS) RoutePlatform.WINDOWS else RoutePlatform.ANDROID
         // Also protect callers that supplied a route compiled without a platform.
-        val unsupported = compiledRoute.rules.filter { RoutePlatformRules.unsupported(it.match, routingPlatform) }
-        val activeRoute = compiledRoute.copy(rules = compiledRoute.rules - unsupported.toSet())
-        val ruleSets = ruleSetEntries(activeRoute, ruleSetDirectory)
-        val ruleSetError = ruleSets.error
-        if (ruleSetError != null) {
-            return AssembledConfig("", outbound.tag, listOf(ruleSetError))
+        val unsupported = compiledRoute.rules.filter { RoutePlatformRules.unsupported(it.match, platform) }
+        val active = compiledRoute.copy(rules = compiledRoute.rules - unsupported.toSet())
+        val ruleSets = ruleSetEntries(active, options.ruleSetDirectory)
+        val inactive = (compiledRoute.inactiveNodeIds + unsupported.map { it.nodeId }).size
+        return if (ruleSets.error != null) {
+            AssembledConfig("", outbound.tag, listOf(ruleSets.error))
+        } else {
+            VpnPlan(outbound, source, active, mode, dns, options, platform, ruleSets).build(logLevel, inactive)
         }
-        val taggedRaw = TlsHandshake.apply(
-            JsonObject(outboundObj.toMutableMap().apply { put("tag", JsonPrimitive(outbound.tag)) }),
-            defaults,
+    }
+
+    private fun expertOnly(tag: String) = AssembledConfig(
+        "", tag,
+        listOf(
+            "Подтверждённый интерфейс Windows используется только в Эксперте. " +
+                "Выберите его целью правила в «Эксперте»; обычный VPN этот выход не запускает.",
         )
-        val xhttp = XhttpMode.normalize(taggedRaw, defaults.xmuxChannels)
-        val tagged = xhttp.outbound
-        val pipeNames = activeRoute.rules.map { it.pipeName.trim() }.filter { it.isNotEmpty() }.distinct()
-        val pipeTags = PipeAffinity.tags(pipeNames, setOf(outbound.tag, "direct"))
-        val clones = pipeNames.map { name -> PipeAffinity.clone(taggedRaw, pipeTags.getValue(name), defaults.xmuxChannels) }
-        val standbyOutbounds = standbyEntries(standby, outbound, defaults)
-        val boostConfig = BoostConfig.build(boost, outbound, defaults)
-        val proxyAccess = if (mode == RunMode.PROXY) userProxy ?: LocalProxyAccess.random(LocalProxyAccess.USER_PORT) else null
-        val entry = VpnEntryRules(routingPlatform, defaults.bypassApps)
-        val inbound = inboundFor(mode, defaults, platform, proxyAccess, entry)
-        val preparedDns = DnsBlock.prepare(dnsJson, outbound.tag, dnsPolicy, defaults.directDnsServer)
-        val userRules = RouteCompiler.toSingBoxRules(activeRoute, outbound.tag, pipeTags)
-        val networkAware = userRules.any(ConnectionNetworkDns::usesUplink)
-        val dns = if (networkAware) ConnectionNetworkDns.apply(preparedDns.dns, userRules, activeRoute.finalAction) else preparedDns.dns
-        val system = platformRules(mode, networkAware, entry)
-        val prefix = listOfNotNull(appProxy?.let { SiteProbeAccounts.route(outbound.tag) }) + system
-        val userRoutes = boostConfig.route(userRules, outbound.tag, activeRoute.finalAction) + finalReject(activeRoute)
-        val finalTag = when (activeRoute.finalAction) {
+    )
+
+    /** Validated inputs for a single call. Both JSON variants share tags, credentials and route order. */
+    private class VpnPlan(
+        private val outbound: NormalizedOutbound,
+        source: JsonObject,
+        private val activeRoute: CompiledRoute,
+        private val mode: RunMode,
+        profileDns: ProfileDns,
+        options: AssemblyOptions,
+        routingPlatform: RoutePlatform,
+        private val ruleSets: RuleSetAttach,
+    ) {
+        private val defaults = options.defaults
+        private val boost = options.boost
+        private val appProxy = options.appProxy
+        private val taggedRaw = TlsHandshake.apply(JsonObject(source + ("tag" to JsonPrimitive(outbound.tag))), defaults)
+        private val xhttp = XhttpMode.normalize(taggedRaw, defaults.xmuxChannels)
+        private val tagged = xhttp.outbound
+        private val pipeNames = activeRoute.rules.map { it.pipeName.trim() }.filter { it.isNotEmpty() }.distinct()
+        private val pipeTags = PipeAffinity.tags(pipeNames, setOf(outbound.tag, "direct"))
+        private val clones = pipeNames.map { name -> PipeAffinity.clone(taggedRaw, pipeTags.getValue(name), defaults.xmuxChannels) }
+        private val standbyOutbounds = standbyEntries(options.standby, outbound, defaults)
+        private val boostConfig = BoostConfig.build(boost, outbound, defaults)
+        private val proxyAccess = if (mode == RunMode.PROXY) {
+            options.userProxy ?: LocalProxyAccess.random(LocalProxyAccess.USER_PORT)
+        } else {
+            null
+        }
+        private val entry = VpnEntryRules(routingPlatform, defaults.bypassApps)
+        private val inbound = inboundFor(mode, defaults, options.platform, proxyAccess, entry)
+        private val preparedDns = DnsBlock.prepare(profileDns.json, outbound.tag, profileDns.policy, defaults.directDnsServer)
+        private val userRules = RouteCompiler.toSingBoxRules(activeRoute, outbound.tag, pipeTags)
+        private val networkAware = userRules.any(ConnectionNetworkDns::usesUplink)
+        private val dns =
+            if (networkAware) ConnectionNetworkDns.apply(preparedDns.dns, userRules, activeRoute.finalAction) else preparedDns.dns
+        private val system = platformRules(mode, networkAware, entry)
+        private val prefix = listOfNotNull(appProxy?.let { SiteProbeAccounts.route(outbound.tag) }) + system
+        private val userRoutes = boostConfig.route(userRules, outbound.tag, activeRoute.finalAction) + finalReject(activeRoute)
+        private val finalTag = when (activeRoute.finalAction) {
             RouteAction.PROXY -> outbound.tag
             RouteAction.DIRECT,
             RouteAction.BLOCK,
             -> "direct"
         }
-        val outbounds = outboundArray(tagged, clones.map { it.outbound } + standbyOutbounds.map { it.second } + boostConfig.outbounds)
-        val root = buildJsonObject {
+        private val outbounds =
+            outboundArray(tagged, clones.map { it.outbound } + standbyOutbounds.map { it.second } + boostConfig.outbounds)
+        private val attached = ruleSets.entries + boostConfig.ruleSets
+
+        fun build(logLevel: String, inactiveCount: Int): AssembledConfig {
+            val root = configuration(logLevel)
+            val siteConfig = guardedSite(root)
+            val notes = notes(inactiveCount)
+            val graphProblems = DnsDependency.dangling(root)
+            return AssembledConfig(
+                json = root.toString(),
+                proxyTag = outbound.tag,
+                errors = graphProblems,
+                notes = notes,
+                userProxy = proxyAccess,
+                appProxy = appProxy,
+                systemRoutePrefix = prefix,
+                standbyTags = standbyOutbounds.associate { (id, obj) -> id to obj.getValue("tag").jsonPrimitive.content },
+                boost = boostConfig.plan,
+                boostNote = boostConfig.note,
+                boostPause = boost?.takeIf { boostConfig.plan == null }?.let { request ->
+                    boostConfig.note?.let { BoostPause(request.folderId, it) }
+                },
+                guardedSiteJson = siteConfig,
+                userRoute = AssemblyRoute(mode, activeRoute.rules.size, activeRoute.finalAction),
+            )
+        }
+
+        private fun configuration(logLevel: String): JsonObject = buildJsonObject {
             putJsonObject("log") {
                 put("level", logLevel)
                 put("timestamp", true)
@@ -263,25 +314,28 @@ object ConfigAssembler {
                 }
             )
             put("outbounds", outbounds)
-            put("route", routeBlock(prefix + userRoutes, finalTag, dns, ruleSets.entries + boostConfig.ruleSets))
+            put("route", routeBlock(prefix + userRoutes, finalTag, dns, attached))
         }
-        val siteConfig = appProxy?.takeIf { HandshakeKey.fromOutbound(tagged) != null }?.let { access ->
+
+        private fun guardedSite(root: JsonObject): String? {
+            val access = appProxy ?: return null
+            if (HandshakeKey.fromOutbound(tagged) == null) return null
             val platformConditions = system.drop(STANDARD_ACTION_COUNT)
             val guard = SiteProbeGate.rejectRule(platformConditions + userRules, activeRoute.finalAction == RouteAction.PROXY)
-            if (guard != null && guard.toString().length > SITE_GUARD_LIMIT) return@let null
+            if (guard != null && guard.toString().length > SITE_GUARD_LIMIT) return null
             val accounts = SiteProbeAccounts.create(access, outbound.tag, boostConfig.plan, outbounds)
             val augmented = listOf(SiteProbeAccounts.route(outbound.tag, access.username)) + system.take(STANDARD_ACTION_COUNT) +
                 accounts.routes(guard) + platformConditions + userRoutes
-            JsonObject(
+            return JsonObject(
                 root + mapOf(
                     "inbounds" to JsonArray(listOf(inbound, localListener(LocalListeners.APP_PROXY_TAG, access, accounts.users))),
                     "outbounds" to JsonArray(outbounds + accounts.outbounds),
-                    "route" to routeBlock(augmented, finalTag, dns, ruleSets.entries + boostConfig.ruleSets),
+                    "route" to routeBlock(augmented, finalTag, dns, attached),
                 )
             ).toString()
         }
-        val notes = buildList {
-            val inactiveCount = (compiledRoute.inactiveNodeIds + unsupported.map { it.nodeId }).size
+
+        private fun notes(inactiveCount: Int): List<String> = buildList {
             if (inactiveCount > 0) {
                 add(
                     "На этом устройстве неактивны ветки другой платформы: $inactiveCount. Они сохранены для редактирования и экспорта."
@@ -294,24 +348,6 @@ object ConfigAssembler {
             add("stack=$TUN_STACK")
             if (ruleSets.entries.isNotEmpty()) add("rule-set=${ruleSets.entries.size}")
         }
-        val graphProblems = DnsDependency.dangling(root)
-        return AssembledConfig(
-            json = root.toString(),
-            proxyTag = outbound.tag,
-            errors = graphProblems,
-            notes = notes,
-            userProxy = proxyAccess,
-            appProxy = appProxy,
-            systemRoutePrefix = prefix,
-            standbyTags = standbyOutbounds.associate { (id, obj) -> id to obj.getValue("tag").jsonPrimitive.content },
-            boost = boostConfig.plan,
-            boostNote = boostConfig.note,
-            boostPause = boost?.takeIf { boostConfig.plan == null }?.let { request ->
-                boostConfig.note?.let { BoostPause(request.folderId, it) }
-            },
-            guardedSiteJson = siteConfig,
-            userRoute = AssemblyRoute(mode, activeRoute.rules.size, activeRoute.finalAction),
-        )
     }
 
     private val standbyTag = Regex("""$STANDBY_TAG_PREFIX[1-9][0-9]*""")
@@ -334,8 +370,8 @@ object ConfigAssembler {
     /** [json] without the standby outbounds; nothing routes to them, so nothing else changes. */
     fun withoutStandby(json: String): String {
         if (!json.contains("\"$STANDBY_TAG_PREFIX")) return json
-        val root = runCatching { this.json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return json
-        val outbounds = root["outbounds"] as? JsonArray ?: return json
+        val root = runCatching { this.json.parseToJsonElement(json).jsonObject }.getOrNull()
+        val outbounds = root?.get("outbounds") as? JsonArray ?: return json
         val standby = standbyIndexes(outbounds)
         if (standby.isEmpty()) return json
         val kept = outbounds.filterIndexed { index, _ -> index !in standby }

@@ -28,8 +28,10 @@ class PolicyTemplateEditor(
 ) {
     internal fun check(workspace: PolicyWorkspace) {
         require(
-            selected == workspace.selectedTemplateId && choices == workspace.templateChoices &&
-                saved == workspace.saved && draft == workspace.draft
+            selected == workspace.selectedTemplateId &&
+                choices == workspace.templateChoices &&
+                saved == workspace.saved &&
+                draft == workspace.draft
         ) {
             "Шаблоны изменились. Проверьте текущий список и повторите действие."
         }
@@ -103,23 +105,7 @@ object PolicyWorkspaceCodec {
     fun decode(raw: String): PolicyWorkspace {
         require(raw.length <= MAX_BYTES && raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Архив LerNET больше 20 МБ" }
         val header = json.parseToJsonElement(raw) as? JsonObject ?: error("Рабочая область должна быть JSON-объектом")
-        if (header["format"]?.jsonPrimitive?.contentOrNull == TransferBundle.FORMAT &&
-            header["version"]?.jsonPrimitive?.intOrNull != TransferBundle.VERSION
-        ) {
-            throw UnsupportedPolicyVersion()
-        }
-        if (header["format"]?.jsonPrimitive?.contentOrNull == PolicyWorkspace.FORMAT) {
-            val version = header["version"]?.jsonPrimitive?.intOrNull ?: throw UnsupportedPolicyVersion()
-            if (version !in 1..PolicyWorkspace.VERSION) throw UnsupportedPolicyVersion()
-            fun checkSchemas(entry: JsonObject) {
-                listOf("saved", "draft").forEach { field ->
-                    val schema = (entry[field] as? JsonObject)?.get("schemaVersion")?.jsonPrimitive?.intOrNull
-                    if (schema != null && schema != NetworkPolicy.VERSION) throw UnsupportedPolicyVersion()
-                }
-            }
-            checkSchemas(header)
-            (header["otherTemplates"] as? JsonArray)?.filterIsInstance<JsonObject>()?.forEach(::checkSchemas)
-        }
+        checkVersions(header)
         // The existing parser owns every 1.0.x field and its validation; it is never reimplemented here.
         val workspace = if (TransferCodec.isTransfer(raw)) {
             PolicyMigration.migrate(TransferCodec.decode(raw))
@@ -137,6 +123,25 @@ object PolicyWorkspaceCodec {
         }
         validate(workspace)
         return workspace
+    }
+
+    private fun checkVersions(header: JsonObject) {
+        val format = header["format"]?.jsonPrimitive?.contentOrNull
+        if (format == TransferBundle.FORMAT && header["version"]?.jsonPrimitive?.intOrNull != TransferBundle.VERSION) {
+            throw UnsupportedPolicyVersion()
+        }
+        if (format != PolicyWorkspace.FORMAT) return
+        val version = header["version"]?.jsonPrimitive?.intOrNull
+        if (version == null || version !in 1..PolicyWorkspace.VERSION) throw UnsupportedPolicyVersion()
+        checkSchemas(header)
+        (header["otherTemplates"] as? JsonArray)?.filterIsInstance<JsonObject>()?.forEach(::checkSchemas)
+    }
+
+    private fun checkSchemas(entry: JsonObject) {
+        listOf("saved", "draft").forEach { field ->
+            val schema = (entry[field] as? JsonObject)?.get("schemaVersion")?.jsonPrimitive?.intOrNull
+            if (schema != null && schema != NetworkPolicy.VERSION) throw UnsupportedPolicyVersion()
+        }
     }
 
     fun encode(workspace: PolicyWorkspace): String {

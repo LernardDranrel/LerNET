@@ -116,42 +116,54 @@ fun RouteOwnerPicker(
                         }
                     }
                     items(matches, key = { it.owner.id }) { row ->
-                        val entry = row.owner
-                        val chosen = entry.id == current
-                        Row(
-                            Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            InstrumentKey(
-                                { select(entry.id) },
-                                Modifier.weight(1f).heightIn(min = 46.dp)
-                                    .testTag("routes_owner:${entry.id}").semantics { selected = chosen }
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(directory.name(entry), style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        (if (chosen) "Открыто · " else "") + row.detail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (chosen) LightGuide.accent else LightGuide.muted
-                                    )
-                                }
-                            }
-                            if (allowPersonal && row.personal) {
-                                InstrumentAuxKey(
-                                    {
-                                        within = ""
-                                        folder = entry.id
-                                    },
-                                    Modifier.heightIn(min = 46.dp).widthIn(max = 108.dp)
-                                        .testTag("routes_personal:${entry.id}")
-                                ) {
-                                    Text("Личные правила")
-                                }
-                            }
+                        RouteOwnerRow(directory, row, current, allowPersonal, select) { id ->
+                            within = ""
+                            folder = id
                         }
                     }
                 }
             }
         }, confirmButton = { InstrumentCommand(back, Modifier.testTag("routes_owner_back")) { Text("Назад") } }
     )
+}
+
+@Composable
+private fun RouteOwnerRow(
+    directory: RouteOwnerDirectory,
+    row: RouteOwnerDirectory.Row,
+    current: String,
+    allowPersonal: Boolean,
+    select: (String) -> Unit,
+    personal: (String) -> Unit,
+) {
+    val entry = row.owner
+    val chosen = entry.id == current
+    Row(
+        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        InstrumentKey(
+            { select(entry.id) },
+            Modifier.weight(1f).heightIn(min = 46.dp)
+                .testTag("routes_owner:${entry.id}").semantics { selected = chosen }
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Text(directory.name(entry), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    (if (chosen) "Открыто · " else "") + row.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (chosen) LightGuide.accent else LightGuide.muted
+                )
+            }
+        }
+        if (allowPersonal && row.personal) {
+            InstrumentAuxKey(
+                { personal(entry.id) },
+                Modifier.heightIn(min = 46.dp).widthIn(max = 108.dp)
+                    .testTag("routes_personal:${entry.id}")
+            ) {
+                Text("Личные правила")
+            }
+        }
+    }
 }

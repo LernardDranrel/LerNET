@@ -122,17 +122,21 @@ internal fun DesktopSideSheet(
     }
 }
 
+internal class InspectionActions(
+    val onReport: (() -> Unit)?,
+    val onJournal: (() -> Unit)? = null,
+    val onTrace: (() -> Unit)? = null,
+)
+
 @Composable
 internal fun DesktopInspector(
     title: String,
     readings: List<InspectorReading>,
-    onReport: (() -> Unit)?,
+    actions: InspectionActions,
     expanded: Boolean,
     close: () -> Unit,
     docked: Boolean,
     width: Dp,
-    onJournal: (() -> Unit)? = null,
-    onTrace: (() -> Unit)? = null,
 ) {
     val host = LocalDesktopInspector.current
     val contextual = host?.binding
@@ -155,7 +159,7 @@ internal fun DesktopInspector(
             if (contextual != null) {
                 contextual.content(Modifier.fillMaxSize(), InspectorDismissal(selection = dismissSelection))
             } else {
-                SessionInspector(title, readings, onReport, Modifier.fillMaxSize(), onJournal, onTrace)
+                SessionInspector(title, readings, actions.onReport, Modifier.fillMaxSize(), actions.onJournal, actions.onTrace)
             }
             VerticalDivider(Modifier.align(Alignment.CenterStart), color = LightGuide.rim)
         }
@@ -167,27 +171,15 @@ internal fun DesktopInspector(
             if (contextual != null) {
                 contextual.content(Modifier.fillMaxSize(), InspectorDismissal(drawer = close))
             } else {
-                SessionInspector(
-                    title, readings,
-                    onReport?.let {
-                        {
-                            close()
-                            it()
-                        }
-                    },
-                    Modifier.fillMaxSize(),
-                    onJournal?.let {
-                        {
-                            close()
-                            it()
-                        }
-                    },
-                    onTrace?.let {
-                        {
-                            close()
-                            it()
-                        }
+                fun afterClose(action: (() -> Unit)?): (() -> Unit)? = action?.let {
+                    {
+                        close()
+                        it()
                     }
+                }
+                SessionInspector(
+                    title, readings, afterClose(actions.onReport), Modifier.fillMaxSize(),
+                    afterClose(actions.onJournal), afterClose(actions.onTrace)
                 )
             }
         }

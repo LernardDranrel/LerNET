@@ -9,10 +9,12 @@ import app.lernet.engine.ConnectionState
 import app.lernet.engine.EngineCleanup
 import app.lernet.engine.RunMode
 import app.lernet.engine.SimpleModeOrigin
+import app.lernet.engine.policy.ExpertIntent
 import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.engine.policy.ExpertSessionPhase
 import app.lernet.engine.policy.TunIdentity
 import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
@@ -28,6 +30,30 @@ class ExpertStartRequestTest {
     private val library = TransferBundle(scope = "all", groups = emptyList(), profiles = listOf(profile), rules = emptyList())
     private val runtime = ExpertRuntimeState(saved = policy)
     private val state = ExpertUiState(runtime, library, selectedTemplateId = "template")
+
+    @Test fun launchMustStillMatchTheDurableDraftAndTemplate() {
+        val approval = requireNotNull(ExpertStartRequest.capture(state, source, 6L)?.confirm(false))
+        val launch = ExpertLaunch(7, source, approval)
+        val editor = PolicyWorkspace(legacy = library, saved = policy, selectedTemplateId = state.selectedTemplateId)
+        assertThat(launch.matches(editor, runtime)).isTrue()
+        assertThat(launch.matches(editor.copy(draft = other), runtime)).isFalse()
+        assertThat(launch.matches(editor.copy(saved = other), runtime)).isFalse()
+        assertThat(launch.matches(editor.copy(selectedTemplateId = "elsewhere"), runtime)).isFalse()
+        assertThat(launch.matches(editor, null)).isFalse()
+    }
+
+    @Test fun movingANodeCanMergeButClearingOrApplyingChecksTheVisibleInventory() {
+        val editor = PolicyWorkspace(legacy = library, saved = policy, selectedTemplateId = state.selectedTemplateId)
+        val visible = state.copy(templates = editor.templateChoices)
+        val stale = visible.copy(inventory = library.copy(profiles = emptyList()))
+        val move = ExpertIntent.UpdateLayout(PolicyScope.Device)
+        assertThat(move.expectedVersion(stale, editor)).isNull()
+        for (intent in listOf(move.copy(clear = true), ExpertIntent.ApplySaved, ExpertIntent.SaveDraft)) {
+            assertThat(intent.expectedVersion(visible, editor)).isNotNull()
+            val error = runCatching { intent.expectedVersion(stale, editor) }.exceptionOrNull()
+            assertThat(error).isInstanceOf(StaleExpertSelection::class.java)
+        }
+    }
 
     @Test fun eitherChoiceRequiresTheSamePolicyInventoryAndActualSimpleSession() {
         for (keep in listOf(false, true)) {

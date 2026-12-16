@@ -43,7 +43,12 @@ fun AppearanceControls(scale: Int, reduced: Boolean, onScale: (Int) -> Unit, onR
     InstrumentPlate {
         Text("Размер надписей", style = MaterialTheme.typography.titleMedium)
         InstrumentTabs(listOf(85, 100, 115, 130, 150), scale, { "$it %" }, onScale)
-        InstrumentToggleRow(reduced, onReduced, Modifier.fillMaxWidth().testTag("appearance_reduce"), gap = 8.dp) {
+        InstrumentToggleRow(
+            reduced,
+            onReduced,
+            Modifier.fillMaxWidth().testTag("appearance_reduce"),
+            layout = ToggleLayout(gap = 8.dp),
+        ) {
             Column(Modifier.weight(1f)) {
                 Text("Уменьшить анимацию", color = LightGuide.ink)
                 Text("Останавливает вращение катушек и сокращает переходы.", style = MaterialTheme.typography.bodySmall)
@@ -60,34 +65,52 @@ fun AppearanceControls(scale: Int, reduced: Boolean, onScale: (Int) -> Unit, onR
             onOpen = { mechanics = true }
         )
     }
-    if (mechanics) {
-        var mounted by rememberSaveable { mutableStateOf(false) }
-        var lever by rememberSaveable { mutableStateOf(false) }
-        var address by rememberSaveable { mutableStateOf("192.0.2.1") }
-        InstrumentDialog(
-            onDismissRequest = { mechanics = false }, title = { Text("Механика органов управления") },
-            scroll = rememberScrollState(),
-            text = {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Учебный пульт. Его можно попробовать при любом состоянии подключения.",
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                    GroupLegend("Кассета")
-                    ProfileSelector(
-                        if (mounted) "Резерв" else "Основная", "Учебный конфиг", "Сменить кассету",
-                        onChoose = { mounted = !mounted }, reducedMotion = reduceMotion
-                    )
-                    GroupLegend("Рубильник")
-                    NetworkLever(
-                        lever, { lever = it }, "Учебный рубильник", if (lever) "Включён" else "Выключен",
-                        if (lever) NetworkLeverLamp.HEALTHY else NetworkLeverLamp.OFF,
-                        if (lever) "Горит" else "Погашена", reducedMotion = reduceMotion
-                    )
-                    GroupLegend("Барабаны")
-                    DnsIpv4Field(address, { address = it }, true, label = "Учебный адрес")
-                }
-            }, confirmButton = { LightGuideKey("Готово", { mechanics = false }, Modifier.fillMaxWidth()) }
-        )
-    }
+    if (mechanics) MechanismDemo(reduceMotion) { mechanics = false }
+}
+
+@Composable
+private fun MechanismDemo(reduceMotion: Boolean, close: () -> Unit) {
+    var mounted by rememberSaveable { mutableStateOf(false) }
+    var lever by rememberSaveable { mutableStateOf(false) }
+    var address by rememberSaveable { mutableStateOf("192.0.2.1") }
+    InstrumentDialog(
+        onDismissRequest = close, title = { Text("Механика органов управления") },
+        scroll = rememberScrollState(),
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Учебный пульт. Его можно попробовать при любом состоянии подключения.",
+                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                )
+                GroupLegend("Кассета")
+                ProfileSelector(
+                    CassetteSource(
+                        if (mounted) "Резерв" else "Основная",
+                        subtitle = "Учебный конфиг",
+                    ),
+                    CassetteControls("Сменить кассету", onChoose = { mounted = !mounted }),
+                    reducedMotion = reduceMotion,
+                )
+                GroupLegend("Рубильник")
+                NetworkLever(
+                    lever,
+                    { lever = it },
+                    LeverReading(
+                        accessibleName = "Учебный рубильник",
+                        stateLabel = if (lever) "Включён" else "Выключен",
+                        lamp = if (lever) NetworkLeverLamp.HEALTHY else NetworkLeverLamp.OFF,
+                        lampDescription = if (lever) "Горит" else "Погашена",
+                    ),
+                    reducedMotion = reduceMotion,
+                )
+                GroupLegend("Барабаны")
+                DnsIpv4Field(
+                    address,
+                    { address = it },
+                    true,
+                    options = Ipv4FieldOptions(label = "Учебный адрес"),
+                )
+            }
+        }, confirmButton = { LightGuideKey("Готово", close, Modifier.fillMaxWidth()) }
+    )
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -66,9 +67,15 @@ fun RouteCountryEditor(block: ConditionBlock, change: (ConditionBlock) -> Unit) 
         values.all { PatternSign.body(it).equals("private", true) }
     ) {
         val token = values.firstOrNull()?.lowercase().orEmpty()
-        InstrumentTabs(listOf("private", "!private"), token, {
-            if (it == "private") "Частные адреса" else "Кроме частных"
-        }, { change(block.copy(values = listOf(it))) }, tag = { "country_" + it })
+        InstrumentTabs(
+            listOf("private", "!private"),
+            token,
+            {
+                if (it == "private") "Частные адреса" else "Кроме частных"
+            },
+            { change(block.copy(values = listOf(it))) },
+            options = TabOptions(tag = { "country_" + it }),
+        )
         Text(
             "Проверяется IP назначения. Сеть подключения задаётся отдельно.",
             style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
@@ -126,22 +133,7 @@ private fun CountryDirectory(
     val query = raw
     val direction = mode
     val stored = remember(selected) { selected.associateBy { PatternSign.body(it).lowercase() } }
-    val index = remember(raw, recent) {
-        val group = CountryCatalog.groups(raw, recent, CountryNames.all)
-        (group.recent + group.frequent + group.rest).distinct()
-    }
-    val legacy = original.orEmpty().any { PatternSign.body(it).equals("private", true) }
-    val entries = if (legacy &&
-        (
-            raw.isBlank() ||
-                "private".contains(raw, true) ||
-                "частные сети".contains(raw, true)
-            )
-    ) {
-        listOf("private") + index
-    } else {
-        index
-    }
+    val entries = remember(raw, recent, original) { countryCodes(raw, recent, original) }
     val list = rememberLazyListState()
     LaunchedEffect(raw) { list.scrollToItem(0) }
     fun choose(code: String?) {
@@ -150,71 +142,22 @@ private fun CountryDirectory(
     fun toggle(code: String) {
         if (one) {
             choose(code.uppercase())
-            return
+        } else if (query == raw && mode == direction) {
+            selected = toggleCountry(selected, code, stored[code], direction)
         }
-        if (query != raw || mode != direction) return
-        val currentValue = selected.lastOrNull { PatternSign.body(it).equals(code, ignoreCase = true) }
-        if (stored[code] != currentValue) return
-        val next = PatternSign.signed(code, direction == PickerMode.EXCLUDE)
-        val keep = selected.filterNot { PatternSign.body(it).equals(code, ignoreCase = true) }
-        selected = if (next.equals(currentValue, ignoreCase = true)) keep else keep + next
     }
     InstrumentDialog(
         cancel, title = { Text(if (one) "Страна IP" else "Страны · " + selected.size) },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                InstrumentSearch(
-                    raw, { raw = it }, "Название или код страны", Modifier.fillMaxWidth(),
-                    inputModifier = Modifier.testTag("country_query")
-                )
-                if (!one) {
-                    InstrumentTabs(
-                        PickerMode.entries, mode, { it.title }, { mode = it },
-                        tag = { "country_mode_" + it.name }
-                    )
-                }
+                CountrySearch(raw, { raw = it }, if (one) null else mode) { mode = it }
                 DialogList(
                     Modifier.fillMaxWidth().weight(1f, fill = false).testTag("country_list"), state = list,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (one && raw.isBlank()) {
-                        item {
-                            InstrumentAuxKey({ choose(null) }, Modifier.fillMaxWidth().testTag("country_clear")) {
-                                Text("Неизвестна")
-                            }
-                        }
-                    }
-                    if (entries.isEmpty()) item { Text("Нет такой страны в базе IP", Modifier.padding(8.dp)) }
+                    countryPlaceholders(one && raw.isBlank(), entries.isEmpty()) { choose(null) }
                     items(entries, key = { it }) { code ->
-                        val marked = stored[code]
-                        val state = when {
-                            one -> if (code.equals(current, ignoreCase = true)) "Выбрана" else ""
-                            marked == null -> ""
-                            PatternSign.negated(marked) -> "Кроме"
-                            else -> "Включена"
-                        }
-                        InstrumentKey(
-                            { toggle(code) },
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .testTag("country_item_$code").semantics {
-                                    stateDescription = state.ifEmpty { "Не выбрана" }
-                                }
-                        ) {
-                            MapRegions.all[code.uppercase()]?.let {
-                                FlagStamp(CountryMark(it, "Страна"), Modifier.size(24.dp, 18.dp))
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(titleOf(code), style = MaterialTheme.typography.bodyMedium)
-                                if (state.isNotEmpty()) {
-                                    Text(
-                                        state,
-                                        color = if (state == "Кроме") LightGuide.warning else LightGuide.phosphor,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            }
-                        }
+                        CountryOption(code, one, current, stored[code], ::toggle)
                     }
                 }
             }
@@ -229,15 +172,96 @@ private fun CountryDirectory(
                 )
         },
         confirmButton = {
-            if (one) {
-                InstrumentAuxKey(cancel, Modifier.testTag("country_back")) { Text("Назад") }
-            } else {
-                key(shown) {
-                    InstrumentCommand({
-                        if (selected === shown && decision.close()) apply(shown)
-                    }, Modifier.testTag("country_apply")) { Text("Готово") }
-                }
+            CountryConfirm(one, cancel, shown) {
+                if (selected === shown && decision.close()) apply(shown)
             }
         }
     )
+}
+
+private fun countryCodes(raw: String, recent: List<String>, original: List<String>?): List<String> {
+    val group = CountryCatalog.groups(raw, recent, CountryNames.all)
+    val index = (group.recent + group.frequent + group.rest).distinct()
+    val legacy = original.orEmpty().any { PatternSign.body(it).equals("private", true) }
+    val showPrivate = raw.isBlank() || "private".contains(raw, true) || "частные сети".contains(raw, true)
+    return if (legacy && showPrivate) listOf("private") + index else index
+}
+
+@Composable
+private fun CountryOption(code: String, one: Boolean, current: String?, marked: String?, toggle: (String) -> Unit) {
+    val state = when {
+        one -> if (code.equals(current, ignoreCase = true)) "Выбрана" else ""
+        marked == null -> ""
+        PatternSign.negated(marked) -> "Кроме"
+        else -> "Включена"
+    }
+    InstrumentKey(
+        { toggle(code) },
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .testTag("country_item_$code").semantics {
+                stateDescription = state.ifEmpty { "Не выбрана" }
+            }
+    ) {
+        MapRegions.all[code.uppercase()]?.let {
+            FlagStamp(CountryMark(it, "Страна"), Modifier.size(24.dp, 18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(titleOf(code), style = MaterialTheme.typography.bodyMedium)
+            if (state.isNotEmpty()) {
+                Text(
+                    state,
+                    color = if (state == "Кроме") LightGuide.warning else LightGuide.phosphor,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+}
+
+private fun toggleCountry(selected: List<String>, code: String, expected: String?, direction: PickerMode): List<String> {
+    val currentValue = selected.lastOrNull { PatternSign.body(it).equals(code, ignoreCase = true) }
+    if (expected != currentValue) return selected
+    val next = PatternSign.signed(code, direction == PickerMode.EXCLUDE)
+    val keep = selected.filterNot { PatternSign.body(it).equals(code, ignoreCase = true) }
+    return if (next.equals(currentValue, ignoreCase = true)) keep else keep + next
+}
+
+@Composable
+private fun CountrySearch(raw: String, search: (String) -> Unit, mode: PickerMode?, update: (PickerMode) -> Unit) {
+    InstrumentSearch(
+        raw, search, "Название или код страны", Modifier.fillMaxWidth(),
+        inputModifier = Modifier.testTag("country_query")
+    )
+    if (mode != null) {
+        InstrumentTabs(
+            PickerMode.entries,
+            mode,
+            { it.title },
+            update,
+            options = TabOptions(tag = { "country_mode_" + it.name }),
+        )
+    }
+}
+
+private fun LazyListScope.countryPlaceholders(unknown: Boolean, empty: Boolean, reset: () -> Unit) {
+    if (unknown) {
+        item {
+            InstrumentAuxKey(reset, Modifier.fillMaxWidth().testTag("country_clear")) {
+                Text("Неизвестна")
+            }
+        }
+    }
+    if (empty) item { Text("Нет такой страны в базе IP", Modifier.padding(8.dp)) }
+}
+
+@Composable
+private fun CountryConfirm(one: Boolean, cancel: () -> Unit, shown: List<String>, apply: () -> Unit) {
+    if (one) {
+        InstrumentAuxKey(cancel, Modifier.testTag("country_back")) { Text("Назад") }
+    } else {
+        key(shown) {
+            InstrumentCommand(apply, Modifier.testTag("country_apply")) { Text("Готово") }
+        }
+    }
 }

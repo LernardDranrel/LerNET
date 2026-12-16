@@ -128,20 +128,22 @@ internal class SimpleSessionJournal(private val path: Path) {
         if (record == null) return Pending(token, null)
         Files.createDirectories(path.parent)
         val file = path.resolveSibling(prefix + record.generation)
-        FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).let { channel ->
-            var ready = false
-            try {
-                channel.use {
-                    val bytes = ByteBuffer.wrap(Json.encodeToString(record).toByteArray(Charsets.UTF_8))
-                    while (bytes.hasRemaining()) it.write(bytes)
-                    it.force(true)
-                }
-                ready = true
-            } finally {
-                if (!ready) discard(file)
-            }
+        // Only discard files that this write actually created. A failed CREATE_NEW owns nothing.
+        val channel = FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        var ready = false
+        try {
+            channel.use { writeSynced(it, record) }
+            ready = true
+        } finally {
+            if (!ready) discard(file)
         }
         return Pending(token, file)
+    }
+
+    private fun writeSynced(channel: FileChannel, record: StoredSimpleSession) {
+        val bytes = ByteBuffer.wrap(Json.encodeToString(record).toByteArray(Charsets.UTF_8))
+        while (bytes.hasRemaining()) channel.write(bytes)
+        channel.force(true)
     }
 
     internal inner class Pending(private val token: Any, private val file: Path?) : Closeable {

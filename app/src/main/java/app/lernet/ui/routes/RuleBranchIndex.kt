@@ -39,6 +39,19 @@ internal class RuleBranchIndex(nodes: List<PolicyNode>) {
         trail.reverse()
         return trail
     }
+
+    /** Preorder without recursion. Folded subtrees must not shift the visible list positions. */
+    fun visible(parent: String?, folded: Set<String>): List<Pair<PolicyNode, Int>> = buildList {
+        val pending = ArrayDeque<Pair<PolicyNode, Int>>()
+        val seen = mutableSetOf<String>()
+        children(parent).asReversed().forEach { pending.addLast(it to 0) }
+        while (pending.isNotEmpty()) {
+            val (rule, depth) = pending.removeLast()
+            if (!seen.add(rule.id)) continue
+            add(rule to depth)
+            if (rule.id !in folded) children(rule.id).asReversed().forEach { pending.addLast(it to depth + 1) }
+        }
+    }
 }
 
 @Composable

@@ -59,26 +59,33 @@ class SimpleSessionCoordinator @Inject constructor(
         if (restoreJob?.isActive == true) return
         restoreJob = scope.launch(Dispatchers.IO) {
             try {
-                val saved = store.read()
-                // A session saved by an older version would reopen the local proxy without a password.
-                val outdated = saved != null && LocalListeners.hasOpenListener(saved.config().compiledJson)
-                if (outdated) {
-                    LerNetLog.w("LerNET.Restore", "saved session has a local listener without password; not restored")
-                    store.write(null)
-                }
-                if (saved == null || outdated) {
-                    // Started as always-on VPN with nothing to restore: offer to connect instead of staying silent.
-                    if (offerIfEmpty && !ExpertServiceRestorer.shouldRestore() && !ExpertVpnSession.isOwned) AlwaysOnOffer.show(context)
-                    return@launch
-                }
-                if (VpnService.prepare(context) != null || ExpertServiceRestorer.shouldRestore() || ExpertVpnSession.isOwned) return@launch
-                controller.resumePersistentSession(saved.config()) {
-                    store.read()?.generation == saved.generation && !ExpertServiceRestorer.shouldRestore() && !ExpertVpnSession.isOwned
-                }
+                resumeOrOffer(offerIfEmpty)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
                 LerNetLog.e("LerNET.Restore", "Simple system restore failed (${error.javaClass.simpleName})")
             }
+        }
+    }
+
+    private fun simpleMayOwnService() = !ExpertServiceRestorer.shouldRestore() && !ExpertVpnSession.isOwned
+
+    private suspend fun resumeOrOffer(offerIfEmpty: Boolean) {
+        val saved = store.read()
+        // A session saved by an older version would reopen the local proxy without a password.
+        val outdated = saved != null && LocalListeners.hasOpenListener(saved.config().compiledJson)
+        if (outdated) {
+            LerNetLog.w("LerNET.Restore", "saved session has a local listener without password; not restored")
+            store.write(null)
+        }
+        if (saved == null || outdated) {
+            // Started as always-on VPN with nothing to restore: offer to connect instead of staying silent.
+            if (offerIfEmpty && simpleMayOwnService()) AlwaysOnOffer.show(context)
+            return
+        }
+        if (VpnService.prepare(context) != null || !simpleMayOwnService()) return
+        controller.resumePersistentSession(saved.config()) {
+            store.read()?.generation == saved.generation && simpleMayOwnService()
         }
     }
 }

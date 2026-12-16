@@ -167,14 +167,14 @@ fun DrawScope.drawPcbLanes(layout: RouteBoardLayout, active: String?, factor: Fl
 /** Enter each lane from the common rail. Parent-to-child tracks stay in their own lane. */
 fun pcbBoardTrack(
     layout: RouteBoardLayout,
-    from: Rect,
-    to: Rect,
-    fromLane: RouteBoardLane?,
-    toLane: RouteBoardLane?,
+    start: PcbTrackEnd,
+    end: PcbTrackEnd,
     fromInput: Boolean,
     toSocket: Boolean,
     walls: List<Rect>,
 ): List<Offset> {
+    val (from, fromLane) = start
+    val (to, toLane) = end
     if (fromInput && toLane != null) {
         val x = to.center.x
         val feed = from.center.x

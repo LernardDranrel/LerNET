@@ -50,28 +50,13 @@ import app.lernet.ui.controls.InstrumentKey
 import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentTabs
 import app.lernet.ui.controls.InstrumentToggleRow
+import app.lernet.ui.controls.TabLayout
+import app.lernet.ui.controls.TabOptions
+import app.lernet.ui.controls.TabOverflow
+import app.lernet.ui.controls.ToggleLayout
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.motion.motionTween
 import app.lernet.ui.motion.rememberReduceMotion
-
-internal data class InstalledApp(val label: String?, val packageName: String)
-
-@Suppress("DEPRECATION")
-private fun installedApplications(context: Context): List<InstalledApp> {
-    val packages = context.packageManager
-    return packages.getInstalledApplications(0).distinctBy { it.packageName }.map { info ->
-        val label = runCatching { info.loadLabel(packages).toString() }.getOrNull()
-            ?.takeIf(String::isNotBlank) ?: info.packageName
-        InstalledApp(label, info.packageName)
-    }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { app: InstalledApp -> app.label.orEmpty() }.thenBy { it.packageName })
-}
-
-/** Only an actual package-manager entry can be used to look up an icon. */
-private fun orderedApps(installed: List<InstalledApp>, original: List<String>): List<InstalledApp> {
-    val ids = original.map(PatternSign::body).filter(String::isNotBlank).toCollection(linkedSetOf())
-    val byId = installed.associateBy { it.packageName }
-    return ids.map { id -> byId[id] ?: InstalledApp(null, id) } + byId.values.filter { it.packageName !in ids }
-}
 
 @Composable
 internal fun AppSelectionField(
@@ -225,9 +210,7 @@ private fun AppChoiceRow(app: InstalledApp, marks: AppMarks, unavailable: Boolea
         Modifier.fillMaxWidth().heightIn(min = rowHeight).testTag("route_app_" + app.packageName),
         allowed || current != null,
         Role.Checkbox,
-        indicatorFirst = false,
-        gap = 8.dp,
-        padding = PaddingValues(vertical = 5.dp),
+        layout = ToggleLayout(indicatorFirst = false, gap = 8.dp, padding = PaddingValues(vertical = 5.dp)),
     ) {
         if (app.label != null) InstalledApplicationIcon(app.packageName)
         Column(Modifier.weight(1f)) {
@@ -263,11 +246,16 @@ private fun AppSelectionTabs(review: Boolean, count: Int, select: (Boolean) -> U
     val allDescription = stringResource(R.string.rule_apps_all_accessibility)
     val selection = stringResource(R.string.rule_apps_selected_accessibility, count)
     InstrumentTabs(
-        listOf(false, true), review, { if (it) chosen else all }, select,
-        tag = { if (it) "route_app_selected" else "route_app_all" },
-        enabled = { !it || count > 0 || review },
-        accessibilityTitle = { if (it) selection else allDescription },
-        scrollWhenNarrow = false,
+        listOf(false, true),
+        review,
+        { if (it) chosen else all },
+        select,
+        options = TabOptions(
+            tag = { if (it) "route_app_selected" else "route_app_all" },
+            enabled = { !it || count > 0 || review },
+            accessibilityTitle = { if (it) selection else allDescription },
+        ),
+        layout = TabLayout(overflow = TabOverflow.FIT),
     )
 }
 

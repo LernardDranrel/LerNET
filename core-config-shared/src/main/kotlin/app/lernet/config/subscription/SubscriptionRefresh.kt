@@ -111,65 +111,34 @@ object SubscriptionRefresh {
         origins: Map<String, SubscriptionOrigin>,
         incomplete: Boolean = false,
     ): RefreshPlan {
-        val freshLeft = fresh.indices.toMutableSet()
-        val matches = mutableMapOf<String, Int>()
-        fun <K : Any> pass(exact: Boolean = false, key: (Int) -> K?, keyOfExisting: (SubscribedConfig) -> K?) {
-            val candidates = freshLeft.groupBy(key)
-            existing.filter { it.id !in matches }.groupBy(keyOfExisting).forEach { (wanted, items) ->
-                if (wanted == null) return@forEach
-                val found = candidates[wanted] ?: return@forEach
-                if (!exact && items.size > 1 && found.size > 1) return@forEach
-                items.zip(found).forEach { (config, chosen) ->
-                    matches[config.id] = chosen
-                    freshLeft.remove(chosen)
-                }
-            }
-        }
-        val freshEndpoint = fresh.map {
-            endpointOf(it.outbounds.firstOrNull { o -> o.id == it.selectedOutboundId } ?: it.outbounds.firstOrNull())
-        }
-        fun originName(config: SubscribedConfig) = origins[config.id]?.name ?: config.name
-        val oldKeys = existing.associate { it.id to hashOf(it.outbounds) }
-        val freshKeys = fresh.map { hashOf(it.outbounds) }
-        val endpoints = existing.associate { it.id to endpointOf(it.selectedOutbound) }
-        // Two credentials for the same host can be returned in reverse order. Match content first.
-        pass(exact = true, key = { fresh[it].name to freshKeys[it] }) { originName(it) to oldKeys.getValue(it.id) }
-        pass(key = { fresh[it].name to freshEndpoint[it] }) { originName(it) to endpoints[it.id] }
-        pass(key = { fresh[it].name }) { originName(it) }
-        pass(key = { freshEndpoint[it] }) { endpoints[it.id] }
-
+        val matched = ProfileMatches(existing, fresh, origins)
         val updates = mutableListOf<ConfigUpdate>()
         val certificates = mutableListOf<CertificateChange>()
         val newOrigins = mutableMapOf<String, SubscriptionOrigin>()
         var unchanged = 0
         existing.forEach { config ->
-            val index = matches[config.id] ?: return@forEach
+            val index = matched.index[config.id] ?: return@forEach
             val draft = fresh[index]
-            val freshHash = freshKeys[index]
-            val sameName = draft.name == config.name
-            val sameTags = draft.outbounds.map { it.tag } == config.outbounds.map { it.tag }
-            if (freshHash == oldKeys[config.id] && sameName && sameTags &&
-                draft.extensionsJson == config.extensionsJson && draft.dnsJson == config.dnsJson
-            ) {
+            val freshHash = matched.freshKeys[index]
+            newOrigins[config.id] = SubscriptionOrigin(draft.name, freshHash)
+            if (freshHash == matched.oldKeys[config.id] && config.sameMetadata(draft)) {
                 unchanged++
-                newOrigins[config.id] = SubscriptionOrigin(draft.name, freshHash)
                 return@forEach
             }
             val (outbounds, selectedId) = retainOutboundIds(config, draft)
             certificates += CertificateChange.compare(index + 1, config, outbounds)
             updates += ConfigUpdate(
-                config.id, if (sameName) null else draft.name, outbounds, selectedId,
+                config.id, draft.name.takeUnless { it == config.name }, outbounds, selectedId,
                 draft.extensionsJson, draft.dnsJson
             )
-            newOrigins[config.id] = SubscriptionOrigin(draft.name, freshHash)
         }
 
         if (existing.isNotEmpty()) {
-            freshLeft.forEach { index ->
+            matched.remaining.forEach { index ->
                 certificates += CertificateChange.compare(index + 1, null, fresh[index].outbounds)
             }
         }
-        val gone = existing.filter { it.id !in matches }
+        val gone = existing.filter { it.id !in matched.index }
         // An answer under half the old size is more likely an error page or an expired plan than a real change.
         val removalHeld = gone.isNotEmpty() && (incomplete || fresh.size * 2 < existing.size)
         val removes = if (removalHeld) emptyList() else gone.map { it.id }
@@ -179,7 +148,7 @@ object SubscriptionRefresh {
         return RefreshPlan(
             before = existing.associateBy { it.id },
             updates = updates,
-            adds = freshLeft.map { fresh[it] },
+            adds = matched.remaining.map { fresh[it] },
             removes = removes,
             removalHeld = removalHeld,
             incomplete = incomplete,
@@ -187,6 +156,49 @@ object SubscriptionRefresh {
             unchanged = unchanged,
             certificates = certificates.sortedBy { it.cassette },
         )
+    }
+
+    // The hash covers outbound settings. Tags, presentation and per-profile settings are stored separately.
+    private fun SubscribedConfig.sameMetadata(draft: ImportedProfileDraft): Boolean =
+        name == draft.name && extensionsJson == draft.extensionsJson && dnsJson == draft.dnsJson &&
+            outbounds.map { it.tag } == draft.outbounds.map { it.tag }
+
+    /** Assign each fresh row at most once, from strongest to weakest evidence. */
+    private class ProfileMatches(
+        private val existing: List<SubscribedConfig>,
+        fresh: List<ImportedProfileDraft>,
+        origins: Map<String, SubscriptionOrigin>,
+    ) {
+        val remaining = fresh.indices.toMutableSet()
+        val index = mutableMapOf<String, Int>()
+        val oldKeys = existing.associate { it.id to hashOf(it.outbounds) }
+        val freshKeys = fresh.map { hashOf(it.outbounds) }
+
+        init {
+            val freshEndpoint = fresh.map {
+                endpointOf(it.outbounds.firstOrNull { o -> o.id == it.selectedOutboundId } ?: it.outbounds.firstOrNull())
+            }
+            fun originName(config: SubscribedConfig) = origins[config.id]?.name ?: config.name
+            val endpoints = existing.associate { it.id to endpointOf(it.selectedOutbound) }
+            // Two credentials for the same host can be returned in reverse order. Match content first.
+            pass(exact = true, key = { fresh[it].name to freshKeys[it] }) { originName(it) to oldKeys.getValue(it.id) }
+            pass(key = { fresh[it].name to freshEndpoint[it] }) { originName(it) to endpoints[it.id] }
+            pass(key = { fresh[it].name }) { originName(it) }
+            pass(key = { freshEndpoint[it] }) { endpoints[it.id] }
+        }
+
+        private fun <K : Any> pass(exact: Boolean = false, key: (Int) -> K?, keyOfExisting: (SubscribedConfig) -> K?) {
+            val candidates = remaining.groupBy(key)
+            existing.filter { it.id !in index }.groupBy(keyOfExisting).forEach { (wanted, items) ->
+                if (wanted == null) return@forEach
+                val found = candidates[wanted] ?: return@forEach
+                if (!exact && items.size > 1 && found.size > 1) return@forEach
+                items.zip(found).forEach { (config, chosen) ->
+                    index[config.id] = chosen
+                    remaining.remove(chosen)
+                }
+            }
+        }
     }
 
     /** Keep a route referring to a concrete exit attached across provider order, tag or credential changes.
@@ -200,13 +212,7 @@ object SubscriptionRefresh {
         val open = fresh.indices.toMutableSet()
         val oldKeys = old.map { canonical(it.singBoxJson) }
         val freshKeys = fresh.map { canonical(it.singBoxJson) }
-        val selectedKey = selected?.let { canonical(it.singBoxJson) }
-        val selectedEndpoint = endpointOf(selected)
-        val chosen = selected?.let { target ->
-            fresh.indices.singleOrNull { freshKeys[it] == selectedKey }
-                ?: fresh.indices.singleOrNull { fresh[it].type == target.type && fresh[it].tag == target.tag }
-                ?: selectedEndpoint?.let { endpoint -> fresh.indices.singleOrNull { endpointOf(fresh[it]) == endpoint } }
-        } ?: fresh.indices.firstOrNull { fresh[it].id == draft.selectedOutboundId } ?: 0
+        val chosen = selectedIndex(selected, draft, freshKeys)
         if (selected != null) {
             ids[chosen] = selected.id
             unused.remove(old.indexOfFirst { it.id == selected.id })
@@ -228,6 +234,17 @@ object SubscriptionRefresh {
         match({ endpointOf(old[it]) }, { endpointOf(fresh[it]) })
         val outbounds = fresh.mapIndexed { index, outbound -> outbound.copy(id = ids[index] ?: newId()) }
         return outbounds to outbounds[chosen].id
+    }
+
+    private fun selectedIndex(selected: NormalizedOutbound?, draft: ImportedProfileDraft, freshKeys: List<String>): Int {
+        val fresh = draft.outbounds
+        val selectedKey = selected?.let { canonical(it.singBoxJson) }
+        val selectedEndpoint = endpointOf(selected)
+        return selected?.let { target ->
+            fresh.indices.singleOrNull { freshKeys[it] == selectedKey }
+                ?: fresh.indices.singleOrNull { fresh[it].type == target.type && fresh[it].tag == target.tag }
+                ?: selectedEndpoint?.let { endpoint -> fresh.indices.singleOrNull { endpointOf(fresh[it]) == endpoint } }
+        } ?: fresh.indices.firstOrNull { fresh[it].id == draft.selectedOutboundId } ?: 0
     }
 
     /** Null when this address has no configs yet — the platform should do a first import instead. */

@@ -63,11 +63,15 @@ data class BoostActivity(
     val serviceSummary: BoostServiceSummary get() = BoostServiceSummary(services.values)
 
     /** A notification never needs browsing destinations, network names or profile identifiers. */
-    fun summary(): String? {
-        if (folderId == null) return null
-        if (resetFailed) return "Boost · не снято прежнее правило"
-        if (pauseReason != null) return "Boost приостановлен"
-        if (network == null) return "Boost · ждём сеть"
+    fun summary(): String? = when {
+        folderId == null -> null
+        resetFailed -> "Boost · не снято прежнее правило"
+        pauseReason != null -> "Boost приостановлен"
+        network == null -> "Boost · ждём сеть"
+        else -> runningSummary()
+    }
+
+    private fun runningSummary(): String {
         val group = serviceSummary
         val notice = group.description
         return when {
@@ -181,6 +185,8 @@ class BoostRuntime(
     }
 
     @Volatile private var token: Any? = null
+
+    private enum class ReplyEffect { NONE, UPDATED, SWITCH_CANCELLED }
 
     /** All mutable path and network state belongs to this one serialized native attachment. */
     private inner class Observation(private val ticket: Any, private val plan: BoostPlan, private val access: BoostAccess) {
@@ -378,24 +384,35 @@ class BoostRuntime(
             // Include replies that arrived during the read, without adding the read latency to unconfirmed silence.
             val confirmed = if (sample.confirmedThrough == null && at > startedAt) sample.copy(confirmedThrough = startedAt) else sample
             val domains = tracker.detect(confirmed, at, ::belongsToAutomatic)
-            var changed = expireChecks(at, switching)
+            val expired = expireChecks(at, switching)
             for (domain in domains) suspect(domain, at)
-            var superseded = false
+            val replies = reconsiderReplies(tracker, fallback, at, switching)
+            val active = network
+            if (active != null) history.observe(plan.folderId, active, at, tracker.coverage, tracker.gapAtPoll)
+            history.flush(at)
+            val measurementsChanged = before != tracker.counts || coverage != tracker.coverage
+            val checksChanged = expired || domains.isNotEmpty() || replies != ReplyEffect.NONE
+            if (switching == null && (measurementsChanged || checksChanged)) report()
+            return replies == ReplyEffect.SWITCH_CANCELLED
+        }
+
+        /** A reply can cancel the pending switch. Reconcile all the other domains in the same sample too. */
+        private fun reconsiderReplies(
+            tracker: BoostTrafficFailures,
+            fallback: String,
+            at: Long,
+            switching: ServicePath?,
+        ): ReplyEffect {
+            var effect = ReplyEffect.NONE
             for ((domain, path) in learned) {
                 val tag = routes?.selected(domain) ?: fallback
                 val first = tracker.replyingSince(domain, tag) ?: continue
                 if (path.reconsider(first, at)) {
-                    changed = true
-                    if (path === switching) superseded = true
+                    if (path === switching) effect = ReplyEffect.SWITCH_CANCELLED
+                    if (effect == ReplyEffect.NONE) effect = ReplyEffect.UPDATED
                 }
             }
-            val active = network
-            if (active != null) history.observe(plan.folderId, active, at, tracker.coverage, tracker.gapAtPoll)
-            history.flush(at)
-            if (switching == null && (changed || domains.isNotEmpty() || before != tracker.counts || coverage != tracker.coverage)) {
-                report()
-            }
-            return superseded
+            return effect
         }
 
         private fun expireChecks(at: Long, switching: ServicePath? = null): Boolean {
@@ -414,17 +431,24 @@ class BoostRuntime(
         private suspend fun checkNext(current: BoostNetwork) {
             inspectTraffic()
             val at = now()
-            val path = (configured + learned.values).minByOrNull { it.nextAt }
-            if (path == null || path.nextAt > at) {
-                delay(path?.let { (it.nextAt - at).coerceAtMost(IDLE_MS) } ?: IDLE_MS)
-                return
-            }
+            val path = duePath(at) ?: return
             journal.ensureLoaded()
             if (expireChecks(now())) {
                 report()
                 return
             }
             if (!stillHere()) return
+            measure(path, current, at)
+        }
+
+        private suspend fun duePath(at: Long): ServicePath? {
+            val path = (configured + learned.values).minByOrNull { it.nextAt }
+            if (path != null && path.nextAt <= at) return path
+            delay(path?.let { (it.nextAt - at).coerceAtMost(IDLE_MS) } ?: IDLE_MS)
+            return null
+        }
+
+        private suspend fun measure(path: ServicePath, current: BoostNetwork, at: Long) {
             val ranked = path.ranked(journal.observations.value, current, at)
             val check = path.nextCheck(ranked, at)
             if (!stillHere()) return

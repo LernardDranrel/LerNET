@@ -169,45 +169,50 @@ fun PcbLocatorDialog(
             ) {
                 if (matches.isEmpty()) item { Text("На этой плате совпадений нет", Modifier.padding(8.dp)) }
                 items(matches, key = { it.key }) { entry ->
-                    val lane = entry.lane
-                    val row = entry.condition(query) ?: entry.rows.firstOrNull()
-                    Row(
-                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        InstrumentKey(
-                            { locate(entry) },
-                            Modifier.weight(1f).heightIn(min = 48.dp)
-                                .testTag("pcb-locate:" + entry.key)
-                        ) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(entry.location, style = MaterialTheme.typography.labelSmall, color = LightGuide.phosphor)
-                                Text(entry.title, style = MaterialTheme.typography.bodyMedium)
-                                if (row != null) {
-                                    Text(
-                                        listOf(row.label, row.preview(query)).filter(String::isNotBlank).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                                    )
-                                }
-                            }
-                        }
-                        if (lane != null && (lane.id == entry.address.rule || query.isNotBlank())) {
-                            InstrumentIconKey(
-                                {
-                                    if (confirm()) {
-                                        onDismiss()
-                                        onFit(lane.id)
-                                    }
-                                },
-                                Modifier.size(48.dp)
-                                    .testTag("pcb-locate-fit:" + entry.address.rule).semantics {
-                                        contentDescription = "Вписать ветку «${lane.title}»"
-                                    }
-                            ) { KeyIcon(KeyGlyph.FitView) }
+                    LocatedPart(entry, query, ::locate) { lane ->
+                        if (confirm()) {
+                            onDismiss()
+                            onFit(lane)
                         }
                     }
                 }
             }
         }
     }, confirmButton = { InstrumentCommand(back, Modifier.testTag("pcb-locate-back")) { Text("Назад") } })
+}
+
+@Composable
+private fun LocatedPart(entry: Entry, query: String, locate: (Entry) -> Unit, fit: (String) -> Unit) {
+    val lane = entry.lane
+    val row = entry.condition(query) ?: entry.rows.firstOrNull()
+    Row(
+        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        InstrumentKey(
+            { locate(entry) },
+            Modifier.weight(1f).heightIn(min = 48.dp)
+                .testTag("pcb-locate:" + entry.key)
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Text(entry.location, style = MaterialTheme.typography.labelSmall, color = LightGuide.phosphor)
+                Text(entry.title, style = MaterialTheme.typography.bodyMedium)
+                if (row != null) {
+                    Text(
+                        listOf(row.label, row.preview(query)).filter(String::isNotBlank).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+                    )
+                }
+            }
+        }
+        if (lane != null && (lane.id == entry.address.rule || query.isNotBlank())) {
+            InstrumentIconKey(
+                { fit(lane.id) },
+                Modifier.size(48.dp)
+                    .testTag("pcb-locate-fit:" + entry.address.rule).semantics {
+                        contentDescription = "Вписать ветку «${lane.title}»"
+                    }
+            ) { KeyIcon(KeyGlyph.FitView) }
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package app.lernet.engine.policy
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /**
@@ -22,22 +23,20 @@ object ExpertWorkspaceGate {
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         stepMs: Long = DEFAULT_STEP_MS,
     ): T? {
+        require(stepMs > 0) { "A positive polling interval is required" }
         get()?.let { return it }
-        if (failed()) return null
-        var refreshed = false
-        var waited = 0L
-        while (waited < timeoutMs) {
-            get()?.let { return it }
-            if (failed()) return null
-            if (!refreshed) {
-                refreshed = true
-                runCatching { refreshOnce() }
-                get()?.let { return it }
-                if (failed()) return null
-            }
-            delay(stepMs)
-            waited += stepMs
+        if (failed() || timeoutMs <= 0L) return null
+
+        // A concurrent inventory load may still complete even if this refresh fails.
+        runCatching { refreshOnce() }.onFailure { if (it is CancellationException) throw it }
+        var remaining = timeoutMs
+        var value = get()
+        while (value == null && remaining > 0L && !failed()) {
+            val waitMs = minOf(stepMs, remaining)
+            delay(waitMs)
+            remaining -= waitMs
+            value = get()
         }
-        return get()
+        return value
     }
 }

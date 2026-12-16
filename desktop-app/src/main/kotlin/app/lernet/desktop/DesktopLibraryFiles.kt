@@ -70,39 +70,43 @@ internal class DesktopLibraryFiles(private val directory: Path) {
         Files.createDirectories(directory)
         val primary = read(file)
         val current = primary?.decode()
-        if (current != null) {
-            accept(primary, current)
-        } else {
-            val previous = read(backup)
-            val state = previous?.decode()
-            when {
-                primary == null && previous == null && approval != null -> LibraryAccess.Inaccessible
-                primary == null && previous == null -> accept(null, DesktopStore.initialState())
-                previous == null || state == null -> LibraryAccess.Damaged
-                approval?.sameFiles(primary?.digest(), previous.digest()) != true ->
-                    LibraryAccess.Previous(
-                        state.groups.size, state.profiles.size, Files.getLastModifiedTime(backup).toInstant(),
-                        changed = approval != null, primary?.digest(), previous.digest()
-                    )
-                else -> {
-                    if (primary != null) {
-                        val kept = Files.createTempFile(directory, "state.json.corrupt-", "")
-                        write(kept, primary)
-                    }
-                    publish(file, previous) {
-                        if (!read(file).contentEquals(primary) || !read(backup).contentEquals(previous)) throw LibraryChangedOnDisk()
-                        // The saved session may point to different exits than the restored file.
-                        DesktopSessionMarks(directory).invalidateRestores()
-                    }
-                    recovered = true
-                    accept(previous, state)
-                }
-            }
-        }
+        if (current != null) accept(primary, current) else inspectBackup(primary, approval)
     } catch (_: IOException) {
         LibraryAccess.Inaccessible
     } catch (_: SecurityException) {
         LibraryAccess.Inaccessible
+    }
+
+    private fun inspectBackup(primary: ByteArray?, approval: LibraryAccess.Previous?): LibraryAccess {
+        val previous = read(backup)
+        if (primary == null && previous == null) {
+            // The user approved a specific recovery. Two missing files are no longer that recovery.
+            return if (approval != null) LibraryAccess.Inaccessible else accept(null, DesktopStore.initialState())
+        }
+        val state = previous?.decode() ?: return LibraryAccess.Damaged
+        val before = primary?.digest()
+        val copy = previous.digest()
+        if (approval?.sameFiles(before, copy) != true) {
+            return LibraryAccess.Previous(
+                state.groups.size, state.profiles.size, Files.getLastModifiedTime(backup).toInstant(),
+                changed = approval != null, before, copy,
+            )
+        }
+        return restore(primary, previous, state)
+    }
+
+    private fun restore(primary: ByteArray?, previous: ByteArray, state: StoredState): LibraryAccess.Open {
+        if (primary != null) {
+            val kept = Files.createTempFile(directory, "state.json.corrupt-", "")
+            write(kept, primary)
+        }
+        publish(file, previous) {
+            if (!read(file).contentEquals(primary) || !read(backup).contentEquals(previous)) throw LibraryChangedOnDisk()
+            // The saved session may point to different exits than the restored file.
+            DesktopSessionMarks(directory).invalidateRestores()
+        }
+        recovered = true
+        return accept(previous, state)
     }
 
     @Synchronized
@@ -110,12 +114,9 @@ internal class DesktopLibraryFiles(private val directory: Path) {
         Files.createDirectories(directory)
         val data = json.encodeToString(state).toByteArray(Charsets.UTF_8)
         val before = read(file)
-        if (observed && (!baseline.contentEquals(before?.digest()) || before == null && !Files.notExists(backup))) {
-            throw LibraryChangedOnDisk()
-        }
-        if (!observed && (before != null && before.decode() == null || before == null && !Files.notExists(backup))) {
-            throw LibraryChangedOnDisk()
-        }
+        val lostPrimary = before == null && !Files.notExists(backup)
+        val changed = if (observed) !baseline.contentEquals(before?.digest()) else before != null && before.decode() == null
+        if (lostPrimary || changed) throw LibraryChangedOnDisk()
         publish(file, data) {
             if (before != null) publish(backup, before)
             if (!read(file).contentEquals(before)) throw LibraryChangedOnDisk()

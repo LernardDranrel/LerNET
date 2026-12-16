@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -92,38 +94,11 @@ internal fun SessionInspectorDrawer(
         Unit
     }
     val rightInset = WindowInsets.systemGestures.getRight(LocalDensity.current, direction)
-    val fromSide = Modifier.pointerInput(drawer, rightInset) {
-        // Start just inside Android's Back inset. Watch the parent's events rather
-        // than overlaying a strip that takes taps away from the screen below.
-        val reach = maxOf(44.dp.toPx(), rightInset + 24.dp.toPx())
-        val threshold = 32.dp.toPx()
-        awaitEachGesture {
-            val first = awaitFirstDown(requireUnconsumed = false)
-            if (!drawer.isClosed ||
-                drawer.targetValue != DrawerValue.Closed ||
-                first.position.x < size.width - reach ||
-                first.position.y !in size.height * .09f..size.height * .91f
-            ) {
-                return@awaitEachGesture
-            }
-            var pulling = false
-            while (true) {
-                val point = awaitPointerEvent().changes.singleOrNull() ?: break
-                if (point.id != first.id || point.isConsumed) break
-                val delta = first.position - point.position
-                if (!point.pressed) {
-                    if (pulling && delta.x >= threshold && delta.x > abs(delta.y)) {
-                        point.consume()
-                        open()
-                    }
-                    break
-                }
-                if (!pulling && delta.getDistance() >= viewConfiguration.touchSlop) {
-                    if (delta.x <= abs(delta.y)) break
-                    pulling = true
-                }
-                if (pulling) point.consume()
-            }
+    val fromSide = Modifier.openInspectorFromEdge(drawer, rightInset, open)
+    fun closeThen(action: (() -> Unit)?): (() -> Unit)? = action?.let {
+        {
+            close()
+            it()
         }
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -137,25 +112,10 @@ internal fun SessionInspectorDrawer(
                     ModalDrawerSheet(panel) {
                         SessionInspector(
                             title, readings,
-                            onReport?.let { report ->
-                                {
-                                    scope.launch { drawer.close() }
-                                    report()
-                                }
-                            },
+                            closeThen(onReport),
                             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing),
-                            onJournal?.let { openJournal ->
-                                {
-                                    scope.launch { drawer.close() }
-                                    openJournal()
-                                }
-                            },
-                            onTrace?.let { trace ->
-                                {
-                                    scope.launch { drawer.close() }
-                                    trace()
-                                }
-                            },
+                            closeThen(onJournal),
+                            closeThen(onTrace),
                             onClose = close
                         )
                     }
@@ -170,4 +130,43 @@ internal fun SessionInspectorDrawer(
     // The destination may be subcomposed after its host (e.g. on window resize).
     // Register on opening, after its own Back handlers, and remove on dismissal.
     if (drawer.isOpen || drawer.targetValue == DrawerValue.Open) BackHandler(onBack = close)
+}
+
+/** Start inside Android's Back inset. The parent observes the drag without stealing taps from the content. */
+private fun Modifier.openInspectorFromEdge(drawer: DrawerState, rightInset: Int, open: () -> Unit) =
+    pointerInput(drawer, rightInset) {
+        val reach = maxOf(44.dp.toPx(), rightInset + 24.dp.toPx())
+        val threshold = 32.dp.toPx()
+        awaitEachGesture {
+            val first = awaitFirstDown(requireUnconsumed = false)
+            if (!drawer.isClosed ||
+                drawer.targetValue != DrawerValue.Closed ||
+                first.position.x < size.width - reach ||
+                first.position.y !in size.height * .09f..size.height * .91f
+            ) {
+                return@awaitEachGesture
+            }
+            pullToOpen(first, threshold, open)
+        }
+    }
+
+private suspend fun AwaitPointerEventScope.pullToOpen(first: PointerInputChange, threshold: Float, open: () -> Unit) {
+    var pulling = false
+    while (true) {
+        val point = awaitPointerEvent().changes.singleOrNull() ?: return
+        if (point.id != first.id || point.isConsumed) return
+        val delta = first.position - point.position
+        if (!point.pressed) {
+            if (pulling && delta.x >= threshold && delta.x > abs(delta.y)) {
+                point.consume()
+                open()
+            }
+            return
+        }
+        if (!pulling && delta.getDistance() >= viewConfiguration.touchSlop) {
+            if (delta.x <= abs(delta.y)) return
+            pulling = true
+        }
+        if (pulling) point.consume()
+    }
 }

@@ -91,7 +91,8 @@ internal fun physicalNetworkWire(facts: ConnectionNetworkFacts, index: Int): Str
 
 /** WifiInfo.getSSID wraps UTF-8 in quotes; unquoted hex is a different, binary network name. */
 internal fun readableSsid(raw: String?): String {
-    if (raw == null || raw == WifiManager.UNKNOWN_SSID || raw.length < 2 || raw.first() != '"' || raw.last() != '"') return ""
+    if (raw == null || raw == WifiManager.UNKNOWN_SSID || raw.length < 2) return ""
+    if (raw.first() != '"' || raw.last() != '"') return ""
     return raw.substring(1, raw.lastIndex)
 }
 
@@ -207,59 +208,11 @@ internal class AndroidConnectionNetworks(
         cards.map { if (nameCounts[it.name] == 1) it else it.copy(name = "${it.name} №${it.id}") }
     }.onSuccess { if (stopTelephonyObserver != null) knownSims = it }.getOrDefault(emptyList())
 
-    @SuppressLint("MissingPermission")
     fun read(network: Network?, caps: NetworkCapabilities?, iface: String?, locationInfoFresh: Boolean): ConnectionNetworkInventory {
         val phoneAllowed = hasTelephony && granted(Manifest.permission.READ_PHONE_STATE)
         val sims = if (phoneAllowed) activeSims() else emptyList()
-        val linkKnown = network != null &&
-            !iface.isNullOrBlank() &&
-            caps != null &&
-            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        val current = if (!linkKnown) {
-            ConnectionNetworkFacts()
-        } else {
-            when (
-                physicalTransports.singleOrNull { caps.hasTransport(it) }
-            ) {
-                NetworkCapabilities.TRANSPORT_WIFI ->
-                    ConnectionNetworkFacts(transport = "wifi", ssid = readableSsid(currentWifiInfo(caps, locationInfoFresh)?.ssid))
-                NetworkCapabilities.TRANSPORT_ETHERNET ->
-                    ConnectionNetworkFacts(transport = "ethernet", adapter = iface, adapterName = iface)
-                NetworkCapabilities.TRANSPORT_CELLULAR -> if (phoneAllowed) {
-                    val scopedId = if (Build.VERSION.SDK_INT >= 30) {
-                        validId((caps.networkSpecifier as? TelephonyNetworkSpecifier)?.subscriptionId)
-                    } else {
-                        null
-                    }
-                    val activeId = if (Build.VERSION.SDK_INT >= 30) {
-                        runCatching {
-                            validId(SubscriptionManager.getActiveDataSubscriptionId())
-                        }.getOrNull()
-                    } else {
-                        lastActiveId
-                    }
-                    observedMobile(sims, scope, scopedId, activeId, scopedId != null || soleDataNetwork(network))
-                } else {
-                    ConnectionNetworkFacts(transport = "cellular")
-                }
-                else -> ConnectionNetworkFacts()
-            }
-        }
-        val hints = buildMap {
-            if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
-                put(
-                    "wifi",
-                    "Для чтения имени Wi-Fi Android запрашивает доступ к точному местоположению."
-                )
-            } else {
-                when (locationForWifi(app)) {
-                    false -> put("wifi", "Чтобы Android передала имя Wi-Fi, включите геолокацию устройства.")
-                    null -> put("wifi", "Android не сообщает, включена ли геолокация. Имя сети скрыто.")
-                    true -> Unit
-                }
-            }
-            if (hasTelephony && !phoneAllowed) put("cellular", "Для выбора SIM или eSIM Android запрашивает доступ к состоянию телефона.")
-        }
+        val current = identify(network, caps, iface, locationInfoFresh, if (phoneAllowed) sims else null)
+        val hints = accessHints(phoneAllowed)
         return ConnectionNetworkInventory(
             current = current,
             adapters = if (current.transport == "ethernet") {
@@ -285,6 +238,63 @@ internal class AndroidConnectionNetworks(
                 else -> ""
             },
         )
+    }
+
+    private fun identify(
+        network: Network?,
+        caps: NetworkCapabilities?,
+        iface: String?,
+        locationInfoFresh: Boolean,
+        sims: List<DataSim>?,
+    ): ConnectionNetworkFacts {
+        if (network == null || iface.isNullOrBlank() || caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            return ConnectionNetworkFacts()
+        }
+        return when (physicalTransports.singleOrNull { caps.hasTransport(it) }) {
+            NetworkCapabilities.TRANSPORT_WIFI ->
+                ConnectionNetworkFacts(transport = "wifi", ssid = readableSsid(currentWifiInfo(caps, locationInfoFresh)?.ssid))
+            NetworkCapabilities.TRANSPORT_ETHERNET ->
+                ConnectionNetworkFacts(transport = "ethernet", adapter = iface, adapterName = iface)
+            NetworkCapabilities.TRANSPORT_CELLULAR -> if (sims == null) {
+                ConnectionNetworkFacts(transport = "cellular")
+            } else {
+                mobileNetwork(network, caps, sims)
+            }
+            else -> ConnectionNetworkFacts()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun mobileNetwork(network: Network, caps: NetworkCapabilities, sims: List<DataSim>): ConnectionNetworkFacts {
+        val scopedId = if (Build.VERSION.SDK_INT >= 30) {
+            validId((caps.networkSpecifier as? TelephonyNetworkSpecifier)?.subscriptionId)
+        } else {
+            null
+        }
+        val activeId = if (Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                validId(SubscriptionManager.getActiveDataSubscriptionId())
+            }.getOrNull()
+        } else {
+            lastActiveId
+        }
+        return observedMobile(sims, scope, scopedId, activeId, scopedId != null || soleDataNetwork(network))
+    }
+
+    private fun accessHints(phoneAllowed: Boolean): Map<String, String> = buildMap {
+        if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            put(
+                "wifi",
+                "Для чтения имени Wi-Fi Android запрашивает доступ к точному местоположению."
+            )
+        } else {
+            when (locationForWifi(app)) {
+                false -> put("wifi", "Чтобы Android передала имя Wi-Fi, включите геолокацию устройства.")
+                null -> put("wifi", "Android не сообщает, включена ли геолокация. Имя сети скрыто.")
+                true -> Unit
+            }
+        }
+        if (hasTelephony && !phoneAllowed) put("cellular", "Для выбора SIM или eSIM Android запрашивает доступ к состоянию телефона.")
     }
 
     @SuppressLint("MissingPermission")

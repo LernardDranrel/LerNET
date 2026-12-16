@@ -4,6 +4,7 @@ import app.lernet.engine.text.SchemaWords
 import app.lernet.routing.ConditionKind
 import app.lernet.routing.MatchJoin
 import app.lernet.routing.RoutePlatform
+import app.lernet.routing.RouteTree
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyBranchEditing
 import app.lernet.routing.policy.PolicyChannel
@@ -28,34 +29,27 @@ object ExpertPolicyEditing {
 
     fun putChannel(policy: NetworkPolicy, channel: PolicyChannel) = PolicyEditing.putChannel(policy, channel)
 
-    fun descendants(tree: PolicyTree, nodeId: String): Set<String> {
-        val removed = mutableSetOf<String>()
-        val children = tree.nodes.groupBy { it.parentId }
-        val pending = ArrayDeque<String>()
-        pending.add(nodeId)
-        while (pending.isNotEmpty()) {
-            val id = pending.removeFirst()
-            if (removed.add(id)) children[id].orEmpty().forEach { pending.add(it.id) }
-        }
-        return removed
-    }
+    fun descendants(tree: PolicyTree, nodeId: String): Set<String> =
+        setOf(nodeId) + RouteTree.descendants(tree.nodes, nodeId, PolicyNode::id, PolicyNode::parentId)
 
     fun graphProblem(tree: PolicyTree): String? {
         if (tree.nodes.size > 2000) return "В этом дереве больше 2000 правил. Для устойчивой работы используй список."
         val byId = tree.nodes.associateBy { it.id }
-        if (byId.size !=
-            tree.nodes.size
-        ) {
+        if (byId.size != tree.nodes.size) {
             return "В черновике повторяются идентификаторы правил. Схему нельзя применить; отмени черновик или исправь архив."
         }
-        for (node in tree.nodes) {
-            val visited = mutableSetOf<String>()
-            var cursor: PolicyNode? = node
-            while (cursor != null) {
-                if (!visited.add(cursor.id)) return "В черновике замкнутая связь. Перенеси родителя правила, чтобы разомкнуть её."
-                if (visited.size > 64) return "Дерево глубже 64 уровней. Перенеси часть правил ближе к корню."
-                cursor = cursor.parentId?.let { byId[it] }
+        return tree.nodes.firstNotNullOfOrNull { ancestryProblem(it, byId) }
+    }
+
+    private fun ancestryProblem(node: PolicyNode, byId: Map<String, PolicyNode>): String? {
+        val visited = mutableSetOf<String>()
+        var cursor: PolicyNode? = node
+        while (cursor != null) {
+            if (!visited.add(cursor.id)) return "В черновике замкнутая связь. Перенеси родителя правила, чтобы разомкнуть её."
+            if (visited.size > RouteTree.MAX_DEPTH) {
+                return "Дерево глубже ${RouteTree.MAX_DEPTH} уровней. Перенеси часть правил ближе к корню."
             }
+            cursor = cursor.parentId?.let { byId[it] }
         }
         return null
     }
@@ -86,25 +80,30 @@ object ExpertPolicyEditing {
         val visited = mutableSetOf<String>()
         var cursor: PolicyNode? = node
         while (cursor != null && visited.add(cursor.id)) {
-            if (!cursor.enabled) {
-                return if (cursor.id == node.id) {
-                    "Ветка выключена пользователем."
-                } else {
-                    "Родительская ветка выключена. Условия ребёнка сохраняются, но сейчас не выполняются."
-                }
-            }
-            if (cursor.detached) {
-                return if (cursor.id == node.id) {
-                    "Правило отсоединено от исполняемого дерева."
-                } else {
-                    "Родительское правило отсоединено от дерева. Эта ветка хранится для редактирования."
-                }
-            }
-            if (cursor.conditions.blocks.any { it.kind == ConditionKind.APP }) {
-                return "Эта ветка зависит от пакета Android. В Windows она и её дочерние правила не выполняются; " +
-                    "данные сохраняются для Android. Добавь отдельную ветку с программой Windows."
-            }
+            inactiveNodeReason(cursor, inherited = cursor.id != node.id)?.let { return it }
             cursor = cursor.parentId?.let { id -> tree.nodes.firstOrNull { it.id == id } }
+        }
+        return null
+    }
+
+    private fun inactiveNodeReason(node: PolicyNode, inherited: Boolean): String? {
+        if (!node.enabled) {
+            return if (!inherited) {
+                "Ветка выключена пользователем."
+            } else {
+                "Родительская ветка выключена. Условия ребёнка сохраняются, но сейчас не выполняются."
+            }
+        }
+        if (node.detached) {
+            return if (!inherited) {
+                "Правило отсоединено от исполняемого дерева."
+            } else {
+                "Родительское правило отсоединено от дерева. Эта ветка хранится для редактирования."
+            }
+        }
+        if (node.conditions.blocks.any { it.kind == ConditionKind.APP }) {
+            return "Эта ветка зависит от пакета Android. В Windows она и её дочерние правила не выполняются; " +
+                "данные сохраняются для Android. Добавь отдельную ветку с программой Windows."
         }
         return null
     }

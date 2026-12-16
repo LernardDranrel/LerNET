@@ -67,38 +67,7 @@ internal fun ChannelDetailsDialog(
     onMove: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    val otherwise = stringResource(R.string.rule_else_name)
-    val fallback = stringResource(R.string.rule_fallback_name)
-    val windows = stringResource(R.string.route_windows_only)
-    val off = stringResource(R.string.wire_source_off)
-    val sources = remember(name, nodes, otherwise, fallback, windows, off) {
-        val byId = nodes.associateBy { it.id }
-        val conditions = nodes.associate { it.id to it.shownConditions() }
-        val headings = nodes.associate { rule ->
-            rule.id to RulePreview.displayTitle(
-                rule.title, rule.isElseRule(), otherwise, fallback, RulePreview.firstToken(conditions.getValue(rule.id))?.second,
-            )
-        }
-        val inactive = androidInactiveRuleIds(nodes)
-        channelSources(nodes, name).map { source ->
-            val trail = mutableListOf<RuleNodeRecord>()
-            var current: RuleNodeRecord? = source
-            val visited = hashSetOf<String>()
-            while (current != null && visited.add(current.id)) {
-                trail += current
-                current = current.parentId?.let(byId::get)
-            }
-            RouteChannelSource(
-                source.id, trail.asReversed().joinToString("  ›  ") { headings.getValue(it.id) },
-                conditions.getValue(source.id).blocks.flatMap { it.displayValues() },
-                when {
-                    source.id in inactive -> windows
-                    trail.any { !it.enabled } -> off
-                    else -> null
-                }
-            )
-        }
-    }
+    val sources = rememberChannelSources(name, nodes)
     InstrumentDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.route_channel_title, name)) },
@@ -149,4 +118,40 @@ internal fun ChannelDetailsDialog(
             }
         },
     )
+}
+
+@Composable
+private fun rememberChannelSources(name: String, nodes: List<RuleNodeRecord>): List<RouteChannelSource> {
+    val otherwise = stringResource(R.string.rule_else_name)
+    val fallback = stringResource(R.string.rule_fallback_name)
+    val windows = stringResource(R.string.route_windows_only)
+    val off = stringResource(R.string.wire_source_off)
+    return remember(name, nodes, otherwise, fallback, windows, off) {
+        val byId = nodes.associateBy { it.id }
+        val conditions = nodes.associate { it.id to it.shownConditions() }
+        val headings = nodes.associate { rule ->
+            rule.id to RulePreview.displayTitle(
+                rule.title, rule.isElseRule(), otherwise, fallback, RulePreview.firstToken(conditions.getValue(rule.id))?.second,
+            )
+        }
+        val inactive = androidInactiveRuleIds(nodes)
+        channelSources(nodes, name).map { source ->
+            val trail = mutableListOf<RuleNodeRecord>()
+            var current: RuleNodeRecord? = source
+            val visited = hashSetOf<String>()
+            while (current != null && visited.add(current.id)) {
+                trail += current
+                current = current.parentId?.let(byId::get)
+            }
+            RouteChannelSource(
+                source.id, trail.asReversed().joinToString("  ›  ") { headings.getValue(it.id) },
+                conditions.getValue(source.id).blocks.flatMap { it.displayValues() },
+                when {
+                    source.id in inactive -> windows
+                    trail.any { !it.enabled } -> off
+                    else -> null
+                }
+            )
+        }
+    }
 }

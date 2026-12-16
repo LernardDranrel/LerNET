@@ -21,109 +21,131 @@ import app.lernet.engine.boost.BoostRuntime
 import app.lernet.engine.text.ConfigListWords
 import app.lernet.engine.text.ShelfReadings
 
-/** Folder commands have the same order and the same scope on both shelves. */
-@Composable
-fun FolderBench(
-    name: String,
-    readings: ShelfReadings,
-    autoSwap: Boolean,
-    folderId: String,
-    members: List<String>,
-    connection: FolderConnection,
-    session: BoostSession,
-    runtime: BoostRuntime?,
-    close: () -> Unit,
-    probe: () -> Unit,
-    settings: () -> Unit,
-    boost: () -> Unit,
-    swap: (Boolean) -> Unit,
-    rules: () -> Unit,
-    add: (() -> Unit)?,
-    subscription: (() -> Unit)?,
-    refresh: (() -> Unit)?,
-    export: () -> Unit,
-    rename: () -> Unit,
-    remove: () -> Unit,
-    earlier: (() -> Unit)?,
-    later: (() -> Unit)?,
+class FolderBenchState(
+    val name: String,
+    val readings: ShelfReadings,
+    val autoSwap: Boolean,
+    val folderId: String,
+    val members: List<String>,
+    val connection: FolderConnection,
+    val session: BoostSession,
+    val runtime: BoostRuntime?,
+)
+
+class FolderControls(
+    val close: () -> Unit,
+    val probe: () -> Unit,
+    val settings: () -> Unit,
+    val boost: () -> Unit,
+    val swap: (Boolean) -> Unit,
+    val rules: () -> Unit,
 ) {
-    val owned = subscription != null
-    val ids = remember(members) { members.toSet() }
-    val observed = runtime?.activity?.collectAsState()?.value
-    val signal = boostSignal(folderId, ids, connection, session, observed)
-    fun open(action: () -> Unit) {
+    internal fun open(action: () -> Unit) {
         close()
         action()
     }
+}
+
+class FolderLibrary(
+    val add: (() -> Unit)?,
+    val subscription: (() -> Unit)?,
+    val refresh: (() -> Unit)?,
+    val export: () -> Unit,
+    val rename: () -> Unit,
+    val remove: () -> Unit,
+) {
+    internal val owned get() = subscription != null
+}
+
+@Composable
+fun FolderBench(state: FolderBenchState, controls: FolderControls, library: FolderLibrary, order: ShelfOrder) {
     InstrumentDialog(
-        onDismissRequest = close, title = {
+        onDismissRequest = controls.close,
+        title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LibraryMediaGlyph(folder = true)
-                Text(if (owned) "Подписка" else "Папка", Modifier.weight(1f))
-                Text(ConfigListWords.configCount(readings.total), style = MaterialTheme.typography.labelMedium, color = LightGuide.muted)
+                Text(if (library.owned) "Подписка" else "Папка", Modifier.weight(1f))
+                Text(
+                    ConfigListWords.configCount(state.readings.total),
+                    style = MaterialTheme.typography.labelMedium, color = LightGuide.muted,
+                )
             }
         },
-        scroll = rememberScrollState(), viewport = Modifier.testTag("library_folder_panel"),
+        scroll = rememberScrollState(),
+        layout = DialogLayout(viewport = Modifier.testTag("library_folder_panel")),
         text = {
-            Column(
-                Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    name, Modifier.fillMaxWidth().paperStock().padding(horizontal = 12.dp, vertical = 6.dp),
-                    color = LightGuide.paperInk, style = MaterialTheme.typography.titleMedium
-                )
-                if (readings.total > 0) {
-                    InstrumentJackRow(
-                        if (readings.pending > 0) "Проверяем папку…" else "Проверить папку", readings.detail, "", probe,
-                        Modifier.testTag("library_folder_probe"), enabled = readings.pending == 0
-                    )
-                } else {
-                    Text(
-                        if (owned) "Обновите список, чтобы получить конфиги." else "Добавьте первый конфиг в папку.",
-                        color = LightGuide.muted, style = MaterialTheme.typography.bodyMedium
-                    )
-                    add?.let { InstrumentCommand({ open(it) }, Modifier.fillMaxWidth()) { Text("Добавить конфиг сюда") } }
-                }
-                InstrumentJackRow(
-                    "Настройки выхода папки", "Порядок, страны и резерв", "", { open(settings) },
-                    Modifier.testTag("library_folder_settings")
-                )
-                InstrumentJackRow(
-                    "Boost", "Смена выхода по отдельным сервисам", signal.spoken,
-                    { open(boost) }, Modifier.testTag("library_folder_boost"), valueColor = signal.tone
-                )
-                InstrumentToggleRow(
-                    autoSwap, swap, Modifier.fillMaxWidth().testTag("library_folder_swap"),
-                    padding = PaddingValues(5.dp)
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Автосмена конфига", style = MaterialTheme.typography.bodyMedium, color = LightGuide.ink)
-                        Text(
-                            if (readings.total < 2) "Для резерва нужны два конфига" else "Если текущий выход недоступен",
-                            color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-                InstrumentJackRow("Правила папки", "", "", { open(rules) }, Modifier.testTag("library_folder_rules"))
-                GroupLegend("Библиотека")
-                subscription?.let { InstrumentJackRow("Сведения о подписке", "Источник и расписание", "", { open(it) }) }
-                refresh?.let { InstrumentJackRow("Обновить список", "", "", { open(it) }) }
-                if (readings.total > 0) add?.let { InstrumentJackRow("Добавить конфиг сюда", "", "", { open(it) }) }
-                InstrumentJackRow("Переименовать", "", "", { open(rename) })
-                if (earlier != null || later != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        InstrumentAuxKey({ earlier?.let { open(it) } }, Modifier.weight(1f), enabled = earlier != null) { Text("↑ Выше") }
-                        InstrumentAuxKey({ later?.let { open(it) } }, Modifier.weight(1f), enabled = later != null) { Text("↓ Ниже") }
-                    }
-                }
-                InstrumentJackRow("Экспортировать папку", "", "", { open(export) })
-                InstrumentAuxKey({ open(remove) }, Modifier.fillMaxWidth().testTag("library_folder_delete")) {
-                    Text(if (owned) "Удалить подписку" else "Удалить папку", color = LightGuide.problem)
-                }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                state.Measurement(controls, library)
+                state.Connection(controls)
+                library.Actions(controls, order, state.readings.total)
             }
-        }, confirmButton = {
-            InstrumentAuxKey(close, Modifier.fillMaxWidth()) { Text("Закрыть") }
-        }
+        },
+        confirmButton = {
+            InstrumentAuxKey(controls.close, Modifier.fillMaxWidth()) { Text("Закрыть") }
+        },
     )
+}
+
+@Composable
+private fun FolderBenchState.Measurement(controls: FolderControls, library: FolderLibrary) {
+    Text(
+        name, Modifier.fillMaxWidth().paperStock().padding(horizontal = 12.dp, vertical = 6.dp),
+        color = LightGuide.paperInk, style = MaterialTheme.typography.titleMedium
+    )
+    if (readings.total > 0) {
+        InstrumentJackRow(
+            if (readings.pending > 0) "Проверяем папку…" else "Проверить папку", readings.detail, "", controls.probe,
+            Modifier.testTag("library_folder_probe"), enabled = readings.pending == 0
+        )
+    } else {
+        Text(
+            if (library.owned) "Обновите список, чтобы получить конфиги." else "Добавьте первый конфиг в папку.",
+            color = LightGuide.muted, style = MaterialTheme.typography.bodyMedium
+        )
+        library.add?.let { InstrumentCommand({ controls.open(it) }, Modifier.fillMaxWidth()) { Text("Добавить конфиг сюда") } }
+    }
+}
+
+@Composable
+private fun FolderBenchState.Connection(controls: FolderControls) {
+    val ids = remember(members) { members.toSet() }
+    val observed = runtime?.activity?.collectAsState()?.value
+    val signal = boostSignal(folderId, ids, connection, session, observed)
+    InstrumentJackRow(
+        "Настройки выхода папки", "Порядок, страны и резерв", "", { controls.open(controls.settings) },
+        Modifier.testTag("library_folder_settings")
+    )
+    InstrumentJackRow(
+        "Boost", "Смена выхода по отдельным сервисам", signal.spoken,
+        { controls.open(controls.boost) }, Modifier.testTag("library_folder_boost"), valueColor = signal.tone
+    )
+    InstrumentToggleRow(
+        autoSwap,
+        controls.swap,
+        Modifier.fillMaxWidth().testTag("library_folder_swap"),
+        layout = ToggleLayout(padding = PaddingValues(5.dp)),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Автосмена конфига", style = MaterialTheme.typography.bodyMedium, color = LightGuide.ink)
+            Text(
+                if (readings.total < 2) "Для резерва нужны два конфига" else "Если текущий выход недоступен",
+                color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+    InstrumentJackRow("Правила папки", "", "", { controls.open(controls.rules) }, Modifier.testTag("library_folder_rules"))
+}
+
+@Composable
+private fun FolderLibrary.Actions(controls: FolderControls, order: ShelfOrder, count: Int) {
+    GroupLegend("Библиотека")
+    subscription?.let { InstrumentJackRow("Сведения о подписке", "Источник и расписание", "", { controls.open(it) }) }
+    refresh?.let { InstrumentJackRow("Обновить список", "", "", { controls.open(it) }) }
+    if (count > 0) add?.let { InstrumentJackRow("Добавить конфиг сюда", "", "", { controls.open(it) }) }
+    InstrumentJackRow("Переименовать", "", "", { controls.open(rename) })
+    order.Keys(controls.close)
+    InstrumentJackRow("Экспортировать папку", "", "", { controls.open(export) })
+    InstrumentAuxKey({ controls.open(remove) }, Modifier.fillMaxWidth().testTag("library_folder_delete")) {
+        Text(if (owned) "Удалить подписку" else "Удалить папку", color = LightGuide.problem)
+    }
 }

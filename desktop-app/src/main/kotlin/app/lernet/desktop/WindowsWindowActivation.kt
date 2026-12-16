@@ -1,17 +1,11 @@
 package app.lernet.desktop
 
-import com.sun.jna.Native
+import app.lernet.desktop.win32.Kernel32
+import app.lernet.desktop.win32.User32
 import com.sun.jna.ptr.IntByReference
-import com.sun.jna.win32.StdCallLibrary
 import java.nio.file.Path
 
 internal object WindowsWindowActivation {
-    private interface SessionApi : StdCallLibrary {
-        fun ProcessIdToSessionId(process: Int, session: IntByReference): Boolean
-    }
-    private interface ForegroundApi : StdCallLibrary {
-        fun AllowSetForegroundWindow(process: Int): Boolean
-    }
     private val windows get() = System.getProperty("os.name").startsWith("Windows")
 
     internal fun instanceRoot(local: String?, profile: Path): Path =
@@ -21,7 +15,7 @@ internal object WindowsWindowActivation {
         val local = instanceRoot(System.getenv("LOCALAPPDATA"), DesktopStore.defaultDirectory())
         val session = IntByReference()
         if (windows) {
-            check(Native.load("kernel32", SessionApi::class.java).ProcessIdToSessionId(ProcessHandle.current().pid().toInt(), session)) {
+            check(Kernel32.INSTANCE.ProcessIdToSessionId(ProcessHandle.current().pid().toInt(), session)) {
                 "Не удалось определить сеанс Windows для окна LerNET"
             }
         }
@@ -29,6 +23,6 @@ internal object WindowsWindowActivation {
     }
 
     fun allowForeground(owner: Long) {
-        if (windows) Native.load("user32", ForegroundApi::class.java).AllowSetForegroundWindow(owner.toInt())
+        if (windows) User32.INSTANCE.AllowSetForegroundWindow(owner.toInt())
     }
 }

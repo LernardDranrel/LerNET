@@ -46,8 +46,9 @@ internal class WindowsGuardPreference(
         for (delay in listOf(10L, 30L, 60L)) {
             try {
                 return operation()
-            } catch (failure: FileSystemException) {
-                if (failure is NoSuchFileException) throw failure
+            } catch (missing: NoSuchFileException) {
+                throw missing
+            } catch (_: FileSystemException) {
                 try {
                     pause(delay)
                 } catch (_: InterruptedException) {

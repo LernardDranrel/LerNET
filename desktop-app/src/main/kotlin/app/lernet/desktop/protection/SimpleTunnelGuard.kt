@@ -57,7 +57,12 @@ class SimpleTunnelGuard internal constructor(
     /** Lets traffic into the adapter the core has just created. Called after every (re)start. */
     fun permitAdapter(): SimpleGuardStatus {
         val engagedSession = synchronized(this) { session } ?: return mutable.value
-        // Wait for the adapter without holding the lock: Stop must never wait behind this.
+        val luid = awaitAdapter(engagedSession)
+        return permit(engagedSession, luid)
+    }
+
+    // Wait for the adapter without holding the lock: Stop must never wait behind this.
+    private fun awaitAdapter(engagedSession: WfpSession): Long? {
         var luid: Long? = null
         var waited = 0L
         while (luid == null && waited <= adapterWaitMs && synchronized(this) { session === engagedSession }) {
@@ -67,24 +72,27 @@ class SimpleTunnelGuard internal constructor(
                 waited += ADAPTER_POLL_MS
             }
         }
-        synchronized(this) {
-            val active = session
-            val core = corePath
-            if (active == null || active !== engagedSession || core == null) return mutable.value
-            if (luid == null) {
-                // Still closed: better no network than traffic around the VPN.
-                return SimpleGuardStatus.Unavailable("не найден адаптер LerNET, доступ в сеть закрыт до перезапуска", networkClosed = true)
-                    .also { mutable.value = it }
-            }
-            if (luid == tunLuid && mutable.value == SimpleGuardStatus.Active) return mutable.value
-            return runCatching {
-                apply(active, core, luid)
-                tunLuid = luid
-                SimpleGuardStatus.Active
-            }.getOrElse { failure ->
-                SimpleGuardStatus.Unavailable(failure.message ?: failure.javaClass.simpleName)
-            }.also { mutable.value = it }
+        return luid
+    }
+
+    @Synchronized
+    private fun permit(engagedSession: WfpSession, luid: Long?): SimpleGuardStatus {
+        val active = session
+        val core = corePath
+        if (active == null || active !== engagedSession || core == null) return mutable.value
+        if (luid == null) {
+            // Still closed: better no network than traffic around the VPN.
+            return SimpleGuardStatus.Unavailable("не найден адаптер LerNET, доступ в сеть закрыт до перезапуска", networkClosed = true)
+                .also { mutable.value = it }
         }
+        if (luid == tunLuid && mutable.value == SimpleGuardStatus.Active) return mutable.value
+        return runCatching {
+            apply(active, core, luid)
+            tunLuid = luid
+            SimpleGuardStatus.Active
+        }.getOrElse { failure ->
+            SimpleGuardStatus.Unavailable(failure.message ?: failure.javaClass.simpleName)
+        }.also { mutable.value = it }
     }
 
     /** User stop, mode change, terminal failure: everything is removed at once. */

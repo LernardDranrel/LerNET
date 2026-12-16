@@ -18,22 +18,27 @@ import app.lernet.routing.policy.PolicyTree
 /** A branch enters a different scheme only at a terminal, possibly through one or more channels. */
 fun PolicyOwners.childScheme(policy: NetworkPolicy, tree: PolicyTree, node: PolicyNode?): PolicyScope? {
     if (node == null || node.detached || tree.nodes.any { !it.detached && it.parentId == node.id }) return null
-    var target = node.target
-    val visited = hashSetOf<String>()
-    while (target is PolicyTarget.Channel) {
-        val id = target.id
-        if (!visited.add(id)) return null
-        val channel = policy.channels.singleOrNull { it.id == id } ?: return null
-        if (channel.owner != tree.scope) return null
-        target = channel.target
-    }
+    val target = policy.resolveChannel(tree.scope, node.target) ?: return null
     val child = when (target) {
         is PolicyTarget.Profile -> target.routeScope
         is PolicyTarget.Folder -> target.routeScope
         else -> null
     } ?: return null
-    if (child == tree.scope || child !in childScopes(target)) return null
-    return policy.trees.singleOrNull { it.scope == child }?.scope
+    val allowed = child != tree.scope && child in childScopes(target)
+    return if (allowed) policy.trees.singleOrNull { it.scope == child }?.scope else null
+}
+
+private fun NetworkPolicy.resolveChannel(owner: PolicyScope, initial: PolicyTarget): PolicyTarget? {
+    var target = initial
+    val visited = hashSetOf<String>()
+    while (target is PolicyTarget.Channel) {
+        val id = target.id
+        if (!visited.add(id)) return null
+        val channel = channels.singleOrNull { it.id == id } ?: return null
+        if (channel.owner != owner) return null
+        target = channel.target
+    }
+    return target
 }
 
 data class SchemeVisit(

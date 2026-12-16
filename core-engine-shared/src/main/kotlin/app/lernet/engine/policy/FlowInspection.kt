@@ -31,13 +31,8 @@ data class FlowInspection(
         return (transfer.atMs - prior.atMs).takeIf { it >= 0 }
     }
     fun text(upload: Boolean): String = bytes(upload).toString(Charsets.UTF_8).map {
-        if (it == '\n' || it == '\r' || it == '\t' ||
-            !it.isISOControl() && it.category != CharCategory.FORMAT
-        ) {
-            it
-        } else {
-            '·'
-        }
+        val layout = it == '\n' || it == '\r' || it == '\t'
+        if (layout || !it.isISOControl() && it.category != CharCategory.FORMAT) it else '·'
     }.joinToString("")
     fun hex(upload: Boolean): String = bytes(upload).toList().chunked(16).joinToString("\n") { row ->
         row.joinToString(" ") { "%02x".format(it.toInt() and 255) }

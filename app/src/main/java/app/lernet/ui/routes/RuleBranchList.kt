@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -61,41 +62,18 @@ import app.lernet.ui.controls.RoutePcbMini
 import app.lernet.ui.controls.RuleSearch
 import app.lernet.ui.controls.rememberConditionDirectory
 import app.lernet.ui.controls.rememberDialogDecision
+import app.lernet.ui.expert.BranchOptionsKey
 import app.lernet.ui.expert.ExpertHint
 import app.lernet.ui.icons.LerNetSymbols
 import kotlinx.coroutines.flow.first
 
 @Composable
-internal fun RuleBranchList(
-    index: RuleBranchIndex,
-    parent: PolicyNode?,
-    selectedId: String?,
-    targetLabel: @Composable (PolicyNode) -> String,
-    canAdd: Boolean,
-    inactive: Set<String>,
-    onOpen: (PolicyNode) -> Unit,
-    onAdd: () -> Unit,
-    nodeMenu: @Composable (PolicyNode?) -> Unit,
-    revealId: String?,
-    onRevealed: () -> Unit,
-    modifier: Modifier = Modifier,
-    onReorder: ((PolicyNode, Int) -> Unit)? = null,
-) {
+internal fun RuleBranchList(session: BranchWorkspaceSession, modifier: Modifier = Modifier) {
+    val index = session.index
+    val parent = session.parent
+    val revealId = session.navigation.revealId
     var folded by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    val roots = index.children(parent?.id)
-    val rows = remember(index, parent?.id, folded) {
-        buildList {
-            val pending = ArrayDeque<Pair<PolicyNode, Int>>()
-            val seen = mutableSetOf<String>()
-            roots.asReversed().forEach { pending.addLast(it to 0) }
-            while (pending.isNotEmpty()) {
-                val (rule, depth) = pending.removeLast()
-                if (!seen.add(rule.id)) continue
-                add(rule to depth)
-                if (rule.id !in folded) index.children(rule.id).asReversed().forEach { pending.addLast(it to depth + 1) }
-            }
-        }
-    }
+    val rows = remember(index, parent?.id, folded) { index.visible(parent?.id, folded.toSet()) }
     val state = rememberLazyListState()
     LaunchedEffect(revealId, rows) {
         if (revealId != null) {
@@ -103,7 +81,7 @@ internal fun RuleBranchList(
             if (position >= 0) {
                 val visible = snapshotFlow { state.layoutInfo.visibleItemsInfo }.first { it.isNotEmpty() }
                 if (visible.none { it.index == position + 1 }) state.scrollToItem(position + 1)
-                onRevealed()
+                session.navigation.revealId = null
             }
         }
     }
@@ -111,101 +89,122 @@ internal fun RuleBranchList(
     BoxWithConstraints(modifier.padding(8.dp).background(Color(0xFF1B2B24), container).border(1.dp, Color(0xFF627B68), container)) {
         val compact = maxWidth < 368.dp
         LazyColumn(state = state, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-            item {
-                if (parent != null) {
-                    val directory = rememberConditionDirectory(parent)
-                    Text(
-                        branchRuleCondition(parent, directory), Modifier.padding(bottom = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    directory?.OpenKey(branchRuleTitle(parent), Modifier.fillMaxWidth().padding(bottom = 8.dp))
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.expert_branch_list_title, rows.size), Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    if (canAdd) {
-                        InstrumentIconKey(onAdd) { Icon(LerNetSymbols.add(), stringResource(R.string.expert_add_rule)) }
-                    }
-                    nodeMenu(parent)
-                }
-                HorizontalDivider()
-            }
+            item { session.ListHeader(parent, rows.size) }
             items(rows, key = { it.first.id }) { (node, depth) ->
-                val count = index.children(node.id).size
-                val chosen = selectedId == node.id
-                val peers = index.children(node.parentId)
-                val position = peers.indexOf(node)
-                val level = (depth.coerceAtMost(4) * if (compact) 9 else 13).dp
-                val edge = Color(0xFF607C6A)
-                Row(
-                    Modifier.fillMaxWidth().padding(start = level).drawBehind {
-                        if (chosen) drawRect(Color(0xFF345346))
-                        if (depth > 0) drawLine(edge, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height))
-                    }.padding(start = if (depth > 0) 5.dp else 0.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (count > 0) {
-                        val isFolded = node.id in folded
-                        InstrumentIconKey(
-                            { folded = if (isFolded) folded - node.id else folded + node.id },
-                            Modifier.testTag("branch-fold:${node.id}")
-                        ) {
-                            Icon(
-                                if (isFolded) LerNetSymbols.chevronRight() else LerNetSymbols.expandMore(),
-                                if (isFolded) "Раскрыть подветки" else "Свернуть подветки"
-                            )
-                        }
-                    }
-                    Row(
-                        Modifier.weight(1f).testTag("branch-row:${node.id}").semantics { selected = chosen }
-                            .clickable(role = Role.Button) { onOpen(node) }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        RoutePcbMini(PcbRuleFace.forRule(node.conditions, node.otherwise, count > 0), node.enabled && node.id !in inactive)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                branchRuleTitle(node), style = MaterialTheme.typography.titleSmall,
-                                color = if (chosen) Color(0xFFF5CF90) else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                branchRuleCondition(node), style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                if (count > 0) stringResource(R.string.expert_branch_children, count) else targetLabel(node),
-                                style = MaterialTheme.typography.labelMedium, color = PcbSocket.forTarget(node.target).light,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                            if (!node.enabled) ExpertHint(R.string.expert_rule_disabled)
-                            if (node.id in inactive) ExpertHint(R.string.expert_inactive_android)
-                            if (node.detached) ExpertHint(R.string.expert_detached)
-                            if (node.protected) ExpertHint(R.string.expert_rule_protected)
-                        }
-                        if (!compact) {
-                            Icon(
-                                LerNetSymbols.chevronRight(),
-                                null,
-                                Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (!compact && onReorder != null && !node.otherwise) {
-                        PriorityArrows(
-                            position > 0 && !peers[position - 1].otherwise,
-                            peers.getOrNull(position + 1)?.otherwise == false,
-                            { onReorder(node, -1) }, { onReorder(node, 1) },
-                        )
-                    }
-                    nodeMenu(node)
+                val isFolded = node.id in folded
+                session.RuleRow(node, depth, compact, isFolded) {
+                    folded = if (isFolded) folded - node.id else folded + node.id
                 }
                 HorizontalDivider()
             }
         }
+    }
+}
+
+@Composable
+private fun BranchWorkspaceSession.Options(node: PolicyNode?) {
+    BranchOptionsKey(node?.id) { actions.nodeMenu(node, it) }
+}
+
+@Composable
+private fun BranchWorkspaceSession.ListHeader(parent: PolicyNode?, size: Int) {
+    if (parent != null) {
+        val directory = rememberConditionDirectory(parent)
+        Text(
+            branchRuleCondition(parent, directory), Modifier.padding(bottom = 8.dp),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        directory?.OpenKey(branchRuleTitle(parent), Modifier.fillMaxWidth().padding(bottom = 8.dp))
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.expert_branch_list_title, size), Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall
+        )
+        if (actions.canAdd(parent)) {
+            InstrumentIconKey({ actions.onAdd(parent) }) { Icon(LerNetSymbols.add(), stringResource(R.string.expert_add_rule)) }
+        }
+        Options(parent)
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun BranchWorkspaceSession.RuleRow(node: PolicyNode, depth: Int, compact: Boolean, isFolded: Boolean, toggle: () -> Unit) {
+    val onReorder = actions.onReorder
+    val count = index.children(node.id).size
+    val chosen = navigation.selectedId == node.id
+    val peers = index.children(node.parentId)
+    val position = peers.indexOf(node)
+    val level = (depth.coerceAtMost(4) * if (compact) 9 else 13).dp
+    val edge = Color(0xFF607C6A)
+    Row(
+        Modifier.fillMaxWidth().padding(start = level).drawBehind {
+            if (chosen) drawRect(Color(0xFF345346))
+            if (depth > 0) drawLine(edge, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height))
+        }.padding(start = if (depth > 0) 5.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (count > 0) {
+            InstrumentIconKey(
+                toggle,
+                Modifier.testTag("branch-fold:${node.id}")
+            ) {
+                Icon(
+                    if (isFolded) LerNetSymbols.chevronRight() else LerNetSymbols.expandMore(),
+                    if (isFolded) "Раскрыть подветки" else "Свернуть подветки"
+                )
+            }
+        }
+        Row(
+            Modifier.weight(1f).testTag("branch-row:${node.id}").semantics { selected = chosen }
+                .clickable(role = Role.Button) { open(node) }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RuleDescription(document, node, count, chosen)
+            if (!compact) {
+                Icon(
+                    LerNetSymbols.chevronRight(),
+                    null,
+                    Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (!compact && onReorder != null && !node.otherwise) {
+            PriorityArrows(
+                position > 0 && !peers[position - 1].otherwise,
+                peers.getOrNull(position + 1)?.otherwise == false,
+                { onReorder(node, -1) }, { onReorder(node, 1) },
+            )
+        }
+        Options(node)
+    }
+}
+
+@Composable
+private fun RowScope.RuleDescription(document: BranchDocument, node: PolicyNode, count: Int, chosen: Boolean) {
+    RoutePcbMini(PcbRuleFace.forRule(node.conditions, node.otherwise, count > 0), node.enabled && node.id !in document.inactive)
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            branchRuleTitle(node), style = MaterialTheme.typography.titleSmall,
+            color = if (chosen) Color(0xFFF5CF90) else MaterialTheme.colorScheme.onSurface,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            branchRuleCondition(node), style = MaterialTheme.typography.bodySmall,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            if (count > 0) stringResource(R.string.expert_branch_children, count) else document.targetLabel(node),
+            style = MaterialTheme.typography.labelMedium, color = PcbSocket.forTarget(node.target).light,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        if (!node.enabled) ExpertHint(R.string.expert_rule_disabled)
+        if (node.id in document.inactive) ExpertHint(R.string.expert_inactive_android)
+        if (node.detached) ExpertHint(R.string.expert_detached)
+        if (node.protected) ExpertHint(R.string.expert_rule_protected)
     }
 }
 
@@ -293,33 +292,7 @@ internal fun RuleBranchSearch(index: RuleBranchIndex, rootTitle: String, onOpen:
                     items(results, key = { it.node.id }) { result ->
                         val node = result.node
                         val trail = listOf(rootTitle) + index.path(node.id).dropLast(1).map { branchRuleTitle(it) }
-                        var fullPath by remember(node.id, query) { mutableStateOf(false) }
-                        val longPath = trail.size > 5
-                        val shown = if (longPath && !fullPath) trail.take(2) + "…" + trail.takeLast(2) else trail
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(
-                                Modifier.weight(1f).testTag("branch-search-result:${node.id}")
-                                    .clickable(role = Role.Button) { select(node) }.padding(vertical = 10.dp)
-                            ) {
-                                Text(branchRuleTitle(node), style = MaterialTheme.typography.titleSmall)
-                                result.value?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                                Text(
-                                    shown.joinToString(" › "), style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (longPath) {
-                                InstrumentIconKey({ fullPath = !fullPath }) {
-                                    Icon(
-                                        if (fullPath) LerNetSymbols.close() else LerNetSymbols.expandMore(),
-                                        stringResource(
-                                            if (fullPath) R.string.expert_branch_collapse_path else R.string.expert_branch_expand_path,
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                        HorizontalDivider()
+                        SearchResultRow(node, result.value, trail, query, ::select)
                     }
                 }
             }
@@ -328,4 +301,41 @@ internal fun RuleBranchSearch(index: RuleBranchIndex, rootTitle: String, onOpen:
         },
         dismissButton = {},
     )
+}
+
+@Composable
+private fun SearchResultRow(
+    node: PolicyNode,
+    value: String?,
+    trail: List<String>,
+    query: String,
+    select: (PolicyNode) -> Unit,
+) {
+    var fullPath by remember(node.id, query) { mutableStateOf(false) }
+    val longPath = trail.size > 5
+    val shown = if (longPath && !fullPath) trail.take(2) + "…" + trail.takeLast(2) else trail
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            Modifier.weight(1f).testTag("branch-search-result:${node.id}")
+                .clickable(role = Role.Button) { select(node) }.padding(vertical = 10.dp)
+        ) {
+            Text(branchRuleTitle(node), style = MaterialTheme.typography.titleSmall)
+            value?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            Text(
+                shown.joinToString(" › "), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (longPath) {
+            InstrumentIconKey({ fullPath = !fullPath }) {
+                Icon(
+                    if (fullPath) LerNetSymbols.close() else LerNetSymbols.expandMore(),
+                    stringResource(
+                        if (fullPath) R.string.expert_branch_collapse_path else R.string.expert_branch_expand_path,
+                    )
+                )
+            }
+        }
+    }
+    HorizontalDivider()
 }

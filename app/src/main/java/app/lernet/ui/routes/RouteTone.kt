@@ -31,14 +31,10 @@ fun RouteTone.ink(): Color = when (this) {
 @Composable
 fun outcomeCaption(action: String, pipeName: String, branching: Boolean = false): String {
     if (branching) return stringResource(R.string.route_branch)
-    val tone = routeTone(action, pipeName)
-    val via = stringResource(R.string.action_proxy)
-    val mode = when (tone) {
-        RouteTone.NAMED -> pipeName
-        // «Через VPN», as on Windows; «· основной канал» added a word the user never chose.
-        RouteTone.VIA -> return via
-        RouteTone.DIRECT -> return stringResource(R.string.action_direct)
-        RouteTone.BLOCK -> return stringResource(R.string.action_block)
+    return when (routeTone(action, pipeName)) {
+        RouteTone.NAMED -> "${stringResource(R.string.action_proxy)} · $pipeName"
+        RouteTone.VIA -> stringResource(R.string.action_proxy)
+        RouteTone.DIRECT -> stringResource(R.string.action_direct)
+        RouteTone.BLOCK -> stringResource(R.string.action_block)
     }
-    return "$via · $mode"
 }

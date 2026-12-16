@@ -1,5 +1,6 @@
 package app.lernet.engine.compile
 
+import app.lernet.engine.compile.OutboundPatch.FingerprintEdit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -36,21 +37,29 @@ class OutboundPatchFingerprintTest {
 
     @Test
     fun choiceIsWrittenLowercase() {
-        val out = OutboundPatch.write(beta5, "a.example", 443, "a.example", "", "", fingerprint = "Firefox")
+        val out = OutboundPatch.write(
+            beta5,
+            "a.example",
+            443,
+            "a.example",
+            "",
+            "",
+            fingerprint = FingerprintEdit.Use("Firefox"),
+        )
         assertEquals("firefox", utls(out)?.get("fingerprint")?.jsonPrimitive?.content)
         assertEquals("true", utls(out)?.get("enabled")?.jsonPrimitive?.content)
     }
 
     @Test
     fun blankFallsBackToDefault() {
-        val out = OutboundPatch.write(beta5, "a.example", 443, "a.example", "", "", fingerprint = "")
+        val out = OutboundPatch.write(beta5, "a.example", 443, "a.example", "", "", fingerprint = FingerprintEdit.Use(""))
         assertNull(utls(out)?.get("fingerprint"))
         assertEquals("", OutboundPatch.read(out).fingerprint)
     }
 
     @Test
     fun noTlsNoFingerprint() {
-        val out = OutboundPatch.write(plain, "a.example", 443, "", "", "", fingerprint = "chrome")
+        val out = OutboundPatch.write(plain, "a.example", 443, "", "", "", fingerprint = FingerprintEdit.Use("chrome"))
         assertNull(Json.parseToJsonElement(out).jsonObject["tls"])
     }
 }

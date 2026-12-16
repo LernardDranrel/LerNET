@@ -50,12 +50,13 @@ class CertificateChange internal constructor(
         private fun reason(added: Boolean, before: ServerCertificate?, after: ServerCertificate?): Reason? = when {
             before == after -> null
             after?.check == Check.UNVERIFIED -> if (added) Reason.NEW_UNVERIFIED else Reason.UNVERIFIED
-            before?.check == Check.PUBLIC_KEYS && after?.check == Check.PUBLIC_KEYS -> Reason.KEYS_CHANGED
-            before?.check == Check.PUBLIC_KEYS -> Reason.KEYS_REMOVED
-            before?.sha256 != null && after?.sha256 == null -> Reason.REMOVED
-            before?.sha256 != null && before.sha256 != after?.sha256 -> Reason.REPLACED
-            !added && after?.check == Check.PUBLIC_KEYS && before?.check != Check.UNVERIFIED -> Reason.PUBLIC_KEYS
-            !added && after?.check == Check.PIN_ONLY && before?.check != Check.UNVERIFIED -> Reason.PIN_ONLY
+            before?.check == Check.PUBLIC_KEYS -> if (after?.check == Check.PUBLIC_KEYS) Reason.KEYS_CHANGED else Reason.KEYS_REMOVED
+            before?.sha256 != null && before.sha256 != after?.sha256 -> {
+                if (after?.sha256 == null) Reason.REMOVED else Reason.REPLACED
+            }
+            added || before?.check == Check.UNVERIFIED -> null
+            after?.check == Check.PUBLIC_KEYS -> Reason.PUBLIC_KEYS
+            after?.check == Check.PIN_ONLY -> Reason.PIN_ONLY
             else -> null
         }
 

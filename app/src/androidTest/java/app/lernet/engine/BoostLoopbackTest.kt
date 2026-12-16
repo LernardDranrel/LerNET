@@ -38,6 +38,7 @@ import app.lernet.engine.boost.BoostTimeline
 import app.lernet.engine.boost.BoostTraffic
 import app.lernet.engine.boost.BoostTrafficCounts
 import app.lernet.engine.boost.BoostTrafficWindow
+import app.lernet.engine.compile.AssemblyOptions
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.site.SiteAddress
 import app.lernet.engine.site.SiteContext
@@ -68,6 +69,9 @@ import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicySimulationInput
 import app.lernet.routing.policy.PolicyTarget
 import app.lernet.ui.controls.InstrumentAppearance
+import app.lernet.ui.home.HomeLibraryNavigation
+import app.lernet.ui.home.HomeNavigation
+import app.lernet.ui.home.HomeReadings
 import app.lernet.ui.home.HomeScreen
 import app.lernet.ui.home.HomeUiState
 import app.lernet.ui.theme.LerNetTheme
@@ -226,19 +230,22 @@ class BoostLoopbackTest {
                     RuleMatch(domains = listOf(blocked)), RouteAction.BLOCK
                 )
                 val proposed = ConfigAssembler.assemble(
-                    main.outbound, CompiledRoute(listOf(rule), RouteAction.PROXY, emptyList()),
-                    RunMode.PROXY, "warn", userProxy = LocalProxyAccess.random(userPort), appProxy = app,
-                    boost = BoostRequest(
-                        "folder",
-                        FolderBoost(
-                            true,
-                            services = listOf(
-                                requireNotNull(BoostService.draft("video", "Видео", domain, ""))
-                            )
+                    main.outbound, CompiledRoute(listOf(rule), RouteAction.PROXY, emptyList()), RunMode.PROXY, "warn",
+                    options = AssemblyOptions(
+                        userProxy = LocalProxyAccess.random(userPort),
+                        appProxy = app,
+                        boost = BoostRequest(
+                            "folder",
+                            FolderBoost(
+                                true,
+                                services = listOf(
+                                    requireNotNull(BoostService.draft("video", "Видео", domain, ""))
+                                )
+                            ),
+                            emptyMap(), "main",
+                            listOf(main, reserve).map { BoostMember(it.id, it.outbound) }
                         ),
-                        emptyMap(), "main",
-                        listOf(main, reserve).map { BoostMember(it.id, it.outbound) }
-                    )
+                    ),
                 )
                 assertTrue(proposed.errors.toString(), proposed.isValid)
                 runBlocking {
@@ -247,9 +254,12 @@ class BoostLoopbackTest {
                     val root = Json.parseToJsonElement(config.json).jsonObject
                     val installed = requireNotNull(
                         SiteProbeSession.installed(
-                            config.json, RunMode.PROXY, config.proxyTag,
-                            SiteContext(5L, BoostNetwork("test", "Loopback"), 8L), SiteExit("main", "Основная"),
-                            config.boost, mapOf("reserve" to "Резерв"), { true }, { true }, packageName = context.packageName
+                            SiteProbeSession.InstalledVpn(
+                                config.json, RunMode.PROXY, config.proxyTag, SiteExit("main", "Основная"),
+                                config.boost, mapOf("reserve" to "Резерв"),
+                            ),
+                            SiteContext(5L, BoostNetwork("test", "Loopback"), 8L), { true }, { true },
+                            packageName = context.packageName,
                         )
                     )
                     assertEquals(listOf("reserve"), installed.reserves.map { it.id })
@@ -365,7 +375,13 @@ class BoostLoopbackTest {
         val allowed = listOf(443, 8443, 8444, 8445)
         Peer("main").use { main ->
             val access = LocalProxyAccess.random(ServerSocket(0, 1, loopback).use { it.localPort })
-            val config = ConfigAssembler.assemble(main.outbound, compiled, RunMode.PROXY, "warn", userProxy = access)
+            val config = ConfigAssembler.assemble(
+                main.outbound,
+                compiled,
+                RunMode.PROXY,
+                "warn",
+                options = AssemblyOptions(userProxy = access),
+            )
             assertTrue(config.errors.toString(), config.isValid)
             runBlocking {
                 try {
@@ -440,12 +456,14 @@ class BoostLoopbackTest {
                 Peer("reserve", tls, tlsUntilReply = true).use { reserve ->
                     val access = LocalProxyAccess.random(ServerSocket(0, 1, loopback).use { it.localPort })
                     val config = ConfigAssembler.assemble(
-                        main.outbound, CompiledRoute(emptyList(), RouteAction.PROXY, emptyList()),
-                        mode, "warn", userProxy = access,
-                        boost = BoostRequest(
-                            "folder", FolderBoost(enabled = true), emptyMap(), "main",
-                            listOf(main, reserve).map { BoostMember(it.id, it.outbound) }, directory.toString()
-                        )
+                        main.outbound, CompiledRoute(emptyList(), RouteAction.PROXY, emptyList()), mode, "warn",
+                        options = AssemblyOptions(
+                            userProxy = access,
+                            boost = BoostRequest(
+                                "folder", FolderBoost(enabled = true), emptyMap(), "main",
+                                listOf(main, reserve).map { BoostMember(it.id, it.outbound) }, directory.toString()
+                            ),
+                        ),
                     )
                     assertTrue(config.errors.toString(), config.isValid)
                     val plan = requireNotNull(config.boost) { config.boostNote.orEmpty() }
@@ -469,9 +487,12 @@ class BoostLoopbackTest {
                                                     "${flow.outbound} ${flow.createdAt} ${flow.uplink}/${flow.downlink}"
                                             )
                                             BoostTraffic.userHttps(
-                                                flow.id, flow.domain ?: flow.destHost, flow.destPort,
-                                                flow.transport, flow.inbound, flow.outbound, flow.createdAt, flow.closedAt,
-                                                flow.uplink, flow.downlink
+                                                flow.id,
+                                                BoostTraffic.Route(
+                                                    flow.domain ?: flow.destHost, flow.destPort, flow.transport,
+                                                    flow.inbound, flow.outbound
+                                                ),
+                                                flow.createdAt, flow.closedAt, flow.uplink, flow.downlink
                                             )
                                         },
                                         System.currentTimeMillis(), reset = event.reset
@@ -645,16 +666,22 @@ class BoostLoopbackTest {
                     val network = BoostNetwork.identify("test", "Локальный стенд")
                     val available = AtomicBoolean(true)
                     val controller = ConnectionController(
-                        guarded, scope, outboundDialer = AndroidProtectedDialer(),
-                        underlayAvailable = { available.get() }, boostRuntime = runtime,
-                        boostEnabled = { it == group.id }, boostForProfile = { id -> request.takeIf { id == it.primaryId } },
-                        boostNetwork = { network.takeIf { available.get() } },
-                        boostLabels = { plan ->
-                            BoostSource(
-                                group.id, request.settings, request.members,
-                                members.associate { it.id to it.name }
-                            ).labelsFor(plan)
-                        }
+                        guarded,
+                        scope,
+                        platform = ConnectionPlatform(underlayAvailable = { available.get() }),
+                        probes = ConnectionProbes(outboundDialer = AndroidProtectedDialer()),
+                        boost = ConnectionBoost(
+                            runtime = runtime,
+                            enabled = { it == group.id },
+                            forProfile = { id -> request.takeIf { id == it.primaryId } },
+                            network = { network.takeIf { available.get() } },
+                            labels = { plan ->
+                                BoostSource(
+                                    group.id, request.settings, request.members,
+                                    members.associate { it.id to it.name }
+                                ).labelsFor(plan)
+                            },
+                        ),
                     )
                     inst.runOnMainSync {
                         activity.setContent {
@@ -662,8 +689,14 @@ class BoostLoopbackTest {
                             LerNetTheme {
                                 InstrumentAppearance(100, true) {
                                     HomeScreen(
-                                        screen.copy(snapshot = snapshot), {}, {}, {}, {}, {}, onOpenConfig = {},
-                                        boostRuntime = runtime
+                                        screen.copy(snapshot = snapshot),
+                                        {},
+                                        HomeNavigation(
+                                            HomeLibraryNavigation({}, onOpenConfig = {}),
+                                            onOpenSettings = {},
+                                            onOpenDiag = {},
+                                        ),
+                                        HomeReadings({}, boostRuntime = runtime),
                                     )
                                 }
                             }

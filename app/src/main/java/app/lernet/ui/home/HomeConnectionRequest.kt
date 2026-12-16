@@ -100,13 +100,7 @@ internal class HomeActivation(
         library: LibrarySnapshot,
         selected: Boolean = false,
     ): Boolean {
-        if (epochNow != epoch || snapshot.cleanup != EngineCleanup.NONE) return false
-        if (restartAt != null && snapshot.pathOrigin(epochNow) != restartAt) return false
-        // A transport failure of the original connection may be why the user is switching.
-        val failed = replacing && snapshot.state == ConnectionState.FAILED
-        if (replacing != isSessionActive(snapshot.state) && !failed) return false
-        if (replacing && !failed && (previous != snapshot.activeProfileId || previousMode != snapshot.mode)) return false
-        if (failed && snapshot.activeProfileId != null && snapshot.activeProfileId != previous) return false
+        if (!sameSession(epochNow, snapshot)) return false
         val expectedId = if (selected) profile.id else origin.activeProfileId
         val expectedFolder = if (selected) folder?.id else origin.selectedFolderId
         if (expectedId != settings.activeProfileId ||
@@ -124,6 +118,19 @@ internal class HomeActivation(
                 it.id == folder.id && it.copy(hasRoutes = folder.hasRoutes) == folder
             }
     }
+
+    private fun sameSession(epochNow: Long, snapshot: ConnectionSnapshot): Boolean {
+        if (epochNow != epoch || snapshot.cleanup != EngineCleanup.NONE) return false
+        if (restartAt != null && snapshot.pathOrigin(epochNow) != restartAt) return false
+        // A transport failure can be the reason to switch. Only the original session may fail in its place.
+        if (replacing && snapshot.state == ConnectionState.FAILED) {
+            return snapshot.activeProfileId == null || snapshot.activeProfileId == previous
+        }
+        return replacing == isSessionActive(snapshot.state) && matchesPrevious(snapshot)
+    }
+
+    private fun matchesPrevious(snapshot: ConnectionSnapshot) =
+        !replacing || previous == snapshot.activeProfileId && previousMode == snapshot.mode
 }
 
 /** Main-thread owner. Delivery is buffered until a host is listening. Late unsolicited answers do nothing. */

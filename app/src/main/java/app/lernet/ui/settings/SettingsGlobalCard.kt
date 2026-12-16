@@ -18,6 +18,7 @@ import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.InstrumentKey
 import app.lernet.ui.controls.InstrumentNumberField
+import app.lernet.ui.controls.NumberFormatSpec
 import app.lernet.ui.controls.ProxyCredentialsEditor
 
 @Composable
@@ -36,8 +37,10 @@ internal fun JournalDefaultsCard(state: SettingsUiState, onIntent: (SettingsInte
         Text(stringResource(R.string.settings_journal), style = MaterialTheme.typography.titleMedium)
         SettingHelp(stringResource(R.string.settings_journal_help))
         InstrumentNumberField(
-            stringResource(R.string.settings_journal_limit), draft,
-            { draft = it }, limits, unit = stringResource(R.string.settings_megabytes), initial = saved
+            stringResource(R.string.settings_journal_limit),
+            draft,
+            { draft = it },
+            NumberFormatSpec(limits, initial = saved, unit = stringResource(R.string.settings_megabytes)),
         )
         InstrumentKey(
             onClick = { draft.toIntOrNull()?.let { onIntent(SettingsIntent.ProposeJournal(it)) } },

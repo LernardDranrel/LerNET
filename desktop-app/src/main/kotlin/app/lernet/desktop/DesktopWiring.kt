@@ -20,7 +20,7 @@ import app.lernet.ui.controls.RouteChannelSource
 import app.lernet.ui.controls.RouteChannelSources
 
 internal class DesktopWireTools(
-    val draft: DesktopController.RuleDraft,
+    val draft: DesktopRouteDraft,
     val channels: Set<String>,
     val review: (DesktopWireChange) -> Unit,
 )
@@ -56,7 +56,7 @@ private fun wireTitle(rule: StoredRule): String {
 
 /** Only the attached tree is visible electrically. Hidden descendants still count as children. */
 internal class DesktopWirePlan(
-    val draft: DesktopController.RuleDraft,
+    val draft: DesktopRouteDraft,
     val channels: Set<String>,
     sourceId: String?,
 ) {
@@ -139,14 +139,14 @@ internal sealed interface DesktopWireChange {
     val title: String
     val detail: String
     val confirm: String
-    fun edit(now: DesktopController.RuleDraft, available: Set<String>): DesktopRouteTree.Edit
+    fun edit(now: DesktopRouteDraft, available: Set<String>): DesktopRouteTree.Edit
 }
 
-private fun changedBoard(now: DesktopController.RuleDraft) =
+private fun changedBoard(now: DesktopRouteDraft) =
     DesktopRouteTree.Edit(now.rules, "Схема изменилась. Выберите соединение ещё раз.")
 
 private class JoinWire(
-    private val before: DesktopController.RuleDraft,
+    private val before: DesktopRouteDraft,
     private val source: StoredRule?,
     private val branch: StoredRule? = null,
     private val channel: String? = null,
@@ -167,11 +167,8 @@ private class JoinWire(
         else -> ""
     }
 
-    override fun edit(now: DesktopController.RuleDraft, available: Set<String>): DesktopRouteTree.Edit {
-        if (before != now) return changedBoard(now)
-        val key = channel?.let(PolicyCanvasKeys::channel) ?: branch?.id?.let(PolicyCanvasKeys::node) ?: return changedBoard(now)
-        val valid = DesktopWirePlan(now, available, source?.id).request(key) as? JoinWire ?: return changedBoard(now)
-        if (source != valid.source || branch != valid.branch || channel != valid.channel) return changedBoard(now)
+    override fun edit(now: DesktopRouteDraft, available: Set<String>): DesktopRouteTree.Edit {
+        if (before != now || !stillAvailable(now, available)) return changedBoard(now)
         val changed = if (channel != null && source != null) {
             source.copy(action = "PROXY", pipeName = channel)
         } else {
@@ -179,10 +176,16 @@ private class JoinWire(
         }
         return DesktopRouteTree.save(now.rules, changed)
     }
+
+    private fun stillAvailable(now: DesktopRouteDraft, available: Set<String>): Boolean {
+        val key = channel?.let(PolicyCanvasKeys::channel) ?: branch?.id?.let(PolicyCanvasKeys::node) ?: return false
+        val valid = DesktopWirePlan(now, available, source?.id).request(key) as? JoinWire ?: return false
+        return source == valid.source && branch == valid.branch && channel == valid.channel
+    }
 }
 
 private class DisconnectWire(
-    private val before: DesktopController.RuleDraft,
+    private val before: DesktopRouteDraft,
     private val wire: ExistingWire,
 ) : DesktopWireChange {
     private val rule = wire.node
@@ -222,7 +225,7 @@ private class DisconnectWire(
         }
     }
 
-    override fun edit(now: DesktopController.RuleDraft, available: Set<String>): DesktopRouteTree.Edit {
+    override fun edit(now: DesktopRouteDraft, available: Set<String>): DesktopRouteTree.Edit {
         if (before != now || DesktopWirePlan(now, available, null).existing[wire.ends] != wire) return changedBoard(now)
         return result
     }

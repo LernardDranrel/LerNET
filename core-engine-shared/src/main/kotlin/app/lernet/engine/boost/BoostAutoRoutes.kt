@@ -30,6 +30,10 @@ internal class BoostAutoRoutes(private val plan: BoostAutoPlan) {
         if (candidate == previous) return true
         val target = candidate?.let { tag -> plan.exits.firstOrNull { it.outboundTag == tag } ?: return false }
         val old = plan.exits.firstOrNull { it.outboundTag == previous }
+        return move(domain, old, target)
+    }
+
+    private fun move(domain: String, old: BoostAutoExit?, target: BoostAutoExit?): Boolean {
         if (old != null) {
             if (!replace(old, domainsFor(old) - domain)) return false
             assignments.remove(domain)

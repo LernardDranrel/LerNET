@@ -89,7 +89,7 @@ class SubscriptionAutoRefresh internal constructor(
     @Synchronized fun start(scope: CoroutineScope, restoringAtLaunch: () -> Boolean = { false }) {
         if (loop != null) return
         loop = scope.launch(Dispatchers.IO) {
-            runCatching { writes.withLock { repository.adoptAllSubscriptions() } }.onFailure {
+            runCatching { writes.withLock { repository.subscriptions.adoptAll() } }.onFailure {
                 if (it is CancellationException) throw it
                 LerNetLog.w(TAG, "subscription folder adoption failed: ${it.javaClass.simpleName}")
             }
@@ -102,7 +102,7 @@ class SubscriptionAutoRefresh internal constructor(
 
     suspend fun refreshDue(path: AppTraffic.Binding = AppTraffic.bind()) {
         val pending = writes.withLock {
-            val urls = repository.subscriptionUrls()
+            val urls = repository.subscriptions.urls()
             book.retain(urls)
             updater.due(urls)
         }
@@ -120,50 +120,19 @@ class SubscriptionAutoRefresh internal constructor(
     ): String = withContext(Dispatchers.IO) {
         try {
             val attempt = writes.withLock {
-                val existing = repository.subscribedConfigs(url)
+                val existing = repository.subscriptions.configs(url)
                 if (existing.isEmpty()) return@withContext if (scheduled) "" else "Подписка уже удалена."
                 updater.begin(url, existing, scheduled, path)
             } ?: return@withContext ""
             attempt.use {
                 if (attempt.blocked.isNotEmpty() && mounted().any { it in attempt.blocked }) return@withContext ""
                 val response = attempt.prepare {
-                    writes.withLock { attempt.canCommit(repository.subscribedConfigs(url)) }
+                    writes.withLock { attempt.canCommit(repository.subscriptions.configs(url)) }
                 }
                 currentCoroutineContext().ensureActive()
                 writes.withLock {
-                    if (!attempt.canCommit(repository.subscribedConfigs(url))) return@withLock ""
-                    when (response) {
-                        is SubscriptionUpdater.Prepared.NeedsReview -> {
-                            runCatching { updater.waitForReview(url, response) }
-                            response.message
-                        }
-                        is SubscriptionUpdater.Prepared.Failed -> {
-                            runCatching { updater.failedToRead(url) }
-                            report(false)
-                            response.message
-                        }
-                        is SubscriptionUpdater.Prepared.Ready -> {
-                            val blocked = response.plan.removes.intersect(mounted())
-                            if (blocked.isNotEmpty()) {
-                                runCatching { updater.deferred(url, blocked) }
-                                return@withLock SubscriptionInUse.DESCRIPTION
-                            }
-                            try {
-                                val installation = applyRefresh(response, attempt.existing, settings.settings.first().defaultDnsPolicy)
-                                report(true, response.plan.adds.size)
-                                installation.notice ?: response.message
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (changed: SubscriptionChanged) {
-                                throw changed
-                            } catch (_: Exception) {
-                                val message = "Не удалось сохранить обновление подписки."
-                                runCatching { updater.failedToSave(url, message) }
-                                report(false)
-                                message
-                            }
-                        }
-                    }
+                    if (!attempt.canCommit(repository.subscriptions.configs(url))) return@withLock ""
+                    commitRefresh(url, response, attempt.existing)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -174,6 +143,50 @@ class SubscriptionAutoRefresh internal constructor(
             again.message.orEmpty()
         } catch (_: Exception) {
             "Не удалось проверить подписку. Проверьте расписание и повторите попытку."
+        }
+    }
+
+    /** Called under writes after the attempt revalidated the source and schedule. */
+    private suspend fun commitRefresh(
+        url: String,
+        response: SubscriptionUpdater.Prepared,
+        existing: List<SubscribedConfig>,
+    ): String = when (response) {
+        is SubscriptionUpdater.Prepared.NeedsReview -> {
+            runCatching { updater.waitForReview(url, response) }
+            response.message
+        }
+        is SubscriptionUpdater.Prepared.Failed -> {
+            runCatching { updater.failedToRead(url) }
+            report(false)
+            response.message
+        }
+        is SubscriptionUpdater.Prepared.Ready -> installReady(response, existing)
+    }
+
+    private suspend fun installReady(
+        response: SubscriptionUpdater.Prepared.Ready,
+        existing: List<SubscribedConfig>,
+    ): String {
+        val url = response.url
+        val blocked = response.plan.removes.intersect(mounted())
+        if (blocked.isNotEmpty()) {
+            runCatching { updater.deferred(url, blocked) }
+            return SubscriptionInUse.DESCRIPTION
+        }
+        return try {
+            val installation = applyRefresh(response, existing, settings.settings.first().defaultDnsPolicy)
+            report(true, response.plan.adds.size)
+            installation.notice ?: response.message
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (changed: SubscriptionChanged) {
+            throw changed
+        } catch (_: Exception) {
+            val message = "Не удалось сохранить обновление подписки."
+            runCatching { updater.failedToSave(url, message) }
+            report(false)
+            message
         }
     }
 
@@ -189,7 +202,7 @@ class SubscriptionAutoRefresh internal constructor(
     suspend fun download(plan: ImportPlan): ImportPlan = withContext(Dispatchers.IO) {
         val url = plan.pendingAddress ?: return@withContext plan
         val (existing, origins) = writes.withLock {
-            repository.subscribedConfigs(url) to book.entry(url)?.origins.orEmpty()
+            repository.subscriptions.configs(url) to book.entry(url)?.origins.orEmpty()
         }
         plan.download(coordinator, existing, origins)
     }
@@ -201,7 +214,7 @@ class SubscriptionAutoRefresh internal constructor(
         val result = requireNotNull(review.ready)
         val url = requireNotNull(result.drafts.firstOrNull()?.subscriptionUrl?.takeIf(String::isNotBlank))
         writes.withLock {
-            val existing = repository.subscribedConfigs(url)
+            val existing = repository.subscriptions.configs(url)
             review.requireCurrent(existing)
             val plan = review.reviewedChanges
             if (plan == null) {
@@ -221,7 +234,7 @@ class SubscriptionAutoRefresh internal constructor(
         existing: List<SubscribedConfig>,
         policy: DnsPolicy,
     ): Installed {
-        val added = repository.applySubscriptionPlan(ready.url, ready.plan, policy)
+        val added = repository.subscriptions.applyPlan(ready.url, ready.plan, policy)
         val tracked = runCatching { updater.applied(ready, added) }.isSuccess
         val removed = ready.plan.removes.toSet()
         val ids = existing.map { it.id }.filterNot(removed::contains) + added
@@ -247,7 +260,10 @@ class SubscriptionAutoRefresh internal constructor(
         val source = repository.readLibrary().groups.singleOrNull { it.id == target.id }?.subscriptionUrl
             ?: return Removal(false, CHANGED)
         if (target.profileIds.intersect(mounted()).isNotEmpty()) return Removal(false, ACTIVE)
-        if (repository.removeFolder(target) == null) return Removal(false, CHANGED)
+        return if (repository.folders.remove(target) == null) Removal(false, CHANGED) else finishRemoval(source, before)
+    }
+
+    private suspend fun finishRemoval(source: String, before: LibrarySource): Removal {
         val cleared = runCatching { book.forget(source) }.isSuccess
         val selected = withContext(NonCancellable) {
             runCatching {
@@ -267,12 +283,12 @@ class SubscriptionAutoRefresh internal constructor(
 
     fun entry(url: String): SubscriptionEntry? = book.entry(url)
     suspend fun schedule(url: String, hours: Int?): SubscriptionEntry = writes.withLock {
-        if (url !in repository.subscriptionUrls()) throw SubscriptionChanged()
+        if (url !in repository.subscriptions.urls()) throw SubscriptionChanged()
         book.schedule(url, hours)
     }
 
     suspend fun waitForConnection(url: String, enabled: Boolean): SubscriptionEntry = writes.withLock {
-        if (url !in repository.subscriptionUrls()) throw SubscriptionChanged()
+        if (url !in repository.subscriptions.urls()) throw SubscriptionChanged()
         book.waitForConnection(url, enabled)
     }
 

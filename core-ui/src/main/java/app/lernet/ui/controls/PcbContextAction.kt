@@ -15,8 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,31 +43,33 @@ fun Modifier.pcbContextMenu(onOpen: (() -> Unit)?, label: String = "Команд
     }.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
-                val press = awaitPointerEvent(PointerEventPass.Initial)
-                if (press.type != PointerEventType.Press) continue
-                val down = press.changes.firstOrNull() ?: continue
-                val secondary = press.buttons.isSecondaryPressed
-                if (!secondary && down.type != PointerType.Touch) continue
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val down = event.contextPress() ?: continue
+                val secondary = event.buttons.isSecondaryPressed
                 if (secondary) down.consume()
-                // Open on release so a held move remains a drag and the popup cannot eat its opening click.
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val point = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (event.changes.any { it.id != down.id && it.pressed } ||
-                        (point.position - down.position).getDistance() > viewConfiguration.touchSlop
-                    ) {
-                        break
-                    }
-                    if (event.type == PointerEventType.Release) {
-                        val held = point.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
-                        if (secondary && !event.buttons.isSecondaryPressed || !secondary && held && !point.pressed) {
-                            point.consume()
-                            latest()
-                        }
-                        break
-                    }
-                }
+                if (awaitContextRelease(down, secondary)) latest()
             }
+        }
+    }
+}
+
+private fun PointerEvent.contextPress(): PointerInputChange? {
+    if (type != PointerEventType.Press) return null
+    return changes.firstOrNull()?.takeIf { buttons.isSecondaryPressed || it.type == PointerType.Touch }
+}
+
+// Open on release so a held move remains a drag and the popup cannot eat its opening click.
+private suspend fun AwaitPointerEventScope.awaitContextRelease(down: PointerInputChange, secondary: Boolean): Boolean {
+    while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val point = event.changes.firstOrNull { it.id == down.id } ?: return false
+        val multiTouch = event.changes.any { it.id != down.id && it.pressed }
+        if (multiTouch || (point.position - down.position).getDistance() > viewConfiguration.touchSlop) return false
+        if (event.type == PointerEventType.Release) {
+            val held = point.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+            val showMenu = if (secondary) !event.buttons.isSecondaryPressed else held && !point.pressed
+            if (showMenu) point.consume()
+            return showMenu
         }
     }
 }

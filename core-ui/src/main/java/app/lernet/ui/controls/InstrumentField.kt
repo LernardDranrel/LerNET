@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -49,85 +48,88 @@ fun InstrumentField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    readOnly: Boolean = false,
-    label: (@Composable () -> Unit)? = null,
-    placeholder: (@Composable () -> Unit)? = null,
-    trailingIcon: (@Composable () -> Unit)? = null,
-    suffix: (@Composable () -> Unit)? = null,
-    supportingText: (@Composable () -> Unit)? = null,
-    isError: Boolean = false,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default,
-    singleLine: Boolean = false,
-    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
-    minLines: Int = 1,
-    leadingIcon: (@Composable () -> Unit)? = null,
-    wellHeight: Dp = 40.dp,
-    wellPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-    fraction: Float? = null,
-    validationMessage: String? = null
+    input: FieldInput = FieldInput(),
+    content: FieldContent = FieldContent(),
+    feedback: FieldFeedback = FieldFeedback(),
+    well: FieldWell = FieldWell(),
 ) {
+    val enabled = input.enabled
+    val readOnly = input.readOnly
+    val isError = feedback.isError
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     if (focused && enabled && !readOnly) PauseAnnouncements()
+    val ink = if (enabled) LightGuide.ink else LightGuide.muted
+    val type = MaterialTheme.typography.bodyMedium
+    val validation = if (isError) Modifier.semantics { error(feedback.validationMessage ?: "Проверьте значение") } else Modifier
+    BasicTextField(
+        value, onValueChange, modifier.then(validation),
+        enabled = enabled, readOnly = readOnly, singleLine = input.singleLine, minLines = input.minLines, maxLines = input.maxLines,
+        textStyle = if (well.fraction != null) {
+            type.copy(color = ink, fontFamily = FontFamily.Monospace)
+        } else {
+            type.copy(color = ink)
+        },
+        visualTransformation = input.visualTransformation,
+        keyboardOptions = input.keyboardOptions, keyboardActions = input.keyboardActions, interactionSource = interaction,
+        cursorBrush = SolidColor(LightGuide.accent),
+        decorationBox = { editor ->
+            FieldDecoration(value.isEmpty(), focused, input, content, feedback, well, editor)
+        },
+    )
+}
+
+@Composable
+private fun FieldDecoration(
+    empty: Boolean,
+    focused: Boolean,
+    input: FieldInput,
+    content: FieldContent,
+    feedback: FieldFeedback,
+    well: FieldWell,
+    editor: @Composable () -> Unit,
+) {
+    val shape = InstrumentShapes.small
+    val isError = feedback.isError
     val rim = when {
         isError -> LightGuide.problem
         focused -> LightGuide.accent
         else -> LightGuide.rim
     }
-    val ink = if (enabled) LightGuide.ink else LightGuide.muted
-    val shape = InstrumentShapes.small
-    val type = MaterialTheme.typography.bodyMedium
-    val feedback = if (isError) Modifier.semantics { error(validationMessage ?: "Проверьте значение") } else Modifier
-    BasicTextField(
-        value, onValueChange, modifier.then(feedback),
-        enabled = enabled, readOnly = readOnly, singleLine = singleLine, minLines = minLines, maxLines = maxLines,
-        textStyle = if (fraction != null) {
-            type.copy(color = ink, fontFamily = FontFamily.Monospace)
-        } else {
-            type.copy(color = ink)
-        },
-        visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, interactionSource = interaction,
-        cursorBrush = SolidColor(LightGuide.accent), decorationBox = { input ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                label?.let {
-                    CompositionLocalProvider(LocalContentColor provides LightGuide.muted) {
-                        ProvideTextStyle(MaterialTheme.typography.labelMedium, it)
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = wellHeight)
-                        .border(if (focused || isError) 2.dp else 1.dp, rim, shape).clip(shape)
-                        .entryWell(enabled, readOnly, focused, isError, fraction)
-                        .padding(wellPadding),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    leadingIcon?.invoke()
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty() && placeholder != null) {
-                            CompositionLocalProvider(LocalContentColor provides LightGuide.muted) {
-                                ProvideTextStyle(MaterialTheme.typography.bodyMedium, placeholder)
-                            }
-                        }
-                        input()
-                    }
-                    suffix?.invoke()
-                    trailingIcon?.invoke()
-                }
-                supportingText?.let {
-                    CompositionLocalProvider(
-                        LocalContentColor provides if (isError) LightGuide.problem else LightGuide.muted
-                    ) {
-                        ProvideTextStyle(MaterialTheme.typography.bodySmall, it)
-                    }
-                }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        content.label?.let {
+            CompositionLocalProvider(LocalContentColor provides LightGuide.muted) {
+                ProvideTextStyle(MaterialTheme.typography.labelMedium, it)
             }
         }
-    )
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = well.height)
+                .border(if (focused || isError) 2.dp else 1.dp, rim, shape).clip(shape)
+                .entryWell(input.enabled, input.readOnly, focused, isError, well.fraction)
+                .padding(well.padding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            content.leadingIcon?.invoke()
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (empty && content.placeholder != null) {
+                    CompositionLocalProvider(LocalContentColor provides LightGuide.muted) {
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium, content.placeholder)
+                    }
+                }
+                editor()
+            }
+            content.suffix?.invoke()
+            content.trailingIcon?.invoke()
+        }
+        feedback.supportingText?.let {
+            CompositionLocalProvider(
+                LocalContentColor provides if (isError) LightGuide.problem else LightGuide.muted
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.bodySmall, it)
+            }
+        }
+    }
 }
 
 /** The clear key is a sibling. A text editor may claim the first tap on a
@@ -147,24 +149,37 @@ fun InstrumentSearch(
     val key = (wellHeight - 2.dp).coerceIn(36.dp, 44.dp)
     Box(modifier, contentAlignment = Alignment.CenterEnd) {
         InstrumentField(
-            value, onValueChange, inputModifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), wellHeight = wellHeight,
-            keyboardActions = KeyboardActions(onSearch = {
-                focus.clearFocus()
-                keyboard?.hide()
-            }),
-            wellPadding = PaddingValues(start = 11.dp, end = key + 3.dp, top = 2.dp, bottom = 2.dp),
-            placeholder = { CompactLabel(hint, "Поиск", style = MaterialTheme.typography.bodySmall) },
-            leadingIcon = {
-                Canvas(Modifier.size(15.dp)) {
-                    val stroke = 1.5.dp.toPx()
-                    drawCircle(LightGuide.muted, size.width * .28f, Offset(size.width * .40f, size.height * .40f), style = Stroke(stroke))
-                    drawLine(
-                        LightGuide.muted, Offset(size.width * .60f, size.height * .60f),
-                        Offset(size.width * .89f, size.height * .89f), stroke, cap = StrokeCap.Round
-                    )
-                }
-            }
+            value,
+            onValueChange,
+            inputModifier.fillMaxWidth().semantics { contentDescription = hint },
+            input = FieldInput(
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    focus.clearFocus()
+                    keyboard?.hide()
+                }),
+                singleLine = true,
+            ),
+            content = FieldContent(
+                placeholder = { CompactLabel(hint, "Поиск", style = MaterialTheme.typography.bodySmall) },
+                leadingIcon = {
+                    Canvas(Modifier.size(15.dp)) {
+                        val stroke = 1.5.dp.toPx()
+                        drawCircle(
+                            LightGuide.muted, size.width * .28f,
+                            Offset(size.width * .40f, size.height * .40f), style = Stroke(stroke)
+                        )
+                        drawLine(
+                            LightGuide.muted, Offset(size.width * .60f, size.height * .60f),
+                            Offset(size.width * .89f, size.height * .89f), stroke, cap = StrokeCap.Round
+                        )
+                    }
+                },
+            ),
+            well = FieldWell(
+                height = wellHeight,
+                padding = PaddingValues(start = 11.dp, end = key + 3.dp, top = 2.dp, bottom = 2.dp),
+            ),
         )
         if (value.isNotEmpty()) {
             Box(

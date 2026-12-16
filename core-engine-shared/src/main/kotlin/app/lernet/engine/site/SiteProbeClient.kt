@@ -94,16 +94,19 @@ internal class SiteProbeClient(
                 else -> null
             }
             if (error is InterruptedIOException) return SiteReading(SiteProbeOutcome.TIMEOUT, end, reached = reached, timings = times)
-            // Do not retain, classify by substring, or display text supplied by an endpoint.
-            val issue = when {
-                tls != null -> SiteProbeIssue.NO_HTTP
-                connect == null && error is ConnectException -> SiteProbeIssue.LOCAL_CONNECT
-                connect == null -> SiteProbeIssue.NO_TUNNEL
-                error is SSLPeerUnverifiedException || generateSequence<Throwable>(error) { it.cause }
-                    .take(10).any { it is CertificateException } -> SiteProbeIssue.CERTIFICATE
-                else -> SiteProbeIssue.TLS
-            }
+            val issue = failureReason(error, reached)
             return SiteReading(SiteProbeOutcome.ERROR, end, reached = reached, timings = times, issue = issue)
+        }
+
+        // Do not retain, classify by substring, or display text supplied by an endpoint.
+        private fun failureReason(error: IOException?, reached: SiteProbeStage?): SiteProbeIssue = when {
+            reached == SiteProbeStage.TLS -> SiteProbeIssue.NO_HTTP
+            reached == null && error is ConnectException -> SiteProbeIssue.LOCAL_CONNECT
+            reached == null -> SiteProbeIssue.NO_TUNNEL
+            error is SSLPeerUnverifiedException ||
+                generateSequence<Throwable>(error) { it.cause }
+                    .take(10).any { it is CertificateException } -> SiteProbeIssue.CERTIFICATE
+            else -> SiteProbeIssue.TLS
         }
 
         // For HTTPS over the fixed HTTP proxy, TLS starts after a successful CONNECT response.

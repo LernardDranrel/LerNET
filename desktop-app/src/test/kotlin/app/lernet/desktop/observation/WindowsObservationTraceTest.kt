@@ -175,22 +175,7 @@ class WindowsObservationTraceTest {
             commands += arguments
             if (arguments.first().endsWith("logman.exe")) executable = arguments.first()
             return when {
-                arguments.contains("-EncodedCommand") -> ObservationCommandResult(
-                    0,
-                    buildJsonObject {
-                        put(
-                            "state",
-                            if (identityUnavailable) {
-                                "ERROR"
-                            } else if (existing || created) {
-                                "AVAILABLE"
-                            } else {
-                                "ABSENT"
-                            }
-                        )
-                        put("path", queryFile ?: "C:\\other.etl")
-                    }.toString()
-                )
+                arguments.contains("-EncodedCommand") -> identity()
                 arguments.contains("providers") -> ObservationCommandResult(0, "Provider registered")
                 arguments.contains("query") -> if (existing || created) {
                     ObservationCommandResult(0, "Output file: ${queryFile ?: "C:\\other.etl"}\n")
@@ -209,6 +194,21 @@ class WindowsObservationTraceTest {
                 }
                 else -> error("Unexpected fake command")
             }
+        }
+
+        private fun identity(): ObservationCommandResult {
+            val state = when {
+                identityUnavailable -> "ERROR"
+                existing || created -> "AVAILABLE"
+                else -> "ABSENT"
+            }
+            return ObservationCommandResult(
+                0,
+                buildJsonObject {
+                    put("state", state)
+                    put("path", queryFile ?: "C:\\other.etl")
+                }.toString()
+            )
         }
     }
 }

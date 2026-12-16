@@ -10,6 +10,7 @@ import androidx.compose.ui.res.stringResource
 import app.lernet.R
 import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.ui.controls.ExpertDnsDialog
+import app.lernet.ui.controls.ExpertDnsState
 import app.lernet.ui.controls.rememberExpertDismiss
 import app.lernet.ui.motion.rememberReduceMotion
 import kotlinx.coroutines.launch
@@ -27,7 +28,14 @@ internal fun ExpertDnsEditor(
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     ExpertDnsDialog(
-        draft = PolicyDnsSettings(mode, server),
+        ExpertDnsState(
+            PolicyDnsSettings(mode, server),
+            networkNote = stringResource(R.string.expert_dns_system_hint),
+            platformNote = stringResource(R.string.expert_dns_legacy_android),
+            saving = busy,
+            failure = error,
+            reducedMotion = rememberReduceMotion(),
+        ),
         onChange = {
             mode = it.mode
             server = it.server
@@ -48,10 +56,5 @@ internal fun ExpertDnsEditor(
         onDismiss = rememberExpertDismiss(
             mode != initial.mode || server != initial.server, busy, onDismiss
         ),
-        networkNote = stringResource(R.string.expert_dns_system_hint),
-        platformNote = stringResource(R.string.expert_dns_legacy_android),
-        saving = busy,
-        failure = error,
-        reducedMotion = rememberReduceMotion(),
     )
 }

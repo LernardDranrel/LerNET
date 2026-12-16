@@ -73,7 +73,7 @@ object SecretRedactor {
         var match = field.find(text) ?: return text
         val out = StringBuilder(text.length)
         var at = 0
-        var lineEnd = -1
+        val lines = FreeTextBoundary(text)
         while (true) {
             val start = match.range.last + 1
             val key = match.groupValues[2]
@@ -93,50 +93,69 @@ object SecretRedactor {
                 else -> out.append(key).append(":***")
             }
             at = if (quote.isEmpty() && (name in lineHeaders || (bare && free))) {
-                if (lineEnd < start) {
-                    lineEnd = text.indexOfAny(charArrayOf('\r', '\n'), start).takeIf { it >= 0 } ?: text.length
-                }
-                if (name in lineHeaders || name == "ssid") {
-                    lineEnd
-                } else {
-                    val next = field.find(text, start)?.range?.first
-                    if (next != null && next < lineEnd && next > start && text[next - 1].isWhitespace()) next - 1 else lineEnd
-                }
+                lines.endOfField(name, start)
             } else {
                 endOfValue(text, start)
             }
-            if (at >= text.length) break
             match = field.find(text, at) ?: break
         }
         return out.append(text, at, text.length).toString()
+    }
+
+    // Cache the physical line end for adjacent bare fields. Each search begins at a later offset.
+    private class FreeTextBoundary(private val text: String) {
+        private var lineEnd = -1
+
+        fun endOfField(name: String, start: Int): Int {
+            if (lineEnd < start) {
+                lineEnd = text.indexOfAny(charArrayOf('\r', '\n'), start).takeIf { it >= 0 } ?: text.length
+            }
+            if (name in lineHeaders || name == "ssid") return lineEnd
+            val next = field.find(text, start)?.range?.first ?: return lineEnd
+            return if (next < lineEnd && next > start && text[next - 1].isWhitespace()) next - 1 else lineEnd
+        }
     }
 
     /** Scan once, without recursion or a backtracking expression for long escaped JSON strings. */
     private fun endOfValue(text: String, start: Int): Int {
         var i = start
         var depth = 0
-        var quote: Char? = null
         while (i < text.length) {
             val c = text[i]
-            if (quote != null) {
-                if (c == '\\' && i + 1 < text.length) {
+            when {
+                startsString(c, depth, i == start) -> {
+                    i = endOfString(text, i)
+                    if (depth == 0) return i
+                }
+                c == '[' || c == '{' -> {
+                    depth++
                     i++
-                } else if (c == quote) {
-                    if (depth == 0) return i + 1
-                    quote = null
                 }
-            } else {
-                when {
-                    (c == '"' || c == '\'') && (depth > 0 || i == start) -> quote = c
-                    c == '[' || c == '{' -> depth++
-                    c == ']' || c == '}' -> {
-                        if (depth == 0) return i
-                        if (--depth == 0) return i + 1
-                    }
-                    depth == 0 && (c.isWhitespace() || c in ",\"'") -> return i
+                c == ']' || c == '}' -> {
+                    if (depth == 0) break
+                    i++
+                    if (--depth == 0) return i
                 }
+                depth == 0 && endsToken(c) -> return i
+                else -> i++
             }
-            i++
+        }
+        return i
+    }
+
+    private fun startsString(c: Char, depth: Int, atStart: Boolean): Boolean =
+        (c == '"' || c == '\'') && (depth > 0 || atStart)
+
+    private fun endsToken(c: Char): Boolean = c.isWhitespace() || c in ",\"'"
+
+    private fun endOfString(text: String, start: Int): Int {
+        val quote = text[start]
+        var i = start + 1
+        while (i < text.length) {
+            when (text[i++]) {
+                '\\' -> if (i < text.length) i++
+                quote -> return i
+            }
         }
         return i
     }

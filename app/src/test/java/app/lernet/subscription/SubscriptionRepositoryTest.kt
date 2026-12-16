@@ -52,7 +52,7 @@ class SubscriptionRepositoryTest {
                 db.groupMemberDao(),
                 database = db
             )
-            val group = repo.upsertGroup("Команда")
+            val group = repo.folders.upsert("Команда")
             val revisions = Channel<Int>(Channel.UNLIMITED)
             val job = launch(Dispatchers.IO) {
                 repo.observeLibrary().collect { state ->
@@ -103,12 +103,12 @@ class SubscriptionRepositoryTest {
                 database = db
             )
             val ids = repo.importDrafts(listOf(draft("DE", "de.example"), draft("NL", "nl.example"), draft("SE", "se.example")))
-            val folderId = repo.upsertGroup("Подписка")
-            repo.setGroupMembers(folderId, ids)
-            repo.renameProfile(ids[1], "Мой NL")
+            val folderId = repo.folders.upsert("Подписка")
+            repo.folders.setMembers(folderId, ids)
+            repo.cassettes.rename(ids[1], "Мой NL")
             assertThat(repo.getProfile(ids[1])!!.name).isEqualTo("NL")
-            assertThat(repo.deleteProfile(ids[1])).isFalse()
-            val before = repo.subscribedConfigs(url)
+            assertThat(repo.cassettes.delete(ids[1])).isFalse()
+            val before = repo.subscriptions.configs(url)
             val origins = mapOf(
                 ids[0] to SubscriptionOrigin("DE", SubscriptionRefresh.hashOf(before.first { it.id == ids[0] }.outbounds)),
                 ids[1] to SubscriptionOrigin("NL", SubscriptionRefresh.hashOf(before.first { it.id == ids[1] }.outbounds)),
@@ -119,7 +119,7 @@ class SubscriptionRepositoryTest {
                 listOf(draft("DE", "de.example", "u2"), draft("NL", "nl.example", "u3"), draft("FI", "fi.example")),
                 origins
             )
-            val added = repo.applySubscriptionPlan(url, plan, DnsPolicy.UNDERLAY)
+            val added = repo.subscriptions.applyPlan(url, plan, DnsPolicy.UNDERLAY)
 
             val de = repo.getProfile(ids[0])!!
             assertThat(de.selectedOutboundId).isEqualTo(before.first { it.id == ids[0] }.selectedOutboundId)
@@ -152,30 +152,30 @@ class SubscriptionRepositoryTest {
             val two = draft("NL", "two.example").outbounds.single().copy(tag = "secondary")
             val pool = one.copy(outbounds = one.outbounds + two, selectedOutboundId = two.id, dnsJson = """{"final":"old"}""")
             val id = repo.importDrafts(listOf(pool), DnsPolicy.PROFILE, adoptUrl = url).single()
-            val old = repo.subscribedConfigs(url).single()
+            val old = repo.subscriptions.configs(url).single()
             val next = pool.copy(dnsJson = """{"final":"new"}""")
-            repo.applySubscriptionPlan(url, SubscriptionRefresh.plan(listOf(old), listOf(next), emptyMap()))
+            repo.subscriptions.applyPlan(url, SubscriptionRefresh.plan(listOf(old), listOf(next), emptyMap()))
             val saved = requireNotNull(repo.getProfile(id))
             assertThat(saved.dnsPolicy).isEqualTo(DnsPolicy.PROFILE)
             assertThat(saved.dnsJson).isEqualTo(next.dnsJson)
             assertThat(saved.outbounds.map { it.id }).containsExactlyElementsIn(old.outbounds.map { it.id })
             assertThat(saved.selectedOutboundId).isEqualTo(old.selectedOutboundId)
             val chosen = saved.outbounds.first { it.id != saved.selectedOutboundId }.id
-            val stale = SubscriptionRefresh.plan(repo.subscribedConfigs(url), listOf(next.copy(dnsJson = null)), emptyMap())
-            val beforeChoice = requireNotNull(repo.profileRoutes(id))
+            val stale = SubscriptionRefresh.plan(repo.subscriptions.configs(url), listOf(next.copy(dnsJson = null)), emptyMap())
+            val beforeChoice = requireNotNull(repo.routes.profileRoutes(id))
             val forbidden = EditorUpdate.Local(chosen, "Новое имя", null, null, DnsPolicy.TUNNEL, null, saved.outbounds)
-            assertThat(runCatching { repo.saveEditor(beforeChoice, forbidden) }.exceptionOrNull())
+            assertThat(runCatching { repo.routes.saveEditor(beforeChoice, forbidden) }.exceptionOrNull())
                 .isInstanceOf(EditorConflictException::class.java)
             assertThat(repo.getProfile(id)).isEqualTo(saved)
-            repo.saveEditor(beforeChoice, EditorUpdate.Subscription(chosen))
+            repo.routes.saveEditor(beforeChoice, EditorUpdate.Subscription(chosen))
             val previous = EditorUpdate.Subscription(saved.selectedOutboundId)
-            assertThat(runCatching { repo.saveEditor(beforeChoice, previous) }.exceptionOrNull())
+            assertThat(runCatching { repo.routes.saveEditor(beforeChoice, previous) }.exceptionOrNull())
                 .isInstanceOf(EditorConflictException::class.java)
-            assertThat(runCatching { repo.applySubscriptionPlan(url, stale) }.exceptionOrNull())
+            assertThat(runCatching { repo.subscriptions.applyPlan(url, stale) }.exceptionOrNull())
                 .isInstanceOf(SubscriptionChanged::class.java)
             val rotated = next.copy(dnsJson = null, outbounds = next.outbounds.reversed())
-            val plan = SubscriptionRefresh.plan(repo.subscribedConfigs(url), listOf(rotated), emptyMap())
-            repo.applySubscriptionPlan(url, plan)
+            val plan = SubscriptionRefresh.plan(repo.subscriptions.configs(url), listOf(rotated), emptyMap())
+            repo.subscriptions.applyPlan(url, plan)
             val result = requireNotNull(repo.getProfile(id))
             assertThat(result.dnsJson).isNull()
             assertThat(result.selectedOutboundId).isEqualTo(chosen)
@@ -204,25 +204,25 @@ class SubscriptionRepositoryTest {
             val old = requireNotNull(repo.getProfile(id))
             val first = old.outbounds.first()
             val second = old.outbounds.last()
-            val before = requireNotNull(repo.profileRoutes(id))
+            val before = requireNotNull(repo.routes.profileRoutes(id))
             val preferred = first.copy(singBoxJson = first.singBoxJson.replace("one.example", "new.example"))
             val standby = second.copy(singBoxJson = second.singBoxJson.replace("two.example", "other.example"))
             fun edit(next: List<NormalizedOutbound>, selected: String) = EditorUpdate.Local(
                 selected, old.name, old.modeOverride, old.dnsJson, old.dnsPolicy, old.extensionsJson, next
             )
-            val current = repo.saveEditor(before, edit(listOf(first, standby), first.id))
-            assertThat(runCatching { repo.saveEditor(before, edit(listOf(preferred, second), second.id)) }.exceptionOrNull())
+            val current = repo.routes.saveEditor(before, edit(listOf(first, standby), first.id))
+            assertThat(runCatching { repo.routes.saveEditor(before, edit(listOf(preferred, second), second.id)) }.exceptionOrNull())
                 .isInstanceOf(EditorConflictException::class.java)
             assertThat(current.profile.outbounds).containsExactly(first, standby).inOrder()
             assertThat(current.profile).isEqualTo(repo.getProfile(id))
-            val reordered = runCatching { repo.saveEditor(current, edit(listOf(standby, first), first.id)) }
+            val reordered = runCatching { repo.routes.saveEditor(current, edit(listOf(standby, first), first.id)) }
             assertThat(reordered.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
             assertThat(repo.getProfile(id)).isEqualTo(current.profile)
-            val finished = repo.saveEditor(current, edit(listOf(preferred, standby), standby.id))
+            val finished = repo.routes.saveEditor(current, edit(listOf(preferred, standby), standby.id))
             val stored = requireNotNull(repo.getProfile(id))
             assertThat(stored.outbounds).containsExactly(preferred, standby).inOrder()
             assertThat(stored.selectedOutboundId).isEqualTo(standby.id)
-            assertThat(runCatching { repo.saveEditor(finished, EditorUpdate.Subscription(first.id)) }.exceptionOrNull())
+            assertThat(runCatching { repo.routes.saveEditor(finished, EditorUpdate.Subscription(first.id)) }.exceptionOrNull())
                 .isInstanceOf(EditorConflictException::class.java)
         } finally {
             db.close()
@@ -241,9 +241,9 @@ class SubscriptionRepositoryTest {
                 database = db
             )
             repo.importDrafts(listOf(draft("DE", "de.example")), adoptUrl = url)
-            val plan = SubscriptionRefresh.plan(repo.subscribedConfigs(url), listOf(draft("CH", "ch.example")), emptyMap())
-            repo.deleteGroup(repo.groups.first().single().id)
-            assertThat(runCatching { repo.applySubscriptionPlan(url, plan) }.exceptionOrNull())
+            val plan = SubscriptionRefresh.plan(repo.subscriptions.configs(url), listOf(draft("CH", "ch.example")), emptyMap())
+            repo.folders.delete(repo.groups.first().single().id)
+            assertThat(runCatching { repo.subscriptions.applyPlan(url, plan) }.exceptionOrNull())
                 .isInstanceOf(SubscriptionChanged::class.java)
             assertThat(repo.groups.first()).isEmpty()
             assertThat(repo.profiles.first()).isEmpty()
@@ -291,9 +291,9 @@ class SubscriptionRepositoryTest {
                 database = db
             )
             val id = repo.importDrafts(listOf(draft("DE", "de.example"))).single()
-            val copy = repo.duplicateProfile(id)!!
+            val copy = repo.cassettes.duplicate(id)!!
             assertThat(repo.getProfile(copy)!!.subscriptionUrl).isNull()
-            assertThat(repo.subscriptionUrls()).containsExactly(url)
+            assertThat(repo.subscriptions.urls()).containsExactly(url)
         } finally {
             db.close()
         }

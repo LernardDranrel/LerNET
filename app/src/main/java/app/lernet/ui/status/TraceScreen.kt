@@ -11,17 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.lernet.ui.controls.TraceSurface
-import app.lernet.ui.controls.TraceWorkspace
 import app.lernet.ui.controls.instrumentDesk
 import app.lernet.ui.home.HomeUiState
 import app.lernet.ui.home.traceForConnection
-
-internal class TracePageState : ViewModel() {
-    val workspace = TraceWorkspace()
-}
 
 @Composable
 internal fun TraceScreen(home: HomeUiState, refresh: () -> Unit, cancel: () -> Unit, onBack: () -> Unit, onJournal: () -> Unit) {

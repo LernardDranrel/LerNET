@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
@@ -73,19 +74,7 @@ internal fun TapeScope(tape: ConnectionTape, index: Int, modifier: Modifier, see
         val pitch = w / tape.entries.size
         val width = (pitch * .57f).coerceIn(1f, 9 * px)
         val mid = center.y
-        val head = pitch * (index + .5f)
-        if (interactive) {
-            drawRect(Brush.radialGradient(listOf(Color(0x291bd19b), Color.Transparent), center, w * .63f + 1))
-            for (n in 0..8) {
-                val y = mid + half * (n - 4) / 4
-                drawLine(Color(0x304f8a78), Offset(0f, y), Offset(w, y))
-            }
-            for (n in 0..60) {
-                val x = w * n / 60
-                if (n % 5 == 0) drawLine(Color(0x404f8a78), Offset(x, margin), Offset(x, h - margin))
-                drawLine(Color(0x889cb8aa), Offset(x, 0f), Offset(x, (if (n % 5 == 0) 5 else 2) * px))
-            }
-        }
+        if (interactive) drawTapeGrid(margin, half)
         drawLine(Color(0x885a9083), Offset(0f, mid), Offset(w, mid), px)
         fun bar(x: Float, bytes: Long, sign: Int, ink: Color) {
             if (bytes <= 0) return
@@ -114,29 +103,51 @@ internal fun TapeScope(tape: ConnectionTape, index: Int, modifier: Modifier, see
                 drawCircle(tone, 1.8f * px, Offset(x, mid - 4 * px))
             }
         }
-        if (interactive) {
-            drawLine(Color(0x26ffe196), Offset(head, 0f), Offset(head, h), 9 * px)
-            // Leave the selected mark visible in the upper half, including on a dense phone display.
-            if (tape.entries[index].download == 0L) {
-                drawLine(Color(0xffffefb8), Offset(head, 0f), Offset(head, mid - half * .75f), 1.25f * px)
-                drawLine(Color(0xffffefb8), Offset(head, mid), Offset(head, h), 1.25f * px)
-            } else {
-                drawLine(Color(0xffffefb8), Offset(head, 0f), Offset(head, h), 1.25f * px)
-            }
-            val r = 5 * px
-            for (bottom in listOf(false, true)) {
-                val y = if (bottom) h else 0f
-                drawPath(
-                    Path().apply {
-                        moveTo(head - r, y)
-                        lineTo(head + r, y)
-                        lineTo(head, y + if (bottom) -r * 1.5f else r * 1.5f)
-                        close()
-                    },
-                    Color(0xffffdf93)
-                )
-            }
-        }
+        if (interactive) drawTapeHead(pitch * (index + .5f), half, tape.entries[index].download == 0L)
+    }
+}
+
+private fun DrawScope.drawTapeGrid(margin: Float, half: Float) {
+    val px = 1.dp.toPx()
+    val h = size.height
+    val w = size.width
+    val mid = center.y
+    drawRect(Brush.radialGradient(listOf(Color(0x291bd19b), Color.Transparent), center, w * .63f + 1))
+    for (n in 0..8) {
+        val y = mid + half * (n - 4) / 4
+        drawLine(Color(0x304f8a78), Offset(0f, y), Offset(w, y))
+    }
+    for (n in 0..60) {
+        val x = w * n / 60
+        if (n % 5 == 0) drawLine(Color(0x404f8a78), Offset(x, margin), Offset(x, h - margin))
+        drawLine(Color(0x889cb8aa), Offset(x, 0f), Offset(x, (if (n % 5 == 0) 5 else 2) * px))
+    }
+}
+
+private fun DrawScope.drawTapeHead(head: Float, half: Float, silent: Boolean) {
+    val px = 1.dp.toPx()
+    val h = size.height
+    val mid = center.y
+    drawLine(Color(0x26ffe196), Offset(head, 0f), Offset(head, h), 9 * px)
+    // Leave the selected mark visible in the upper half, including on a dense phone display.
+    if (silent) {
+        drawLine(Color(0xffffefb8), Offset(head, 0f), Offset(head, mid - half * .75f), 1.25f * px)
+        drawLine(Color(0xffffefb8), Offset(head, mid), Offset(head, h), 1.25f * px)
+    } else {
+        drawLine(Color(0xffffefb8), Offset(head, 0f), Offset(head, h), 1.25f * px)
+    }
+    val r = 5 * px
+    for (bottom in listOf(false, true)) {
+        val y = if (bottom) h else 0f
+        drawPath(
+            Path().apply {
+                moveTo(head - r, y)
+                lineTo(head + r, y)
+                lineTo(head, y + if (bottom) -r * 1.5f else r * 1.5f)
+                close()
+            },
+            Color(0xffffdf93)
+        )
     }
 }
 

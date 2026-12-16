@@ -11,6 +11,7 @@ import app.lernet.config.model.Group
 import app.lernet.config.model.LibraryLabels
 import app.lernet.config.model.Profile
 import app.lernet.config.subscription.SubscriptionFolders
+import app.lernet.ui.controls.LibraryLanding
 import app.lernet.ui.controls.LibraryZone
 import app.lernet.ui.controls.LibraryZoneKind
 import app.lernet.ui.controls.libraryLanding
@@ -58,15 +59,18 @@ internal class ShelfDragSource(
             DrawerZoneKind.FOLDER -> groups.firstOrNull {
                 !managementOnly && it.id == source.groupId && it.profileIds.any(names.profiles::containsKey)
             }?.let { ProfileDrag(it.id, names.folders.getValue(it.id), pointer, grip, ProfileDrag.Kind.FOLDER) }
-            DrawerZoneKind.PROFILE, DrawerZoneKind.MEMBER -> profiles.firstOrNull { it.id == source.profileId }?.let { item ->
-                val managed = SubscriptionFolders.owned(item.subscriptionUrl) ||
-                    groups.any { SubscriptionFolders.owned(it.subscriptionUrl) && item.id in it.profileIds }
-                if (managementOnly && managed) return null
-                val kind = if (managed) ProfileDrag.Kind.SUBSCRIPTION else ProfileDrag.Kind.CASSETTE
-                ProfileDrag(item.id, names.profiles.getValue(item.id), pointer, grip, kind)
-            }
+            DrawerZoneKind.PROFILE, DrawerZoneKind.MEMBER -> liftProfile(source.profileId, pointer, grip)
             DrawerZoneKind.UNGROUPED -> null
         }
+    }
+
+    private fun liftProfile(id: String?, pointer: Offset, grip: Offset): ProfileDrag? {
+        val item = profiles.firstOrNull { it.id == id } ?: return null
+        val managed = SubscriptionFolders.owned(item.subscriptionUrl) ||
+            groups.any { SubscriptionFolders.owned(it.subscriptionUrl) && item.id in it.profileIds }
+        if (managementOnly && managed) return null
+        val kind = if (managed) ProfileDrag.Kind.SUBSCRIPTION else ProfileDrag.Kind.CASSETTE
+        return ProfileDrag(item.id, names.profiles.getValue(item.id), pointer, grip, kind)
     }
 }
 
@@ -82,18 +86,15 @@ internal suspend fun PointerInputScope.shelfDrag(
     if (!lift(hold.position)) return@awaitEachGesture
     var dropped = false
     try {
-        while (true) {
+        var tracking = true
+        while (tracking) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.singleOrNull() ?: break
-            if (change.id != hold.id || change.isConsumed) break
+            val change = event.changes.singleOrNull()?.takeIf { it.id == hold.id && !it.isConsumed } ?: break
             val up = change.changedToUp()
             change.consume()
             move(change.position)
-            if (up) {
-                dropped = true
-                break
-            }
-            if (!change.pressed) break
+            dropped = up
+            tracking = !up && change.pressed
         }
     } finally {
         if (dropped) release() else cancel()
@@ -112,54 +113,24 @@ internal fun resolveDrawerDrop(
     if (groups.any { SubscriptionFolders.owned(it.subscriptionUrl) && draggedId in it.profileIds }) return null
     val landing = libraryLanding(pointer, zones.filter { it.key in visibleKeys }, draggedId) ?: return null
     val zone = landing.zone
-    val sourceGroup = groups.firstOrNull { draggedId in it.profileIds }
     return when (zone.kind) {
-        DrawerZoneKind.FOLDER -> {
-            val group = groups.firstOrNull { it.id == zone.groupId } ?: return null
-            if (SubscriptionFolders.owned(group.subscriptionUrl)) return null
-            DrawerDrop(zone.key, group.id, group.profileIds.size - if (sourceGroup?.id == group.id) 1 else 0)
-        }
-        DrawerZoneKind.MEMBER -> {
-            val group = groups.firstOrNull { it.id == zone.groupId } ?: return null
-            if (SubscriptionFolders.owned(group.subscriptionUrl)) return null
-            val rowIndex = group.profileIds.indexOf(zone.profileId)
-            if (rowIndex < 0) return null
-            val after = landing.after
-            val rawIndex = rowIndex + if (after) 1 else 0
-            val sourceIndex = if (sourceGroup?.id == group.id) group.profileIds.indexOf(draggedId) else -1
-            val index = rawIndex - if (sourceIndex >= 0 && sourceIndex < rawIndex) 1 else 0
-            DrawerDrop(zone.key, group.id, index, after)
+        DrawerZoneKind.FOLDER, DrawerZoneKind.MEMBER -> {
+            val folder = groups.firstOrNull { it.id == zone.groupId }?.takeUnless { SubscriptionFolders.owned(it.subscriptionUrl) }
+            folder?.let { landing.place(draggedId, it.id, it.profileIds) }
         }
         DrawerZoneKind.UNGROUPED -> DrawerDrop(zone.key, null, 0)
         DrawerZoneKind.PROFILE -> {
             val grouped = groups.flatMapTo(mutableSetOf()) { it.profileIds }
-            val ungrouped = orderedProfileIds.filterNot { it in grouped }
-            val rowIndex = ungrouped.indexOf(zone.profileId)
-            if (rowIndex < 0) return null
-            val after = landing.after
-            val rawIndex = rowIndex + if (after) 1 else 0
-            val sourceIndex = ungrouped.indexOf(draggedId)
-            val index = rawIndex - if (sourceIndex >= 0 && sourceIndex < rawIndex) 1 else 0
-            DrawerDrop(zone.key, null, index, after)
+            landing.place(draggedId, null, orderedProfileIds.filterNot { it in grouped })
         }
     }
 }
 
-/** Keeps the global profile order stable while inserting into the visible ungrouped order. */
-internal fun orderAfterUngroupedMove(
-    orderedIds: List<String>,
-    groupedIds: Set<String>,
-    draggedId: String,
-    targetIndex: Int,
-): List<String> {
-    if (draggedId !in orderedIds) return orderedIds
-    val remaining = orderedIds.filterNot { it == draggedId }
-    val ungrouped = remaining.filterNot { it in groupedIds }
-    val beforeId = ungrouped.getOrNull(targetIndex.coerceAtLeast(0))
-    val insertAt = when {
-        beforeId != null -> remaining.indexOf(beforeId)
-        ungrouped.isNotEmpty() -> remaining.indexOf(ungrouped.last()) + 1
-        else -> remaining.size
-    }
-    return remaining.toMutableList().apply { add(insertAt, draggedId) }
+private fun LibraryLanding.place(draggedId: String, folderId: String?, siblings: List<String>): DrawerDrop? {
+    val remaining = siblings.filterNot { it == draggedId }
+    if (zone.kind == DrawerZoneKind.FOLDER) return DrawerDrop(zone.key, folderId, remaining.size)
+    val neighbour = remaining.indexOf(zone.profileId)
+    if (neighbour < 0) return null
+    val position = if (after) neighbour + 1 else neighbour
+    return DrawerDrop(zone.key, folderId, position, after)
 }

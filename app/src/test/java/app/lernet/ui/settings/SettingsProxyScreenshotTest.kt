@@ -40,7 +40,8 @@ class SettingsProxyScreenshotTest {
                         liveProxy = LocalProxyAccess(2080, "lernet-a1b2", "Xk29-fixture-password-7"),
                         sessionActive = true,
                     ),
-                    onIntent = {}, onBack = {}, onShareLogs = {}, onOpenDiag = {},
+                    onIntent = {},
+                    navigation = SettingsNavigation(onBack = {}, onShareLogs = {}, onOpenDiag = {}),
                 )
             }
         }

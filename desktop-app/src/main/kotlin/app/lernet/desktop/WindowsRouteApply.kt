@@ -53,18 +53,22 @@ internal class WindowsRouteApply private constructor(
 
         fun offer(source: WindowsSimpleConnection, saved: StoredState, owner: String): WindowsRouteApply? {
             val before = source.desiredSnapshot
-            val prior = before.profiles.singleOrNull { it.id == source.profileId } ?: return null
-            val profile = saved.profiles.singleOrNull { it.id == source.profileId } ?: return null
-            if (saved.selectedProfileId != profile.id ||
-                before.selectedProfileId != prior.id ||
-                (profile.groupId?.let { "grp_$it" } ?: profile.id) != owner
-            ) {
-                return null
+            val prior = before.selectedMember(source.profileId) ?: return null
+            val profile = saved.selectedMember(source.profileId) ?: return null
+            if (profile.routeOwner() != owner) return null
+            val now = fingerprint(saved, owner, profile.id)
+            return if (now == null || now == fingerprint(before, prior.routeOwner(), prior.id)) {
+                null
+            } else {
+                WindowsRouteApply(source, saved, profile.name, before.inputs(prior) == saved.inputs(profile))
             }
-            val oldOwner = prior.groupId?.let { "grp_$it" } ?: prior.id
-            val now = fingerprint(saved, owner, profile.id) ?: return null
-            if (now == fingerprint(before, oldOwner, profile.id)) return null
-            return WindowsRouteApply(source, saved, profile.name, before.inputs(prior) == saved.inputs(profile))
+        }
+
+        private fun StoredProfile.routeOwner() = groupId?.let { "grp_$it" } ?: id
+
+        private fun StoredState.selectedMember(id: String): StoredProfile? {
+            if (selectedProfileId != id) return null
+            return profiles.singleOrNull { it.id == id }
         }
     }
 }

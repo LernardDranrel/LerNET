@@ -85,31 +85,38 @@ class SiteProbeSession private constructor(
 
     private data class Path(val access: LocalProxyAccess, val server: HandshakeKey)
 
+    /** Values captured from the same running VPN. Never reconstruct probe routes from a newer library snapshot. */
+    class InstalledVpn(
+        val config: String,
+        val mode: RunMode,
+        val primaryTag: String,
+        val primary: SiteExit,
+        val boost: BoostPlan?,
+        val reserveLabels: Map<String, String>,
+    )
+
     companion object {
         private val client = SiteProbeClient()
 
         fun installed(
-            config: String,
-            mode: RunMode,
-            primaryTag: String,
+            vpn: InstalledVpn,
             context: SiteContext,
-            primary: SiteExit,
-            boost: BoostPlan?,
-            reserveLabels: Map<String, String>,
             isStillCurrent: (String) -> Boolean,
             takeBudget: (HandshakeKey) -> Boolean,
             processName: String? = null,
             packageName: String? = null,
         ): SiteProbeSession? {
-            val server = mainServer(config, primaryTag) ?: return null
-            val selectors = boost?.routes.orEmpty().mapTo(HashSet()) { it.selector }
-            val policy = SiteRoutePolicy.read(config, mode, primaryTag, selectors) ?: return null
-            val measurementTags = boost?.candidates.orEmpty().drop(1).mapTo(hashSetOf(primaryTag)) { it.tag }
-            val accounts = SiteProbeAccounts.fromInstalled(config, measurementTags)
+            val primary = vpn.primary
+            val server = mainServer(vpn.config, vpn.primaryTag) ?: return null
+            val selectors = vpn.boost?.routes.orEmpty().mapTo(HashSet()) { it.selector }
+            val policy = SiteRoutePolicy.read(vpn.config, vpn.mode, vpn.primaryTag, selectors) ?: return null
+            val candidates = vpn.boost?.candidates.orEmpty().drop(1)
+            val measurementTags = candidates.mapTo(hashSetOf(vpn.primaryTag)) { it.tag }
+            val accounts = SiteProbeAccounts.fromInstalled(vpn.config, measurementTags)
             val paths = mutableMapOf<String, Path>()
-            accounts[primaryTag]?.let { paths[primary.id] = Path(it, server) }
-            val reserves = boost?.candidates.orEmpty().drop(1).mapNotNull { candidate ->
-                val label = reserveLabels[candidate.profileId] ?: return@mapNotNull null
+            accounts[vpn.primaryTag]?.let { paths[primary.id] = Path(it, server) }
+            val reserves = candidates.mapNotNull { candidate ->
+                val label = vpn.reserveLabels[candidate.profileId] ?: return@mapNotNull null
                 val login = accounts[candidate.tag]?.takeIf { primary.id in paths } ?: return@mapNotNull null
                 val candidateServer = candidate.handshake ?: return@mapNotNull null
                 if (candidate.profileId in paths) return@mapNotNull null

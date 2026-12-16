@@ -32,12 +32,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -49,13 +49,17 @@ private val switchTravelEasing = CubicBezierEasing(.21f, .76f, .26f, 1f)
 fun InstrumentCheckLine(
     label: String,
     checked: Boolean,
-    enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     change: (Boolean) -> Unit,
 ) {
     InstrumentToggleRow(
-        checked, change, modifier.fillMaxWidth(), enabled, Role.Checkbox,
-        padding = PaddingValues(vertical = 6.dp)
+        checked,
+        change,
+        modifier.fillMaxWidth(),
+        enabled,
+        Role.Checkbox,
+        layout = ToggleLayout(padding = PaddingValues(vertical = 6.dp)),
     ) {
         Text(
             label, Modifier.weight(1f), color = if (enabled) LightGuide.ink else LightGuide.muted,
@@ -83,26 +87,25 @@ fun InstrumentRadioLine(selected: Boolean, label: String, onClick: () -> Unit, m
 fun InstrumentToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier.fillMaxWidth(),
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     role: Role = Role.Switch,
-    indicatorFirst: Boolean = role == Role.Checkbox,
-    gap: Dp = 10.dp,
-    padding: PaddingValues = PaddingValues(0.dp),
+    layout: ToggleLayout = ToggleLayout(),
     content: @Composable RowScope.() -> Unit,
 ) {
+    val indicatorFirst = layout.indicatorFirst ?: (role == Role.Checkbox)
     val source = remember { MutableInteractionSource() }
     Row(
-        modifier.heightIn(min = 48.dp)
-            .toggleable(checked, source, null, enabled, role, onCheckedChange).padding(padding),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap),
+        modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(checked, source, null, enabled, role, onCheckedChange).padding(layout.padding),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.gap),
     ) {
         if (indicatorFirst) ToggleIndicator(role, checked, enabled, source)
         // Measure the hardware first. A long label may wrap but cannot consume the switch.
         Row(
             Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(gap),
+            horizontalArrangement = Arrangement.spacedBy(layout.gap),
             content = content,
         )
         if (!indicatorFirst) ToggleIndicator(role, checked, enabled, source)
@@ -120,7 +123,12 @@ private fun ToggleIndicator(role: Role, checked: Boolean, enabled: Boolean, sour
 
 @Composable
 internal fun SettingsSwitchRow(label: String, checked: Boolean, change: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    InstrumentToggleRow(checked, change, modifier.fillMaxWidth(), indicatorFirst = true) {
+    InstrumentToggleRow(
+        checked,
+        change,
+        modifier.fillMaxWidth(),
+        layout = ToggleLayout(indicatorFirst = true),
+    ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -169,20 +177,24 @@ private fun ContactLamp(lit: Boolean, enabled: Boolean, source: MutableInteracti
                 drawCircle(LightGuide.well, size.width * .32f)
                 drawCircle(if (lit && enabled) LightGuide.phosphor else Color(0xff586b60), size.width * .22f)
             } else {
-                val inset = size.width * .17f
-                drawRoundRect(
-                    LightGuide.glass,
-                    Offset(inset, inset),
-                    Size(size.width - 2 * inset, size.height - 2 * inset),
-                    CornerRadius(2.dp.toPx())
-                )
-                if (lit) {
-                    val ink = if (enabled) LightGuide.phosphor else LightGuide.muted
-                    val middle = Offset(size.width * .43f, size.height * .68f)
-                    drawLine(ink, Offset(size.width * .26f, size.height * .5f), middle, 2.dp.toPx(), StrokeCap.Round)
-                    drawLine(ink, middle, Offset(size.width * .76f, size.height * .31f), 2.dp.toPx(), StrokeCap.Round)
-                }
+                drawCheckMark(lit, enabled)
             }
         }
+    }
+}
+
+private fun DrawScope.drawCheckMark(lit: Boolean, enabled: Boolean) {
+    val inset = size.width * .17f
+    drawRoundRect(
+        LightGuide.glass,
+        Offset(inset, inset),
+        Size(size.width - 2 * inset, size.height - 2 * inset),
+        CornerRadius(2.dp.toPx())
+    )
+    if (lit) {
+        val ink = if (enabled) LightGuide.phosphor else LightGuide.muted
+        val middle = Offset(size.width * .43f, size.height * .68f)
+        drawLine(ink, Offset(size.width * .26f, size.height * .5f), middle, 2.dp.toPx(), StrokeCap.Round)
+        drawLine(ink, middle, Offset(size.width * .76f, size.height * .31f), 2.dp.toPx(), StrokeCap.Round)
     }
 }

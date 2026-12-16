@@ -25,15 +25,27 @@ class JournalArchive private constructor(private val parts: List<Part>) : Closea
         check(!consumed)
         consumed = true
         var omitted = (parts.sumOf { it.length } - maxBytes).coerceAtLeast(0L)
-        val buffer = ByteBuffer.allocate(32 * 1024)
-        // Use the API 26 return type for clear/limit also when compiled under a newer desktop JDK.
-        val bounds: Buffer = buffer
-        val line = ByteArray(64 * 1024)
-        var lines = 0L
-        val redactor = JournalRedactor()
+        val writer = ArchiveWriter(output)
         for (part in parts) {
             val skip = minOf(omitted, part.length)
             omitted -= skip
+            writer.writePart(part, skip)
+        }
+        return writer.lines
+    }
+
+    /** All parts share a redaction state, including the omitted prefix of a preview. */
+    private class ArchiveWriter(private val output: OutputStream) {
+        private val buffer = ByteBuffer.allocate(32 * 1024)
+
+        // Use the API 26 return type for clear/limit also when compiled under a newer desktop JDK.
+        private val bounds: Buffer = buffer
+        private val line = ByteArray(64 * 1024)
+        var lines = 0L
+            private set
+        private val redactor = JournalRedactor()
+
+        fun writePart(part: Part, skip: Long) {
             val stream = part.input
             // A preview can begin inside a PEM block, even in a later segment. Scan omitted
             // records for boundaries without emitting them or retaining the whole prefix.
@@ -53,6 +65,14 @@ class JournalArchive private constructor(private val parts: List<Part>) : Closea
                 overflow = false
                 length = 0
             }
+            fun append(byte: Byte) {
+                if (length == line.size) {
+                    redactor.consume(String(line, Charsets.UTF_8), emit = false, fragment = true)
+                    length = 0
+                    overflow = true
+                }
+                line[length++] = byte
+            }
             while (pos < part.length) {
                 bounds.clear().limit(minOf(buffer.capacity().toLong(), part.length - pos).toInt())
                 val count = stream.read(buffer)
@@ -64,18 +84,12 @@ class JournalArchive private constructor(private val parts: List<Part>) : Closea
                         flushLine()
                         lineStart = pos - count + i + 1
                     } else {
-                        if (length == line.size) {
-                            redactor.consume(String(line, Charsets.UTF_8), emit = false, fragment = true)
-                            length = 0
-                            overflow = true
-                        }
-                        line[length++] = byte
+                        append(byte)
                     }
                 }
             }
             if (length > 0 || overflow) flushLine()
         }
-        return lines
     }
 
     override fun close() {

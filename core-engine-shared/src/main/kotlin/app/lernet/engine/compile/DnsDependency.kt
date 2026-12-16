@@ -54,6 +54,31 @@ object DnsDependency {
         servers.mapNotNull(::tagOf).groupingBy { it }.eachCount().filterValues { it > 1 }.keys.forEach {
             problems += "duplicate dns server tag[$it]"
         }
+        problems += outboundEdges(root, outbounds, dnsTags)
+        problems += resolverCycles(servers)
+        dns["final"]?.jsonPrimitive?.contentOrNull?.let { finalTag ->
+            if (finalTag.isNotBlank() && finalTag !in dnsTags) {
+                problems += "dns.final[$finalTag] not found"
+            }
+        }
+        (dns["rules"] as? JsonArray)?.forEachIndexed { index, element ->
+            val rule = element as? JsonObject ?: return@forEachIndexed
+            rule["server"]?.jsonPrimitive?.contentOrNull?.let { server ->
+                if (server.isNotBlank() && server !in dnsTags) {
+                    problems += "dns.rules[$index].server[$server] not found"
+                }
+            }
+        }
+        resolverRef(root["route"] as? JsonObject, "default_domain_resolver")?.let { ref ->
+            if (ref !in dnsTags) {
+                problems += "route.default_domain_resolver[$ref] not found"
+            }
+        }
+        return problems
+    }
+
+    private fun outboundEdges(root: JsonObject, outbounds: Map<String, JsonObject>, dnsTags: Set<String>): List<String> {
+        val problems = mutableListOf<String>()
         val outboundTags = (root["outbounds"] as? JsonArray)?.mapNotNull { tagOf(it as? JsonObject ?: return@mapNotNull null) }.orEmpty()
         outboundTags.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.forEach { tag ->
             problems += "duplicate outbound tag[$tag]"
@@ -78,25 +103,6 @@ object DnsDependency {
                 cursor = detourOf(outbounds.getValue(cursor))
             }
             settledOutbounds.addAll(chain)
-        }
-        problems += resolverCycles(servers)
-        dns["final"]?.jsonPrimitive?.contentOrNull?.let { finalTag ->
-            if (finalTag.isNotBlank() && finalTag !in dnsTags) {
-                problems += "dns.final[$finalTag] not found"
-            }
-        }
-        (dns["rules"] as? JsonArray)?.forEachIndexed { index, element ->
-            val rule = element as? JsonObject ?: return@forEachIndexed
-            rule["server"]?.jsonPrimitive?.contentOrNull?.let { server ->
-                if (server.isNotBlank() && server !in dnsTags) {
-                    problems += "dns.rules[$index].server[$server] not found"
-                }
-            }
-        }
-        resolverRef(root["route"] as? JsonObject, "default_domain_resolver")?.let { ref ->
-            if (ref !in dnsTags) {
-                problems += "route.default_domain_resolver[$ref] not found"
-            }
         }
         return problems
     }
@@ -206,6 +212,16 @@ object DnsDependency {
                 path.add(tag)
                 cursors.addLast(dependencies[tag].orEmpty().iterator())
             }
+            fun follow(next: String) {
+                if (next in complete) return
+                val at = visiting[next]
+                if (at == null) {
+                    enter(next)
+                } else {
+                    val cycle = path.subList(at, path.size).take(16) + next
+                    problems += "resolver cycle ${cycle.joinToString("->")}"
+                }
+            }
             enter(start)
             while (cursors.isNotEmpty()) {
                 val cursor = cursors.last()
@@ -216,15 +232,7 @@ object DnsDependency {
                     complete.add(tag)
                     continue
                 }
-                val next = cursor.next()
-                if (next in complete) continue
-                val at = visiting[next]
-                if (at == null) {
-                    enter(next)
-                } else {
-                    val cycle = path.subList(at, path.size).take(16) + next
-                    problems += "resolver cycle ${cycle.joinToString("->")}"
-                }
+                follow(cursor.next())
             }
         }
         return problems

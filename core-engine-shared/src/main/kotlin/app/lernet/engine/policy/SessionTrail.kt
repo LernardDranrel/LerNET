@@ -67,72 +67,87 @@ class SessionTrail(private val clock: () -> Long = System::currentTimeMillis) {
         exitName: ExitName? = null,
     ) {
         val now = clock()
+        val previous = previousPoint(now)
+        if (status == VpnStatus.OFF && previous == null) return
+        val isStopped = status in stopped
+        val exit = if (isStopped) null else exitId
+        val switched = trackExit(status, exit)
+        val changed = previous?.status != status
+        val readable = !isStopped && status != VpnStatus.WAITING_NETWORK
+        val counters = if (readable) reading(now, up, down, generation, exit) else null
+        if (!readable || last?.exitId != exit) last = null
+
+        if (counters == null) {
+            val same = !changed && !switched && previous.exitId == exit
+            if (up != null || down != null) rejectReading(same)
+            if (same) return
+        }
+        sample(now, status, exit, counters, switched, changed, exitName)
+    }
+
+    private fun previousPoint(now: Long): Point? {
         if (points.lastOrNull()?.let { it.timeMs > now } == true) clear()
         trim(now)
-        val previous = points.lastOrNull()
-        if (status == VpnStatus.OFF && previous == null) return
-        val live = status !in stopped
-        val exit = exitId.takeIf { live }
-        val switched = status == VpnStatus.ONLINE && exit != null && lastVerifiedExit != null && lastVerifiedExit != exit
-        if (status == VpnStatus.OFF || status == VpnStatus.STOPPING) lastVerifiedExit = null
-        if (status == VpnStatus.ONLINE && exit != null) lastVerifiedExit = exit
-        if (!live || status == VpnStatus.WAITING_NETWORK || last?.exitId != exit) last = null
-        val changed = previous?.status != status
-        val counters = if (live && status != VpnStatus.WAITING_NETWORK && up != null && down != null && up >= 0 && down >= 0) {
-            Counters(now, up, down, generation, exit)
-        } else {
-            null
-        }
-        if (counters == null && (up != null || down != null)) {
-            if (!changed && previous.exitId == exit && !switched) interruptSample() else last = null
-        }
+        return points.lastOrNull()
+    }
+
+    private fun rejectReading(sameSession: Boolean) {
+        if (sameSession) interruptSample() else last = null
+    }
+
+    private fun sample(
+        now: Long,
+        status: VpnStatus,
+        exit: String?,
+        counters: Counters?,
+        switched: Boolean,
+        changed: Boolean,
+        exitName: ExitName?,
+    ) {
         val before = last
-        if (!changed && previous.exitId == exit && !switched && counters == null) return
-        if (!changed &&
-            !switched &&
-            before != null &&
-            counters != null &&
-            before.generation == generation &&
-            now - before.time < MIN_MS &&
-            counters.up >= before.up &&
-            counters.down >= before.down
-        ) {
-            return
-        }
+        val comparison = if (before != null && counters != null) Comparison(before, counters) else null
+        if (!changed && !switched && comparison?.tooSoon == true) return
         if (counters != null) last = counters
-        val dt = before?.let { now - it.time } ?: 0L
-        val measured = counters != null &&
-            before != null &&
-            before.generation == generation &&
-            dt in MIN_MS..MAX_MS &&
-            counters.up >= before.up &&
-            counters.down >= before.down
-        fun rate(total: Long?, old: Long?): Long? = if (!measured || total == null || old == null) {
-            null
-        } else if (total == old) {
-            0L
-        } else {
-            ((total - old) * 1000.0 / dt).toLong().coerceAtLeast(1L)
-        }
-        val interval = if (measured) {
-            Interval(dt, counters.up - before.up, counters.down - before.down)
-        } else {
-            null
-        }
-        val interruption = when {
-            before == null || counters == null || measured -> null
-            before.generation != generation -> Break.NEW_COUNTERS
-            counters.up < before.up || counters.down < before.down -> Break.RESET
-            dt > MAX_MS -> Break.PAUSE
-            else -> null
-        }
+        val interval = comparison?.interval
         append(
             Point(
-                now, status, exit, rate(up, before?.up), rate(down, before?.down), switched, changed,
-                interval, interruption, counters, exitName.takeIf { exit != null }
+                now, status, exit, interval?.rate(interval.uploaded), interval?.rate(interval.downloaded),
+                switched, changed, interval, comparison?.interruption, counters, exitName.takeIf { exit != null }
             )
         )
     }
+
+    private fun trackExit(status: VpnStatus, exit: String?): Boolean {
+        if (status == VpnStatus.OFF || status == VpnStatus.STOPPING) lastVerifiedExit = null
+        if (status != VpnStatus.ONLINE || exit == null) return false
+        val previous = lastVerifiedExit
+        lastVerifiedExit = exit
+        return previous != null && previous != exit
+    }
+
+    private fun reading(now: Long, up: Long?, down: Long?, generation: Long?, exit: String?): Counters? {
+        if (up == null || down == null || up < 0 || down < 0) return null
+        return Counters(now, up, down, generation, exit)
+    }
+
+    /** Counter replacement and reset take priority over sampling cadence. */
+    private class Comparison(before: Counters, after: Counters) {
+        private val elapsed = after.time - before.time
+        val interruption = when {
+            before.generation != after.generation -> Break.NEW_COUNTERS
+            after.up < before.up || after.down < before.down -> Break.RESET
+            elapsed > MAX_MS -> Break.PAUSE
+            else -> null
+        }
+        val tooSoon = interruption == null && elapsed < MIN_MS
+        val interval = if (interruption == null && !tooSoon) {
+            Interval(elapsed, after.up - before.up, after.down - before.down)
+        } else {
+            null
+        }
+    }
+
+    private fun Interval.rate(bytes: Long): Long = if (bytes == 0L) 0L else (bytes * 1000.0 / durationMs).toLong().coerceAtLeast(1L)
 
     private fun append(point: Point) {
         points.addLast(point)
@@ -196,8 +211,9 @@ class SessionTrail(private val clock: () -> Long = System::currentTimeMillis) {
             var down = 0L
             var measuredUntil = start
             for (point in points) {
-                val value = point.interval ?: continue
-                if (value.durationMs !in 1L..MAX_MS || point.timeMs - measuredUntil < value.durationMs) continue
+                val value = point.interval?.takeIf {
+                    it.durationMs in 1L..MAX_MS && point.timeMs - measuredUntil >= it.durationMs
+                } ?: continue
                 elapsed += value.durationMs
                 up += value.uploaded.coerceIn(0L, Long.MAX_VALUE - up)
                 down += value.downloaded.coerceIn(0L, Long.MAX_VALUE - down)

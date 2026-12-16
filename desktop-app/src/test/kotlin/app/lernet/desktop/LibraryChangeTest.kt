@@ -48,32 +48,37 @@ class LibraryChangeTest {
         try {
             val store = DesktopStore(dir)
             store.save(base.copy(mode = "PROXY"))
-            DesktopController(store, diagnosticCheck = { _, _ ->
-                checks.incrementAndGet()
-                entered.countDown()
-                check(reply.await(15, TimeUnit.SECONDS))
-                OutboundProbeResult(latencyMs = 42L)
-            }).use { controller ->
+            DesktopController(
+                store,
+                checks = WindowsLinkChecks(
+                    diagnosticCheck = { _, _ ->
+                        checks.incrementAndGet()
+                        entered.countDown()
+                        check(reply.await(15, TimeUnit.SECONDS))
+                        OutboundProbeResult(latencyMs = 42L)
+                    },
+                ),
+            ).use { controller ->
                 fun ask() = requireNotNull(
-                    controller.selection(
+                    controller.choices.selection(
                         controller.state.value.saved, "b", false, controller.tunnel.state.value
                     )
                 )
                 val old = ask()
-                assertTrue(controller.rename("b", "Изменение до запуска"))
-                controller.probeFull(old)
+                assertTrue(controller.library.rename("b", "Изменение до запуска"))
+                controller.probes.full(old)
                 assertTrue(controller.state.value.probes.isEmpty())
                 assertEquals(0, checks.get())
                 val approved = ask()
-                controller.probeFull(approved)
+                controller.probes.full(approved)
                 assertTrue(entered.await(15, TimeUnit.SECONDS))
-                controller.probeFull(approved)
-                assertTrue(controller.rename("b", "Изменение во время проверки"))
+                controller.probes.full(approved)
+                assertTrue(controller.library.rename("b", "Изменение во время проверки"))
                 reply.countDown()
                 val cancelled = withTimeout(15_000L) { controller.state.first { it.probes["b"]?.checking == false } }
                 assertNull(cancelled.probes.getValue("b").tunnelLatencyMs)
                 assertEquals(1, checks.get())
-                controller.probeFull(ask())
+                controller.probes.full(ask())
                 val completed = withTimeout(15_000L) { controller.state.first { it.probes["b"]?.diagnostic == true } }
                 assertEquals(42L, completed.probes.getValue("b").tunnelLatencyMs)
                 assertEquals(2, checks.get())
@@ -101,10 +106,10 @@ class LibraryChangeTest {
             DesktopController(store).use { controller ->
                 val saved = controller.state.value.saved
                 check(saved.profiles.none(EndpointProbe::isTcp))
-                controller.probe(listOf("a", "c"))
-                controller.delete(DesktopProfileRemoval(saved.profiles.single { it.id == "a" }, saved))
+                controller.probes.check(listOf("a", "c"))
+                controller.library.delete(DesktopProfileRemoval(saved.profiles.single { it.id == "a" }, saved))
                 assertEquals(setOf("c"), controller.state.value.probes.keys)
-                controller.undo(requireNotNull(controller.libraryUndo.value))
+                controller.library.undo(requireNotNull(controller.library.undoOffer.value))
                 assertTrue(controller.state.value.saved.profiles.any { it.id == "a" })
                 assertEquals(setOf("c"), controller.state.value.probes.keys)
             }
@@ -131,36 +136,36 @@ class LibraryChangeTest {
         store.save(base)
         val controller = DesktopController(store)
         try {
-            assertTrue(controller.dropProfile("b", "d", "right", false))
+            assertTrue(controller.library.dropProfile("b", "d", "right", false))
             assertEquals("a", store.load().selectedProfileId)
-            val first = requireNotNull(controller.libraryUndo.value)
+            val first = requireNotNull(controller.library.undoOffer.value)
             val moved = store.load()
             assertTrue(moved.groups.first().connection.countries.isEmpty())
             assertEquals("NL", moved.groups[1].connection.countries["b"])
-            assertFalse(controller.setGroup("b", "remote"))
-            assertFalse(controller.setGroup("sub", null))
-            assertFalse(controller.dropProfile("b", "gone", "left", true))
-            assertSame(first, controller.libraryUndo.value)
-            controller.renameGroup("right", "renamed")
-            controller.undo(first)
-            assertNull(controller.libraryUndo.value)
+            assertFalse(controller.library.setGroup("b", "remote"))
+            assertFalse(controller.library.setGroup("sub", null))
+            assertFalse(controller.library.dropProfile("b", "gone", "left", true))
+            assertSame(first, controller.library.undoOffer.value)
+            controller.library.renameGroup("right", "renamed")
+            controller.library.undo(first)
+            assertNull(controller.library.undoOffer.value)
             val restored = store.load()
             assertEquals("renamed", restored.groups[1].name)
             assertEquals("b", restored.selectedProfileId)
             assertEquals("NL", restored.groups.first().connection.countries["b"])
             assertEquals(base.profiles.map { it.id }, restored.profiles.map { it.id })
-            controller.delete(DesktopProfileRemoval(restored.profiles.single { it.id == "b" }, restored))
-            val deletion = requireNotNull(controller.libraryUndo.value)
-            controller.undo(first)
-            controller.dismissUndo(first)
-            assertSame(deletion, controller.libraryUndo.value)
+            controller.library.delete(DesktopProfileRemoval(restored.profiles.single { it.id == "b" }, restored))
+            val deletion = requireNotNull(controller.library.undoOffer.value)
+            controller.library.undo(first)
+            controller.library.dismissUndo(first)
+            assertSame(deletion, controller.library.undoOffer.value)
             assertFalse("b" in store.load().groups.first().connection.countries)
-            controller.select("c")
-            controller.undo(deletion)
+            controller.choices.select("c")
+            controller.library.undo(deletion)
             assertEquals("c", store.load().selectedProfileId)
             assertEquals("NL", store.load().groups.first().connection.countries["b"])
             assertEquals(base.profiles.map { it.id }, store.load().profiles.map { it.id })
-            controller.undo(deletion)
+            controller.library.undo(deletion)
             assertEquals(base.profiles.size, store.load().profiles.size)
         } finally {
             controller.close()

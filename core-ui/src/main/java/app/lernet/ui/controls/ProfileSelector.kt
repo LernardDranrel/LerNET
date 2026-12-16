@@ -1,10 +1,6 @@
 package app.lernet.ui.controls
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
@@ -31,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,24 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-private const val CASSETTE_ASPECT = 880f / 444f
+internal const val CASSETTE_ASPECT = 880f / 444f
 private const val FULL_LABEL_MINIMUM = 250f
 
 private data class CassetteLabel(
@@ -148,31 +137,41 @@ fun EmptyCassetteSlot(choose: () -> Unit, error: String? = null, cancelRead: (()
     }
 }
 
-/** Source identity drives the mechanism. Measurements only update the fixed display below it. */
+class CassetteSource(
+    val name: String,
+    val subtitle: String,
+    val sourceId: String = name,
+    val folder: Boolean = false,
+    val assignedCountry: String? = null,
+    val outboundJson: String? = null,
+    val labelKind: CassetteKind = if (folder) CassetteKind.FOLDER else CassetteKind.PROFILE,
+    val paperSubtitle: String = subtitle,
+)
+
+class CassetteControls(
+    val changeLabel: String,
+    val onChoose: (() -> Unit)?,
+    val buttonTitle: String = "Сменить",
+    val inspection: CassetteInspection? = null,
+    val chooseModifier: Modifier = Modifier,
+)
+
+class CassetteReading(
+    val latencyMs: Long? = null,
+    val activeExit: String? = null,
+    val verified: Boolean = false,
+    val latencyLabel: String = "До сервера",
+)
+
+private class CassetteTravel(
+    val label: CassetteLabel,
+    val still: Boolean,
+    val exchanging: Boolean,
+    val position: () -> Float,
+)
+
 @Composable
-fun ProfileSelector(
-    name: String,
-    subtitle: String,
-    changeLabel: String,
-    onChoose: (() -> Unit)?,
-    sourceId: String = name,
-    folder: Boolean = false,
-    latencyMs: Long? = null,
-    activeExit: String? = null,
-    verified: Boolean = false,
-    reducedMotion: Boolean = false,
-    modifier: Modifier = Modifier,
-    dropTarget: Boolean = false,
-    assignedCountry: String? = null,
-    outboundJson: String? = null,
-    labelKind: CassetteKind = if (folder) CassetteKind.FOLDER else CassetteKind.PROFILE,
-    buttonTitle: String = "Сменить",
-    inspection: CassetteInspection? = null,
-    chooseModifier: Modifier = Modifier,
-    latencyLabel: String = "До сервера",
-    paperSubtitle: String = subtitle,
-) {
-    val still = reducedMotion || LocalInstrumentMotionReduced.current
+private fun CassetteSource.rememberTravel(still: Boolean): CassetteTravel {
     val mark = if (labelKind == CassetteKind.PROFILE) profileCountry(name, assignedCountry, outboundJson) else null
     val target = CassetteLabel(sourceId, labelKind.legend, name, subtitle, mark, paperSubtitle)
     var seated by remember { mutableStateOf(target) }
@@ -196,9 +195,11 @@ fun ProfileSelector(
     }
     val exchanging = !still && (seated.id != target.id || travel.value > 0f)
     val label = if (still || seated.id == target.id) target else seated
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val choose = if (onChoose == null || inspection != null) {
+    return CassetteTravel(label, still, exchanging) { if (still) 0f else travel.value }
+}
+
+private fun CassetteControls.changeTarget(interaction: MutableInteractionSource): Modifier =
+    if (onChoose == null || inspection != null) {
         Modifier
     } else {
         Modifier.clip(InstrumentShapes.medium)
@@ -206,232 +207,201 @@ fun ProfileSelector(
             .clickable(interaction, indication = null, role = Role.Button, onClickLabel = changeLabel, onClick = onChoose)
             .testTag("home_profile_change")
     }
-    val openInspection = { inspection?.opened = ScrollState(0) }
-    val inspect = if (inspection == null) {
-        Modifier
-    } else {
-        Modifier
-            .pcbContextMenu(openInspection, "Сведения о кассете")
-            .clickable(role = Role.Button, onClickLabel = "Сведения о кассете", onClick = openInspection)
-            .testTag("home_profile_details")
-    }
+
+@Composable
+private fun CassetteInspection?.inspectionTarget(): Modifier {
+    if (this == null) return Modifier
+    val openInspection = { opened = ScrollState(0) }
+    return Modifier
+        .pcbContextMenu(openInspection, "Сведения о кассете")
+        .clickable(role = Role.Button, onClickLabel = "Сведения о кассете", onClick = openInspection)
+        .testTag("home_profile_details")
+}
+
+/** Source identity drives the mechanism. Measurements only update the fixed display below it. */
+@Composable
+fun ProfileSelector(
+    source: CassetteSource,
+    controls: CassetteControls,
+    modifier: Modifier = Modifier,
+    reading: CassetteReading = CassetteReading(),
+    reducedMotion: Boolean = false,
+    dropTarget: Boolean = false,
+) {
+    val travel = source.rememberTravel(reducedMotion || LocalInstrumentMotionReduced.current)
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val choose = controls.changeTarget(interaction)
+    val inspection = controls.inspection
     BoxWithConstraints(modifier.widthIn(max = 530.dp).fillMaxWidth().testTag("home_profile_line")) {
         val largeType = !printedDetailFits(maxWidth)
         // Reserve before the first live reading. A longer failover target must not
         // push the controls below the cassette while someone is pressing them.
-        val twoRows = maxWidth < 400.dp * LocalDensity.current.fontScale && (folder || name.length > 14)
+        val twoRows = maxWidth < 400.dp * LocalDensity.current.fontScale && (source.folder || source.name.length > 14)
         Column(
             Modifier.fillMaxWidth().then(choose)
                 .then(if (dropTarget || focused) Modifier.border(2.dp, LightGuide.phosphor, InstrumentShapes.medium) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(CASSETTE_ASPECT).clip(InstrumentShapes.medium).then(inspect)) {
-                val w = maxWidth
-                val h = maxHeight
-                PrintedPart("slot-base", Modifier.matchParentSize())
-                CassetteFace(
-                    label.kind, label.name, label.paper, label.mark,
-                    Modifier.matchParentSize().graphicsLayer {
-                        translationY = if (still) 0f else -size.height * ((travel.value - .27f) / .73f).coerceIn(0f, 1f)
-                    },
-                    verified = verified && !exchanging, reducedMotion = still, nameTag = "home_profile_name"
-                )
-                BayLatches(w, h) { if (still) 0f else (travel.value / .27f).coerceIn(0f, 1f) }
-            }
-            Box(Modifier.fillMaxWidth(.99f).padding(top = 2.dp)) {
-                Column {
-                    if (largeType) {
-                        Row(
-                            Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            label.mark?.let { FlagStamp(it, Modifier.size(16.dp, 12.dp)) }
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    label.name, Modifier.testTag("home_profile_name"), style = MaterialTheme.typography.titleSmall,
-                                    color = LightGuide.ink, maxLines = 3, overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    listOf(label.kind, label.detail).filter(String::isNotBlank).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                                )
-                            }
-                        }
-                    }
-                    val display: @Composable (Modifier) -> Unit = { width ->
-                        Row(
-                            width.testTag("source_telemetry").phosphorDisplay().height(IntrinsicSize.Min)
-                                .heightIn(min = 44.dp).padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Readout(latencyLabel, latencyMs?.takeUnless { exchanging }?.let { "$it мс" } ?: "—", Modifier.weight(1f))
-                            Spacer(Modifier.fillMaxHeight().width(1.dp).background(LightGuide.phosphor.copy(alpha = .22f)))
-                            Readout(
-                                "Выход", if (exchanging) "Смена…" else activeExit ?: "—", Modifier.weight(1.15f),
-                                lines = if (twoRows) 2 else 1
-                            )
-                        }
-                    }
-                    val eject: @Composable (Modifier) -> Unit = { bounds ->
-                        if (inspection != null && onChoose != null) {
-                            InstrumentAuxKey(
-                                onChoose,
-                                bounds.then(chooseModifier).heightIn(min = 44.dp)
-                                    .testTag("home_profile_change")
-                            ) {
-                                KeyIcon(KeyGlyph.Eject, Modifier.size(16.dp), description = changeLabel)
-                                Spacer(Modifier.width(5.dp))
-                                Text(buttonTitle)
-                            }
-                        } else if (onChoose != null) {
-                            LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, still, bounds, brass = true)
-                        }
-                    }
-                    if (largeType || onChoose == null) {
-                        display(Modifier.fillMaxWidth())
-                        eject(Modifier.fillMaxWidth().padding(top = 3.dp))
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            display(Modifier.weight(1f))
-                            eject(Modifier)
-                        }
-                    }
+            travel.Slot(reading.verified, inspection.inspectionTarget())
+            controls.Instruments(travel, reading, interaction, largeType, twoRows)
+        }
+    }
+    val opened = inspection?.opened
+    if (inspection != null && opened != null && !travel.exchanging) {
+        inspection.Details(opened, travel.label, source, reading.activeExit, controls.onChoose)
+    }
+}
+
+@Composable
+private fun CassetteTravel.Slot(verified: Boolean, inspect: Modifier) {
+    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(CASSETTE_ASPECT).clip(InstrumentShapes.medium).then(inspect)) {
+        val w = maxWidth
+        val h = maxHeight
+        PrintedPart("slot-base", Modifier.matchParentSize())
+        CassetteFace(
+            CassettePrint(label.kind, label.name, label.paper, label.mark),
+            Modifier.matchParentSize().graphicsLayer {
+                translationY = -size.height * ((position() - .27f) / .73f).coerceIn(0f, 1f)
+            },
+            verified = verified && !exchanging, reducedMotion = still, nameTag = "home_profile_name",
+        )
+        BayLatches(w, h) { (position() / .27f).coerceIn(0f, 1f) }
+    }
+}
+
+@Composable
+private fun CassetteControls.Instruments(
+    travel: CassetteTravel,
+    reading: CassetteReading,
+    interaction: MutableInteractionSource,
+    largeType: Boolean,
+    twoRows: Boolean,
+) {
+    Box(Modifier.fillMaxWidth(.99f).padding(top = 2.dp)) {
+        Column {
+            if (largeType) travel.label.AccessibleLabel()
+            if (largeType || onChoose == null) {
+                reading.Display(Modifier.fillMaxWidth(), travel.exchanging, twoRows)
+                Eject(Modifier.fillMaxWidth().padding(top = 3.dp), interaction, travel.still)
+            } else {
+                Row(
+                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    reading.Display(Modifier.weight(1f), travel.exchanging, twoRows)
+                    Eject(Modifier, interaction, travel.still)
                 }
             }
         }
     }
-    val opened = inspection?.opened
-    if (inspection != null && opened != null && !exchanging) {
-        InstrumentDialog(
-            onDismissRequest = { inspection.opened = null },
-            modifier = Modifier.testTag("cassette_inspection"),
-            title = { Text(label.name) },
-            confirmButton = { InstrumentAuxKey({ inspection.opened = null }, Modifier.testTag("cassette_close")) { Text("Закрыть") } },
-            scroll = opened, text = {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Column(
-                        Modifier.fillMaxWidth().phosphorDisplay().padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(inspection.status, color = LightGuide.phosphor)
-                        if (subtitle.isNotBlank()) {
-                            Text(
-                                listOf(label.kind, subtitle).joinToString(" · "),
-                                color = LightGuide.muted, style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                        if (folder) {
-                            Text(
-                                "В редакторе откроется «${inspection.configName}»",
-                                Modifier.testTag("cassette_edit_target"), color = LightGuide.ink
-                            )
-                        }
-                        if (activeExit != null) Text("Выход · $activeExit", color = LightGuide.ink)
-                    }
-                    listOf(
-                        "Плата маршрутов" to inspection.openRules, "Редактор конфига" to inspection.editProfile,
-                        "Сменить кассету" to onChoose
-                    ).forEach { (title, action) ->
-                        if (action != null) {
-                            InstrumentAuxKey({
-                                inspection.opened = null
-                                action()
-                            }, Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text(title) }
-                        }
-                    }
-                }
-            },
+}
+
+@Composable
+private fun CassetteLabel.AccessibleLabel() {
+    Row(
+        Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        mark?.let { FlagStamp(it, Modifier.size(16.dp, 12.dp)) }
+        Column(Modifier.weight(1f)) {
+            Text(
+                name, Modifier.testTag("home_profile_name"), style = MaterialTheme.typography.titleSmall,
+                color = LightGuide.ink, maxLines = 3, overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                listOf(kind, detail).filter(String::isNotBlank).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+            )
+        }
+    }
+}
+
+@Composable
+private fun CassetteReading.Display(width: Modifier, exchanging: Boolean, twoRows: Boolean) {
+    Row(
+        width.testTag("source_telemetry").phosphorDisplay().height(IntrinsicSize.Min)
+            .heightIn(min = 44.dp).padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Readout(latencyLabel, latencyMs?.takeUnless { exchanging }?.let { "$it мс" } ?: "—", Modifier.weight(1f))
+        Spacer(Modifier.fillMaxHeight().width(1.dp).background(LightGuide.phosphor.copy(alpha = .22f)))
+        Readout(
+            "Выход", if (exchanging) "Смена…" else activeExit ?: "—", Modifier.weight(1.15f),
+            lines = if (twoRows) 2 else 1
         )
     }
 }
 
-/** All cassette surfaces use the same print area and moving parts as the mounted source. */
 @Composable
-internal fun CassetteFace(
-    kind: String,
-    name: String,
-    detail: String,
-    mark: CountryMark? = null,
-    modifier: Modifier = Modifier,
-    verified: Boolean = false,
-    reducedMotion: Boolean = true,
-    nameTag: String? = null
-) {
-    BoxWithConstraints(modifier.fillMaxWidth().aspectRatio(CASSETTE_ASPECT)) {
-        val w = maxWidth
-        val h = maxHeight
-        val expandedText = !printedDetailFits(w)
-        val kindSize = (w.value * .025f).coerceIn(8f, 13f)
-        val nameSize = (w.value * .05f).coerceIn(12f, 32f)
-        val detailSize = (w.value * .028f).coerceIn(9f, 14f)
-        // The enlarged, accessible legend is outside the physical print area.
-        val outside = expandedText && nameTag != null
-        val printDensity = LocalDensity.current
-        PrintedPart("carrier", Modifier.matchParentSize())
-        // These bounds are in the native coordinate system of the Blender plate.
-        Column(
-            Modifier.offset(w * .167f, h * .287f).size(w * .385f, h * .361f)
-                .clip(RoundedCornerShape(2.dp)),
-            verticalArrangement = Arrangement.Center
+private fun CassetteControls.Eject(bounds: Modifier, interaction: MutableInteractionSource, still: Boolean) {
+    if (inspection != null && onChoose != null) {
+        InstrumentAuxKey(
+            onChoose,
+            bounds.then(chooseModifier).heightIn(min = 44.dp)
+                .testTag("home_profile_change")
         ) {
-            if (!expandedText && (kind.isNotBlank() || mark != null)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    mark?.let { FlagStamp(it, Modifier.size(13.dp, 9.dp)) }
-                    Text(
-                        kind.uppercase(), color = LightGuide.paperInk, fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace, fontSize = kindSize.sp, lineHeight = (kindSize + 2f).sp, maxLines = 1
-                    )
-                }
-            }
-            val plate = when {
-                outside -> Modifier.clearAndSetSemantics {}
-                nameTag != null -> Modifier.testTag(nameTag)
-                else -> Modifier
-            }
-            val signature = MaterialTheme.typography.bodyMedium.copy(
-                fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic,
-                fontWeight = FontWeight.Bold, color = Color(0xff232723),
-                fontSize = with(printDensity) { nameSize.dp.toSp() },
-                lineHeight = with(printDensity) { (nameSize + 3f).dp.toSp() }
-            )
-            val full = rememberTextMeasurer()
-                .measure(name.take(96), style = signature, softWrap = false, maxLines = 1).size.width
-            val split = full > with(printDensity) { (w * .385f).roundToPx() }
-            val scale = printDensity.fontScale
-            val header = if (expandedText || kind.isBlank() && mark == null) 0f else (kindSize + 2f) * scale
-            val footer = if (expandedText || detail.isBlank()) 0f else (detailSize + 2f) * scale + h.value * .036f + 1f
-            val pitch = ((h.value * .361f - header - footer - 1f) / 2f).coerceIn(11.5f, nameSize + 3f)
-            val writing = if (!split) {
-                signature
-            } else {
-                signature.copy(
-                    fontSize = with(printDensity) { (pitch - 1.5f).dp.toSp() },
-                    lineHeight = with(printDensity) { pitch.dp.toSp() }
-                )
-            }
-            Text(
-                name, Modifier.fillMaxWidth().weight(1f, fill = false).then(plate), style = writing,
-                maxLines = if (split) 2 else 1, overflow = TextOverflow.Ellipsis
-            )
-            if (!expandedText && detail.isNotBlank()) {
-                Spacer(Modifier.fillMaxWidth().padding(vertical = h * .018f).height(1.dp).background(Color(0x66493619)))
-                Text(
-                    detail, color = LightGuide.paperInk, fontSize = detailSize.sp, lineHeight = (detailSize + 2f).sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-            }
+            KeyIcon(KeyGlyph.Eject, Modifier.size(16.dp), description = changeLabel)
+            Spacer(Modifier.width(5.dp))
+            Text(buttonTitle)
         }
-        val reel = w * .0912f
-        CassetteReel(verified, reducedMotion, 0f, Modifier.offset(w * .669f - reel / 2, h * .46f - reel / 2).size(reel))
-        CassetteReel(verified, reducedMotion, 60f, Modifier.offset(w * .7795f - reel / 2, h * .46f - reel / 2).size(reel))
+    } else if (onChoose != null) {
+        LinkedKeyFace(buttonTitle, KeyGlyph.Eject, interaction, still, bounds, brass = true)
     }
 }
 
 @Composable
-private fun printedDetailFits(width: Dp): Boolean {
+private fun CassetteInspection.Details(
+    scroll: ScrollState,
+    label: CassetteLabel,
+    source: CassetteSource,
+    activeExit: String?,
+    onChoose: (() -> Unit)?,
+) {
+    InstrumentDialog(
+        onDismissRequest = { opened = null },
+        layout = DialogLayout(modifier = Modifier.testTag("cassette_inspection")),
+        title = { Text(label.name) },
+        confirmButton = { InstrumentAuxKey({ opened = null }, Modifier.testTag("cassette_close")) { Text("Закрыть") } },
+        scroll = scroll, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().phosphorDisplay().padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(status, color = LightGuide.phosphor)
+                    if (source.subtitle.isNotBlank()) {
+                        Text(
+                            listOf(label.kind, source.subtitle).joinToString(" · "),
+                            color = LightGuide.muted, style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    if (source.folder) {
+                        Text(
+                            "В редакторе откроется «$configName»",
+                            Modifier.testTag("cassette_edit_target"), color = LightGuide.ink
+                        )
+                    }
+                    if (activeExit != null) Text("Выход · $activeExit", color = LightGuide.ink)
+                }
+                listOf(
+                    "Плата маршрутов" to openRules, "Редактор конфига" to editProfile,
+                    "Сменить кассету" to onChoose
+                ).forEach { (title, action) ->
+                    if (action != null) {
+                        InstrumentAuxKey({
+                            opened = null
+                            action()
+                        }, Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text(title) }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+internal fun printedDetailFits(width: Dp): Boolean {
     val fontScale = LocalDensity.current.fontScale
     return fontScale <= 1.2f && width.value / fontScale >= FULL_LABEL_MINIMUM
 }
@@ -448,7 +418,7 @@ private fun Readout(caption: String, value: String, modifier: Modifier, lines: I
 }
 
 @Composable
-private fun PrintedPart(name: String, modifier: Modifier) {
+internal fun PrintedPart(name: String, modifier: Modifier) {
     Image(instrumentPlate(name), contentDescription = null, modifier = modifier, contentScale = ContentScale.FillBounds)
 }
 
@@ -463,17 +433,4 @@ private fun BayLatches(width: Dp, height: Dp, opened: () -> Float) {
                 }
         )
     }
-}
-
-@Composable
-private fun CassetteReel(verified: Boolean, reducedMotion: Boolean, start: Float, modifier: Modifier) {
-    val angle = if (verified && !reducedMotion) {
-        val motion = rememberInfiniteTransition(label = "source-reel")
-        val distance = if (start == 0f) 360f else -360f
-        val period = if (start == 0f) 4200 else 3700
-        motion.animateFloat(0f, distance, infiniteRepeatable(tween(period, easing = LinearEasing)), label = "rotation")
-    } else {
-        null
-    }
-    PrintedPart("reel", modifier.graphicsLayer { rotationZ = start + (angle?.value ?: 0f) })
 }

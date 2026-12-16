@@ -68,6 +68,10 @@ object ShareLinkParser {
             ?: return fail("link", "Ссылку vmess:// не удалось прочитать: внутри не Base64")
         val obj = runCatching { json.parseToJsonElement(decoded).jsonObject }.getOrNull()
             ?: return fail("link", "Ссылку vmess:// не удалось прочитать: внутри не JSON")
+        return vmessJson(obj)
+    }
+
+    private fun vmessJson(obj: JsonObject): ImportResult {
         fun field(name: String): String = obj[name]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val host = field("add")
         val uuid = field("id")
@@ -127,10 +131,16 @@ object ShareLinkParser {
 
     // ---- trojan ----
 
-    private fun parseTrojan(link: String): ImportResult {
-        val parts = LinkParts.of(link) ?: return fail("link", "Ссылка не является допустимым адресом")
-        if (parts.user.isEmpty()) return fail("password", "В ссылке нет пароля")
+    private fun parsePasswordLink(link: String, multiPort: Boolean, draft: (LinkParts, Int) -> ImportResult): ImportResult {
+        val parts = LinkParts.of(link, multiPort) ?: return fail("link", "Ссылка не является допустимым адресом")
+        if (parts.rawUser.isEmpty()) return fail("password", "В ссылке нет пароля")
         val port = parts.port ?: return fail("port", "В ссылке неверный порт")
+        return draft(parts, port)
+    }
+
+    private fun parseTrojan(link: String): ImportResult = parsePasswordLink(link, multiPort = false, ::trojanDraft)
+
+    private fun trojanDraft(parts: LinkParts, port: Int): ImportResult {
         val params = parts.query.toMutableMap()
         if (params["sni"].isNullOrBlank() && !params["peer"].isNullOrBlank()) params["sni"] = params.getValue("peer")
         val outbound = buildJsonObject {
@@ -157,42 +167,36 @@ object ShareLinkParser {
     )
 
     private fun parseShadowsocks(link: String): ImportResult {
-        val withoutName = link.substringBefore('#')
         val name = link.substringAfter('#', "").let(::decode).trim()
-        val body = withoutName.substringAfter("://")
-        // Legacy form: ss://base64(method:password@host:port)
-        val expanded = if ('@' !in body.substringBefore('?')) {
-            val decoded = decodeBase64(body.substringBefore('?').substringBefore('/'))
-                ?: return fail("link", "Ссылку ss:// не удалось прочитать")
-            "ss://" + decoded + body.substringAfter('?', "").let { if (it.isEmpty()) "" else "?$it" }
-        } else {
-            withoutName
-        }
+        val expanded = expandShadowsocks(link.substringBefore('#')) ?: return fail("link", "Ссылку ss:// не удалось прочитать")
         val parts = LinkParts.of(expanded) ?: return fail("link", "Ссылка не является допустимым адресом")
         val port = parts.port ?: return fail("port", "В ссылке неверный порт")
+        return shadowsocksDraft(name, parts, port)
+    }
+
+    // Legacy links encode the entire authority in Base64, including the host and port.
+    private fun expandShadowsocks(withoutName: String): String? {
+        val body = withoutName.substringAfter("://")
+        if ('@' in body.substringBefore('?')) return withoutName
+        val authority = decodeBase64(body.substringBefore('?').substringBefore('/')) ?: return null
+        val query = body.substringAfter('?', "")
+        return if (query.isEmpty()) "ss://$authority" else "ss://$authority?$query"
+    }
+
+    private fun shadowsocksDraft(name: String, parts: LinkParts, port: Int): ImportResult {
         // SIP002: the user part is base64url(method:password), or percent-encoded method:password (2022 methods).
-        val rawUser = parts.rawUser
-        val credentials = decode(rawUser).takeIf { it.contains(':') } ?: decodeBase64(decode(rawUser))
+        val user = parts.user
+        val credentials = user.takeIf { ':' in it } ?: decodeBase64(user)
             ?: return fail("password", "В ссылке не удалось прочитать метод и пароль")
         val method = credentials.substringBefore(':').trim().lowercase()
         val password = credentials.substringAfter(':', "")
-        if (method.isEmpty() || password.isEmpty() && method !in setOf("none", "plain")) {
-            return fail("password", "В ссылке нет метода шифрования или пароля")
+        val issue = when {
+            method.isEmpty() || password.isEmpty() && method !in setOf("none", "plain") ->
+                fail("password", "В ссылке нет метода шифрования или пароля")
+            method !in SS_METHODS -> fail("method", "Метод шифрования «$method» не поддерживается")
+            else -> null
         }
-        if (method !in SS_METHODS) return fail("method", "Метод шифрования «$method» не поддерживается")
-        val plugin = parts.query["plugin"].orEmpty()
-        val (pluginName, pluginOpts) = when {
-            plugin.isBlank() -> null to null
-            else -> {
-                val name0 = plugin.substringBefore(';').trim()
-                val opts = plugin.substringAfter(';', "")
-                when (name0) {
-                    "obfs-local", "simple-obfs" -> "obfs-local" to opts
-                    "v2ray-plugin" -> "v2ray-plugin" to opts
-                    else -> return fail("plugin", "Дополнение «$name0» для Shadowsocks не поддерживается")
-                }
-            }
-        }
+        if (issue != null) return issue
         val outbound = buildJsonObject {
             put("type", "shadowsocks")
             put("tag", "proxy")
@@ -200,18 +204,28 @@ object ShareLinkParser {
             put("server_port", port)
             put("method", if (method == "plain") "none" else method)
             put("password", password)
-            pluginName?.let { put("plugin", it) }
-            pluginOpts?.takeIf { it.isNotBlank() }?.let { put("plugin_opts", it) }
+            putPlugin(parts.query["plugin"].orEmpty())?.let { return fail("plugin", it) }
         }
         return success(name.ifEmpty { parts.host }, "shadowsocks", outbound)
     }
 
+    private fun JsonObjectBuilder.putPlugin(plugin: String): String? {
+        if (plugin.isBlank()) return null
+        val name = plugin.substringBefore(';').trim()
+        when (name) {
+            "obfs-local", "simple-obfs" -> put("plugin", "obfs-local")
+            "v2ray-plugin" -> put("plugin", name)
+            else -> return "Дополнение «$name» для Shadowsocks не поддерживается"
+        }
+        plugin.substringAfter(';', "").takeIf { it.isNotBlank() }?.let { put("plugin_opts", it) }
+        return null
+    }
+
     // ---- hysteria2 ----
 
-    private fun parseHysteria2(link: String): ImportResult {
-        val parts = LinkParts.of(link, multiPort = true) ?: return fail("link", "Ссылка не является допустимым адресом")
-        if (parts.rawUser.isEmpty()) return fail("password", "В ссылке нет пароля")
-        val port = parts.port ?: return fail("port", "В ссылке неверный порт")
+    private fun parseHysteria2(link: String): ImportResult = parsePasswordLink(link, multiPort = true, ::hysteria2Draft)
+
+    private fun hysteria2Draft(parts: LinkParts, port: Int): ImportResult {
         val q = parts.query
         val insecure = truthy(q["insecure"])
         val certificate = q["pinsha256"]?.let {
@@ -320,18 +334,7 @@ object ShareLinkParser {
                 val header = q["headertype"].orEmpty().lowercase()
                 if (header.isNotEmpty() && header != "none") return "Маскировка TCP «$header» не поддерживается"
             }
-            "ws", "websocket" -> builder.putJsonObject("transport") {
-                put("type", "ws")
-                val rawPath = q["path"].orEmpty().ifBlank { "/" }
-                val early = Regex("[?&]ed=(\\d+)").find(rawPath)?.groupValues?.get(1)?.toIntOrNull()
-                val path = if (early != null) rawPath.replace(Regex("[?&]ed=\\d+"), "").ifBlank { "/" } else rawPath
-                put("path", path)
-                if (early != null) {
-                    put("max_early_data", early)
-                    put("early_data_header_name", "Sec-WebSocket-Protocol")
-                }
-                q["host"]?.takeIf { it.isNotBlank() }?.let { host -> putJsonObject("headers") { put("Host", host) } }
-            }
+            "ws", "websocket" -> builder.putWebSocket(q)
             "grpc" -> builder.putJsonObject("transport") {
                 put("type", "grpc")
                 put("service_name", q["servicename"].orEmpty())
@@ -355,6 +358,21 @@ object ShareLinkParser {
             else -> return "Транспорт «$type» не поддерживается"
         }
         return null
+    }
+
+    private fun JsonObjectBuilder.putWebSocket(q: Map<String, String>) {
+        putJsonObject("transport") {
+            put("type", "ws")
+            val rawPath = q["path"].orEmpty().ifBlank { "/" }
+            val early = Regex("[?&]ed=(\\d+)").find(rawPath)?.groupValues?.get(1)?.toIntOrNull()
+            val path = if (early != null) rawPath.replace(Regex("[?&]ed=\\d+"), "").ifBlank { "/" } else rawPath
+            put("path", path)
+            if (early != null) {
+                put("max_early_data", early)
+                put("early_data_header_name", "Sec-WebSocket-Protocol")
+            }
+            q["host"]?.takeIf { it.isNotBlank() }?.let { host -> putJsonObject("headers") { put("Host", host) } }
+        }
     }
 
     private fun alpnOf(raw: String): JsonArray? =

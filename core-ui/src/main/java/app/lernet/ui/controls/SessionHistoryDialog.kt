@@ -59,11 +59,7 @@ private fun VpnStatus.historyInk() = when (tone) {
 
 private fun Point.description() = when (status) {
     VpnStatus.WAITING_NETWORK -> "Устройство потеряло сеть. LerNET ждёт её возвращения. Конфиг по этому признаку не отбраковывается."
-    VpnStatus.ONLINE -> if (changedExit) {
-        "Подтверждён ответ через другой выход."
-    } else {
-        "Получен ответ через туннель. Нулевая скорость может означать, что приложения ничего не передавали."
-    }
+    VpnStatus.ONLINE -> onlineDescription()
     VpnStatus.CHECKING -> "Ядро запущено. Дожидаемся ответа через выбранный выход."
     VpnStatus.RETRYING -> "Первая проверка осталась без ответа. Пока рано делать вывод о причине."
     VpnStatus.NO_REPLY -> "Ответ через туннель не подтверждён. Проверьте доступность исходной сети и других выходов."
@@ -96,33 +92,10 @@ fun SessionHistoryDialog(
     var index by remember(slice) { mutableIntStateOf(slice.lastIndex) }
     var confirming by remember { mutableStateOf(false) }
     if (confirming) {
-        val decision = rememberDialogDecision(trail)
-        val cancel = decision.once { confirming = false }
-        key(decision) {
-            InstrumentDialog(
-                cancel, title = { Text("Очистить историю связи?") },
-                scroll = rememberScrollState(), text = { Text("Исчезнут точки графика и события на нём. Журнал запросов сохранится.") },
-                dismissButton = { InstrumentAuxKey(cancel, Modifier.testTag("session_clear_cancel")) { Text("Отмена") } },
-                confirmButton = {
-                    InstrumentCommand(
-                        decision.once {
-                            trail.clear()
-                            close()
-                        },
-                        Modifier.testTag("session_clear_yes")
-                    ) { Text("Очистить") }
-                }
-            )
-        }
+        ClearSessionHistory(trail, { confirming = false }, close)
         return
     }
     val selected = slice.getOrNull(index)
-    val events = remember(slice) {
-        slice.indices.filter { slice[it].changedState || slice[it].changedExit || slice[it].interruption != null }
-    }
-    val measured = remember(slice) { SessionTrail.measured(slice) }
-    val earlier = events.lastOrNull { it < index }
-    val later = events.firstOrNull { it > index }
     InstrumentDialog(
         close, title = { Text("История связи") }, scroll = rememberScrollState(), text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -130,123 +103,12 @@ fun SessionHistoryDialog(
                     Text("Пока нет измерений. Они появятся при подключении.")
                 } else {
                     InstrumentTabs(listOf(1, 5, 30), minutes, { it.toString() + " мин" }, { minutes = it })
-                    Column(Modifier.fillMaxWidth().phosphorDisplay().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            InstrumentLamp(selected.status.historyInk())
-                            Text(
-                                selected.status.text, Modifier.weight(1f).testTag("session_status"),
-                                color = selected.status.historyInk(), style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(selected.timeLabel(), color = LightGuide.phosphor, style = MaterialTheme.typography.labelLarge)
-                        }
-                        HistoryChart(slice, index) { index = it }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(slice.first().timeLabel(), style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
-                            Text(slice.last().timeLabel(), style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("↑ " + speed(selected.upBps), Modifier.weight(1f), color = sendingInk)
-                            Text("↓ " + speed(selected.downBps), Modifier.weight(1f), color = receivingInk)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        InstrumentAuxKey(
-                            { earlier?.let { index = it } }, Modifier.weight(1f).testTag("session_previous"),
-                            enabled = earlier != null
-                        ) { Text("‹ Событие") }
-                        InstrumentAuxKey(
-                            { later?.let { index = it } }, Modifier.weight(1f).testTag("session_next"),
-                            enabled = later != null
-                        ) { Text("Событие ›") }
-                    }
-                    if (selected.exitId != null) {
-                        val end = frozen.size - slice.size + index
-                        val previous = if (selected.changedExit) {
-                            frozen.subList(0, end).asReversed().asSequence()
-                                .takeWhile { it.status != VpnStatus.OFF }
-                                .firstOrNull { it.status == VpnStatus.ONLINE && it.exitId != null }?.exitName?.text
-                        } else {
-                            null
-                        }
-                        val title = if (selected.changedExit) {
-                            "Смена выхода · " + (previous?.let { it + " → " } ?: "")
-                        } else {
-                            "Выход · "
-                        }
-                        Text(
-                            title + (selected.exitName?.text ?: "Название не записано"),
-                            Modifier.testTag("session_exit"), fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Text(
-                        when (selected.interruption) {
-                            SessionTrail.Break.NEW_COUNTERS -> "Ядро запустилось заново. Для скорости нужны два показания нового запуска."
-                            SessionTrail.Break.RESET -> "Счётчик уменьшился. Скорость появится со следующей парой измерений."
-                            SessionTrail.Break.PAUSE ->
-                                "Между показаниями прошло больше шести секунд. Скорость в этом промежутке неизвестна."
-                            SessionTrail.Break.UNAVAILABLE -> "Нет показаний ядра. Следующий замер начнётся с новой пары счётчиков."
-                            SessionTrail.Break.NETWORK -> "Исходная сеть изменилась. Показания разных сетей считаются отдельно."
-                            null -> selected.description()
-                        },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    if (selected.status !in listOf(VpnStatus.OFF, VpnStatus.ONLINE)) {
-                        val moment = frozen.size - slice.size + index
-                        val duration = remember(frozen, moment) {
-                            val begin = (moment downTo 0).firstOrNull { frozen[it].changedState }
-                            val end = (moment + 1..frozen.lastIndex).firstOrNull { frozen[it].changedState }
-                            if (begin == null || end == null) null else (frozen[end].timeMs - frozen[begin].timeMs) / 1000
-                        }
-                        if (duration != null && duration > 0) {
-                            Text(
-                                "Состояние длилось · " +
-                                    (if (duration < 60) "" else (duration / 60).toString() + " мин ") + (duration % 60) + " с",
-                                Modifier.testTag("session_duration"), style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-                    val outages = remember(slice) { slice.count { it.changedState && it.status == VpnStatus.WAITING_NETWORK } }
-                    val switches = remember(slice) { slice.count { it.changedExit } }
-                    Text(
-                        "Потери сети · " + outages + "     Смены выхода · " + switches, color = LightGuide.phosphor,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    if (measured != null) {
-                        val span = slice.last().timeMs - slice.first().timeMs
-                        Text(
-                            "По счётчикам за " + durationLabel(measured.durationMs) +
-                                (if (span > measured.durationMs) " из " + durationLabel(span) else "") +
-                                "\n↑ " + TrafficUnits.bytes(measured.uploaded) + "   ↓ " + TrafficUnits.bytes(measured.downloaded),
-                            Modifier.testTag("session_totals"), style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    PrintedDivider()
-                    Text(
-                        HISTORY_CHART_GUIDE,
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                    Text(
-                        "Снимок на " + frozen.last().timeLabel() +
-                            ". В памяти хранится до 30 минут и до 1 800 точек. Адреса сайтов в график не попадают.",
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                    if (openNear != null) {
-                        InstrumentJackRow(
-                            "Журнал запросов", "Начало в пределах 30 с от " + selected.timeLabel(), "",
-                            {
-                                close()
-                                openNear(selected.timeMs)
-                            }, Modifier.testTag("session_journal")
-                        )
-                    } else if (openJournal != null) {
-                        InstrumentJackRow(
-                            "Журнал запросов", "Посмотреть отдельные соединения", "",
-                            {
-                                close()
-                                openJournal()
-                            }, Modifier.testTag("session_journal")
-                        )
-                    }
+                    HistoryTimeline(slice, index) { index = it }
+                    val moment = frozen.size - slice.size + index
+                    HistoryExit(frozen, moment)
+                    HistoryEvent(frozen, moment)
+                    HistoryTotals(slice)
+                    HistoryJournalLink(selected, openNear, openJournal, close)
                     InstrumentAuxKey({
                         confirming = true
                     }, Modifier.fillMaxWidth().testTag("session_clear")) { Text("Очистить историю связи") }
@@ -327,4 +189,176 @@ private fun HistoryChart(points: List<Point>, index: Int, select: (Int) -> Unit)
         drawLine(Color(0x40ffe6a8), Offset(head, 0f), Offset(head, h), 9 * px)
         drawLine(Color(0xffffe6a8), Offset(head, 0f), Offset(head, h), 1.5f * px)
     }
+}
+
+@Composable
+private fun ClearSessionHistory(trail: SessionTrail, dismiss: () -> Unit, close: () -> Unit) {
+    val decision = rememberDialogDecision(trail)
+    val cancel = decision.once { dismiss() }
+    key(decision) {
+        InstrumentDialog(
+            cancel, title = { Text("Очистить историю связи?") },
+            scroll = rememberScrollState(), text = { Text("Исчезнут точки графика и события на нём. Журнал запросов сохранится.") },
+            dismissButton = { InstrumentAuxKey(cancel, Modifier.testTag("session_clear_cancel")) { Text("Отмена") } },
+            confirmButton = {
+                InstrumentCommand(
+                    decision.once {
+                        trail.clear()
+                        close()
+                    },
+                    Modifier.testTag("session_clear_yes")
+                ) { Text("Очистить") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HistoryTimeline(slice: List<Point>, index: Int, select: (Int) -> Unit) {
+    val selected = slice[index]
+    val events = remember(slice) {
+        slice.indices.filter { slice[it].changedState || slice[it].changedExit || slice[it].interruption != null }
+    }
+    val earlier = events.lastOrNull { it < index }
+    val later = events.firstOrNull { it > index }
+    Column(Modifier.fillMaxWidth().phosphorDisplay().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            InstrumentLamp(selected.status.historyInk())
+            Text(
+                selected.status.text, Modifier.weight(1f).testTag("session_status"),
+                color = selected.status.historyInk(), style = MaterialTheme.typography.titleSmall
+            )
+            Text(selected.timeLabel(), color = LightGuide.phosphor, style = MaterialTheme.typography.labelLarge)
+        }
+        HistoryChart(slice, index, select)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(slice.first().timeLabel(), style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+            Text(slice.last().timeLabel(), style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("↑ " + speed(selected.upBps), Modifier.weight(1f), color = sendingInk)
+            Text("↓ " + speed(selected.downBps), Modifier.weight(1f), color = receivingInk)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        InstrumentAuxKey(
+            { earlier?.let(select) }, Modifier.weight(1f).testTag("session_previous"),
+            enabled = earlier != null
+        ) { Text("‹ Событие") }
+        InstrumentAuxKey(
+            { later?.let(select) }, Modifier.weight(1f).testTag("session_next"),
+            enabled = later != null
+        ) { Text("Событие ›") }
+    }
+}
+
+@Composable
+private fun HistoryExit(frozen: List<Point>, moment: Int) {
+    val selected = frozen[moment]
+    if (selected.exitId != null) {
+        val previous = if (selected.changedExit) {
+            frozen.subList(0, moment).asReversed().asSequence()
+                .takeWhile { it.status != VpnStatus.OFF }
+                .firstOrNull { it.status == VpnStatus.ONLINE && it.exitId != null }?.exitName?.text
+        } else {
+            null
+        }
+        val title = if (selected.changedExit) {
+            "Смена выхода · " + (previous?.let { it + " → " } ?: "")
+        } else {
+            "Выход · "
+        }
+        Text(
+            title + (selected.exitName?.text ?: "Название не записано"),
+            Modifier.testTag("session_exit"), fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun HistoryEvent(frozen: List<Point>, moment: Int) {
+    val selected = frozen[moment]
+    Text(
+        when (selected.interruption) {
+            SessionTrail.Break.NEW_COUNTERS -> "Ядро запустилось заново. Для скорости нужны два показания нового запуска."
+            SessionTrail.Break.RESET -> "Счётчик уменьшился. Скорость появится со следующей парой измерений."
+            SessionTrail.Break.PAUSE ->
+                "Между показаниями прошло больше шести секунд. Скорость в этом промежутке неизвестна."
+            SessionTrail.Break.UNAVAILABLE -> "Нет показаний ядра. Следующий замер начнётся с новой пары счётчиков."
+            SessionTrail.Break.NETWORK -> "Исходная сеть изменилась. Показания разных сетей считаются отдельно."
+            null -> selected.description()
+        },
+        style = MaterialTheme.typography.bodyMedium
+    )
+    if (selected.status !in listOf(VpnStatus.OFF, VpnStatus.ONLINE)) {
+        val duration = remember(frozen, moment) {
+            val begin = (moment downTo 0).firstOrNull { frozen[it].changedState }
+            val end = (moment + 1..frozen.lastIndex).firstOrNull { frozen[it].changedState }
+            if (begin == null || end == null) null else (frozen[end].timeMs - frozen[begin].timeMs) / 1000
+        }
+        if (duration != null && duration > 0) {
+            Text(
+                "Состояние длилось · " +
+                    (if (duration < 60) "" else (duration / 60).toString() + " мин ") + (duration % 60) + " с",
+                Modifier.testTag("session_duration"), style = MaterialTheme.typography.labelLarge
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryTotals(slice: List<Point>) {
+    val measured = remember(slice) { SessionTrail.measured(slice) }
+    val outages = remember(slice) { slice.count { it.changedState && it.status == VpnStatus.WAITING_NETWORK } }
+    val switches = remember(slice) { slice.count { it.changedExit } }
+    Text(
+        "Потери сети · " + outages + "     Смены выхода · " + switches, color = LightGuide.phosphor,
+        style = MaterialTheme.typography.labelLarge
+    )
+    if (measured != null) {
+        val span = slice.last().timeMs - slice.first().timeMs
+        Text(
+            "По счётчикам за " + durationLabel(measured.durationMs) +
+                (if (span > measured.durationMs) " из " + durationLabel(span) else "") +
+                "\n↑ " + TrafficUnits.bytes(measured.uploaded) + "   ↓ " + TrafficUnits.bytes(measured.downloaded),
+            Modifier.testTag("session_totals"), style = MaterialTheme.typography.bodyMedium
+        )
+    }
+    PrintedDivider()
+    Text(
+        HISTORY_CHART_GUIDE,
+        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+    )
+    Text(
+        "Снимок на " + slice.last().timeLabel() +
+            ". В памяти хранится до 30 минут и до 1 800 точек. Адреса сайтов в график не попадают.",
+        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+    )
+}
+
+@Composable
+private fun HistoryJournalLink(selected: Point, openNear: ((Long) -> Unit)?, openJournal: (() -> Unit)?, close: () -> Unit) {
+    if (openNear != null) {
+        InstrumentJackRow(
+            "Журнал запросов", "Начало в пределах 30 с от " + selected.timeLabel(), "",
+            {
+                close()
+                openNear(selected.timeMs)
+            }, Modifier.testTag("session_journal")
+        )
+    } else if (openJournal != null) {
+        InstrumentJackRow(
+            "Журнал запросов", "Посмотреть отдельные соединения", "",
+            {
+                close()
+                openJournal()
+            }, Modifier.testTag("session_journal")
+        )
+    }
+}
+
+private fun Point.onlineDescription() = if (changedExit) {
+    "Подтверждён ответ через другой выход."
+} else {
+    "Получен ответ через туннель. Нулевая скорость может означать, что приложения ничего не передавали."
 }

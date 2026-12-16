@@ -41,25 +41,38 @@ fun DirectDnsEditor(server: String, onChange: (String) -> Unit) {
         Box(Modifier.fillMaxWidth().heightIn(min = 90.dp), contentAlignment = Alignment.CenterStart) {
             if (asText) {
                 InstrumentField(
-                    draft, { draft = it.trim() },
+                    draft,
+                    { draft = it.trim() },
                     Modifier.fillMaxWidth().testTag("settings_dns_address")
                         .semantics { contentDescription = SettingsWords.DIRECT_DNS },
-                    singleLine = true, isError = error != null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    supportingText = error?.let { { Text(it) } }
+                    input = FieldInput(
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        singleLine = true,
+                    ),
+                    feedback = FieldFeedback(isError = error != null, supportingText = error?.let { { Text(it) } }),
                 )
             } else {
                 DnsIpv4Field(
-                    draft, { draft = it }, enabled = true, label = null, maxRackWidth = 480.dp,
-                    showGestureHint = false, fieldError = error
+                    draft,
+                    { draft = it },
+                    enabled = true,
+                    options = Ipv4FieldOptions(
+                        label = null,
+                        fieldError = error,
+                        maxRackWidth = 480.dp,
+                        showGestureHint = false,
+                    ),
                 )
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("IPv4", Modifier.weight(1f), color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
             InstrumentToggleRow(
-                asText, { asText = it }, Modifier.testTag("settings_dns_text_mode"),
-                role = Role.Checkbox, gap = 6.dp
+                asText,
+                { asText = it },
+                Modifier.testTag("settings_dns_text_mode"),
+                role = Role.Checkbox,
+                layout = ToggleLayout(gap = 6.dp),
             ) {
                 Text("Ввести строкой", color = LightGuide.accent, style = MaterialTheme.typography.labelLarge)
             }

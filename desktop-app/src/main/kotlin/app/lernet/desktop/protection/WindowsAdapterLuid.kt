@@ -1,17 +1,12 @@
 package app.lernet.desktop.protection
 
-import com.sun.jna.Native
+import app.lernet.desktop.win32.IpHelper
 import com.sun.jna.WString
 import com.sun.jna.ptr.LongByReference
-import com.sun.jna.win32.StdCallLibrary
 
 /** Reads the current LUID of a network adapter by its Windows alias. Read-only. */
 internal object WindowsAdapterLuid {
-    private interface IpHelper : StdCallLibrary {
-        fun ConvertInterfaceAliasToLuid(alias: WString, luid: LongByReference): Int
-    }
-
-    private val api: IpHelper by lazy { Native.load("iphlpapi", IpHelper::class.java) }
+    private val api: IpHelper get() = IpHelper.INSTANCE
 
     fun byAlias(alias: String): Long? {
         val luid = LongByReference()

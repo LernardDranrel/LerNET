@@ -2,9 +2,9 @@ package app.lernet.review
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
-import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.model.FolderBoost
 import app.lernet.config.model.FolderConnection
+import app.lernet.config.model.NormalizedOutbound
 import app.lernet.engine.boost.BoostAccess
 import app.lernet.engine.boost.BoostAutoPlan
 import app.lernet.engine.boost.BoostCandidate
@@ -20,6 +20,8 @@ import app.lernet.engine.policy.VpnStatus
 import app.lernet.ui.controls.BoostSession
 import app.lernet.ui.controls.FolderConnectionDialog
 import app.lernet.ui.controls.FolderPage
+import app.lernet.ui.controls.FolderSession
+import app.lernet.ui.controls.FolderSource
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -69,8 +71,14 @@ class BoostVersionReplay : AutoCloseable {
     }
 
     @Composable fun Dialog() {
-        FolderConnectionDialog("Работа", members, policy, true, "base", runtime,
-            initialPage = FolderPage.BOOST, boostSession = BoostSession("base", status.value, savedExits = saved),
+        FolderConnectionDialog(
+            FolderSource("Работа", members = members, initial = policy, autoSwap = true),
+            session = FolderSession(
+                folderId = "base",
+                boostRuntime = runtime,
+                boostSession = BoostSession("base", status.value, savedExits = saved),
+            ),
+            initialPage = FolderPage.BOOST,
             close = { error("Lost the sheet") },
         ) { _, _ -> error("Report is read only") }
     }

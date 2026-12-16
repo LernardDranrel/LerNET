@@ -2,6 +2,7 @@ package app.lernet.ui.controls
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -158,66 +159,84 @@ fun TraceReferenceControls(state: TraceReferences) {
         if (state.status.isNotEmpty()) Text(state.status, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
     }
     choose?.let { proposed ->
-        val path = AppTraffic.bindings.collectAsState().value
-        val changed = path !== proposed
-        val allowed = !changed && path.route != AppTraffic.Route.Closed
-        var selected by remember(state) { mutableStateOf(state.addresses.toSet()) }
-        val channel = when (path.route) {
-            AppTraffic.Route.Direct -> "Запрос через сеть устройства"
-            is AppTraffic.Route.Policy -> "Запрос по правилам Эксперта"
-            is AppTraffic.Route.Through -> "Запрос через подключение LerNET"
-            AppTraffic.Route.Closed -> "Дождитесь восстановления подключения"
+        ReferenceDialog(state, proposed, { choose = null }) { addresses ->
+            choose = null
+            state.request(proposed, addresses, scope)
         }
-        InstrumentDialog({ choose = null }, title = { Text("Справка об узлах") }, text = {
-            DialogList(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    }
+}
+
+@Composable
+private fun ReferenceDialog(
+    state: TraceReferences,
+    proposed: AppTraffic.Binding,
+    close: () -> Unit,
+    request: (List<String>) -> Unit,
+) {
+    val path = AppTraffic.bindings.collectAsState().value
+    val changed = path !== proposed
+    val allowed = !changed && path.route != AppTraffic.Route.Closed
+    var selected by remember(state) { mutableStateOf(state.addresses.toSet()) }
+    val channel = path.route.channelLabel()
+    InstrumentDialog(close, title = { Text("Справка об узлах") }, text = {
+        DialogList(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item {
+                Text(
+                    RIPE_DISCLOSURE,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (changed) {
                 item {
                     Text(
-                        RIPE_DISCLOSURE,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                if (changed) {
-                    item {
-                        Text(
-                            "Подключение изменилось. Откройте справку заново, чтобы подтвердить новый путь.",
-                            color = LightGuide.warning, modifier = Modifier.testTag("trace-registry-changed")
-                        )
-                    }
-                }
-                item { Text(channel, color = LightGuide.accent, style = MaterialTheme.typography.titleSmall) }
-                if (state.addresses.size > 1) {
-                    item {
-                        val all = selected.size == state.addresses.size
-                        InstrumentAuxKey({ selected = if (all) emptySet() else state.addresses.toSet() }) {
-                            Text(if (all) "Снять выбор" else "Выбрать все")
-                        }
-                    }
-                }
-                items(state.addresses, key = { it }) { address ->
-                    val checked = address in selected
-                    InstrumentToggleRow(checked, { keep ->
-                        selected = if (keep) selected + address else selected - address
-                    }, role = Role.Checkbox) {
-                        Text(address, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                item {
-                    Text(
-                        "Регистрация сети не определяет физическое положение узла.", color = LightGuide.muted,
-                        style = MaterialTheme.typography.bodySmall
+                        "Подключение изменилось. Откройте справку заново, чтобы подтвердить новый путь.",
+                        color = LightGuide.warning, modifier = Modifier.testTag("trace-registry-changed")
                     )
                 }
             }
-        }, confirmButton = {
-            InstrumentCommand({
-                if (allowed && proposed.current) {
-                    choose = null
-                    state.request(proposed, state.addresses.filter { it in selected }, scope)
-                }
-            }, modifier = Modifier.testTag("trace-registry-confirm"), enabled = selected.isNotEmpty() && allowed) {
-                Text("Запросить · ${selected.size}")
+            item { Text(channel, color = LightGuide.accent, style = MaterialTheme.typography.titleSmall) }
+            referenceAddresses(state.addresses, selected) { selected = it }
+            item {
+                Text(
+                    "Регистрация сети не определяет физическое положение узла.", color = LightGuide.muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
-        }, dismissButton = { InstrumentKey({ choose = null }) { Text("Отмена") } })
+        }
+    }, confirmButton = {
+        InstrumentCommand({
+            if (allowed && proposed.current) {
+                request(state.addresses.filter { it in selected })
+            }
+        }, modifier = Modifier.testTag("trace-registry-confirm"), enabled = selected.isNotEmpty() && allowed) {
+            Text("Запросить · ${selected.size}")
+        }
+    }, dismissButton = { InstrumentKey(close) { Text("Отмена") } })
+}
+
+private fun AppTraffic.Route.channelLabel() = when (this) {
+    AppTraffic.Route.Direct -> "Запрос через сеть устройства"
+    is AppTraffic.Route.Policy -> "Запрос по правилам Эксперта"
+    is AppTraffic.Route.Through -> "Запрос через подключение LerNET"
+    AppTraffic.Route.Closed -> "Дождитесь восстановления подключения"
+}
+
+private fun LazyListScope.referenceAddresses(addresses: List<String>, selected: Set<String>, change: (Set<String>) -> Unit) {
+    if (addresses.size > 1) {
+        item {
+            val all = selected.size == addresses.size
+            InstrumentAuxKey({ change(if (all) emptySet() else addresses.toSet()) }) {
+                Text(if (all) "Снять выбор" else "Выбрать все")
+            }
+        }
+    }
+    items(addresses, key = { it }) { address ->
+        val checked = address in selected
+        InstrumentToggleRow(checked, { keep ->
+            change(if (keep) selected + address else selected - address)
+        }, role = Role.Checkbox) {
+            Text(address, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 

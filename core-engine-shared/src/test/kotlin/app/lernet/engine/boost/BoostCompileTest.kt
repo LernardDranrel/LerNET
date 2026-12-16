@@ -6,6 +6,7 @@ import app.lernet.config.model.FolderConnection
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.engine.RunMode
+import app.lernet.engine.compile.AssemblyOptions
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.routing.CompiledRoute
 import app.lernet.routing.CompiledRule
@@ -46,7 +47,7 @@ class BoostCompileTest {
         val external = BoostMember("external", NormalizedOutbound("local", "on-device", "direct", """{"type":"direct"}"""))
         val assembled = ConfigAssembler.assemble(
             proxy("work"), CompiledRoute(emptyList(), RouteAction.PROXY, emptyList()), RunMode.PROXY, "warn",
-            boost = request.copy(members = request.members + external, folderMemberIds = ids),
+            options = AssemblyOptions(boost = request.copy(members = request.members + external, folderMemberIds = ids)),
         )
         val plan = requireNotNull(assembled.boost)
         assertEquals(listOf("work", "reserve"), plan.candidates.map { it.profileId })
@@ -81,7 +82,13 @@ class BoostCompileTest {
             ),
             RouteAction.PROXY, emptyList()
         )
-        val compiled = ConfigAssembler.assemble(proxy("work"), route, RunMode.PROXY, "warn", boost = request)
+        val compiled = ConfigAssembler.assemble(
+            proxy("work"),
+            route,
+            RunMode.PROXY,
+            "warn",
+            options = AssemblyOptions(boost = request),
+        )
         assertTrue(compiled.errors.toString(), compiled.isValid)
         val plan = requireNotNull(compiled.boost)
         val json = Json.parseToJsonElement(compiled.json).jsonObject
@@ -105,7 +112,7 @@ class BoostCompileTest {
         val plain = ConfigAssembler.assemble(proxy("work"), route, RunMode.FULL_VPN, "warn")
         val disabled = ConfigAssembler.assemble(
             proxy("work"), route, RunMode.FULL_VPN, "warn",
-            boost = request.copy(settings = settings.copy(enabled = false))
+            options = AssemblyOptions(boost = request.copy(settings = settings.copy(enabled = false))),
         )
         assertEquals(plain.json, disabled.json)
         assertNull(disabled.boost)
@@ -131,7 +138,9 @@ class BoostCompileTest {
         val route = CompiledRoute(listOf(clear), RouteAction.PROXY, emptyList())
         val compiled = ConfigAssembler.assemble(
             proxy("work"), route, RunMode.PROXY, "warn",
-            boost = request.copy(settings = autoSettings, automaticRuleDirectory = root.toString())
+            options = AssemblyOptions(
+                boost = request.copy(settings = autoSettings, automaticRuleDirectory = root.toString()),
+            ),
         )
         assertTrue(compiled.errors.toString(), compiled.isValid)
         val plan = requireNotNull(compiled.boost)
@@ -169,7 +178,7 @@ class BoostCompileTest {
         val listener = LocalProxyAccess(20_801, "test", "loopback-only")
         fun compile(boost: BoostRequest?) = ConfigAssembler.assemble(
             proxy("work"), route, RunMode.FULL_VPN, "warn",
-            appProxy = listener, boost = boost
+            options = AssemblyOptions(appProxy = listener, boost = boost),
         )
         val enabled = compile(request)
         val result = enabled.checkOptionalBoost({ checked ->

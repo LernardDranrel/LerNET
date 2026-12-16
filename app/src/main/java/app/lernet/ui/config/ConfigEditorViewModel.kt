@@ -4,11 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.lernet.config.model.DnsPolicy
-import app.lernet.config.model.ServerCertificate
 import app.lernet.config.repo.ConfigRepository
 import app.lernet.config.repo.EditorConflictException
-import app.lernet.config.repo.EditorUpdate
-import app.lernet.config.repo.ProfileRoutes
 import app.lernet.config.repo.RuleNodeRecord
 import app.lernet.config.subscription.SubscriptionFolders
 import app.lernet.config.subscription.SubscriptionInUse
@@ -21,27 +18,22 @@ import app.lernet.engine.compile.ConfigTruth
 import app.lernet.engine.compile.DnsDraft
 import app.lernet.engine.compile.DnsServerDraft
 import app.lernet.engine.compile.EditorPathReview
-import app.lernet.engine.compile.EngineDefaults
-import app.lernet.engine.compile.FieldView
-import app.lernet.engine.compile.OwnedOutbound
 import app.lernet.engine.compile.PreparedProfile
-import app.lernet.engine.compile.ProfileCommit
 import app.lernet.engine.compile.ProfileConflict
+import app.lernet.engine.compile.ProfileDns
 import app.lernet.engine.compile.ProfileDraft
 import app.lernet.engine.compile.ProfileEditSource
-import app.lernet.engine.compile.ProfileMergeSide
 import app.lernet.engine.compile.ProfileOutbounds
 import app.lernet.engine.compile.ProfilePart
-import app.lernet.engine.compile.ProfileProblem
 import app.lernet.engine.compile.ProfileSelection
 import app.lernet.engine.redact.LerNetLog
 import app.lernet.engine.toRuleNode
-import app.lernet.routing.CompiledRoute
 import app.lernet.routing.RouteCompiler
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.RuleNode
 import app.lernet.settings.SettingsStore
 import app.lernet.subscription.SubscriptionAutoRefresh
+import app.lernet.ui.nav.PROFILE_ID_ARGUMENT
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -59,128 +51,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class ConfigEditorUiState(
-    val loading: Boolean = true,
-    val missing: Boolean = false,
-    val profileName: String = "",
-    val protocol: String = "",
-    val modeOverride: String? = null,
-    val defaultMode: RunMode = RunMode.FULL_VPN,
-    val changes: Set<ProfilePart> = emptySet(),
-    val review: ProfileConflict? = null,
-    val pathReview: EditorPathReview? = null,
-    val previewPending: Boolean = false,
-    val previewIssue: ProfilePart? = null,
-    val reality: Boolean = false,
-    val extensions: String = "{}",
-    val server: String = "",
-    val port: String = "",
-    val sni: String = "",
-    val path: String = "",
-    val mode: String = "",
-    val hasTransport: Boolean = false,
-    val transportType: String = "",
-    /** Active TLS on the selected exit. The protocol and TLS engine determine its editable options. */
-    val hasTls: Boolean = false,
-    /** uTLS fingerprint written in the profile; "" = LerNET's default. */
-    val fingerprint: String = "",
-    val utlsDisabled: Boolean = false,
-    val certificate: ServerCertificate? = null,
-    val dnsPolicy: DnsPolicy = DnsPolicy.DEFAULT,
-    val dnsServers: List<DnsServerDraft> = emptyList(),
-    val fields: List<FieldView> = emptyList(),
-    val engineJson: String = "",
-    val fullEngineJson: String = "",
-    val assembleError: String? = null,
-    /** What LerNET changed in this profile's config (DNS), shown under the DNS card. */
-    val configChanges: List<String> = emptyList(),
-    val fieldError: ProfilePart? = null,
-    val inactiveIssue: ProfileProblem? = null,
-    val confirmProfileDns: Boolean = false,
-    val dirty: Boolean = false,
-    val saving: Boolean = false,
-    /** Set when the config came from a subscription: the editor offers «Обновить подписку». */
-    val subscriptionUrl: String? = null,
-    val subscriptionNote: String? = null,
-    val subscriptionWork: EditorSubscriptionWork? = null,
-    val exits: ProfileOutbounds? = null,
-    val loadFailed: Boolean = false,
-) {
-    val conflict: Set<ProfilePart>? get() = review?.external
-    val subscriptionBusy: Boolean get() = subscriptionWork != null
-    val busy: Boolean get() = saving || subscriptionBusy
-    val canUseSubscription: Boolean get() = !busy && !loading && !missing && !dirty && conflict == null && subscriptionUrl != null
-
-    override fun toString() = "ConfigEditorUiState(loading=$loading, dirty=$dirty, missing=$missing)"
-}
-
-enum class EditorSubscriptionWork { REFRESH, COPY }
-
-sealed class ConfigEditorIntent {
-    // Input may contain a private link, a document URI or a complete configuration.
-    final override fun toString(): String = "ConfigEditorIntent(${javaClass.simpleName})"
-
-    data class Name(val value: String) : ConfigEditorIntent()
-    data class OverrideMode(val value: String?) : ConfigEditorIntent()
-    data class Restore(val part: ProfilePart, val exitId: String? = null) : ConfigEditorIntent()
-    data object DismissInactiveIssue : ConfigEditorIntent()
-    data class SelectExit(val outboundId: String) : ConfigEditorIntent()
-    data object Reload : ConfigEditorIntent()
-    class DismissPathReview(val shown: EditorPathReview) : ConfigEditorIntent()
-    sealed class Answer(val review: ProfileConflict) : ConfigEditorIntent() {
-        class Stay(review: ProfileConflict) : Answer(review)
-        class Reload(review: ProfileConflict) : Answer(review)
-        class Combine(review: ProfileConflict, choices: Map<ProfilePart, ProfileMergeSide>) : Answer(review) {
-            val selection = review.combine(choices)
-        }
-    }
-
-    data class Extensions(val value: String) : ConfigEditorIntent()
-
-    data class Server(val value: String) : ConfigEditorIntent()
-
-    data class Port(val value: String) : ConfigEditorIntent()
-
-    data class Sni(val value: String) : ConfigEditorIntent()
-
-    data class Path(val value: String) : ConfigEditorIntent()
-
-    data class Mode(val value: String) : ConfigEditorIntent()
-
-    data class Fingerprint(val value: String?) : ConfigEditorIntent()
-    data class Certificate(val value: ServerCertificate?) : ConfigEditorIntent()
-
-    data class DnsRows(val rows: List<DnsServerDraft>) : ConfigEditorIntent()
-
-    data class DnsServer(val index: Int, val value: String) : ConfigEditorIntent()
-
-    data class DnsType(val index: Int, val value: String) : ConfigEditorIntent()
-
-    data object KeepSystemDns : ConfigEditorIntent()
-    data object TunnelDns : ConfigEditorIntent()
-
-    data object RequestProfileDns : ConfigEditorIntent()
-
-    data object ConfirmProfileDns : ConfigEditorIntent()
-
-    data object DismissProfileDns : ConfigEditorIntent()
-
-    data object Save : ConfigEditorIntent()
-
-    data object RefreshSubscription : ConfigEditorIntent()
-
-    data object CopySubscription : ConfigEditorIntent()
-}
-
-sealed class ConfigEditorEvent {
-    data object Saved : ConfigEditorEvent()
-
-    data object SaveFailed : ConfigEditorEvent()
-
-    data class Copied(val profileId: String) : ConfigEditorEvent()
-    data object CopyFailed : ConfigEditorEvent()
-}
-
 @HiltViewModel
 class ConfigEditorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -189,13 +59,13 @@ class ConfigEditorViewModel @Inject constructor(
     private val controller: ConnectionController,
     private val subscriptions: SubscriptionAutoRefresh,
 ) : ViewModel() {
-    private val profileId: String = checkNotNull(savedStateHandle["profileId"])
+    private val profileId: String = checkNotNull(savedStateHandle[PROFILE_ID_ARGUMENT])
     private val _state = MutableStateFlow(ConfigEditorUiState())
     val state: StateFlow<ConfigEditorUiState> = _state.asStateFlow()
     private val _events = MutableSharedFlow<ConfigEditorEvent>(extraBufferCapacity = 1)
     val events: SharedFlow<ConfigEditorEvent> = _events.asSharedFlow()
-    private var baseline: Baseline? = null
-    private var reviewedLibrary: Baseline? = null
+    private var baseline: ConfigEditorBaseline? = null
+    private var reviewedLibrary: ConfigEditorBaseline? = null
     private var previewJob: Job? = null
     private var reloadJob: Job? = null
 
@@ -206,68 +76,45 @@ class ConfigEditorViewModel @Inject constructor(
     fun onIntent(intent: ConfigEditorIntent) {
         if (_state.value.pathReview != null && intent !is ConfigEditorIntent.DismissPathReview) return
         when (intent) {
-            is ConfigEditorIntent.Name -> edit { it.copy(profileName = intent.value) }
-            is ConfigEditorIntent.OverrideMode -> edit { it.copy(modeOverride = intent.value) }
             is ConfigEditorIntent.Restore -> baseline?.let { base ->
                 choose(base, base.exits.restore(intent.part, _state.value.draft(), intent.exitId))
             }
             is ConfigEditorIntent.SelectExit -> baseline?.let { base ->
                 choose(base, base.exits.select(intent.outboundId, _state.value.draft()))
             }
-            ConfigEditorIntent.DismissInactiveIssue -> _state.update { it.copy(inactiveIssue = null) }
-            is ConfigEditorIntent.DismissPathReview -> _state.update {
-                if (it.pathReview === intent.shown) it.copy(pathReview = null) else it
-            }
-            is ConfigEditorIntent.Answer -> resolve(intent)
-            ConfigEditorIntent.Reload -> if (!_state.value.busy && _state.value.review == null) reload()
-            is ConfigEditorIntent.Extensions,
-            is ConfigEditorIntent.Server,
-            is ConfigEditorIntent.Port,
-            is ConfigEditorIntent.Sni,
-            is ConfigEditorIntent.Path,
-            is ConfigEditorIntent.Mode,
-            is ConfigEditorIntent.Fingerprint,
-            is ConfigEditorIntent.Certificate,
-            -> edit { withField(it, intent).copy(fieldError = null) }
-            is ConfigEditorIntent.DnsRows -> edit { it.copy(dnsServers = intent.rows, fieldError = null) }
-            is ConfigEditorIntent.DnsServer -> editDns(intent.index) { it.copy(server = intent.value) }
-            is ConfigEditorIntent.DnsType -> editDns(intent.index) { it.copy(type = intent.value) }
-            ConfigEditorIntent.TunnelDns -> edit {
-                it.copy(
-                    dnsPolicy = DnsPolicy.TUNNEL, dnsServers = it.exits?.initial?.draft?.dnsRows ?: it.dnsServers,
-                    confirmProfileDns = false, fieldError = null
-                )
-            }
-            ConfigEditorIntent.KeepSystemDns -> edit {
-                it.copy(
-                    dnsPolicy = DnsPolicy.UNDERLAY, dnsServers = it.exits?.initial?.draft?.dnsRows ?: it.dnsServers,
-                    confirmProfileDns = false, fieldError = null
-                )
-            }
-            ConfigEditorIntent.RequestProfileDns -> requestProfileDns()
-            ConfigEditorIntent.ConfirmProfileDns -> confirmProfileDns()
-            ConfigEditorIntent.DismissProfileDns -> _state.update { it.copy(confirmProfileDns = false) }
+            is ConfigEditorIntent.Review -> handleReview(intent)
+            is ConfigEditorIntent.Field -> edit { it.withField(intent) }
+            is ConfigEditorIntent.Dns -> handleDns(intent)
             ConfigEditorIntent.Save -> save()
             ConfigEditorIntent.RefreshSubscription -> refreshSubscription()
             ConfigEditorIntent.CopySubscription -> copySubscription()
         }
     }
 
+    private fun handleReview(intent: ConfigEditorIntent.Review) {
+        when (intent) {
+            ConfigEditorIntent.DismissInactiveIssue -> _state.update { it.copy(inactiveIssue = null) }
+            is ConfigEditorIntent.DismissPathReview -> _state.update {
+                if (it.pathReview === intent.shown) it.copy(pathReview = null) else it
+            }
+            is ConfigEditorIntent.Answer -> resolve(intent)
+            ConfigEditorIntent.Reload -> if (!_state.value.busy && _state.value.review == null) reload()
+        }
+    }
+
     private fun locked(): Boolean = SubscriptionFolders.owned(_state.value.subscriptionUrl)
 
-    private fun withField(state: ConfigEditorUiState, intent: ConfigEditorIntent): ConfigEditorUiState = when (intent) {
-        is ConfigEditorIntent.Extensions -> state.copy(extensions = intent.value)
-        is ConfigEditorIntent.Server -> state.copy(server = intent.value)
-        is ConfigEditorIntent.Port -> state.copy(port = intent.value)
-        is ConfigEditorIntent.Sni -> state.copy(sni = intent.value)
-        is ConfigEditorIntent.Path -> state.copy(path = intent.value)
-        is ConfigEditorIntent.Mode -> state.copy(mode = intent.value)
-        is ConfigEditorIntent.Fingerprint -> state.copy(
-            fingerprint = intent.value ?: state.exits?.source?.owned?.fingerprint.orEmpty(),
-            utlsDisabled = intent.value == null
-        )
-        is ConfigEditorIntent.Certificate -> state.copy(certificate = intent.value)
-        else -> state
+    private fun handleDns(intent: ConfigEditorIntent.Dns) {
+        when (intent) {
+            is ConfigEditorIntent.DnsRows -> edit { it.copy(dnsServers = intent.rows, fieldError = null) }
+            is ConfigEditorIntent.DnsServer -> editDns(intent.index) { it.copy(server = intent.value) }
+            is ConfigEditorIntent.DnsType -> editDns(intent.index) { it.copy(type = intent.value) }
+            ConfigEditorIntent.TunnelDns -> edit { it.defaultDns(DnsPolicy.TUNNEL) }
+            ConfigEditorIntent.KeepSystemDns -> edit { it.defaultDns(DnsPolicy.UNDERLAY) }
+            ConfigEditorIntent.RequestProfileDns -> requestProfileDns()
+            ConfigEditorIntent.ConfirmProfileDns -> confirmProfileDns()
+            ConfigEditorIntent.DismissProfileDns -> _state.update { it.copy(confirmProfileDns = false) }
+        }
     }
 
     private fun resolve(answer: ConfigEditorIntent.Answer) {
@@ -307,12 +154,12 @@ class ConfigEditorViewModel @Inject constructor(
         }
     }
 
-    private suspend fun readBaseline(): Baseline? {
-        val routes = repository.profileRoutes(profileId) ?: return null
+    private suspend fun readBaseline(): ConfigEditorBaseline? {
+        val routes = repository.routes.profileRoutes(profileId) ?: return null
         val profile = routes.profile
         val outbound = profile.selectedOutbound() ?: return null
         val settings = settingsStore.settings.first()
-        return Baseline(
+        return ConfigEditorBaseline(
             routes = routes,
             exits = ProfileOutbounds(
                 ProfileEditSource(
@@ -385,7 +232,7 @@ class ConfigEditorViewModel @Inject constructor(
         }
     }
 
-    private fun choose(base: Baseline, selection: ProfileSelection) {
+    private fun choose(base: ConfigEditorBaseline, selection: ProfileSelection) {
         val current = _state.value
         if (current.busy || current.loading || current.conflict != null) return
         if (locked() && selection.draft != selection.exits.source.draft) return
@@ -401,7 +248,7 @@ class ConfigEditorViewModel @Inject constructor(
         updateDraft(base, block(state))
     }
 
-    private fun updateDraft(base: Baseline, next: ConfigEditorUiState) {
+    private fun updateDraft(base: ConfigEditorBaseline, next: ConfigEditorUiState) {
         val changes = base.exits.changes(next.draft())
         _state.value = next
             .copy(
@@ -412,7 +259,7 @@ class ConfigEditorViewModel @Inject constructor(
         schedulePreview(base)
     }
 
-    private fun schedulePreview(base: Baseline) {
+    private fun schedulePreview(base: ConfigEditorBaseline) {
         previewJob?.cancel()
         val state = _state.value
         previewJob = viewModelScope.launch {
@@ -462,7 +309,7 @@ class ConfigEditorViewModel @Inject constructor(
         _state.update { it.copy(subscriptionWork = EditorSubscriptionWork.COPY) }
         viewModelScope.launch {
             val receipt = try {
-                val id = withContext(Dispatchers.IO) { repository.duplicateProfile(profileId, original) }
+                val id = withContext(Dispatchers.IO) { repository.cassettes.duplicate(profileId, original) }
                 if (id.isNullOrEmpty()) ConfigEditorEvent.CopyFailed else ConfigEditorEvent.Copied(id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -481,15 +328,18 @@ class ConfigEditorViewModel @Inject constructor(
     private fun save() {
         val current = _state.value
         val initial = baseline ?: return
-        if (!current.dirty || current.busy || current.loading || current.conflict != null) return
+        if (!current.canSave) return
         if (locked() && current.changes != setOf(ProfilePart.SELECTION)) return
         val draft = current.draft()
-        initial.exits.issue(draft)?.let { problem ->
-            if (problem.outboundId != initial.source.outboundId) {
-                _state.update { it.copy(inactiveIssue = problem) }
-                return
+        val issue = initial.exits.issue(draft)
+        if (issue != null) {
+            _state.update {
+                if (issue.outboundId == initial.source.outboundId) {
+                    it.copy(fieldError = issue.part, previewIssue = issue.part)
+                } else {
+                    it.copy(inactiveIssue = issue)
+                }
             }
-            _state.update { it.copy(fieldError = problem.part, previewIssue = problem.part) }
             return
         }
         previewJob?.cancel()
@@ -500,21 +350,7 @@ class ConfigEditorViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: EditorConflictException) {
-                val latest = try {
-                    withContext(Dispatchers.IO) { readBaseline() }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
-                if (latest != null && initial.sameProfile(latest)) {
-                    val updated = latest.copy(exits = initial.exits)
-                    val review = initial.changedInputs(latest, draft).ifEmpty { listOf("Библиотека обновилась") }
-                    val rendered = withContext(Dispatchers.Default) { refresh(current, updated) }
-                    presentRevision(updated, rendered, review)
-                } else {
-                    showConflict(initial, latest)
-                }
+                resolveSaveConflict(initial, current, draft)
             } catch (failure: Exception) {
                 LerNetLog.e("LerNet.ConfigEditor", "save failed: " + failure.javaClass.simpleName)
                 _state.update { it.copy(previewPending = false) }
@@ -525,7 +361,25 @@ class ConfigEditorViewModel @Inject constructor(
         }
     }
 
-    private suspend fun persist(initial: Baseline, current: ConfigEditorUiState, draft: ProfileDraft) {
+    private suspend fun resolveSaveConflict(initial: ConfigEditorBaseline, current: ConfigEditorUiState, draft: ProfileDraft) {
+        val latest = try {
+            withContext(Dispatchers.IO) { readBaseline() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (latest != null && initial.sameProfile(latest)) {
+            val updated = latest.copy(exits = initial.exits)
+            val review = initial.changedInputs(latest, draft).ifEmpty { listOf("Библиотека обновилась") }
+            val rendered = withContext(Dispatchers.Default) { refresh(current, updated) }
+            presentRevision(updated, rendered, review)
+        } else {
+            showConflict(initial, latest)
+        }
+    }
+
+    private suspend fun persist(initial: ConfigEditorBaseline, current: ConfigEditorUiState, draft: ProfileDraft) {
         val fresh = withContext(Dispatchers.IO) { readBaseline() } ?: throw EditorConflictException()
         if (!initial.sameProfile(fresh)) throw EditorConflictException()
         val editing = fresh.copy(exits = initial.exits)
@@ -550,7 +404,7 @@ class ConfigEditorViewModel @Inject constructor(
             _state.update { it.rejected(preview.errors.firstOrNull()).copy(fieldError = ProfilePart.OUTBOUND) }
             return
         }
-        val stored = repository.saveEditor(fresh.routes, editing.update(commit))
+        val stored = repository.routes.saveEditor(fresh.routes, editing.update(commit))
         val saved = initial.exits.committed(commit)
         baseline = fresh.copy(exits = saved, routes = stored)
         _state.value = current.active(saved, saved.source.draft).rendered(preview).copy(
@@ -559,13 +413,13 @@ class ConfigEditorViewModel @Inject constructor(
         _events.emit(ConfigEditorEvent.Saved)
     }
 
-    private fun presentRevision(base: Baseline, rendered: ConfigEditorUiState, reasons: List<String>) {
+    private fun presentRevision(base: ConfigEditorBaseline, rendered: ConfigEditorUiState, reasons: List<String>) {
         baseline = base
         val before = _state.value.let { if (it.previewPending) emptyList() else it.fields }
         _state.value = rendered.copy(defaultMode = base.mode, pathReview = EditorPathReview(reasons, before))
     }
 
-    private suspend fun showConflict(initial: Baseline, latest: Baseline?) {
+    private suspend fun showConflict(initial: ConfigEditorBaseline, latest: ConfigEditorBaseline?) {
         val pending = ProfileSelection(initial.exits, _state.value.draft())
         val same = latest != null && initial.sameLocalSource(latest)
         val review = withContext(Dispatchers.Default) { ProfileConflict(pending, latest?.exits, same) }
@@ -574,14 +428,17 @@ class ConfigEditorViewModel @Inject constructor(
     }
 
     private fun render(
-        base: Baseline,
+        base: ConfigEditorBaseline,
         draft: PreparedProfile,
         context: ConfigPreviewContext = ConfigPreviewContext(controller.ruleSetDirectoryPath),
     ): ConfigPreview =
         ConfigTruth.preview(
             outbound = base.exits.current.copy(singBoxJson = draft.outboundJson),
-            route = base.route, mode = RunMode.resolve(draft.modeOverride, base.mode), logLevel = base.logLevel,
-            dnsJson = draft.dnsJson, dnsPolicy = draft.policy, defaults = base.defaults,
+            route = base.route,
+            mode = RunMode.resolve(draft.modeOverride, base.mode),
+            logLevel = base.logLevel,
+            dns = ProfileDns(draft.dnsJson, draft.policy),
+            defaults = base.defaults,
             context = context,
         )
 
@@ -599,7 +456,7 @@ class ConfigEditorViewModel @Inject constructor(
         configChanges = emptyList()
     )
 
-    private fun refresh(state: ConfigEditorUiState, base: Baseline): ConfigEditorUiState {
+    private fun refresh(state: ConfigEditorUiState, base: ConfigEditorBaseline): ConfigEditorUiState {
         val draft = state.draft()
         val issue = base.exits.issue(draft)
         if (issue != null) return state.rejected("Проверьте поле «" + issue.part.title + "»").copy(previewIssue = issue.part)
@@ -611,66 +468,6 @@ class ConfigEditorViewModel @Inject constructor(
     }
 
     private fun List<RuleNodeRecord>.toRouting(): List<RuleNode> = map { it.toRuleNode() }
-
-    private data class Baseline(
-        val routes: ProfileRoutes,
-        val exits: ProfileOutbounds,
-        val route: CompiledRoute,
-        val mode: RunMode,
-        val logLevel: String,
-        val defaults: EngineDefaults,
-        val subscription: String?,
-    ) {
-        val profile get() = routes.profile
-        val source get() = exits.source
-
-        fun sameLocalSource(other: Baseline) = subscription == null &&
-            other.subscription == null &&
-            routes.owner == other.routes.owner &&
-            profile.source == other.profile.source &&
-            profile.id == other.profile.id &&
-            profile.createdAtEpochMs == other.profile.createdAtEpochMs
-
-        fun sameProfile(other: Baseline) = profile.copy(
-            updatedAtEpochMs = other.profile.updatedAtEpochMs,
-            lastRefreshEpochMs = other.profile.lastRefreshEpochMs,
-            canvasLayout = other.profile.canvasLayout,
-        ) == other.profile
-
-        fun changedInputs(other: Baseline, draft: ProfileDraft): List<String> = buildList {
-            if (!routes.sameRules(other.routes)) add("Правила маршрутов")
-            if (draft.modeOverride == null && mode != other.mode) {
-                add(if (other.mode == RunMode.FULL_VPN) "Общий режим · VPN" else "Общий режим · прокси")
-            }
-            if (defaults.bypassApps != other.defaults.bypassApps) add("Приложения в обход VPN")
-            if (defaults.copy(bypassApps = other.defaults.bypassApps) != other.defaults) add("Настройки подключения")
-            if (logLevel != other.logLevel) add("Уровень журнала")
-        }
-
-        fun update(commit: ProfileCommit): EditorUpdate {
-            if (subscription != null) return EditorUpdate.Subscription(source.outboundId)
-            val prepared = commit.active
-            return EditorUpdate.Local(
-                source.outboundId, prepared.name, prepared.modeOverride,
-                prepared.dnsJson, prepared.policy, prepared.extensions, commit.outbounds
-            )
-        }
-    }
-
-    private fun ConfigEditorUiState.draft() = ProfileDraft(
-        profileName, modeOverride, server, port, sni, path,
-        mode, fingerprint, dnsPolicy, dnsServers, extensions, certificate, utlsDisabled
-    )
-
-    private fun ConfigEditorUiState.active(choices: ProfileOutbounds, edit: ProfileDraft) = copy(
-        exits = choices, protocol = choices.source.owned.protocol, hasTransport = choices.source.owned.hasTransport,
-        transportType = choices.source.owned.transportType, hasTls = choices.source.owned.hasTls,
-        reality = choices.source.owned.reality == OwnedOutbound.REALITY_PRESENT,
-        profileName = edit.name, modeOverride = edit.modeOverride, server = edit.server, port = edit.port,
-        sni = edit.sni, path = edit.path, mode = edit.mode, fingerprint = edit.fingerprint, utlsDisabled = edit.utlsDisabled,
-        certificate = edit.certificate,
-        dnsPolicy = edit.dnsPolicy, dnsServers = edit.dnsRows, extensions = edit.extensions
-    )
 
     private companion object {
         const val PREVIEW_DEBOUNCE_MS = 120L

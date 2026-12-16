@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -42,22 +43,25 @@ fun RemoveLibraryItem(
     val decision = rememberDialogDecision(Triple(title, name, detail))
     val cancel = decision.once(dismiss)
     key(decision) {
-        InstrumentDialog(onDismissRequest = cancel, modifier = modifier, title = { Text(title) }, scroll = rememberScrollState(), text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    name, Modifier.fillMaxWidth().paperStock().padding(horizontal = 13.dp, vertical = 7.dp),
-                    color = LightGuide.paperInk, style = MaterialTheme.typography.titleMedium
-                )
-                Text(detail, color = LightGuide.muted)
+        InstrumentDialog(
+            onDismissRequest = cancel, layout = DialogLayout(modifier = modifier),
+            title = { Text(title) }, scroll = rememberScrollState(), text = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        name, Modifier.fillMaxWidth().paperStock().padding(horizontal = 13.dp, vertical = 7.dp),
+                        color = LightGuide.paperInk, style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(detail, color = LightGuide.muted)
+                }
+            }, dismissButton = { LightGuideKey("Отмена", cancel) }, confirmButton = {
+                InstrumentCommand(
+                    decision.once(confirm), Modifier.testTag("library_confirm_delete"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LightGuide.errorContainer, contentColor = LightGuide.onErrorContainer
+                    )
+                ) { Text("Удалить") }
             }
-        }, dismissButton = { LightGuideKey("Отмена", cancel) }, confirmButton = {
-            InstrumentCommand(
-                decision.once(confirm), Modifier.testTag("library_confirm_delete"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LightGuide.errorContainer, contentColor = LightGuide.onErrorContainer
-                )
-            ) { Text("Удалить") }
-        })
+        )
     }
 }
 
@@ -96,8 +100,7 @@ fun MoveProfileDialog(
     dismiss: () -> Unit,
     move: (String?) -> Unit,
     choosePosition: (() -> Unit)? = null,
-    title: String = "Переместить конфиг",
-    confirmLabel: String = "Переместить"
+    labels: DestinationLabels = DestinationLabels(),
 ) {
     var selected by rememberSaveable(name, currentFolder) { mutableStateOf(currentFolder) }
     var search by rememberSaveable(name, currentFolder) { mutableStateOf("") }
@@ -112,65 +115,90 @@ fun MoveProfileDialog(
     LaunchedEffect(visible, selected) {
         if (selected != currentFolder && visible.none { it.first == selected }) selected = currentFolder
     }
-    InstrumentDialog(onDismissRequest = cancel, title = { Text(title) }, text = {
+    InstrumentDialog(onDismissRequest = cancel, title = { Text(labels.title) }, text = {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (folders.size > 6 || search.isNotEmpty()) {
-                InstrumentSearch(
-                    search, { search = it }, "Найти папку", Modifier.fillMaxWidth(), wellHeight = 46.dp,
-                    inputModifier = Modifier.testTag("library_destination_search")
-                )
-            }
+            DestinationSearch(folders.size, search) { search = it }
             DialogList(
                 Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 430.dp)
                     .testTag("library_destinations").selectableGroup(),
                 state = state
             ) {
-                if (search.isBlank() && name.isNotEmpty()) {
-                    item("source") {
-                        Text(
-                            name, Modifier.fillMaxWidth().paperStock().padding(horizontal = 13.dp, vertical = 6.dp),
-                            color = LightGuide.paperInk, style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                }
+                if (search.isBlank() && name.isNotEmpty()) item("source") { SourceName(name) }
                 items(visible, key = { (id, _) -> id?.let { "folder/$it" } ?: "root" }) { (id, label) ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).libraryObjectSurface(selected == id)
-                            .testTag(if (id == null) "destination_root" else "destination_folder_$id")
-                            .selectable(selected == id, role = Role.RadioButton) { selected = id }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        LibraryMediaGlyph(folder = id != null)
-                        Text(label, Modifier.weight(1f))
-                        if (currentFolder == id) Text("Сейчас", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
-                    }
+                    DestinationRow(id, label, selected == id, currentFolder == id) { selected = id }
                 }
-                if (visible.isEmpty()) item("empty") { Text("Совпадений нет", Modifier.padding(8.dp), color = LightGuide.muted) }
-                if (folders.isEmpty() && currentFolder == null && choosePosition == null) {
-                    item("hint") {
-                        Text(
-                            "В библиотеке пока нет обычных папок. Создайте папку через меню добавления.",
-                            Modifier.padding(8.dp), color = LightGuide.muted
-                        )
-                    }
-                }
-                if (choosePosition != null && search.isBlank()) {
-                    item("position") {
-                        InstrumentAuxKey(decision.once(choosePosition), Modifier.fillMaxWidth().testTag("library_choose_position")) {
-                            Text("Указать место в библиотеке")
-                        }
-                    }
-                }
+                destinationHints(
+                    empty = visible.isEmpty(),
+                    noFolders = folders.isEmpty() && currentFolder == null && choosePosition == null,
+                    choosePosition = choosePosition?.takeIf { search.isBlank() }?.let { decision.once(it) },
+                )
             }
         }
     }, confirmButton = {
         key(decision, canMove) {
-            SpringCommand("Отмена", confirmLabel, canMove, cancel) {
-                val matches = targets.any { it.first == offered && it.second.contains(search.trim(), ignoreCase = true) }
-                if (canMove && offered == selected && matches && decision.close()) move(offered)
+            SpringCommand("Отмена", labels.confirmLabel, canMove, cancel) {
+                if (canMove && canCommitDestination(targets, offered, selected, search) && decision.close()) move(offered)
             }
         }
     })
+}
+
+private fun canCommitDestination(
+    targets: List<Pair<String?, String>>,
+    offered: String?,
+    selected: String?,
+    search: String,
+): Boolean = offered == selected && targets.any { it.first == offered && it.second.contains(search.trim(), ignoreCase = true) }
+
+@Composable
+private fun DestinationSearch(count: Int, search: String, update: (String) -> Unit) {
+    if (count > 6 || search.isNotEmpty()) {
+        InstrumentSearch(
+            search, update, "Найти папку", Modifier.fillMaxWidth(), wellHeight = 46.dp,
+            inputModifier = Modifier.testTag("library_destination_search")
+        )
+    }
+}
+
+@Composable
+private fun SourceName(name: String) {
+    Text(
+        name, Modifier.fillMaxWidth().paperStock().padding(horizontal = 13.dp, vertical = 6.dp),
+        color = LightGuide.paperInk, style = MaterialTheme.typography.titleMedium
+    )
+}
+
+@Composable
+private fun DestinationRow(id: String?, label: String, selected: Boolean, current: Boolean, choose: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).libraryObjectSurface(selected)
+            .testTag(if (id == null) "destination_root" else "destination_folder_$id")
+            .selectable(selected, role = Role.RadioButton, onClick = choose)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LibraryMediaGlyph(folder = id != null)
+        Text(label, Modifier.weight(1f))
+        if (current) Text("Сейчас", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+    }
+}
+
+private fun LazyListScope.destinationHints(empty: Boolean, noFolders: Boolean, choosePosition: (() -> Unit)?) {
+    if (empty) item("empty") { Text("Совпадений нет", Modifier.padding(8.dp), color = LightGuide.muted) }
+    if (noFolders) {
+        item("hint") {
+            Text(
+                "В библиотеке пока нет обычных папок. Создайте папку через меню добавления.",
+                Modifier.padding(8.dp), color = LightGuide.muted
+            )
+        }
+    }
+    if (choosePosition != null) {
+        item("position") {
+            InstrumentAuxKey(choosePosition, Modifier.fillMaxWidth().testTag("library_choose_position")) {
+                Text("Указать место в библиотеке")
+            }
+        }
+    }
 }

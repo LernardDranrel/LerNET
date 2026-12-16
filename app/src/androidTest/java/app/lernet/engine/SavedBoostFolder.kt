@@ -18,6 +18,7 @@ import app.lernet.config.transfer.TransferBundle
 import app.lernet.config.transfer.TransferGroup
 import app.lernet.config.transfer.TransferOutbound
 import app.lernet.config.transfer.TransferProfile
+import app.lernet.di.AndroidConnectionSource
 import app.lernet.di.AppModule
 import app.lernet.engine.boost.BoostSource
 import app.lernet.engine.boost.BoostTrafficCounts
@@ -80,13 +81,13 @@ internal suspend fun checkSavedBoostFolder(
         }
         val primary = members.first().id
         val folder = TransferGroup("lab", "База", members.map { it.id }, autoSwap = true)
-        repo.restoreTransferExact(
+        repo.archives.restoreExact(
             TransferBundle(scope = "all", selectedProfileId = primary, profiles = members, groups = listOf(folder), rules = emptyList())
         )
         suspend fun enable(value: Boolean) {
             val (profiles, groups) = repo.readLibrary()
             val connection = FolderConnection(boost = FolderBoost(enabled = value))
-            check(repo.setFolderConnectionIfCurrent(groups.single(), profiles, true, connection))
+            check(repo.folders.setConnectionIfCurrent(groups.single(), profiles, true, connection))
         }
         enable(true)
         settings.setActiveProfile(primary, folder.id)
@@ -99,12 +100,13 @@ internal suspend fun checkSavedBoostFolder(
         val monitor = LibraryMonitor(repo, settings, scope)
         val store = SimpleSessionStore(context)
         val controller = AppModule.connectionController(
-            engine, scope, AppModule.outboundDialer(), context, store, repo, settings, monitor
+            engine, scope, AppModule.outboundDialer(), context, store,
+            AndroidConnectionSource(context, repo, settings, monitor, scope),
         )
         val home = withContext(Dispatchers.Main) {
             HomeViewModel(app, repo, settings, controller, app.expertCoordinator, app.subscriptions, monitor)
         }
-        val runtime = requireNotNull(home.boostRuntime)
+        val runtime = requireNotNull(home.diagnostics.boostRuntime)
         try {
             scope.launch { home.state.collect {} }
             rescue?.show(home)
@@ -122,7 +124,7 @@ internal suspend fun checkSavedBoostFolder(
             }
             val network = awaitGuestSocketRoute(manager)
             // Make the service check observable even if both ordinary replies would precede the automatic check.
-            if (controller.pathReading.value !is PathReading.Result) home.checkPathNow()
+            if (controller.pathReading.value !is PathReading.Result) home.diagnostics.checkPathNow()
             val health = withTimeout(20_000L) { controller.pathReading.first { it is PathReading.Result } } as PathReading.Result
             assertEquals(null, health.latencyMs)
             assertEquals(BoostTrafficCounts(), runtime.activity.value.traffic)

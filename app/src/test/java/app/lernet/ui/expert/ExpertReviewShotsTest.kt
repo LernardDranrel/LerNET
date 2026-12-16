@@ -52,8 +52,9 @@ import app.lernet.routing.policy.PolicyTarget
 import app.lernet.ui.controls.InstrumentAppearance
 import app.lernet.ui.controls.PathComparisonKey
 import app.lernet.ui.home.ConfigDrawer
-import app.lernet.ui.home.DrawerActions
+import app.lernet.ui.home.DrawerCatalog
 import app.lernet.ui.home.ProfileProbe
+import app.lernet.ui.home.idleDrawerActions
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -180,15 +181,28 @@ class ExpertReviewShotsTest {
                 ExpertScreen(
                     ui,
                     remember { SnackbarHostState() },
-                    {}, {}, {}, {}, {}, false,
-                    // Stub so advanced SOCKS/HTTP stays a TextButton, not a primary CTA.
-                    onSaveExternal = { _, _ -> null },
-                    onCopyProfile = onCopyProfile,
-                    onRenameFolder = onRenameFolder,
-                    onDeleteFolder = onDeleteFolder,
-                    onRefreshSubscription = onRefreshSubscription,
-                    selectedSection = section, onSectionChange = {},
-                    onSettings = {}, onOpenDiag = {},
+                    navigation = ExpertNavigation(
+                        onVpn = {},
+                        selectedSection = section,
+                        onSectionChange = {},
+                        onSettings = {},
+                        onOpenDiag = {},
+                    ),
+                    session = ExpertSessionActions(
+                        onIntent = {},
+                        onStart = {},
+                        onExport = {},
+                        onAndroidSettings = {},
+                        permissionDenied = false,
+                    ),
+                    edits = ExpertWorkspaceEdits(
+                        // Offer an external exit without creating a real profile during capture.
+                        onSaveExternal = { _, _ -> null },
+                        onCopyProfile = onCopyProfile,
+                        onRenameFolder = onRenameFolder,
+                        onDeleteFolder = onDeleteFolder,
+                        onRefreshSubscription = onRefreshSubscription,
+                    ),
                 )
             }
         }
@@ -334,11 +348,7 @@ class ExpertReviewShotsTest {
     @Test
     fun drawer() {
         rule.mainClock.autoAdvance = false
-        val noop1: (String) -> Unit = {}
-        val actions = DrawerActions(
-            noop1, {}, noop1, {}, {}, noop1, noop1, noop1, noop1, noop1, {}, {},
-            { _, _ -> }, {}, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> },
-        )
+        val actions = idleDrawerActions
         val profiles = listOf(
             Profile("nl", "Нидерланды", 0, 0, ProfileSource.VLESS, "main", emptyList(), null, null),
             Profile("de", "Германия", 0, 0, ProfileSource.VLESS, "main", emptyList(), null, null),
@@ -351,11 +361,15 @@ class ExpertReviewShotsTest {
                     Box {
                         ModalDrawerSheet {
                             ConfigDrawer(
-                                profiles = profiles, groups = groups, activeProfileId = "nl",
-                                probes = mapOf(
-                                    "nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true),
-                                    "de" to ProfileProbe(tcpMs = 51, reachable = true),
-                                    "fi" to ProfileProbe(tcpMs = null, reachable = false),
+                                DrawerCatalog(
+                                    profiles,
+                                    groups = groups,
+                                    activeProfileId = "nl",
+                                    probes = mapOf(
+                                        "nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true),
+                                        "de" to ProfileProbe(tcpMs = 51, reachable = true),
+                                        "fi" to ProfileProbe(tcpMs = null, reachable = false),
+                                    ),
                                 ),
                                 actions = actions,
                             )

@@ -96,60 +96,71 @@ class WindowsTracer internal constructor(
                 if (ticket != generation || closed) return
                 process = running
             }
-            running.inputStream.bufferedReader(Charsets.ISO_8859_1).useLines { lines ->
-                for (line in lines) {
-                    val hop = parseLine(decodeTraceLine(line)) ?: continue
-                    val region = hop.ip?.let { ip -> runCatching { country(ip) }.getOrNull() }
-                    synchronized(guard) {
-                        if (ticket != generation || closed) return
-                        mutable.update { state ->
-                            state.copy(
-                                hops = (
-                                    state.hops.filterNot { it.number == hop.number } +
-                                        hop.copy(country = region)
-                                    ).sortedBy { it.number },
-                                message = "Узел ${hop.number}"
-                            )
-                        }
-                    }
-                }
-            }
+            if (!readHops(running, ticket)) return
             val exited = running.waitFor(2, TimeUnit.SECONDS)
             synchronized(guard) {
                 if (ticket != generation || closed) return
-                val hops = mutable.value.hops
-                when {
-                    !exited -> complete(TraceOutcome.TIMEOUT, "Завершение проверки задержалось. Показаны полученные ответы.")
-                    running.exitValue() != 0 -> complete(TraceOutcome.FAILED, "Windows не завершила проверку пути.")
-                    hops.any { hop -> hop.ip?.let(TraceReplyParser::literalAddress) == address } ->
-                        complete(TraceOutcome.REACHED, "Маршрут до сервера найден")
-                    hops.none { it.ip != null } -> complete(TraceOutcome.SILENT, "Ответов ICMP нет. Это не доказывает сбой VPN.")
-                    else -> complete(TraceOutcome.PARTIAL, "Сервер не ответил на tracert. Показаны промежуточные узлы.")
-                }
+                completeTrace(running, address, exited)
             }
-        } catch (failure: Exception) {
-            synchronized(guard) {
-                if (ticket == generation && !closed) {
-                    complete(
-                        TraceOutcome.FAILED,
-                        when (failure) {
-                            is UnknownHostException -> "Не удалось получить IP сервера. Проверьте адрес и DNS."
-                            else -> "Не удалось проверить маршрут. Проверьте адрес и доступность tracert в Windows."
-                        }
-                    )
-                }
-            }
+        } catch (_: UnknownHostException) {
+            fail(ticket, "Не удалось получить IP сервера. Проверьте адрес и DNS.")
+        } catch (_: Exception) {
+            fail(ticket, "Не удалось проверить маршрут. Проверьте адрес и доступность tracert в Windows.")
         } finally {
-            synchronized(guard) {
-                if (ticket == generation) {
-                    process = null
-                    task = null
-                    deadline?.cancel(false)
-                    deadline = null
+            release(ticket, owned)
+        }
+    }
+
+    private fun fail(ticket: Long, reason: String) {
+        synchronized(guard) {
+            if (ticket == generation && !closed) complete(TraceOutcome.FAILED, reason)
+        }
+    }
+
+    private fun release(ticket: Long, owned: Process?) {
+        synchronized(guard) {
+            if (ticket == generation) {
+                process = null
+                task = null
+                deadline?.cancel(false)
+                deadline = null
+            }
+        }
+        owned?.let { if (it.isAlive) it.destroyForcibly() }
+    }
+
+    private fun completeTrace(running: Process, address: InetAddress, exited: Boolean) {
+        val hops = mutable.value.hops
+        when {
+            !exited -> complete(TraceOutcome.TIMEOUT, "Завершение проверки задержалось. Показаны полученные ответы.")
+            running.exitValue() != 0 -> complete(TraceOutcome.FAILED, "Windows не завершила проверку пути.")
+            hops.any { hop -> hop.ip?.let(TraceReplyParser::literalAddress) == address } ->
+                complete(TraceOutcome.REACHED, "Маршрут до сервера найден")
+            hops.none { it.ip != null } -> complete(TraceOutcome.SILENT, "Ответов ICMP нет. Это не доказывает сбой VPN.")
+            else -> complete(TraceOutcome.PARTIAL, "Сервер не ответил на tracert. Показаны промежуточные узлы.")
+        }
+    }
+
+    private fun readHops(running: Process, ticket: Long): Boolean {
+        running.inputStream.bufferedReader(Charsets.ISO_8859_1).useLines { lines ->
+            for (line in lines) {
+                val hop = parseLine(decodeTraceLine(line)) ?: continue
+                val region = hop.ip?.let { ip -> runCatching { country(ip) }.getOrNull() }
+                synchronized(guard) {
+                    if (ticket != generation || closed) return false
+                    mutable.update { state ->
+                        state.copy(
+                            hops = (
+                                state.hops.filterNot { it.number == hop.number } +
+                                    hop.copy(country = region)
+                                ).sortedBy { it.number },
+                            message = "Узел ${hop.number}"
+                        )
+                    }
                 }
             }
-            owned?.let { if (it.isAlive) it.destroyForcibly() }
         }
+        return true
     }
 
     private fun complete(outcome: TraceOutcome, note: String) {

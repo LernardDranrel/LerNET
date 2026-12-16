@@ -128,8 +128,9 @@ fun LinkTrafficReadings(
         up == null || down == null -> LinkReading(speedLabel, HomeWords.WAIT_COUNTERS)
         else -> LinkTrafficPair(speedLabel, TrafficUnits.rate(up), TrafficUnits.rate(down))
     }
-    if (unavailable == null && fresh && counters != null && (counters.up > 0 || counters.down > 0)) {
+    val totals = counters?.takeIf { it.up > 0 || it.down > 0 }
+    if (unavailable == null && fresh && totals != null) {
         HorizontalDivider()
-        LinkTrafficPair(totalLabel, TrafficUnits.bytes(counters.up), TrafficUnits.bytes(counters.down))
+        LinkTrafficPair(totalLabel, TrafficUnits.bytes(totals.up), TrafficUnits.bytes(totals.down))
     }
 }

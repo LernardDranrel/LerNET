@@ -18,6 +18,8 @@ import app.lernet.engine.policy.VpnStatus
 import app.lernet.ui.controls.BoostSession
 import app.lernet.ui.controls.FolderConnectionDialog
 import app.lernet.ui.controls.FolderPage
+import app.lernet.ui.controls.FolderSession
+import app.lernet.ui.controls.FolderSource
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -87,8 +89,13 @@ class BoostInventoryReplay : AutoCloseable {
     @Composable
     fun Dialog() {
         FolderConnectionDialog(
-            "Работа", labels.toList(), policy, true, "base", runtime, initialPage = FolderPage.BOOST,
-            boostSession = BoostSession("base", VpnStatus.ONLINE, savedExits = library.value),
+            FolderSource("Работа", members = labels.toList(), initial = policy, autoSwap = true),
+            session = FolderSession(
+                folderId = "base",
+                boostRuntime = runtime,
+                boostSession = BoostSession("base", VpnStatus.ONLINE, savedExits = library.value),
+            ),
+            initialPage = FolderPage.BOOST,
             applyNow = { _, _ -> error("No reconnection was approved") },
             close = { error("Lost the sheet") },
             save = { _, _ -> error("Unrequested save") },

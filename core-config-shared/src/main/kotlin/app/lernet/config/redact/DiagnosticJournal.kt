@@ -103,15 +103,16 @@ class DiagnosticJournal {
     /** Held repeats, oldest group first. Cleared so a later line does not print them again. */
     fun drain(nowMs: Long): List<String> = synchronized(gate) {
         val lines = mutableListOf<String>()
-        if (textSkip > 0 && textBody != null) {
-            lines += renderText(textBody!!, textSkip, 0, nowMs)
+        val body = textBody
+        if (textSkip > 0 && body != null) {
+            lines += renderText(body, textSkip, 0, nowMs)
             textSkip = 0
         }
-        for (group in held.keys.toList()) {
-            val skip = held.remove(group) ?: continue
+        for ((group, skip) in held) {
             val saved = lastFact[group] ?: continue
             lines += render(saved.first, saved.second, skip, 0)
         }
+        held.clear()
         lines
     }
 
@@ -236,25 +237,13 @@ private fun parseNetwork(line: String): DiagFact? {
 }
 
 private fun parseDiag(line: String): DiagFact? {
-    val parts = line.removePrefix("LERNET_DIAG ").split(' ').filter { it.isNotEmpty() }
-    val values = HashMap<String, String>()
-    for (part in parts) {
-        val cut = part.indexOf('=')
-        if (cut <= 0) return null
-        val key = part.substring(0, cut)
-        val value = part.substring(cut + 1)
-        if (key !in wireKeys || key in values || !tokenOk(value, allowEmpty = false)) return null
-        values[key] = value
-    }
+    val values = parseFields(line) ?: return null
     val event = values["ev"]?.let(DiagEvent::fromWire) ?: return null
     val kind = when (values["kind"]) {
         "edge" -> DiagKind.EDGE
         "state" -> DiagKind.STATE
         else -> return null
     }
-    val attempt = values["attempt"]?.toLongOrNull() ?: if ("attempt" in values) return null else null
-    val src = values["src"]?.toLongOrNull() ?: if ("src" in values) return null else null
-    val mono = values["mono"]?.toLongOrNull() ?: if ("mono" in values) return null else null
     return DiagFact(
         event = event,
         kind = kind,
@@ -263,14 +252,29 @@ private fun parseDiag(line: String): DiagFact? {
         code = absent(values["code"]),
         run = absent(values["run"]),
         session = absent(values["session"]),
-        attempt = attempt,
+        attempt = values["attempt"]?.toLong(),
         state = absent(values["state"]),
-        srcMs = src,
-        monoMs = mono,
+        srcMs = values["src"]?.toLong(),
+        monoMs = values["mono"]?.toLong(),
         domain = absent(values["domain"]),
         ip = absent(values["ip"]),
         keepAddress = values["keep"] == "1",
     )
+}
+
+private fun parseFields(line: String): Map<String, String>? {
+    val parts = line.removePrefix("LERNET_DIAG ").split(' ').filter { it.isNotEmpty() }
+    val values = HashMap<String, String>()
+    for (part in parts) {
+        val cut = part.indexOf('=')
+        if (cut <= 0) return null
+        val key = part.substring(0, cut)
+        val value = part.substring(cut + 1)
+        if (key !in wireKeys || key in values || !tokenOk(value, allowEmpty = false)) return null
+        if ((key == "attempt" || key == "src" || key == "mono") && value.toLongOrNull() == null) return null
+        values[key] = value
+    }
+    return values
 }
 
 private fun absent(value: String?): String? = value?.takeUnless { it == "-" }

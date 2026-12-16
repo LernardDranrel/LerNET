@@ -50,6 +50,15 @@ data class DnsGroupOptions(
         /** Accept only an exact, positive whole number. Opening the form must not round a provider TTL. */
         fun wholeSeconds(value: String): Int? {
             if (value.isEmpty() || value.length > 80) return null
+            val duration = durationSeconds(value) ?: return null
+            return try {
+                duration.intValueExact().takeIf { it > 0 }
+            } catch (_: ArithmeticException) {
+                null
+            }
+        }
+
+        private fun durationSeconds(value: String): BigDecimal? {
             var duration = BigDecimal.ZERO
             var position = 0
             for (part in segment.findAll(value)) {
@@ -65,12 +74,7 @@ data class DnsGroupOptions(
                 }
                 position = part.range.last + 1
             }
-            if (position != value.length) return null
-            return try {
-                duration.intValueExact().takeIf { it > 0 }
-            } catch (_: ArithmeticException) {
-                null
-            }
+            return duration.takeIf { position == value.length }
         }
 
         private val segment = Regex("""([0-9]+(?:\.[0-9]+)?)(ms|us|µs|μs|ns|h|m|s)""")
@@ -144,12 +148,7 @@ class DnsGroupPlan(private val rows: List<DnsServerDraft>, index: Int?) {
     fun commit(indices: List<Int>, mode: DnsGroupMode, primary: Boolean, errorTtl: String, winTtl: String): List<DnsServerDraft> {
         require(indices.size in 1..DnsGroupOptions.LIMIT && indices.toSet().size == indices.size)
         val members = indices.map { byIndex.getValue(it).also { row -> require(allowed(row)) } }
-        fun valid(value: String, previous: String?) = value == previous ||
-            value.isEmpty() ||
-            value.endsWith("s") &&
-            value.dropLast(1).all { it in '0'..'9' } &&
-            value.dropLast(1).toIntOrNull() in 1..Int.MAX_VALUE
-        require(valid(errorTtl, original?.errorTtl) && valid(winTtl, original?.winTtl))
+        require(validTtl(errorTtl, original?.errorTtl) && validTtl(winTtl, original?.winTtl))
         val reserved = rows.mapTo(mutableSetOf()) { it.tag }
         rows.forEach { reserved.addAll(it.uses) }
         fun allocate(prefix: String) = generateSequence(1) { it + 1 }.map { "$prefix-$it" }.first { reserved.add(it) }
@@ -176,4 +175,10 @@ class DnsGroupPlan(private val rows: List<DnsServerDraft>, index: Int?) {
         } + listOfNotNull(updated.takeIf { target == null })
         return DnsDraft.markDependencies(combined)
     }
+
+    private fun validTtl(value: String, previous: String?) = value == previous ||
+        value.isEmpty() ||
+        value.endsWith("s") &&
+        value.dropLast(1).all { it in '0'..'9' } &&
+        value.dropLast(1).toIntOrNull() in 1..Int.MAX_VALUE
 }

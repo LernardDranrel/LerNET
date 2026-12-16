@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -139,39 +140,40 @@ private fun TrafficConductors(up: Long?, down: Long?, trail: SessionTrail, point
         }
     }
     Canvas(Modifier.fillMaxWidth().height(17.dp).testTag("traffic_conductors")) {
-        val px = 1.dp.toPx()
-        val margin = 4 * px
-        val span = size.width - 2 * margin
-        if (span <= 0f) return@Canvas
-        fun trace(y: Float, bytes: Long?, positive: Boolean, ink: Color) {
-            val a = Offset(margin, y)
-            val b = Offset(margin + span, y)
-            drawLine(Color(0xff050d10), a, b, 4f * px)
-            drawLine(Color(0xff9a6946), a, b, 1.9f * px)
-            drawLine(Color(0xffd0a079), a - Offset(0f, .5f * px), b - Offset(0f, .5f * px), .5f * px)
-            for (at in listOf(a, Offset(center.x, y), b)) {
-                drawCircle(Color(0xffbf8857), 3.2f * px, at)
-                drawCircle(Color(0xff102120), 2f * px, at)
-            }
-            if (bytes == null || bytes <= 0L) return
-            val strength = (ln(bytes.toDouble() + 1.0) / 18).toFloat().coerceIn(.18f, 1f)
-            drawLine(ink.copy(alpha = .27f + strength * .49f), a, b, 1.25f * px)
-            drawCircle(ink, 1.65f * px, if (positive) b else a)
-            val t = phase.value
-            if (reduced || t >= 1f) return
-            val head = if (positive) t else 1 - t
-            val tail = (head + (if (positive) -1 else 1) * (.08f + .12f * strength)).coerceIn(0f, 1f)
-            val here = Offset(margin + span * head, y)
-            val start = Offset(margin + span * tail, y)
-            if (start != here) {
-                val gradient = Brush.linearGradient(listOf(Color.Transparent, ink), start, here)
-                drawLine(gradient, start, here, 2.4f * px, StrokeCap.Round)
-            }
-            val glow = px * (5f + strength * 4f)
-            drawCircle(Brush.radialGradient(listOf(ink, Color.Transparent), here, glow), glow, here)
-            drawCircle(Color.White, 1.35f * px, here)
-        }
-        trace(size.height * .25f, up, true, sendingInk)
-        trace(size.height * .75f, down, false, receivingInk)
+        val pulse = if (reduced) 1f else phase.value
+        drawConductor(size.height * .25f, up, true, sendingInk, pulse)
+        drawConductor(size.height * .75f, down, false, receivingInk, pulse)
     }
+}
+
+private fun DrawScope.drawConductor(y: Float, bytes: Long?, positive: Boolean, ink: Color, pulse: Float) {
+    val px = 1.dp.toPx()
+    val margin = 4 * px
+    val span = size.width - 2 * margin
+    if (span <= 0f) return
+    val a = Offset(margin, y)
+    val b = Offset(margin + span, y)
+    drawLine(Color(0xff050d10), a, b, 4f * px)
+    drawLine(Color(0xff9a6946), a, b, 1.9f * px)
+    drawLine(Color(0xffd0a079), a - Offset(0f, .5f * px), b - Offset(0f, .5f * px), .5f * px)
+    for (at in listOf(a, Offset(center.x, y), b)) {
+        drawCircle(Color(0xffbf8857), 3.2f * px, at)
+        drawCircle(Color(0xff102120), 2f * px, at)
+    }
+    if (bytes == null || bytes <= 0L) return
+    val strength = (ln(bytes.toDouble() + 1.0) / 18).toFloat().coerceIn(.18f, 1f)
+    drawLine(ink.copy(alpha = .27f + strength * .49f), a, b, 1.25f * px)
+    drawCircle(ink, 1.65f * px, if (positive) b else a)
+    if (pulse >= 1f) return
+    val head = if (positive) pulse else 1 - pulse
+    val tail = (head + (if (positive) -1 else 1) * (.08f + .12f * strength)).coerceIn(0f, 1f)
+    val here = Offset(margin + span * head, y)
+    val start = Offset(margin + span * tail, y)
+    if (start != here) {
+        val gradient = Brush.linearGradient(listOf(Color.Transparent, ink), start, here)
+        drawLine(gradient, start, here, 2.4f * px, StrokeCap.Round)
+    }
+    val glow = px * (5f + strength * 4f)
+    drawCircle(Brush.radialGradient(listOf(ink, Color.Transparent), here, glow), glow, here)
+    drawCircle(Color.White, 1.35f * px, here)
 }

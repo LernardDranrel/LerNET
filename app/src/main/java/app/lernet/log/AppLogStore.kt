@@ -161,32 +161,37 @@ class AppLogStore(
         val crash = primary.ifBlank { sources.text(File(dir, CRASH_LAST_NAME)) }
         val session = SecretRedactor.redact(LerNetLog.buffer.snapshot())
         val recent = SecretRedactor.redact(engineWindow.snapshot())
+        val backup = primary.isBlank() && crash.isNotBlank()
         val frozen = sources.read(ringFile) { synchronized(ring) { JournalArchive.open(listOf(ringFile)) } }
         fun write(text: String) = output.write(text.toByteArray(Charsets.UTF_8))
         return frozen.use { snapshot ->
             val gaps = lost.value
             val result = when {
-                sources.unavailable || primary.isBlank() && crash.isNotBlank() -> JournalExport.PARTIAL
+                sources.unavailable || backup -> JournalExport.PARTIAL
                 gaps -> JournalExport.GAPS
                 else -> JournalExport.SAVED
             }
             if (result == JournalExport.PARTIAL) write("Часть файлов журнала недоступна. Ниже только прочитанные данные.\n\n")
             if (gaps) write(JournalArchive.GAPS + "\n\n")
-            val body = crash.replace("\r\n", "\n").removePrefix("=== CRASH-LAST ===\n").trimEnd()
-            val last = "\n=== LAST CRUMB ===\n"
-            write("=== CRASH-LAST ===\n")
-            if (primary.isBlank() && crash.isNotBlank()) write("Резервная копия\n")
-            write("${body.ifBlank { "no crash-last" }}\n\n")
-            if (last !in body) {
-                write("=== LAST CRUMB ===\n${crumb.ifBlank { "no crumb" }}\n\n")
-            } else if (crumb.isNotBlank() && crumb.trimEnd() != body.substringAfterLast(last)) {
-                write("=== CURRENT CRUMB ===\n$crumb\n\n")
-            }
+            writeCrashSummary(crash, backup, crumb, ::write)
             write("=== SESSION-RING ===\n")
             if (snapshot == null || snapshot.writeTo(output) == 0L) write("no session-ring\n")
             write("\n\n=== ENGINE-TAIL 5MIN ===\n${recent.ifBlank { "no engine tail" }}\n\n")
             write("=== SESSION ===\n$session")
             result
+        }
+    }
+
+    private fun writeCrashSummary(crash: String, backup: Boolean, crumb: String, write: (String) -> Unit) {
+        val body = crash.replace("\r\n", "\n").removePrefix("=== CRASH-LAST ===\n").trimEnd()
+        val last = "\n=== LAST CRUMB ===\n"
+        write("=== CRASH-LAST ===\n")
+        if (backup) write("Резервная копия\n")
+        write("${body.ifBlank { "no crash-last" }}\n\n")
+        if (last !in body) {
+            write("=== LAST CRUMB ===\n${crumb.ifBlank { "no crumb" }}\n\n")
+        } else if (crumb.isNotBlank() && crumb.trimEnd() != body.substringAfterLast(last)) {
+            write("=== CURRENT CRUMB ===\n$crumb\n\n")
         }
     }
 

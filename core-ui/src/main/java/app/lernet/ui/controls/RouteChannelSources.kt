@@ -19,13 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
-data class RouteChannelSource(
-    val id: String,
-    val path: String,
-    val tokens: List<String>,
-    val inactive: String? = null,
-)
-
 /** Use a lazy list even inside the scrolling desktop inspector. */
 @Composable
 fun RouteChannelSources(

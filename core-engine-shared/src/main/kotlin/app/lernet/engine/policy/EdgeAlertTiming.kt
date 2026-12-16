@@ -3,6 +3,7 @@ package app.lernet.engine.policy
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -45,52 +46,58 @@ private sealed interface EdgePhase {
 
 /** Callers supply a monotonic clock. Changes to appearance never restart a network deadline. */
 @OptIn(ExperimentalCoroutinesApi::class)
-fun edgeLights(links: Flow<EdgeLink>, reducedMotion: Flow<Boolean>, nowMs: () -> Long): Flow<EdgeLight> {
-    val phases = flow {
-        var lit = false
-        emitAll(
-            links.distinctUntilChanged().transformLatest<EdgeLink, EdgePhase> { link ->
-                when (link) {
-                    EdgeLink.LOST -> {
-                        if (!lit) delay(LOSS_DELAY_MS)
-                        lit = true
-                        emit(EdgePhase.Lit)
-                    }
-                    EdgeLink.HEALTHY -> {
-                        if (lit) {
-                            emit(EdgePhase.Recovery(nowMs()))
-                            delay(RECOVERY_MS)
-                        }
-                        lit = false
-                        emit(EdgePhase.Hidden)
-                    }
-                    EdgeLink.INACTIVE -> {
-                        lit = false
-                        emit(EdgePhase.Hidden)
-                    }
-                    EdgeLink.CHECKING -> emit(if (lit) EdgePhase.Lit else EdgePhase.Hidden)
+fun edgeLights(
+    links: Flow<EdgeLink>,
+    reducedMotion: Flow<Boolean>,
+    nowMs: () -> Long
+): Flow<EdgeLight> = edgePhases(links, nowMs).combine(reducedMotion.distinctUntilChanged()) { phase, reduced -> phase to reduced }
+    .transformLatest { (phase, reduced) ->
+        when (phase) {
+            EdgePhase.Hidden -> emit(EdgeLight.Hidden)
+            EdgePhase.Lit -> emit(EdgeLight.Alert)
+            is EdgePhase.Recovery -> recover(phase, reduced, nowMs)
+        }
+    }.distinctUntilChanged()
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun edgePhases(links: Flow<EdgeLink>, nowMs: () -> Long): Flow<EdgePhase> = flow {
+    var lit = false
+    emitAll(
+        links.distinctUntilChanged().transformLatest<EdgeLink, EdgePhase> { link ->
+            when (link) {
+                EdgeLink.LOST -> {
+                    if (!lit) delay(LOSS_DELAY_MS)
+                    lit = true
+                    emit(EdgePhase.Lit)
                 }
-            }.onStart { emit(EdgePhase.Hidden) }
-        )
-    }
-    return phases.combine(reducedMotion.distinctUntilChanged()) { phase, reduced -> phase to reduced }
-        .transformLatest { (phase, reduced) ->
-            when (phase) {
-                EdgePhase.Hidden -> emit(EdgeLight.Hidden)
-                EdgePhase.Lit -> emit(EdgeLight.Alert)
-                is EdgePhase.Recovery -> {
-                    while (true) {
-                        val elapsed = (nowMs() - phase.since).coerceIn(0L, RECOVERY_MS)
-                        if (elapsed == RECOVERY_MS) {
-                            emit(EdgeLight.Hidden)
-                            break
-                        }
-                        val t = elapsed.toFloat() / RECOVERY_MS
-                        emit(EdgeLight(if (reduced) .7f else (1f - t * t * (3f - 2f * t)).coerceAtLeast(.02f), recovering = true))
-                        if (reduced) break
-                        delay(minOf(32L, RECOVERY_MS - elapsed))
+                EdgeLink.HEALTHY -> {
+                    if (lit) {
+                        emit(EdgePhase.Recovery(nowMs()))
+                        delay(RECOVERY_MS)
                     }
+                    lit = false
+                    emit(EdgePhase.Hidden)
                 }
+                EdgeLink.INACTIVE -> {
+                    lit = false
+                    emit(EdgePhase.Hidden)
+                }
+                EdgeLink.CHECKING -> emit(if (lit) EdgePhase.Lit else EdgePhase.Hidden)
             }
-        }.distinctUntilChanged()
+        }.onStart { emit(EdgePhase.Hidden) }
+    )
+}
+
+private suspend fun FlowCollector<EdgeLight>.recover(phase: EdgePhase.Recovery, reduced: Boolean, nowMs: () -> Long) {
+    do {
+        val elapsed = (nowMs() - phase.since).coerceIn(0L, RECOVERY_MS)
+        if (elapsed == RECOVERY_MS) {
+            emit(EdgeLight.Hidden)
+            return
+        }
+        val t = elapsed.toFloat() / RECOVERY_MS
+        val intensity = if (reduced) .7f else (1f - t * t * (3f - 2f * t)).coerceAtLeast(.02f)
+        emit(EdgeLight(intensity, recovering = true))
+        if (!reduced) delay(minOf(32L, RECOVERY_MS - elapsed))
+    } while (!reduced)
 }

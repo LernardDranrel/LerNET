@@ -3,7 +3,6 @@ package app.lernet.ui.routes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import app.lernet.R
-import app.lernet.routing.ConditionKind
 import app.lernet.routing.RouteElse
 
 /** Maps compiler / Else / sheet gate tokens to Russian user-facing copy. */
@@ -27,23 +26,7 @@ internal fun routeFieldErrorText(raw: String): String {
                     message
                 },
             )
-            if (kind != null) {
-                val title = when (kind) {
-                    ConditionKind.DOMAIN -> stringResource(R.string.rule_block_domain)
-                    ConditionKind.GEOIP -> stringResource(R.string.rule_block_geo)
-                    ConditionKind.PRIVATE -> stringResource(R.string.rule_block_private)
-                    ConditionKind.CIDR -> stringResource(R.string.rule_block_cidr)
-                    ConditionKind.PORT -> stringResource(R.string.rule_block_port)
-                    ConditionKind.NETWORK -> stringResource(R.string.rule_block_transport)
-                    ConditionKind.APP -> stringResource(R.string.rule_block_app)
-                    ConditionKind.PROCESS -> "Имя процесса"
-                    ConditionKind.CONNECTION_NETWORK -> stringResource(R.string.rule_block_connection_network)
-                }
-                stringResource(R.string.rule_block_empty, title)
-            } else {
-                // Compiler messages are already Russian; drop English field keys.
-                message
-            }
+            if (kind == null) message else stringResource(R.string.rule_block_empty, blockTitle(kind))
         }
     }
 }

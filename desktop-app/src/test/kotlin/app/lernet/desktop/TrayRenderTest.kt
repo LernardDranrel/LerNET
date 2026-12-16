@@ -64,41 +64,46 @@ class TrayRenderTest {
 
     private fun verifyMark(images: List<BufferedImage>, size: Int) {
         for (index in states.indices) {
-            var accent = 0
-            var light = 0
-            for (y in 0 until size) {
-                for (x in 0 until size) {
-                    val value = images[index].getRGB(x, y)
-                    // Compare the visible channel contribution. Unpremultiplication of almost transparent
-                    // edge pixels magnifies single-channel rounding errors at e.g. 20 px.
-                    val alpha = value ushr 24
-                    if (x < size * .56 || y < size * .56) {
-                        if (value != images.first().getRGB(x, y)) {
-                            Truth.assertWithMessage("state=%s size=%s pos=%s/%s", states[index], size, x, y)
-                                .that(value).isEqualTo(images.first().getRGB(x, y))
-                        }
-                        if ((value and 255) * alpha > 145 * 255) light++
-                        continue
-                    }
-                    val red = (value ushr 16 and 255) * alpha / 255
-                    val green = (value ushr 8 and 255) * alpha / 255
-                    val blue = (value and 255) * alpha / 255
-                    val signal = when (index) {
-                        1 -> red > 128 && red > green + 12 && green > blue + 25
-                        2 -> green > 128 && green > red + 30
-                        3 -> red > 128 && red > green + 35 && abs(blue - green) < 20
-                        else -> red > green + 25 || green > red + 30
-                    }
-                    if (signal) accent++
-                }
+            verifyState(images, index, size)
+        }
+    }
+
+    private fun verifyState(images: List<BufferedImage>, index: Int, size: Int) {
+        var accent = 0
+        var light = 0
+        for (pixel in 0 until size * size) {
+            val x = pixel % size
+            val y = pixel / size
+            val value = images[index].getRGB(x, y)
+            // Compare the visible channel contribution. Unpremultiplication of almost transparent
+            // edge pixels magnifies single-channel rounding errors at e.g. 20 px.
+            val alpha = value ushr 24
+            if (x < size * .56 || y < size * .56) {
+                Truth.assertWithMessage("state=%s size=%s pos=%s/%s", states[index], size, x, y)
+                    .that(value).isEqualTo(images.first().getRGB(x, y))
+                if ((value and 255) * alpha > 145 * 255) light++
+                continue
             }
-            val check = Truth.assertWithMessage("state=%s size=%s", states[index], size)
-            check.that(light).isGreaterThan(0)
-            if (index == 0) {
-                check.that(accent).isEqualTo(0)
-            } else {
-                check.that(accent).isAtLeast((size * size / 100).coerceAtLeast(3))
-            }
+            if (isAccent(index, value, alpha)) accent++
+        }
+        val check = Truth.assertWithMessage("state=%s size=%s", states[index], size)
+        check.that(light).isGreaterThan(0)
+        if (index == 0) {
+            check.that(accent).isEqualTo(0)
+        } else {
+            check.that(accent).isAtLeast((size * size / 100).coerceAtLeast(3))
+        }
+    }
+
+    private fun isAccent(index: Int, value: Int, alpha: Int): Boolean {
+        val red = (value ushr 16 and 255) * alpha / 255
+        val green = (value ushr 8 and 255) * alpha / 255
+        val blue = (value and 255) * alpha / 255
+        return when (index) {
+            1 -> red > 128 && red > green + 12 && green > blue + 25
+            2 -> green > 128 && green > red + 30
+            3 -> red > 128 && red > green + 35 && abs(blue - green) < 20
+            else -> red > green + 25 || green > red + 30
         }
     }
 

@@ -41,14 +41,14 @@ class WindowsAutostartTest {
             calls.put(it)
             WindowsAutostart.Outcome.Failed("отказ")
         }).use { controller ->
-            controller.setAutostart(false)
+            controller.settings.setAutostart(false)
             assertEquals(false, calls.poll(5, TimeUnit.SECONDS))
             assertFalse(controller.state.value.saved.autostart)
             val deadline = System.currentTimeMillis() + 5_000
             while (controller.state.value.message != "отказ" && System.currentTimeMillis() < deadline) Thread.sleep(20)
             assertEquals("отказ", controller.state.value.message)
             assertEquals("Не подтверждено", controller.state.value.startup?.label)
-            controller.syncAutostart { desired ->
+            controller.settings.syncAutostart { desired ->
                 assertFalse(desired)
                 WindowsAutostart.Outcome.Done
             }
@@ -78,9 +78,9 @@ class WindowsAutostartTest {
                 WindowsAutostart.Outcome.Done
             }
         }).use { controller ->
-            controller.setAutostart(true)
+            controller.settings.setAutostart(true)
             assertTrue(start.await(5, TimeUnit.SECONDS))
-            controller.setAutostart(false)
+            controller.settings.setAutostart(false)
             assertFalse(finished.await(100, TimeUnit.MILLISECONDS))
             gate.countDown()
             assertTrue(finished.await(5, TimeUnit.SECONDS))

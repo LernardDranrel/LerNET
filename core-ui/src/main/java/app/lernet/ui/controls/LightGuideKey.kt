@@ -50,14 +50,7 @@ fun LightGuideKey(
         primary && enabled -> if (hovered) LightGuide.paper else LightGuide.paperShade
         else -> LightGuide.rim
     }
-    val finish = when {
-        !enabled -> listOf(LightGuide.surface, LightGuide.well)
-        primary && pressed -> listOf(LightGuide.paperShade, LightGuide.paper)
-        primary -> listOf(LightGuide.paper, LightGuide.paperShade)
-        hovered -> listOf(LightGuide.elevated, LightGuide.panel)
-        pressed -> listOf(LightGuide.well, LightGuide.surface)
-        else -> listOf(LightGuide.panel, LightGuide.surface)
-    }
+    val finish = keyFinish(enabled, primary, pressed, hovered)
     val ink = when {
         !enabled -> LightGuide.muted
         primary -> LightGuide.paperInk
@@ -100,4 +93,13 @@ fun LightGuideKey(
             Text(label, color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
     }
+}
+
+private fun keyFinish(enabled: Boolean, primary: Boolean, pressed: Boolean, hovered: Boolean) = when {
+    !enabled -> listOf(LightGuide.surface, LightGuide.well)
+    primary && pressed -> listOf(LightGuide.paperShade, LightGuide.paper)
+    primary -> listOf(LightGuide.paper, LightGuide.paperShade)
+    hovered -> listOf(LightGuide.elevated, LightGuide.panel)
+    pressed -> listOf(LightGuide.well, LightGuide.surface)
+    else -> listOf(LightGuide.panel, LightGuide.surface)
 }

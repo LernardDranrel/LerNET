@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.lernet.config.model.FolderConnection
 import app.lernet.engine.RunMode
+import app.lernet.ui.controls.DialogLayout
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.SourceChange
@@ -31,12 +32,12 @@ internal class DesktopSourcePicker(
     private val review: (WindowsSelection) -> Unit,
 ) : (String, Boolean) -> Unit {
     override fun invoke(id: String, folder: Boolean) {
-        val choice = controller.selection(saved, id, folder, tunnel)
+        val choice = controller.choices.selection(saved, id, folder, tunnel)
         if (choice == null) controller.showMessage("Источник больше не доступен.") else review(choice)
     }
 
     fun chooseBoost(id: String, swap: Boolean, policy: FolderConnection): Boolean {
-        val choice = controller.prepareBoostFolder(saved, tunnel, id, swap, policy) ?: return false
+        val choice = controller.choices.prepareBoostFolder(saved, tunnel, id, swap, policy) ?: return false
         review(choice)
         return true
     }
@@ -55,13 +56,13 @@ internal fun confirmedProfileSelection(
         var expired by remember(choice) { mutableStateOf(false) }
         // The controller can already see a new attempt or library revision before the next UI frame.
         // A Boost edit, conversely, may have saved the new revision before it reaches this composition.
-        if (expired || !controller.choiceCurrent(choice)) {
+        if (expired || !controller.choices.choiceCurrent(choice)) {
             SideEffect { expired = true }
             SourceChangeExpired(dismiss)
         } else {
-            SourceReview(choice, controller.runningMode(), dismiss) {
+            SourceReview(choice, controller.liveSession.runningMode(), dismiss) {
                 if (pending === choice && !expired) {
-                    if (controller.choiceCurrent(choice)) {
+                    if (controller.choices.choiceCurrent(choice)) {
                         pending = null
                         onSelect(choice)
                     } else {
@@ -81,7 +82,7 @@ private fun SourceReview(choice: WindowsSelection, currentMode: RunMode?, dismis
     val saved = choice.before
     val names = remember(saved) { saved.libraryLabels() }
     InstrumentDialog(
-        onDismissRequest = dismiss, modifier = Modifier.testTag("source_change_dialog"),
+        onDismissRequest = dismiss, layout = DialogLayout(modifier = Modifier.testTag("source_change_dialog")),
         title = { Text("Сменить и переподключить?") }, scroll = rememberScrollState(),
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {

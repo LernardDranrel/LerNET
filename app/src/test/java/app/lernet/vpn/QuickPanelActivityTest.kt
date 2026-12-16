@@ -28,8 +28,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lernet.LerNetApp
-import app.lernet.LibraryMonitor
-import app.lernet.config.repo.ConfigRepository
+import app.lernet.config.model.Profile
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.config.transfer.TransferCodec
 import app.lernet.config.transfer.TransferOutbound
@@ -45,7 +44,7 @@ import app.lernet.engine.live.LiveVia
 import app.lernet.engine.policy.QuickResult
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.review.recordFrame
-import app.lernet.settings.SettingsStore
+import app.lernet.ui.home.HomeTestLibrary
 import app.lernet.ui.home.HomeViewModel
 import app.lernet.ui.importcfg.ArchiveStage
 import app.lernet.vpn.expert.ExpertNotificationFeed
@@ -76,7 +75,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowActivity
 import org.robolectric.shadows.ShadowVpnService
-import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = LerNetApp::class, qualifiers = "w320dp-h640dp-xhdpi")
@@ -94,7 +92,7 @@ class QuickPanelActivityTest {
             awaitState(ready)
         } catch (failure: ComposeTimeoutException) {
             val state = home.state.value
-            val change = home.quickSwitch.feedback.value
+            val change = home.quick.progress.feedback.value
             throw AssertionError(
                 "Quick selection: active=${state.activeProfile?.name}, epoch=${state.intentEpoch}, " +
                     "mode=${state.effectiveMode}, status=${state.snapshot.vpnStatus}, " +
@@ -125,11 +123,11 @@ class QuickPanelActivityTest {
             )
         )
         Shadows.shadowOf(activity.contentResolver).registerInputStream(uri, archive.byteInputStream())
-        rule.runOnIdle { home.importTransfer(uri) }
-        awaitState { home.archive.value is ArchiveStage.Reviewing }
+        rule.runOnIdle { home.archives.importTransfer(uri) }
+        awaitState { home.archives.stage.value is ArchiveStage.Reviewing }
         rule.runOnIdle {
-            val offer = home.archive.value as ArchiveStage.Reviewing
-            home.acceptArchive(offer, subscriptions = false, replace = false)
+            val offer = home.archives.stage.value as ArchiveStage.Reviewing
+            home.archives.acceptArchive(offer, subscriptions = false, replace = false)
         }
         awaitState {
             val stored = home.state.value
@@ -139,7 +137,7 @@ class QuickPanelActivityTest {
         }
     }
 
-    @Test fun consentDenialStopLateGrantAndVerifiedReplacementUseTheOriginalClick() {
+    private inner class PanelSession {
         val activity = rule.activity
         val app = activity.application as LerNetApp
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -157,15 +155,15 @@ class QuickPanelActivityTest {
             override fun abort() = Unit
         }
         val controller = ConnectionController(engine, scope)
-        // Reuse the Activity's real database and preferences. Only native I/O and network evidence are controlled.
-        val supplied = rule.runOnIdle { ViewModelProvider(activity)[HomeViewModel::class.java] }
-        val repo = ReflectionHelpers.getField<ConfigRepository>(supplied, "repository")
-        val settings = ReflectionHelpers.getField<SettingsStore>(supplied, "settingsStore")
-        val home = rule.runOnIdle {
-            HomeViewModel(app, repo, settings, controller, app.expertCoordinator, app.subscriptions, LibraryMonitor(repo, settings, scope))
-        }
+
+        val storage = HomeTestLibrary(app, scope)
+        val settings = storage.settings
+        val home = rule.runOnIdle { storage.home(controller) }
         val outcomes = CopyOnWriteArrayList<QuickResult>()
-        scope.launch { home.quickSwitch.feedback.mapNotNull { it?.result }.collect(outcomes::add) }
+        init {
+            scope.launch { home.quick.progress.feedback.mapNotNull { it?.result }.collect(outcomes::add) }
+        }
+
         fun prompt(): Int {
             rule.onNodeWithText("Резерв").performClick()
             awaitPanel(home) { rule.onAllNodesWithTag("quick_mode_change").fetchSemanticsNodes().isNotEmpty() }
@@ -180,12 +178,12 @@ class QuickPanelActivityTest {
             } catch (failure: ComposeTimeoutException) {
                 throw AssertionError(
                     "Expected Android request, mode=${home.state.value.effectiveMode}, " +
-                        "status=${home.state.value.snapshot.vpnStatus}, result=${home.quickSwitch.feedback.value?.result}",
+                        "status=${home.state.value.snapshot.vpnStatus}, result=${home.quick.progress.feedback.value?.result}",
                     failure
                 )
             }
             assertEquals("review.VPN_CONSENT", request!!.intent.action)
-            assertTrue(home.quickSwitch.feedback.value!!.pending)
+            assertTrue(home.quick.progress.feedback.value!!.pending)
             return request.requestCode
         }
         fun reply(code: Int, granted: Boolean) = rule.runOnIdle {
@@ -196,6 +194,55 @@ class QuickPanelActivityTest {
                 )
             )
         }
+
+        fun connectPrimary(primary: Profile) {
+            runBlocking {
+                val routes = requireNotNull(storage.repository.routes.profileRoutes(primary.id))
+                controller.connect(primary, routes.effective, RunMode.PROXY)
+            }
+            try {
+                awaitState { home.state.value.snapshot.vpnStatus == VpnStatus.CHECKING }
+            } catch (failure: ComposeTimeoutException) {
+                throw AssertionError(
+                    "Expected controlled primary, UI=${home.state.value.snapshot.vpnStatus}, " +
+                        "engine=${controller.snapshot.value.vpnStatus}, " +
+                        "cause=${controller.snapshot.value.cause?.labelRu()}, starts=${started.size}",
+                    failure
+                )
+            }
+        }
+
+        fun confirmSwitchToProxy(primary: Profile, reserve: Profile) {
+            // A quick tap must not drop the VPN because a different mode is pending in settings.
+            runBlocking { settings.setMode(RunMode.PROXY) }
+            awaitState { home.state.value.settings.mode == RunMode.PROXY }
+            rule.onNodeWithText("Основной").performScrollTo().performClick()
+            awaitState { started.size > 3 || rule.onAllNodesWithTag("quick_mode_change").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(3, started.size)
+            assertEquals(RunMode.FULL_VPN, controller.snapshot.value.mode)
+            rule.onNodeWithTag("switch_impact").assertTextContains("VPN отключится", substring = true)
+            capture("android-quick-proxy-320", dialog = true)
+            rule.onNodeWithText("Отмена").performClick()
+            awaitState { home.quick.progress.feedback.value?.pending != true }
+            assertEquals(reserve.id, home.state.value.settings.activeProfileId)
+            assertEquals(3, started.size)
+            rule.onNodeWithText("Основной").performScrollTo().performClick()
+            awaitState { rule.onAllNodesWithTag("quick_mode_change").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Включить прокси").performClick()
+            awaitState { started.size == 4 && controller.snapshot.value.activeProfileId == primary.id }
+            assertEquals(RunMode.PROXY, controller.snapshot.value.mode)
+        }
+
+        fun close() {
+            ShadowVpnService.reset()
+            runBlocking { controller.disconnect() }
+            home.viewModelScope.cancel()
+            scope.cancel()
+            storage.close()
+        }
+    }
+
+    @Test fun consentDenialStopLateGrantAndVerifiedReplacementUseTheOriginalClick() = with(PanelSession()) {
         try {
             rule.runOnUiThread { activity.setContent { activity.Panel(home) } }
             rule.waitForIdle()
@@ -203,25 +250,9 @@ class QuickPanelActivityTest {
             awaitState { signals.subscriptionCount.value > 0 }
             val primary = home.state.value.profiles.single { it.name == "Основной" }
             val reserve = home.state.value.profiles.single { it.name == "Резерв" }
-            fun connectPrimary() {
-                runBlocking {
-                    val routes = requireNotNull(repo.profileRoutes(primary.id))
-                    controller.connect(primary, routes.effective, RunMode.PROXY)
-                }
-                try {
-                    awaitState { home.state.value.snapshot.vpnStatus == VpnStatus.CHECKING }
-                } catch (failure: ComposeTimeoutException) {
-                    throw AssertionError(
-                        "Expected controlled primary, UI=${home.state.value.snapshot.vpnStatus}, " +
-                            "engine=${controller.snapshot.value.vpnStatus}, " +
-                            "cause=${controller.snapshot.value.cause?.labelRu()}, starts=${started.size}",
-                        failure
-                    )
-                }
-            }
             runBlocking { settings.setMode(RunMode.FULL_VPN) }
             awaitState { home.state.value.settings.mode == RunMode.FULL_VPN }
-            connectPrimary()
+            connectPrimary(primary)
             ShadowVpnService.setPrepareResult(Intent("review.VPN_CONSENT"))
             reply(prompt(), false)
             awaitState { outcomes.size == 1 }
@@ -238,7 +269,7 @@ class QuickPanelActivityTest {
             assertEquals(1, started.size)
             assertEquals(primary.id, home.state.value.settings.activeProfileId)
 
-            connectPrimary()
+            connectPrimary(primary)
             val old = started.last()
             val grant = prompt()
             runBlocking { signals.emit(EngineSignal(old, EngineEvent.Failed(ConnectionCause.TlsFailure("obsolete")))) }
@@ -249,7 +280,7 @@ class QuickPanelActivityTest {
                     home.state.value.snapshot.vpnStatus == VpnStatus.CHECKING
             }
             runBlocking { signals.emit(EngineSignal(old, EngineEvent.Failed(ConnectionCause.ServiceRevoked))) }
-            assertTrue(home.quickSwitch.feedback.value!!.pending)
+            assertTrue(home.quick.progress.feedback.value!!.pending)
             val target = started.last()
             val reply = LiveConn(
                 id = "receipt", app = "fixture", uid = 1, destHost = "127.0.0.1",
@@ -266,29 +297,9 @@ class QuickPanelActivityTest {
             assertEquals(reserve.id, home.state.value.settings.activeProfileId)
             assertEquals(3, started.size)
 
-            // A quick tap must not drop the VPN because a different mode is pending in settings.
-            runBlocking { settings.setMode(RunMode.PROXY) }
-            awaitState { home.state.value.settings.mode == RunMode.PROXY }
-            rule.onNodeWithText("Основной").performScrollTo().performClick()
-            awaitState { started.size > 3 || rule.onAllNodesWithTag("quick_mode_change").fetchSemanticsNodes().isNotEmpty() }
-            assertEquals(3, started.size)
-            assertEquals(RunMode.FULL_VPN, controller.snapshot.value.mode)
-            rule.onNodeWithTag("switch_impact").assertTextContains("VPN отключится", substring = true)
-            capture("android-quick-proxy-320", dialog = true)
-            rule.onNodeWithText("Отмена").performClick()
-            awaitState { home.quickSwitch.feedback.value?.pending != true }
-            assertEquals(reserve.id, home.state.value.settings.activeProfileId)
-            assertEquals(3, started.size)
-            rule.onNodeWithText("Основной").performScrollTo().performClick()
-            awaitState { rule.onAllNodesWithTag("quick_mode_change").fetchSemanticsNodes().isNotEmpty() }
-            rule.onNodeWithText("Включить прокси").performClick()
-            awaitState { started.size == 4 && controller.snapshot.value.activeProfileId == primary.id }
-            assertEquals(RunMode.PROXY, controller.snapshot.value.mode)
+            confirmSwitchToProxy(primary, reserve)
         } finally {
-            ShadowVpnService.reset()
-            runBlocking { controller.disconnect() }
-            home.viewModelScope.cancel()
-            scope.cancel()
+            close()
         }
     }
 
@@ -338,7 +349,7 @@ class QuickPanelActivityTest {
         rule.onNodeWithTag("quick_search").assertDoesNotExist()
         rule.onNodeWithTag("quick_status").assertIsDisplayed()
         assertEquals(chosen, home.state.value.settings.activeProfileId)
-        assertNull(home.quickSwitch.feedback.value)
+        assertNull(home.quick.progress.feedback.value)
     }
 
     @Test
@@ -356,7 +367,7 @@ class QuickPanelActivityTest {
         rule.onNodeWithTag("quick_search").assertDoesNotExist()
         rule.onNodeWithTag("quick_status").assertIsDisplayed()
         assertFalse(rule.activity.isFinishing)
-        assertNull(home.quickSwitch.feedback.value)
+        assertNull(home.quick.progress.feedback.value)
     }
 
     @Test fun shadeOpensTheActualActivityAndOneTapPersistsTheChoice() {
@@ -366,7 +377,7 @@ class QuickPanelActivityTest {
         val acknowledgement = "Выбрано для подключения · Резерв"
         awaitPanel(home) {
             home.state.value.activeProfile?.name == "Резерв" &&
-                home.quickSwitch.feedback.value?.result == QuickResult.Selected &&
+                home.quick.progress.feedback.value?.result == QuickResult.Selected &&
                 rule.onAllNodesWithText(acknowledgement).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText(acknowledgement).assertIsDisplayed()

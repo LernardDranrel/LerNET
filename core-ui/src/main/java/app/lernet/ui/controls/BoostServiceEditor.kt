@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.lernet.config.model.BoostInputProblem
 import app.lernet.config.model.BoostService
+import app.lernet.config.model.BoostServiceReview
 import app.lernet.config.model.FolderBoost
 
 @Composable
@@ -51,19 +52,28 @@ private fun ChangedServiceDraft(removed: Boolean, name: String, domains: String,
                     Modifier.testTag("boost_service_changed")
                 )
                 InstrumentField(
-                    domains, {}, Modifier.fillMaxWidth().testTag("boost-service-domains"),
-                    readOnly = true, label = { Text("Домены и их поддомены") }
+                    domains,
+                    {},
+                    Modifier.fillMaxWidth().testTag("boost-service-domains"),
+                    input = FieldInput(readOnly = true),
+                    content = FieldContent(label = { Text("Домены и их поддомены") }),
                 )
                 if (name.isNotEmpty()) {
                     InstrumentField(
-                        name, {}, Modifier.fillMaxWidth().testTag("boost-service-name"),
-                        readOnly = true, label = { Text("Название") }
+                        name,
+                        {},
+                        Modifier.fillMaxWidth().testTag("boost-service-name"),
+                        input = FieldInput(readOnly = true),
+                        content = FieldContent(label = { Text("Название") }),
                     )
                 }
                 if (url.isNotEmpty()) {
                     InstrumentField(
-                        url, {}, Modifier.fillMaxWidth().testTag("boost-service-url"),
-                        readOnly = true, label = { Text("HTTPS-адрес проверки") }
+                        url,
+                        {},
+                        Modifier.fillMaxWidth().testTag("boost-service-url"),
+                        input = FieldInput(readOnly = true),
+                        content = FieldContent(label = { Text("HTTPS-адрес проверки") }),
                     )
                 }
             }
@@ -107,92 +117,23 @@ internal fun BoostServiceDialog(
         return
     }
     if (removing) {
-        val decision = rememberDialogDecision(service to settings)
-        val cancel = decision.once { removing = false }
-        val turnsOff = settings.enabled && !settings.withoutService(service.id).enabled
-        key(decision) {
-            InstrumentDialog(cancel, title = { Text("Удалить сервис?") }, scroll = rememberScrollState(), text = {
-                Text(
-                    "«${service.name}» исчезнет из списка после сохранения папки. " + when {
-                        turnsOff ->
-                            "Это последний заданный сервис. Выключим Boost, чтобы не начинать " +
-                                "автоматические проверки других доменов."
-                        settings.enabled && settings.discoversDomains -> "Автоопределение доменов останется включено."
-                        else -> "Остальные настройки сохранятся."
-                    }
-                )
-            }, confirmButton = {
-                InstrumentAuxKey({ if (removing && decision.close()) onRemove() }, Modifier.testTag("boost_service_remove_confirm")) {
-                    Text(if (turnsOff) "Удалить и выключить" else "Удалить", color = LightGuide.problem)
-                }
-            }, dismissButton = {
-                InstrumentKey(cancel, Modifier.testTag("boost_service_remove_cancel")) { Text("Отмена") }
-            })
+        RemoveService(service, settings, cancel = { removing = false }) {
+            if (removing) onRemove()
         }
         return
     }
     val review = remember(service.id, name, domains, address, settings.services) {
         BoostService.review(service.id, name, domains, address, settings.services)
     }
-    val problem = review.problem
-    val nameError = problem?.takeIf { it == BoostInputProblem.NAME }?.hint
-    val urlError = when (problem) {
-        BoostInputProblem.ADDRESS, BoostInputProblem.FOREIGN, BoostInputProblem.ADDRESS_SIZE -> problem.hint
-        else -> null
-    }
-    val domainError = problem?.takeIf { nameError == null && urlError == null && domains.isNotEmpty() }?.hint
-    val first = review.hosts.firstOrNull()
-    val addressHint = first?.let { "https://$it/" }
+    val hints = ServiceHints(review, domains)
     InstrumentDialog(
         ::close, title = { Text(if (existing) "Сервис Boost" else "Новый сервис") },
         scroll = rememberScrollState(),
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                InstrumentField(
-                    domains, { domains = it }, Modifier.fillMaxWidth().testTag("boost-service-domains"),
-                    minLines = 2, maxLines = 6, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    label = { Text("Домены и их поддомены") }, placeholder = { Text("video.example") },
-                    supportingText = {
-                        Text(
-                            domainError ?: "По одному в строке или через запятую. До 24 доменов.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }, isError = domainError != null, validationMessage = domainError
-                )
-                review.pastedHost?.let { host ->
-                    InstrumentAuxKey({ domains = host }, Modifier.fillMaxWidth().testTag("boost_extract_host")) {
-                        Text("Взять только домен · $host")
-                    }
-                }
-                InstrumentField(
-                    name, { name = it }, Modifier.fillMaxWidth().testTag("boost-service-name"),
-                    singleLine = true, label = { Text("Название") },
-                    placeholder = { Text(first ?: "По первому домену") },
-                    supportingText = nameError?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } },
-                    isError = nameError != null, validationMessage = nameError
-                )
-                InstrumentField(
-                    address, { address = it }, Modifier.fillMaxWidth().testTag("boost-service-url"),
-                    singleLine = true, label = { Text("HTTPS-адрес проверки") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    placeholder = { Text(addressHint ?: "https://video.example/") },
-                    supportingText = {
-                        Text(
-                            urlError ?: if (address.isEmpty()) {
-                                "По умолчанию проверим первый домен."
-                            } else {
-                                "Проверим только этот адрес через выходы папки."
-                            },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }, isError = urlError != null, validationMessage = urlError
-                )
-                if (address.isNotEmpty()) {
-                    InstrumentAuxKey(
-                        { address = "" },
-                        Modifier.fillMaxWidth().testTag("boost_default_url")
-                    ) { Text("Вернуть адрес по умолчанию") }
-                }
+                ServiceDomains(domains, hints.domainError, review.pastedHost) { domains = it }
+                ServiceName(name, hints.nameError, hints.first) { name = it }
+                ServiceAddress(address, hints.urlError, hints.addressHint) { address = it }
                 if (existing) {
                     InstrumentAuxKey(
                         { removing = true },
@@ -207,4 +148,131 @@ internal fun BoostServiceDialog(
             ) { Text("Готово") }
         }, dismissButton = { InstrumentAuxKey(::close, Modifier.testTag("boost_service_cancel")) { Text("Отмена") } }
     )
+}
+
+private class ServiceHints(review: BoostServiceReview, domains: String) {
+    private val problem = review.problem
+    val nameError = problem?.takeIf { it == BoostInputProblem.NAME }?.hint
+    val urlError = when (problem) {
+        BoostInputProblem.ADDRESS, BoostInputProblem.FOREIGN, BoostInputProblem.ADDRESS_SIZE -> problem.hint
+        else -> null
+    }
+    val domainError = problem?.takeIf { nameError == null && urlError == null && domains.isNotEmpty() }?.hint
+    val first = review.hosts.firstOrNull()
+    val addressHint = first?.let { "https://$it/" }
+}
+
+@Composable
+private fun RemoveService(service: BoostService, settings: FolderBoost, cancel: () -> Unit, remove: () -> Unit) {
+    val decision = rememberDialogDecision(service to settings)
+    val dismiss = decision.once(cancel)
+    val turnsOff = settings.enabled && !settings.withoutService(service.id).enabled
+    key(decision) {
+        InstrumentDialog(dismiss, title = { Text("Удалить сервис?") }, scroll = rememberScrollState(), text = {
+            Text(
+                "«${service.name}» исчезнет из списка после сохранения папки. " + when {
+                    turnsOff ->
+                        "Это последний заданный сервис. Выключим Boost, чтобы не начинать " +
+                            "автоматические проверки других доменов."
+                    settings.enabled && settings.discoversDomains -> "Автоопределение доменов останется включено."
+                    else -> "Остальные настройки сохранятся."
+                }
+            )
+        }, confirmButton = {
+            InstrumentAuxKey(decision.once(remove), Modifier.testTag("boost_service_remove_confirm")) {
+                Text(if (turnsOff) "Удалить и выключить" else "Удалить", color = LightGuide.problem)
+            }
+        }, dismissButton = {
+            InstrumentKey(dismiss, Modifier.testTag("boost_service_remove_cancel")) { Text("Отмена") }
+        })
+    }
+}
+
+@Composable
+private fun ServiceDomains(domains: String, domainError: String?, pastedHost: String?, edit: (String) -> Unit) {
+    InstrumentField(
+        domains,
+        edit,
+        Modifier.fillMaxWidth().testTag("boost-service-domains"),
+        input = FieldInput(
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            maxLines = 6,
+            minLines = 2,
+        ),
+        content = FieldContent(
+            label = { Text("Домены и их поддомены") },
+            placeholder = { Text("video.example") },
+        ),
+        feedback = FieldFeedback(
+            isError = domainError != null,
+            validationMessage = domainError,
+            supportingText = {
+                Text(
+                    domainError ?: "По одному в строке или через запятую. До 24 доменов.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+        ),
+    )
+    pastedHost?.let { host ->
+        InstrumentAuxKey({ edit(host) }, Modifier.fillMaxWidth().testTag("boost_extract_host")) {
+            Text("Взять только домен · $host")
+        }
+    }
+}
+
+@Composable
+private fun ServiceName(name: String, nameError: String?, first: String?, edit: (String) -> Unit) {
+    InstrumentField(
+        name,
+        edit,
+        Modifier.fillMaxWidth().testTag("boost-service-name"),
+        input = FieldInput(singleLine = true),
+        content = FieldContent(
+            label = { Text("Название") },
+            placeholder = { Text(first ?: "По первому домену") },
+        ),
+        feedback = FieldFeedback(
+            isError = nameError != null,
+            validationMessage = nameError,
+            supportingText = nameError?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } },
+        ),
+    )
+}
+
+@Composable
+private fun ServiceAddress(address: String, urlError: String?, addressHint: String?, edit: (String) -> Unit) {
+    InstrumentField(
+        address,
+        edit,
+        Modifier.fillMaxWidth().testTag("boost-service-url"),
+        input = FieldInput(
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            singleLine = true,
+        ),
+        content = FieldContent(
+            label = { Text("HTTPS-адрес проверки") },
+            placeholder = { Text(addressHint ?: "https://video.example/") },
+        ),
+        feedback = FieldFeedback(
+            isError = urlError != null,
+            validationMessage = urlError,
+            supportingText = {
+                Text(
+                    urlError ?: if (address.isEmpty()) {
+                        "По умолчанию проверим первый домен."
+                    } else {
+                        "Проверим только этот адрес через выходы папки."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+        ),
+    )
+    if (address.isNotEmpty()) {
+        InstrumentAuxKey(
+            { edit("") },
+            Modifier.fillMaxWidth().testTag("boost_default_url")
+        ) { Text("Вернуть адрес по умолчанию") }
+    }
 }

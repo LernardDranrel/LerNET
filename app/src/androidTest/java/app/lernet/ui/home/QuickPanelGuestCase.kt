@@ -91,8 +91,8 @@ internal class QuickPanelGuestCase(private val inst: Instrumentation) {
             scope = "all", groups = emptyList(), rules = emptyList(), selectedProfileId = "first",
             profiles = listOf(cassette("first", "Основной", 32111), cassette("second", "Резерв", 32112)),
         )
-        repository.importTransfer(bundle, onInitialSelection = { id, folder -> store.setActiveProfile(id, folder) })
-        val controller = ConnectionController(UnavailableBoxEngine(), scope, l7UrlTestEnabled = false)
+        repository.archives.importCopy(bundle, onInitialSelection = { id, folder -> store.setActiveProfile(id, folder) })
+        val controller = ConnectionController(UnavailableBoxEngine(), scope)
         val library = LibraryMonitor(repository, store, scope)
         val home = withContext(Dispatchers.Main.immediate) {
             HomeViewModel(app, repository, store, controller, app.expertCoordinator, app.subscriptions, library)
@@ -115,7 +115,16 @@ internal class QuickPanelGuestCase(private val inst: Instrumentation) {
                     val state = home.state.collectAsState().value
                     LerNetTheme {
                         InstrumentAppearance(100, true) {
-                            HomeScreen(state, {}, {}, {}, {}, {}, onOpenConfig = {})
+                            HomeScreen(
+                                state,
+                                {},
+                                HomeNavigation(
+                                    HomeLibraryNavigation({}, onOpenConfig = {}),
+                                    onOpenSettings = {},
+                                    onOpenDiag = {},
+                                ),
+                                HomeReadings({}),
+                            )
                         }
                     }
                 }
@@ -154,7 +163,7 @@ internal class QuickPanelGuestCase(private val inst: Instrumentation) {
         revised.await()
         inst.waitForIdleSync()
         panel.tap("Резерв")
-        val response = home.quickSwitch.feedback.first { it?.result != null }
+        val response = home.quick.progress.feedback.first { it?.result != null }
         assertEquals(QuickResult.Selected, response?.result)
         panel.displayed("Выбрано для подключения · Резерв")
         panel.capture("quick-selected")

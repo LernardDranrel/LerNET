@@ -449,30 +449,28 @@ private fun <T> probeProxy(type: Class<T>): T =
     Shadow.newInstance(type, arrayOf(requireNotNull(Int::class.javaPrimitiveType)), arrayOf(0))
 
 @Implements(value = Libbox::class, isInAndroidSdk = false)
-class ProbeLibboxShadow {
-    companion object {
-        var client: CommandClient? = null
-        var created = 0
+object ProbeLibboxShadow {
+    var client: CommandClient? = null
+    var created = 0
 
-        @JvmStatic
-        @Implementation
-        fun __staticInitializer__() = Unit
+    @JvmStatic
+    @Implementation
+    fun __staticInitializer__() = Unit
 
-        @JvmStatic
-        @Implementation
-        fun newCommandClient(handler: CommandClientHandler, options: CommandClientOptions): CommandClient {
-            check(Shadow.extract<ProbeOptionsShadow>(options).commands > 0)
-            return probeProxy(CommandClient::class.java).also {
-                Shadow.extract<ProbeCommandClientShadow>(it).subscription = handler
-            }
+    @JvmStatic
+    @Implementation
+    fun newCommandClient(handler: CommandClientHandler, options: CommandClientOptions): CommandClient {
+        check(Shadow.extract<ProbeOptionsShadow>(options).commands > 0)
+        return probeProxy(CommandClient::class.java).also {
+            Shadow.extract<ProbeCommandClientShadow>(it).subscription = handler
         }
+    }
 
-        @JvmStatic
-        @Implementation
-        fun newStandaloneCommandClient(): CommandClient {
-            created++
-            return requireNotNull(client)
-        }
+    @JvmStatic
+    @Implementation
+    fun newStandaloneCommandClient(): CommandClient {
+        created++
+        return requireNotNull(client)
     }
 }
 

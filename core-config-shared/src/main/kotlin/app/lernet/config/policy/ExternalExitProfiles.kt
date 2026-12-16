@@ -82,27 +82,30 @@ object ExternalExitProfiles {
                 add("Для DNS корпоративной сети укажите IPv4 или IPv6 адрес")
             }
         } else {
-            if (PolicyDestinationAddress.normalize(request.host) == null) add("Укажите имя сервера или IP без схемы, порта и пути")
-            if (request.port !in 1..65535) add("Порт должен быть от 1 до 65535")
-            if (!text(request.username, 255) ||
-                !text(request.password, 4096)
-            ) {
-                add("Учётные данные содержат недопустимые символы или слишком длинные")
-            }
-            if (request.username.isEmpty() && request.password.isNotEmpty()) add("Для пароля нужно указать имя пользователя")
-            if (request.kind == ExternalExitKind.HTTP &&
-                ':' in request.username
-            ) {
-                add("Имя пользователя HTTP-прокси не может содержать двоеточие")
-            }
-            if (request.kind == ExternalExitKind.SOCKS5 &&
-                request.username.isNotEmpty() &&
-                (request.username.toByteArray(Charsets.UTF_8).size > 255 || request.password.toByteArray(Charsets.UTF_8).size !in 1..255)
-            ) {
+            validateProxy(request)
+        }
+    }
+
+    private fun MutableList<String>.validateProxy(request: ExternalExitRequest) {
+        if (PolicyDestinationAddress.normalize(request.host) == null) add("Укажите имя сервера или IP без схемы, порта и пути")
+        if (request.port !in 1..65535) add("Порт должен быть от 1 до 65535")
+        if (!text(request.username, 255) ||
+            !text(request.password, 4096)
+        ) {
+            add("Учётные данные содержат недопустимые символы или слишком длинные")
+        }
+        if (request.username.isEmpty() && request.password.isNotEmpty()) add("Для пароля нужно указать имя пользователя")
+        if (request.kind == ExternalExitKind.HTTP && ':' in request.username) {
+            add("Имя пользователя HTTP-прокси не может содержать двоеточие")
+        }
+        if (request.kind == ExternalExitKind.SOCKS5 && request.username.isNotEmpty()) {
+            val userBytes = request.username.toByteArray(Charsets.UTF_8).size
+            val passwordBytes = request.password.toByteArray(Charsets.UTF_8).size
+            if (userBytes > 255 || passwordBytes !in 1..255) {
                 add("SOCKS5: имя и непустой пароль должны занимать не больше 255 байт")
             }
-            if (request.kind != ExternalExitKind.HTTP && request.tls) add("TLS в этой форме поддерживается только для HTTP-прокси")
         }
+        if (request.kind != ExternalExitKind.HTTP && request.tls) add("TLS в этой форме поддерживается только для HTTP-прокси")
     }
 
     fun build(
@@ -113,71 +116,16 @@ object ExternalExitProfiles {
     ): TransferProfile {
         val errors = validate(request)
         require(errors.isEmpty()) { errors.joinToString("; ") }
-        require(text(profileId, 256, empty = false) && text(outboundId, 256, empty = false)) {
-            "Конфиг и выход должны иметь корректные идентификаторы"
-        }
-        require(existing == null || existing.id == profileId) { "Редактирование должно сохранять идентификатор конфига" }
-        require(existing?.subscriptionUrl.isNullOrBlank()) {
-            "Этот конфиг обновляется по подписке. Создайте независимую копию для редактирования."
-        }
-        val previous = existing?.let {
-            requireNotNull(describe(it)) { "Этот выход содержит расширенные настройки. Используйте редактор JSON." }
-        }
-        require(existing == null || existing.selectedOutboundId == outboundId) { "Редактирование должно сохранять идентификатор выхода" }
+        val previous = checkIdentity(existing, profileId, outboundId)
         val selectedTag = existing?.outbounds?.single { it.id == outboundId }?.tag ?: "proxy"
         val type = when (request.kind) {
             ExternalExitKind.SOCKS5 -> "socks"
             ExternalExitKind.HTTP -> "http"
             ExternalExitKind.CORPORATE_INTERFACE -> "direct"
         }
-        val outbound = buildJsonObject {
-            put("type", type)
-            put("tag", selectedTag)
-            if (request.kind == ExternalExitKind.CORPORATE_INTERFACE) {
-                val binding = requireNotNull(normalizeBinding(requireNotNull(request.binding)))
-                putJsonObject(INTERFACE_FIELD) {
-                    put("guid", binding.guid)
-                    put("name", binding.name)
-                    put("index", binding.index)
-                }
-            } else {
-                val host = requireNotNull(PolicyDestinationAddress.normalize(request.host))
-                put("server", host)
-                put("server_port", request.port)
-                if (request.kind == ExternalExitKind.SOCKS5) put("version", "5")
-                if (request.username.isNotEmpty()) {
-                    put("username", request.username)
-                    put("password", request.password)
-                }
-                if (request.tls) {
-                    putJsonObject("tls") {
-                        put("enabled", true)
-                        put("server_name", host)
-                    }
-                }
-            }
-        }
         val base = existing ?: TransferProfile(profileId, request.name.trim(), ProfileSource.JSON_PASTE.name, emptyList(), outboundId)
-        val corporateDns = if (request.kind == ExternalExitKind.CORPORATE_INTERFACE) {
-            buildJsonObject {
-                put(
-                    "servers",
-                    buildJsonArray {
-                        add(
-                            buildJsonObject {
-                                put("type", "udp")
-                                put("tag", "corporate-dns")
-                                put("server", request.dnsServer?.let(::literalIp) ?: "1.1.1.1")
-                                put("detour", selectedTag)
-                            }
-                        )
-                    }
-                )
-                put("final", "corporate-dns")
-            }.toString()
-        } else {
-            null
-        }
+        val outbound = outboundJson(request, type, selectedTag)
+        val corporateDns = if (request.kind == ExternalExitKind.CORPORATE_INTERFACE) corporateDns(request, selectedTag) else null
         val replacement = TransferOutbound(outboundId, selectedTag, type, outbound.toString())
         val edited = if (existing == null) listOf(replacement) else existing.outbounds.map { if (it.id == outboundId) replacement else it }
         val switchedOwnedDns = if (previous?.kind == ExternalExitKind.CORPORATE_INTERFACE &&
@@ -196,71 +144,122 @@ object ExternalExitProfiles {
         )
     }
 
-    fun describe(profile: TransferProfile): ExternalExitRequest? {
-        return runCatching {
-            val outbound = profile.outbounds.singleOrNull { it.id == profile.selectedOutboundId } ?: return null
-            val raw = Json.parseToJsonElement(outbound.singBoxJson) as? JsonObject ?: return null
-            if (raw["type"]?.jsonPrimitive?.isString != true ||
-                raw["type"]?.jsonPrimitive?.contentOrNull != outbound.type ||
-                "tag" in raw &&
-                raw["tag"]?.jsonPrimitive?.isString != true ||
-                raw["tag"]?.jsonPrimitive?.contentOrNull?.let { it != outbound.tag } == true
-            ) {
-                return null
+    private fun checkIdentity(existing: TransferProfile?, profileId: String, outboundId: String): ExternalExitRequest? {
+        require(text(profileId, 256, empty = false) && text(outboundId, 256, empty = false)) {
+            "Конфиг и выход должны иметь корректные идентификаторы"
+        }
+        require(existing == null || existing.id == profileId) { "Редактирование должно сохранять идентификатор конфига" }
+        require(existing?.subscriptionUrl.isNullOrBlank()) {
+            "Этот конфиг обновляется по подписке. Создайте независимую копию для редактирования."
+        }
+        val previous = existing?.let {
+            requireNotNull(describe(it)) { "Этот выход содержит расширенные настройки. Используйте редактор JSON." }
+        }
+        require(existing == null || existing.selectedOutboundId == outboundId) { "Редактирование должно сохранять идентификатор выхода" }
+        return previous
+    }
+
+    private fun outboundJson(request: ExternalExitRequest, type: String, selectedTag: String): JsonObject = buildJsonObject {
+        put("type", type)
+        put("tag", selectedTag)
+        if (request.kind == ExternalExitKind.CORPORATE_INTERFACE) {
+            val binding = requireNotNull(normalizeBinding(requireNotNull(request.binding)))
+            putJsonObject(INTERFACE_FIELD) {
+                put("guid", binding.guid)
+                put("name", binding.name)
+                put("index", binding.index)
             }
-            val kind = when (raw["type"]?.jsonPrimitive?.contentOrNull) {
-                "socks" -> if ("version" !in raw ||
-                    raw["version"]?.jsonPrimitive?.let { it.isString && it.contentOrNull == "5" } == true
-                ) {
-                    ExternalExitKind.SOCKS5
-                } else {
-                    return null
+        } else {
+            val host = requireNotNull(PolicyDestinationAddress.normalize(request.host))
+            put("server", host)
+            put("server_port", request.port)
+            if (request.kind == ExternalExitKind.SOCKS5) put("version", "5")
+            if (request.username.isNotEmpty()) {
+                put("username", request.username)
+                put("password", request.password)
+            }
+            if (request.tls) {
+                putJsonObject("tls") {
+                    put("enabled", true)
+                    put("server_name", host)
                 }
-                "http" -> ExternalExitKind.HTTP
-                "direct" -> if (INTERFACE_FIELD in raw) ExternalExitKind.CORPORATE_INTERFACE else return null
-                else -> return null
             }
-            val binding = if (kind == ExternalExitKind.CORPORATE_INTERFACE) binding(raw) else null
-            if (kind == ExternalExitKind.CORPORATE_INTERFACE && !ownedCorporateDns(profile, outbound.tag)) return null
-            val fields = when (kind) {
-                ExternalExitKind.SOCKS5 -> setOf("type", "tag", "server", "server_port", "version", "username", "password")
-                ExternalExitKind.HTTP -> setOf("type", "tag", "server", "server_port", "username", "password", "tls")
-                ExternalExitKind.CORPORATE_INTERFACE -> setOf("type", "tag", INTERFACE_FIELD)
-            }
-            if (raw.keys.any { it !in fields }) return null
-            val tls = raw["tls"] as? JsonObject
-            if ("tls" in raw && tls == null) return null
-            if (tls != null &&
-                (
-                    tls.keys.any { it !in setOf("enabled", "server_name") } ||
-                        tls["enabled"]?.jsonPrimitive?.let { it.isString || it.booleanOrNull == null } == true ||
-                        "server_name" in tls &&
-                        tls["server_name"]?.jsonPrimitive?.isString != true ||
-                        tls["server_name"]?.jsonPrimitive?.contentOrNull?.let { it != raw["server"]?.jsonPrimitive?.contentOrNull } == true
-                    )
-            ) {
-                return null
-            }
-            if (kind != ExternalExitKind.CORPORATE_INTERFACE &&
-                (
-                    raw["server"]?.jsonPrimitive?.isString != true ||
-                        raw["server_port"]?.jsonPrimitive?.isString != false ||
-                        listOf("username", "password").any { it in raw && raw[it]?.jsonPrimitive?.isString != true }
-                    )
-            ) {
-                return null
-            }
-            val dns = profile.dnsJson?.let { Json.parseToJsonElement(it) as? JsonObject }
-            val servers = dns?.get("servers") as? JsonArray
-            val request = ExternalExitRequest(
-                kind, profile.name, raw["server"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                raw["server_port"]?.jsonPrimitive?.intOrNull ?: 0, raw["username"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                raw["password"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                (raw["tls"] as? JsonObject)?.get("enabled")?.jsonPrimitive?.contentOrNull == "true", binding,
-                servers?.firstOrNull()?.let { (it as? JsonObject)?.get("server")?.jsonPrimitive?.contentOrNull }
-            )
-            request.takeIf { validate(it).isEmpty() }
-        }.getOrNull()
+        }
+    }
+
+    private fun corporateDns(request: ExternalExitRequest, selectedTag: String): String {
+        val server = buildJsonObject {
+            put("type", "udp")
+            put("tag", "corporate-dns")
+            put("server", request.dnsServer?.let(::literalIp) ?: "1.1.1.1")
+            put("detour", selectedTag)
+        }
+        return buildJsonObject {
+            put("servers", buildJsonArray { add(server) })
+            put("final", "corporate-dns")
+        }.toString()
+    }
+
+    /** Reject settings the form could silently discard on save. */
+    fun describe(profile: TransferProfile): ExternalExitRequest? = runCatching {
+        val outbound = profile.outbounds.singleOrNull { it.id == profile.selectedOutboundId } ?: return null
+        val raw = Json.parseToJsonElement(outbound.singBoxJson) as? JsonObject ?: return null
+        val kind = editableKind(raw, outbound) ?: return null
+        readRequest(profile, raw, kind, outbound.tag)?.takeIf { validate(it).isEmpty() }
+    }.getOrNull()
+
+    private fun editableKind(raw: JsonObject, outbound: TransferOutbound): ExternalExitKind? {
+        if (raw["type"] != JsonPrimitive(outbound.type)) return null
+        if ("tag" in raw && raw["tag"] != JsonPrimitive(outbound.tag)) return null
+        val kind = when (outbound.type) {
+            "socks" -> ExternalExitKind.SOCKS5.takeIf { "version" !in raw || raw["version"] == JsonPrimitive("5") }
+            "http" -> ExternalExitKind.HTTP
+            "direct" -> ExternalExitKind.CORPORATE_INTERFACE.takeIf { INTERFACE_FIELD in raw }
+            else -> null
+        } ?: return null
+        val fields = when (kind) {
+            ExternalExitKind.SOCKS5 -> setOf("type", "tag", "server", "server_port", "version", "username", "password")
+            ExternalExitKind.HTTP -> setOf("type", "tag", "server", "server_port", "username", "password", "tls")
+            ExternalExitKind.CORPORATE_INTERFACE -> setOf("type", "tag", INTERFACE_FIELD)
+        }
+        return kind.takeIf { fields.containsAll(raw.keys) }
+    }
+
+    private fun editableProxy(raw: JsonObject): Boolean {
+        if (raw["server"]?.jsonPrimitive?.isString != true || raw["server_port"]?.jsonPrimitive?.isString != false) return false
+        if (listOf("username", "password").any { it in raw && raw[it]?.jsonPrimitive?.isString != true }) return false
+        return "tls" !in raw || editableTls(raw["tls"] as? JsonObject, raw)
+    }
+
+    private fun editableTls(tls: JsonObject?, raw: JsonObject): Boolean {
+        if (tls == null || tls.keys.any { it !in setOf("enabled", "server_name") }) return false
+        val enabled = tls["enabled"]?.jsonPrimitive
+        if (enabled != null && (enabled.isString || enabled.booleanOrNull == null)) return false
+        return "server_name" !in tls || tls["server_name"] == raw["server"]
+    }
+
+    private fun readRequest(
+        profile: TransferProfile,
+        raw: JsonObject,
+        kind: ExternalExitKind,
+        tag: String,
+    ): ExternalExitRequest? {
+        val binding = if (kind == ExternalExitKind.CORPORATE_INTERFACE) {
+            if (!ownedCorporateDns(profile, tag)) return null
+            binding(raw)
+        } else {
+            if (!editableProxy(raw)) return null
+            null
+        }
+        val dns = profile.dnsJson?.let { Json.parseToJsonElement(it) as? JsonObject }
+        val servers = dns?.get("servers") as? JsonArray
+        return ExternalExitRequest(
+            kind, profile.name, raw["server"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            raw["server_port"]?.jsonPrimitive?.intOrNull ?: 0, raw["username"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            raw["password"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            (raw["tls"] as? JsonObject)?.get("enabled")?.jsonPrimitive?.contentOrNull == "true", binding,
+            servers?.firstOrNull()?.let { (it as? JsonObject)?.get("server")?.jsonPrimitive?.contentOrNull }
+        )
     }
 
     fun binding(profile: TransferProfile): VerifiedInterfaceBinding? {
@@ -273,27 +272,30 @@ object ExternalExitProfiles {
         }
     }
 
-    fun platformRequirement(profile: TransferProfile): RoutePlatform? {
-        return try {
-            val byTag = profile.outbounds.associateBy { it.tag }
-            val selected = profile.outbounds.singleOrNull { it.id == profile.selectedOutboundId } ?: return null
-            val pending = ArrayDeque<String>()
-            val visited = mutableSetOf<String>()
-            pending += selected.tag
-            while (pending.isNotEmpty()) {
-                val tag = pending.removeFirst()
-                if (!visited.add(tag)) continue
-                require(visited.size <= 10_000) { "Слишком много внутренних выходов" }
-                val source = byTag[tag] ?: continue
-                val raw = Json.parseToJsonElement(source.singBoxJson) as? JsonObject ?: continue
+    fun platformRequirement(profile: TransferProfile): RoutePlatform? = try {
+        requiredBySelectedExit(profile)
+    } catch (_: Exception) {
+        throw IllegalArgumentException("Не удалось прочитать возможности конфига. Проверьте JSON внутренних выходов.")
+    }
+
+    private fun requiredBySelectedExit(profile: TransferProfile): RoutePlatform? {
+        val byTag = profile.outbounds.associateBy { it.tag }
+        val selected = profile.outbounds.singleOrNull { it.id == profile.selectedOutboundId } ?: return null
+        val pending = ArrayDeque<String>()
+        val visited = mutableSetOf<String>()
+        pending += selected.tag
+        while (pending.isNotEmpty()) {
+            val tag = pending.removeFirst()
+            if (!visited.add(tag)) continue
+            require(visited.size <= 10_000) { "Слишком много внутренних выходов" }
+            val raw = byTag[tag]?.let { Json.parseToJsonElement(it.singBoxJson) as? JsonObject }
+            if (raw != null) {
                 if (binding(raw) != null) return RoutePlatform.WINDOWS
                 (raw["detour"] as? JsonPrimitive)?.contentOrNull?.let { pending += it }
                 (raw["outbounds"] as? JsonArray).orEmpty().forEach { pending += it.jsonPrimitive.content }
             }
-            null
-        } catch (_: Exception) {
-            throw IllegalArgumentException("Не удалось прочитать возможности конфига. Проверьте JSON внутренних выходов.")
         }
+        return null
     }
 
     fun binding(raw: JsonObject): VerifiedInterfaceBinding? {
@@ -317,13 +319,8 @@ object ExternalExitProfiles {
 
     fun normalizeBinding(binding: VerifiedInterfaceBinding): VerifiedInterfaceBinding? {
         val guid = binding.guid.trim().removeSurrounding("{", "}")
-        if (!guidPattern.matches(guid) ||
-            guid.all { it == '0' || it == '-' } ||
-            !text(binding.name, 256, empty = false) ||
-            binding.index <= 0
-        ) {
-            return null
-        }
+        val validGuid = guidPattern.matches(guid) && guid.any { it != '0' && it != '-' }
+        if (!validGuid || !text(binding.name, 256, empty = false) || binding.index <= 0) return null
         return binding.copy(guid = guid.lowercase())
     }
 
@@ -335,14 +332,18 @@ object ExternalExitProfiles {
         return runCatching {
             if (profile.dnsPolicy != "PROFILE") return false
             val dns = Json.parseToJsonElement(profile.dnsJson ?: return false) as? JsonObject ?: return false
-            if (dns.keys != setOf("servers", "final") || dns["final"]?.jsonPrimitive?.contentOrNull != "corporate-dns") return false
-            val server = (dns["servers"] as? JsonArray)?.singleOrNull() as? JsonObject ?: return false
-            server.keys == setOf("type", "tag", "server", "detour") &&
-                server["type"]?.jsonPrimitive?.contentOrNull == "udp" &&
-                server["tag"]?.jsonPrimitive?.contentOrNull == "corporate-dns" &&
-                server["detour"]?.jsonPrimitive?.contentOrNull == selectedTag &&
-                server["server"]?.jsonPrimitive?.contentOrNull?.let(::literalIp) != null
+            ownedCorporateServer(dns, selectedTag)
         }.getOrDefault(false)
+    }
+
+    private fun ownedCorporateServer(dns: JsonObject, selectedTag: String): Boolean {
+        if (dns.keys != setOf("servers", "final") || dns["final"]?.jsonPrimitive?.contentOrNull != "corporate-dns") return false
+        val server = (dns["servers"] as? JsonArray)?.singleOrNull() as? JsonObject ?: return false
+        return server.keys == setOf("type", "tag", "server", "detour") &&
+            server["type"]?.jsonPrimitive?.contentOrNull == "udp" &&
+            server["tag"]?.jsonPrimitive?.contentOrNull == "corporate-dns" &&
+            server["detour"]?.jsonPrimitive?.contentOrNull == selectedTag &&
+            server["server"]?.jsonPrimitive?.contentOrNull?.let(::literalIp) != null
     }
 
     private fun corporateDnsAsTcp(raw: String): String {

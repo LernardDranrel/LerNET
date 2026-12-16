@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,7 +44,7 @@ internal fun BoostRecentDialog(
         visible = false
         close()
     }
-    var refresh by remember(window) { mutableStateOf(0) }
+    var refresh by remember(window) { mutableIntStateOf(0) }
     var reading by remember(window, refresh) { mutableStateOf<BoostRecentTraffic?>(null) }
     var loading by remember(window, refresh) { mutableStateOf(true) }
     LaunchedEffect(window, refresh) {

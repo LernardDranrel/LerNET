@@ -83,28 +83,9 @@ internal fun DesktopLibraryRecovery(
             }
         }
     }
-    val caption = when {
-        reading -> "Открываем библиотеку…"
-        previous?.changed == true -> "Копия изменилась"
-        previous != null -> "Есть резервная копия"
-        access == LibraryAccess.Damaged -> "Библиотека повреждена"
-        else -> "Нет доступа к библиотеке"
-    }
-    val hint = when {
-        reading -> null
-        previous != null -> {
-            val date = DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm").withZone(ZoneId.systemDefault()).format(previous.timestamp)
-            "$date\nПапки · ${previous.groups}     Кассеты · ${previous.profiles}\n\n" +
-                "После восстановления откроются прежние конфиги и настройки. Подписки продолжат обновляться по расписанию. " +
-                "Если исходный файл сохранился, LerNET оставит его рядом. VPN и Эксперт потребуется включить вручную."
-        }
-        access == LibraryAccess.Damaged ->
-            "Сохраните исходные файлы отдельно. Верните рабочий state.json в папку LerNET и повторите чтение."
-        else -> "Проверьте доступ к папке LerNET и свободное место. Закройте программы, которые удерживают state.json."
-    }
     val retry: (() -> Unit)? = if (reading) null else ({ read(previous) })
     LibraryAccessPanel(
-        caption, Modifier.fillMaxSize().instrumentDesk(), hint = hint, retry = retry,
+        access.caption(reading), Modifier.fillMaxSize().instrumentDesk(), hint = access.hint(reading), retry = retry,
         retryLabel = if (previous != null) "Восстановить копию" else "Повторить"
     ) {
         if (!reading) {
@@ -127,4 +108,25 @@ internal fun DesktopLibraryRecovery(
         }
     }
     if (checkingProtection && protection != null) protection { checkingProtection = false }
+}
+
+private fun LibraryAccess.caption(reading: Boolean): String = when {
+    reading -> "Открываем библиотеку…"
+    this is LibraryAccess.Previous && changed -> "Копия изменилась"
+    this is LibraryAccess.Previous -> "Есть резервная копия"
+    this == LibraryAccess.Damaged -> "Библиотека повреждена"
+    else -> "Нет доступа к библиотеке"
+}
+
+private fun LibraryAccess.hint(reading: Boolean): String? = when {
+    reading -> null
+    this is LibraryAccess.Previous -> {
+        val date = DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm").withZone(ZoneId.systemDefault()).format(timestamp)
+        "$date\nПапки · $groups     Кассеты · ${profiles}\n\n" +
+            "После восстановления откроются прежние конфиги и настройки. Подписки продолжат обновляться по расписанию. " +
+            "Если исходный файл сохранился, LerNET оставит его рядом. VPN и Эксперт потребуется включить вручную."
+    }
+    this == LibraryAccess.Damaged ->
+        "Сохраните исходные файлы отдельно. Верните рабочий state.json в папку LerNET и повторите чтение."
+    else -> "Проверьте доступ к папке LerNET и свободное место. Закройте программы, которые удерживают state.json."
 }

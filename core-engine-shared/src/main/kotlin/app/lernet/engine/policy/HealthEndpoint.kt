@@ -30,48 +30,58 @@ class HealthEndpoint private constructor(val url: String, val host: String, val 
             if (text.startsWith("https://", ignoreCase = true)) evaluate(text).endpoint else null
 
         fun evaluate(text: String): Entry {
-            fun bad(problem: Problem) = Entry(null, problem)
             val input = text.trim()
-            if (input.isEmpty()) return bad(Problem.EMPTY)
-            if (input.length > LIMIT) return bad(Problem.LENGTH)
-            if (input.any { it.isWhitespace() || it.isISOControl() || it == '\\' || it.category == CharCategory.FORMAT }) {
-                return bad(Problem.CHARACTER)
-            }
-            if ('#' in input) return bad(Problem.FRAGMENT)
-            val raw = if ("://" in input) {
-                if (!input.startsWith("https://", ignoreCase = true)) return bad(Problem.SCHEME)
-                input.substring(8)
-            } else {
-                input
-            }
+            val problem = syntaxProblem(input)
+            if (problem != null) return bad(problem)
+            val raw = if (input.startsWith("https://", ignoreCase = true)) input.substring(8) else input
+            return parseAddress(raw)
+        }
+
+        private fun bad(problem: Problem) = Entry(null, problem)
+
+        private fun syntaxProblem(input: String): Problem? = when {
+            input.isEmpty() -> Problem.EMPTY
+            input.length > LIMIT -> Problem.LENGTH
+            input.any { it.isWhitespace() || it.isISOControl() || it == '\\' || it.category == CharCategory.FORMAT } -> Problem.CHARACTER
+            '#' in input -> Problem.FRAGMENT
+            "://" in input && !input.startsWith("https://", ignoreCase = true) -> Problem.SCHEME
+            else -> null
+        }
+
+        private fun parseAddress(raw: String): Entry {
             val authority = raw.takeWhile { it != '/' && it != '?' }
             if ('@' in authority) return bad(Problem.CREDENTIALS)
-            if (authority.isEmpty() || '%' in authority) return bad(Problem.HOST)
-            val end = if (authority.startsWith("[")) {
-                if (']' !in authority || ':' !in authority.substringBefore(']')) return bad(Problem.HOST)
-                authority.indexOf(']') + 1
-            } else {
-                authority.indexOf(':').let { if (it < 0) authority.length else it }
-            }
+            val end = hostEnd(authority) ?: return bad(Problem.HOST)
             val host = PolicyDestinationAddress.normalize(authority.substring(0, end).removeSurrounding("[", "]"))
                 ?: return bad(Problem.HOST)
-            val port = authority.substring(end)
-            if (port.isNotEmpty() &&
-                (
-                    !port.startsWith(':') ||
-                        port.length !in 2..6 ||
-                        port.drop(1).any { it !in '0'..'9' } ||
-                        port.drop(1).toIntOrNull() !in 1..65535
-                    )
-            ) {
-                return bad(Problem.PORT)
-            }
+            return normalized(host, authority.substring(end), raw.drop(authority.length))
+        }
+
+        private fun hostEnd(authority: String): Int? {
+            if (authority.isEmpty() || '%' in authority) return null
+            if (!authority.startsWith("[")) return authority.indexOf(':').let { if (it < 0) authority.length else it }
+            if (']' !in authority || ':' !in authority.substringBefore(']')) return null
+            return authority.indexOf(']') + 1
+        }
+
+        private fun validPort(port: String): Boolean {
+            if (port.isEmpty()) return true
+            val digits = port.drop(1)
+            return port.startsWith(':') && digits.length in 1..5 && digits.all { it in '0'..'9' } && digits.toIntOrNull() in 1..65535
+        }
+
+        private fun normalized(host: String, port: String, suffix: String): Entry {
+            if (!validPort(port)) return bad(Problem.PORT)
             val name = if (':' in host) "[$host]" else host
-            val address = "https://$name$port" + raw.drop(end + port.length)
-            val uri = runCatching { URI(address) }.getOrNull() ?: return bad(Problem.PATH)
-            val parsed = uri.toASCIIString().toHttpUrlOrNull() ?: return bad(Problem.HOST)
-            if (parsed.toString().length > LIMIT) return bad(Problem.LENGTH)
-            return Entry(HealthEndpoint(parsed.toString(), parsed.host, parsed.query != null), null)
+            val address = "https://$name$port$suffix"
+            val uri = runCatching { URI(address) }.getOrNull()
+            val parsed = uri?.toASCIIString()?.toHttpUrlOrNull()
+            return when {
+                uri == null -> bad(Problem.PATH)
+                parsed == null -> bad(Problem.HOST)
+                parsed.toString().length > LIMIT -> bad(Problem.LENGTH)
+                else -> Entry(HealthEndpoint(parsed.toString(), parsed.host, parsed.query != null), null)
+            }
         }
     }
 }

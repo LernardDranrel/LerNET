@@ -46,78 +46,87 @@ data class SettingEffects(
 ) {
     private val windows get() = guard != null
 
-    fun readings(panel: SettingPanel?): List<InspectorReading> {
-        fun state(value: Boolean?) = if (value == true) "Включено" else "Выключено"
-        fun value(label: String, reading: String) = InspectorReading(label, reading, LightGuide.phosphor)
-        val mode = value("Общий режим", if (proxy) "Прокси" else "VPN")
-        val address = value("Прокси сейчас", localAddress ?: "Не запущен")
-        val policy = value(
-            "DNS",
-            when (dns) {
-                "UNDERLAY" -> "Сеть"
-                "PROFILE" -> "Из конфига"
-                else -> "Туннель"
+    private fun state(value: Boolean?) = if (value == true) "Включено" else "Выключено"
+    private fun value(label: String, reading: String) = InspectorReading(label, reading, LightGuide.phosphor)
+    private val mode get() = value("Общий режим", if (proxy) "Прокси" else "VPN")
+    private val address get() = value("Прокси сейчас", localAddress ?: "Не запущен")
+    private val policy get() = value(
+        "DNS",
+        when (dns) {
+            "UNDERLAY" -> "Сеть"
+            "PROFILE" -> "Из конфига"
+            else -> "Туннель"
+        }
+    )
+    private val apps get() = value("Мимо VPN", if (bypass > 0) "Исключений · " + bypass else "Без исключений")
+    private val font get() = value("Масштаб", scale.toString() + " %")
+    private val animation get() = value("Движение", if (reduced) "Сокращено" else "Обычное")
+    private val build get() = value("Версия", version)
+
+    fun readings(panel: SettingPanel?): List<InspectorReading> = when (panel) {
+        null -> listOf(mode, address, policy, apps, font, build)
+        SettingPanel.RUNTIME -> listOfNotNull(
+            mode, if (proxy) address else apps,
+            profileOverrides?.let { value("Свой режим", "Конфигов · " + it) }
+        )
+        SettingPanel.PROXY -> proxyReadings()
+        SettingPanel.DEFAULTS -> listOf(policy, value("MTU", mtu.toString() + " Б"), mode)
+        SettingPanel.PROTECTION -> protectionReadings()
+        SettingPanel.APPS -> listOf(mode, apps)
+        SettingPanel.RECOVERY -> recoveryReadings()
+        SettingPanel.LOGGING -> loggingReadings()
+        SettingPanel.INTEGRATION -> integrationReadings()
+        SettingPanel.APPEARANCE -> listOf(font, animation)
+        SettingPanel.UPDATES -> listOf(value("Платформа", if (windows) "Windows" else "Android"), build)
+    }
+
+    private fun proxyReadings() = listOfNotNull(
+        value("Прокси сейчас", if (localAddress == null) "Не запущен" else "Запущен"),
+        value("Логин при следующем запуске", if (customLogin) "Свой" else "Случайный"),
+        if (localAddress == null) {
+            value("Адрес после запуска", LocalProxyAccess.HOST + ":" + LocalProxyAccess.USER_PORT)
+        } else {
+            null
+        }
+    )
+
+    private fun protectionReadings() = if (windows) {
+        listOf(
+            value("При остановке VPN", state(guard)),
+            value("Строгий маршрут", state(strict))
+        )
+    } else {
+        listOf(mode, value("Защитой управляет", "Android"))
+    }
+
+    private fun recoveryReadings() = listOfNotNull(
+        probeHost?.let { value("Сайт проверки", it) }, attempts?.let { value("Попытки", it.toString()) },
+        watchdogSeconds?.let { value("Ожидание", "$it с") }, maxPauseSeconds?.let { value("Пауза до", "$it с") },
+        if (windows) value("При потере сети", "Ждать возврата") else null,
+    )
+
+    private fun loggingReadings() = listOf(
+        value("Предел", journalMb.toString() + " МБ"),
+        value(
+            "Уровень",
+            when (logLevel) {
+                "debug" -> "Отладка"
+                "info" -> "Инфо"
+                "warn" -> "Предупреждения"
+                "error" -> "Ошибки"
+                else -> logLevel
             }
         )
-        val apps = value("Мимо VPN", if (bypass > 0) "Исключений · " + bypass else "Без исключений")
-        val font = value("Масштаб", scale.toString() + " %")
-        val animation = value("Движение", if (reduced) "Сокращено" else "Обычное")
-        val build = value("Версия", version)
-        return when (panel) {
-            null -> listOf(mode, address, policy, apps, font, build)
-            SettingPanel.RUNTIME -> listOfNotNull(
-                mode, if (proxy) address else apps,
-                profileOverrides?.let { value("Свой режим", "Конфигов · " + it) }
-            )
-            SettingPanel.PROXY -> listOfNotNull(
-                value("Прокси сейчас", if (localAddress == null) "Не запущен" else "Запущен"),
-                value("Логин при следующем запуске", if (customLogin) "Свой" else "Случайный"),
-                if (localAddress == null) {
-                    value("Адрес после запуска", LocalProxyAccess.HOST + ":" + LocalProxyAccess.USER_PORT)
-                } else {
-                    null
-                }
-            )
-            SettingPanel.DEFAULTS -> listOf(policy, value("MTU", mtu.toString() + " Б"), mode)
-            SettingPanel.PROTECTION -> if (windows) {
-                listOf(
-                    value("При остановке VPN", state(guard)),
-                    value("Строгий маршрут", state(strict))
-                )
-            } else {
-                listOf(mode, value("Защитой управляет", "Android"))
-            }
-            SettingPanel.APPS -> listOf(mode, apps)
-            SettingPanel.RECOVERY -> listOfNotNull(
-                probeHost?.let { value("Сайт проверки", it) }, attempts?.let { value("Попытки", it.toString()) },
-                watchdogSeconds?.let { value("Ожидание", "$it с") }, maxPauseSeconds?.let { value("Пауза до", "$it с") },
-                if (windows) value("При потере сети", "Ждать возврата") else null,
-            )
-            SettingPanel.LOGGING -> listOf(
-                value("Предел", journalMb.toString() + " МБ"),
-                value(
-                    "Уровень",
-                    when (logLevel) {
-                        "debug" -> "Отладка"
-                        "info" -> "Инфо"
-                        "warn" -> "Предупреждения"
-                        "error" -> "Ошибки"
-                        else -> logLevel
-                    }
-                )
-            )
-            SettingPanel.INTEGRATION -> listOf(
-                if (windows) {
-                    value("Запуск", startupStatus ?: if (boot == true) "Автоматически" else "Вручную")
-                } else {
-                    value("Вернуть VPN после перезагрузки", if (boot == null) "Нет данных" else state(boot))
-                },
-                value("Сигнал у края", if (edge && !overlayAllowed) "Нет разрешения" else state(edge)),
-            )
-            SettingPanel.APPEARANCE -> listOf(font, animation)
-            SettingPanel.UPDATES -> listOf(value("Платформа", if (windows) "Windows" else "Android"), build)
-        }
-    }
+    )
+
+    private fun integrationReadings() = listOf(
+        if (windows) {
+            value("Запуск", startupStatus ?: if (boot == true) "Автоматически" else "Вручную")
+        } else {
+            value("Вернуть VPN после перезагрузки", if (boot == null) "Нет данных" else state(boot))
+        },
+        value("Сигнал у края", if (edge && !overlayAllowed) "Нет разрешения" else state(edge)),
+    )
 
     fun next(panel: SettingPanel): Pair<SettingPanel, String>? = when (panel) {
         SettingPanel.RUNTIME -> if (proxy) {

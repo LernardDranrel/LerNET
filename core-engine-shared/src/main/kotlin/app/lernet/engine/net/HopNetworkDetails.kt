@@ -47,7 +47,10 @@ class RipeStatHopDetails(
 
     fun lookup(ip: String): HopNetworkDetails? {
         if (IpScope.isSkipped(ip)) return null
-        cache[ip]?.let { return it }
+        return cache[ip] ?: fetchDetails(ip)?.also { cache[ip] = it }
+    }
+
+    private fun fetchDetails(ip: String): HopNetworkDetails? {
         if (System.currentTimeMillis() < retryAfterMs) return null
         val networkReply = fetch("network-info", ip)
         if (networkReply == null) {
@@ -58,9 +61,9 @@ class RipeStatHopDetails(
         val holder = network.first?.let { asn -> parseHolder(fetch("as-overview", "AS$asn")) }
         val ptr = parsePtr(fetch("reverse-dns-ip", ip))
         val registeredTo = parseWhois(fetch("whois", ip))
-        if (network.first == null && network.second == null && holder == null && ptr == null && registeredTo == null) return null
+        val hasNetwork = network.first != null || network.second != null || holder != null
+        if (!hasNetwork && ptr == null && registeredTo == null) return null
         return HopNetworkDetails(network.first, holder, network.second, ptr, registeredTo)
-            .also { cache[ip] = it }
     }
 
     internal fun parseNetwork(raw: String?): Pair<Int?, String?> = runCatching {

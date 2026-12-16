@@ -9,6 +9,10 @@ internal object ObservationIconPolicy {
         val segments = normalized.drop(3).split('\\')
         if (segments.any { it.isBlank() || it in setOf(".", "..") || ':' in it }) return false
         if (!isFixedDrive(root)) return false
+        return allowsEveryEntry(root, segments, isPlainLocalEntry)
+    }
+
+    private fun allowsEveryEntry(root: String, segments: List<String>, isPlainLocalEntry: (String) -> Boolean): Boolean {
         var current = root.trimEnd('\\')
         for (segment in segments) {
             current += "\\" + segment

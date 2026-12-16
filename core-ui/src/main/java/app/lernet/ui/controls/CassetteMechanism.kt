@@ -70,44 +70,20 @@ internal fun CassetteMechanism(onClose: () -> Unit) {
             val wanted = (maxWidth / 1.78f).coerceIn(142.dp, 310.dp)
             val sideBySide = maxWidth >= 294.dp && maxHeight < wanted + 125.dp * scale
             val deck: @Composable (Modifier) -> Unit = { bounds ->
-                Box(
-                    bounds
-                        .phosphorDisplay().testTag("cassette_mesh").semantics {
-                            contentDescription = "Кассетное гнездо. Поверните перетаскиванием или клавишами со стрелками."
-                        }.onKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                            when (event.key) {
-                                Key.DirectionLeft -> turn(-.12f, 0f)
-                                Key.DirectionRight -> turn(.12f, 0f)
-                                Key.DirectionUp -> turn(0f, -.10f)
-                                Key.DirectionDown -> turn(0f, .10f)
-                                Key.MoveHome -> {
-                                    yaw = -.15f
-                                    pitch = -.55f
-                                }
-                                else -> return@onKeyEvent false
-                            }
-                            true
-                        }.focusable().pointerInput(Unit) {
-                            detectDragGestures { event, movement ->
-                                event.consume()
-                                turn(movement.x.toDp().value * .012f, movement.y.toDp().value * .009f)
-                            }
-                        }.drawWithCache {
-                            if (size.width < 1f || size.height < 1f) return@drawWithCache onDrawBehind {}
-                            val factor = minOf(1.5f, 780f / maxOf(size.width, size.height))
-                            val width = (size.width * factor).roundToInt().coerceAtLeast(1)
-                            val height = (size.height * factor).roundToInt().coerceAtLeast(1)
-                            val image = mechanismFrame(mesh.pixels(yaw, pitch, spread, width, height), width, height)
-                            val target = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                            onDrawBehind { drawImage(image, dstSize = target, filterQuality = FilterQuality.Medium) }
-                        }
-                )
+                MechanismDeck(bounds, ::turn, reset = {
+                    yaw = -.15f
+                    pitch = -.55f
+                }) { width, height ->
+                    mesh.pixels(yaw, pitch, spread, width, height)
+                }
             }
             val controls: @Composable () -> Unit = {
                 InstrumentTabs(
-                    listOf(false, true), split, { if (it) "Разрез" else "В сборе" }, { split = it },
-                    tag = { "cassette_explode_$it" }
+                    listOf(false, true),
+                    split,
+                    { if (it) "Разрез" else "В сборе" },
+                    { split = it },
+                    options = TabOptions(tag = { "cassette_explode_$it" }),
                 )
                 Text(
                     "Поверните гнездо пальцем, мышью или клавишами со стрелками.", style = MaterialTheme.typography.bodySmall,
@@ -138,4 +114,43 @@ internal fun CassetteMechanism(onClose: () -> Unit) {
             }
         }
     }, confirmButton = { InstrumentAuxKey(onClose) { Text("Закрыть") } })
+}
+
+@Composable
+private fun MechanismDeck(
+    bounds: Modifier,
+    turn: (Float, Float) -> Unit,
+    reset: () -> Unit,
+    frame: (Int, Int) -> IntArray,
+) {
+    Box(
+        bounds
+            .phosphorDisplay().testTag("cassette_mesh").semantics {
+                contentDescription = "Кассетное гнездо. Поверните перетаскиванием или клавишами со стрелками."
+            }.onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> turn(-.12f, 0f)
+                    Key.DirectionRight -> turn(.12f, 0f)
+                    Key.DirectionUp -> turn(0f, -.10f)
+                    Key.DirectionDown -> turn(0f, .10f)
+                    Key.MoveHome -> reset()
+                    else -> return@onKeyEvent false
+                }
+                true
+            }.focusable().pointerInput(Unit) {
+                detectDragGestures { event, movement ->
+                    event.consume()
+                    turn(movement.x.toDp().value * .012f, movement.y.toDp().value * .009f)
+                }
+            }.drawWithCache {
+                if (size.width < 1f || size.height < 1f) return@drawWithCache onDrawBehind {}
+                val factor = minOf(1.5f, 780f / maxOf(size.width, size.height))
+                val width = (size.width * factor).roundToInt().coerceAtLeast(1)
+                val height = (size.height * factor).roundToInt().coerceAtLeast(1)
+                val image = mechanismFrame(frame(width, height), width, height)
+                val target = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                onDrawBehind { drawImage(image, dstSize = target, filterQuality = FilterQuality.Medium) }
+            }
+    )
 }

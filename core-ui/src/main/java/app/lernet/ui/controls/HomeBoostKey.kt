@@ -48,22 +48,12 @@ internal fun boostSignal(
         state?.resetFailed == true -> BoostSignal(
             "сбой сброса", LightGuide.problem, spoken = "Не удалось снять прежнее правило",
         )
-        !settings.boost.enabled -> if (state?.installed != null && state.pauseReason == null) {
-            BoostSignal("выключаем…", LightGuide.warning)
-        } else {
-            BoostSignal("выкл.", LightGuide.muted)
-        }
+        !settings.boost.enabled -> disabledSignal(state)
         memberIds.size < 2 -> BoostSignal("нужен резерв", LightGuide.warning)
         session.expert -> BoostSignal("не запущен", LightGuide.muted, spoken = "В Эксперте Boost не запущен")
         session.selectedFolderId != folderId -> BoostSignal("не выбрана", LightGuide.muted)
         // A configured folder keeps its history while stopped. Never light it with a previous session's counters.
-        transition != null -> BoostSignal(
-            transition, LightGuide.muted,
-            opensReport = when (session.status) {
-                VpnStatus.OFF, VpnStatus.FAILED, VpnStatus.WAITING_NETWORK -> true
-                else -> false
-            }
-        )
+        transition != null -> session.transitionSignal(transition)
         state?.pauseReason != null -> BoostSignal("пауза", LightGuide.warning)
         installed == null -> BoostSignal("не запущен", LightGuide.warning)
         !installed.matches(settings, memberIds) -> BoostSignal("есть правки", LightGuide.warning)
@@ -71,6 +61,21 @@ internal fun boostSignal(
         else -> runningSignal(state)
     }
 }
+
+private fun disabledSignal(state: BoostActivity?): BoostSignal =
+    if (state?.installed != null && state.pauseReason == null) {
+        BoostSignal("выключаем…", LightGuide.warning)
+    } else {
+        BoostSignal("выкл.", LightGuide.muted)
+    }
+
+private fun BoostSession.transitionSignal(transition: String) = BoostSignal(
+    transition, LightGuide.muted,
+    opensReport = when (status) {
+        VpnStatus.OFF, VpnStatus.FAILED, VpnStatus.WAITING_NETWORK -> true
+        else -> false
+    },
+)
 
 private fun runningSignal(state: BoostActivity): BoostSignal {
     val group = state.serviceSummary
@@ -113,15 +118,15 @@ internal fun BoostSession.current(folderId: String, activity: BoostActivity?): B
 /** Keep the open sheet with its folder, outside the movable and resizable cassette bay. */
 @Composable
 fun homeBoostSlot(
-    name: String,
+    folder: FolderSource,
     folderId: String,
-    members: List<Pair<String, String>>,
-    connection: FolderConnection,
-    autoSwap: Boolean,
     session: BoostSession,
     runtime: BoostRuntime?,
     save: (swap: Boolean, policy: FolderConnection, reconnect: Boolean) -> Boolean,
 ): @Composable (Modifier) -> Unit {
+    val name = folder.name
+    val members = folder.members
+    val connection = folder.initial
     var page by remember(folderId) { mutableStateOf<Page?>(null) }
     val ids = remember(members) { members.mapTo(mutableSetOf()) { it.first } }
     val observation = runtime?.activity?.collectAsState()
@@ -129,15 +134,16 @@ fun homeBoostSlot(
         Page.READINGS -> {
             val attached = session.current(folderId, observation?.value)
             BoostReport(
-                BoostSetup(name, folderId, members, connection).inspected(session, attached), session, attached, runtime,
+                BoostPanel(BoostSetup(name, folderId, members, connection).inspected(session, attached), session, attached, runtime),
                 onBack = { page = null }, onSettings = { page = Page.SETTINGS }, startWithDomains = false,
             )
         }
         Page.SETTINGS -> FolderConnectionDialog(
-            name, members, connection, autoSwap,
-            folderId = folderId, boostRuntime = runtime, initialPage = FolderPage.BOOST, boostSession = session,
-            close = { page = null },
+            folder,
+            session = FolderSession(folderId = folderId, boostRuntime = runtime, boostSession = session),
+            initialPage = FolderPage.BOOST,
             applyNow = { swap, policy -> if (save(swap, policy, true)) page = null },
+            close = { page = null },
             save = { swap, policy -> if (save(swap, policy, false)) page = null },
         )
         null -> Unit

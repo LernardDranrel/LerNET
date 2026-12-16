@@ -37,77 +37,23 @@ private fun ArchiveExportSheet(
     val cancel = { if (consent.close()) dismiss() }
     InstrumentDialog(
         onDismissRequest = cancel,
-        title = {
-            if (contents.wholeLibrary) {
-                Text(
-                    if (workspace) "Архив · Рабочая область" else "Архив · Вся библиотека",
-                    Modifier.testTag("archive_export_scope")
-                )
-            } else {
-                Text("Сохранить архив?")
-            }
-        },
+        title = { ExportTitle(contents, workspace) },
         scroll = rememberScrollState(), text = {
             Column(
                 Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                contents.folder?.let {
-                    Text("Только папка «$it»", Modifier.testTag("archive_export_scope"), style = MaterialTheme.typography.titleMedium)
-                }
-                val inventory = if (contents.wholeLibrary) "Папок\u00A0·\u00A0${contents.folders}  /  " else ""
-                Text(
-                    "${inventory}Кассет\u00A0·\u00A0${contents.profiles}  /  Правил\u00A0·\u00A0${contents.rules}",
-                    color = LightGuide.muted
-                )
-                if (workspace) {
-                    if (contents.templates == null) {
-                        Text(
-                            "Не удалось прочитать шаблоны. Закрой окно и открой рабочую область ещё раз.",
-                            Modifier.testTag("archive_export_unavailable"), color = LightGuide.warning
-                        )
-                    } else {
-                        Text("Все шаблоны и черновики · ${contents.templates}", Modifier.testTag("archive_export_workspace"))
-                    }
-                }
-                val keys = if (workspace) "секреты конфигов" else "ключи доступа"
-                val secrets = if (subscriptions) "$keys и ссылки подписок" else keys
-                Text(
-                    "Файл не зашифрован. В нём могут быть $secrets. Делись им только с теми, кому доверяешь.",
-                    color = LightGuide.warning
-                )
+                ArchiveScope(contents, workspace, subscriptions)
                 if (contents.wholeLibrary && !workspace) {
-                    InstrumentCheckLine(
-                        "Шаблоны и черновики Эксперта" + (contents.templates?.let { "\u00A0·\u00A0$it" } ?: ""),
-                        templates, modifier = Modifier.testTag("archive_export_templates")
-                    ) {
+                    ExportTemplates(contents, templates) {
                         val current = consent.options
                         consent.update(current, current.copy(templates = it))
                     }
-                    if (templates && contents.templates == null) {
-                        Text(
-                            "Шаблоны пока недоступны. Сними отметку, чтобы сохранить только библиотеку.",
-                            Modifier.testTag("archive_export_unavailable"), color = LightGuide.warning
-                        )
-                    }
                 }
                 if (contents.subscriptions > 0) {
-                    InstrumentCheckLine(
-                        "Ссылки для обновления подписок\u00A0·\u00A0${contents.subscriptions}",
-                        subscriptions, modifier = Modifier.testTag("archive_export_subscriptions")
-                    ) {
+                    ExportSubscriptions(contents, subscriptions) {
                         val current = consent.options
                         consent.update(current, current.copy(subscriptions = it))
-                    }
-                    if (!subscriptions) {
-                        Text(
-                            if (contents.profiles == 0) {
-                                "Папки сохранятся без ссылок на обновление."
-                            } else {
-                                "Кассеты останутся в файле как локальные копии с ключами доступа."
-                            },
-                            Modifier.testTag("archive_export_detached"), color = LightGuide.muted
-                        )
                     }
                 }
                 if (!templates && contents.folders == 0 && contents.profiles == 0) {
@@ -132,4 +78,76 @@ private fun ArchiveExportSheet(
             }
         },
     )
+}
+
+@Composable
+private fun ExportTitle(contents: ArchiveContents, workspace: Boolean) {
+    if (contents.wholeLibrary) {
+        Text(
+            if (workspace) "Архив · Рабочая область" else "Архив · Вся библиотека",
+            Modifier.testTag("archive_export_scope")
+        )
+    } else {
+        Text("Сохранить архив?")
+    }
+}
+
+@Composable
+private fun ArchiveScope(contents: ArchiveContents, workspace: Boolean, subscriptions: Boolean) {
+    contents.folder?.let {
+        Text("Только папка «$it»", Modifier.testTag("archive_export_scope"), style = MaterialTheme.typography.titleMedium)
+    }
+    val inventory = if (contents.wholeLibrary) "Папок\u00A0·\u00A0${contents.folders}  /  " else ""
+    Text(
+        "${inventory}Кассет\u00A0·\u00A0${contents.profiles}  /  Правил\u00A0·\u00A0${contents.rules}",
+        color = LightGuide.muted
+    )
+    if (workspace) {
+        if (contents.templates == null) {
+            Text(
+                "Не удалось прочитать шаблоны. Закрой окно и открой рабочую область ещё раз.",
+                Modifier.testTag("archive_export_unavailable"), color = LightGuide.warning
+            )
+        } else {
+            Text("Все шаблоны и черновики · ${contents.templates}", Modifier.testTag("archive_export_workspace"))
+        }
+    }
+    val keys = if (workspace) "секреты конфигов" else "ключи доступа"
+    val secrets = if (subscriptions) "$keys и ссылки подписок" else keys
+    Text(
+        "Файл не зашифрован. В нём могут быть $secrets. Делись им только с теми, кому доверяешь.",
+        color = LightGuide.warning
+    )
+}
+
+@Composable
+private fun ExportTemplates(contents: ArchiveContents, templates: Boolean, update: (Boolean) -> Unit) {
+    InstrumentCheckLine(
+        "Шаблоны и черновики Эксперта" + (contents.templates?.let { "\u00A0·\u00A0$it" } ?: ""),
+        templates, modifier = Modifier.testTag("archive_export_templates")
+    ) { update(it) }
+    if (templates && contents.templates == null) {
+        Text(
+            "Шаблоны пока недоступны. Сними отметку, чтобы сохранить только библиотеку.",
+            Modifier.testTag("archive_export_unavailable"), color = LightGuide.warning
+        )
+    }
+}
+
+@Composable
+private fun ExportSubscriptions(contents: ArchiveContents, subscriptions: Boolean, update: (Boolean) -> Unit) {
+    InstrumentCheckLine(
+        "Ссылки для обновления подписок\u00A0·\u00A0${contents.subscriptions}",
+        subscriptions, modifier = Modifier.testTag("archive_export_subscriptions")
+    ) { update(it) }
+    if (!subscriptions) {
+        Text(
+            if (contents.profiles == 0) {
+                "Папки сохранятся без ссылок на обновление."
+            } else {
+                "Кассеты останутся в файле как локальные копии с ключами доступа."
+            },
+            Modifier.testTag("archive_export_detached"), color = LightGuide.muted
+        )
+    }
 }

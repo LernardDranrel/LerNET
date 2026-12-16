@@ -8,6 +8,7 @@ import app.lernet.engine.RunMode
 import app.lernet.engine.boost.BoostMember
 import app.lernet.engine.boost.BoostNetwork
 import app.lernet.engine.boost.BoostRequest
+import app.lernet.engine.compile.AssemblyOptions
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.EnginePlatform
 import app.lernet.engine.compile.LocalListeners
@@ -76,11 +77,20 @@ class SiteProbeSessionTest {
         val config = assembled(emptyList())
         val source = checkNotNull(
             SiteProbeSession.installed(
-                config.json, RunMode.FULL_VPN, config.proxyTag, context,
-                profile, config.boost, mapOf("spare" to "Резерв"), { current }, {
+                SiteProbeSession.InstalledVpn(
+                    config.json,
+                    RunMode.FULL_VPN,
+                    config.proxyTag,
+                    profile,
+                    config.boost,
+                    mapOf("spare" to "Резерв"),
+                ),
+                context,
+                isStillCurrent = { current },
+                takeBudget = {
                     admitted++
                     false
-                }
+                },
             )
         )
         assertEquals(listOf("spare"), source.reserves.map { it.id })
@@ -129,8 +139,18 @@ class SiteProbeSessionTest {
         val application = assembled(rules, platform = EnginePlatform.WINDOWS)
         fun source(process: String?) = checkNotNull(
             SiteProbeSession.installed(
-                application.json, RunMode.FULL_VPN, application.proxyTag,
-                context, profile, application.boost, emptyMap(), { true }, { false }, processName = process
+                SiteProbeSession.InstalledVpn(
+                    application.json,
+                    RunMode.FULL_VPN,
+                    application.proxyTag,
+                    profile,
+                    application.boost,
+                    emptyMap(),
+                ),
+                context,
+                isStillCurrent = { true },
+                takeBudget = { false },
+                processName = process,
             )
         )
         val address = address("video.example")
@@ -145,8 +165,17 @@ class SiteProbeSessionTest {
         assertEquals(proposal.json, kept.json)
         val source = checkNotNull(
             SiteProbeSession.installed(
-                kept.json, RunMode.FULL_VPN, kept.proxyTag, context,
-                profile, kept.boost, mapOf("spare" to "Резерв"), { true }, { false }
+                SiteProbeSession.InstalledVpn(
+                    kept.json,
+                    RunMode.FULL_VPN,
+                    kept.proxyTag,
+                    profile,
+                    kept.boost,
+                    mapOf("spare" to "Резерв"),
+                ),
+                context,
+                isStillCurrent = { true },
+                takeBudget = { false },
             )
         )
         assertEquals(emptyList<SiteExit>(), source.reserves)
@@ -202,8 +231,12 @@ class SiteProbeSessionTest {
         platform: EnginePlatform = EnginePlatform.ANDROID
     ) =
         ConfigAssembler.assemble(
-            main, CompiledRoute(rules, RouteAction.PROXY, emptyList()), RunMode.FULL_VPN,
-            "warn", appProxy = socket, boost = boost, platform = platform
+            main, CompiledRoute(rules, RouteAction.PROXY, emptyList()), RunMode.FULL_VPN, "warn",
+            options = AssemblyOptions(
+                appProxy = socket,
+                boost = boost,
+                platform = platform,
+            ),
         )
 
     private fun assembled(
@@ -217,8 +250,17 @@ class SiteProbeSessionTest {
         assertTrue(config.errors.toString(), config.isValid)
         return checkNotNull(
             SiteProbeSession.installed(
-                config.json, RunMode.FULL_VPN, config.proxyTag, network,
-                profile, config.boost, mapOf("spare" to "Резерв"), { true }, { false }
+                SiteProbeSession.InstalledVpn(
+                    config.json,
+                    RunMode.FULL_VPN,
+                    config.proxyTag,
+                    profile,
+                    config.boost,
+                    mapOf("spare" to "Резерв"),
+                ),
+                network,
+                isStillCurrent = { true },
+                takeBudget = { false },
             )
         )
     }

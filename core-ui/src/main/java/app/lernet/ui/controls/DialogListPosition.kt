@@ -65,21 +65,23 @@ internal fun LazyListState.dialogPosition(): DialogListPosition? {
 
 internal suspend fun LazyListState.moveGrip(origin: DialogListPosition, value: Int, paging: Boolean) {
     if (layoutInfo.totalItemsCount != origin.rows) return
-    if (paging) {
-        scrollBy(origin.pixels * if (value > origin.offset) .9f else -.9f)
-        return
+    when {
+        paging -> scrollBy(origin.pixels * if (value > origin.offset) .9f else -.9f)
+        value <= 0 -> scrollToItem(0)
+        value >= origin.maximum -> scrollToBottom(origin.rows)
+        else -> scrollToFraction(origin, origin.rowAt(value))
     }
-    if (value <= 0) return scrollToItem(0)
-    if (value >= origin.maximum) {
-        scrollToItem(origin.rows - 1)
-        if (canScrollForward) {
-            // The very last item can be taller than the viewport.
-            val last = layoutInfo.visibleItemsInfo.lastOrNull() ?: return
-            scrollBy(last.size.toFloat() + layoutInfo.afterContentPadding)
-        }
-        return
-    }
-    val target = origin.rowAt(value)
+}
+
+private suspend fun LazyListState.scrollToBottom(rows: Int) {
+    scrollToItem(rows - 1)
+    if (!canScrollForward) return
+    // The very last item can be taller than the viewport.
+    val last = layoutInfo.visibleItemsInfo.lastOrNull() ?: return
+    scrollBy(last.size.toFloat() + layoutInfo.afterContentPadding)
+}
+
+private suspend fun LazyListState.scrollToFraction(origin: DialogListPosition, target: Double) {
     val index = target.toInt().coerceIn(0, origin.rows - 1)
     fun item() = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
     val row = item() ?: run {

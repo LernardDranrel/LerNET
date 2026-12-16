@@ -20,7 +20,13 @@ class ExpertOnlyTransportTest {
         val route = RouteCompiler.compile(listOf(RuleNode("root", null, true, 0, RuleMatch(), RouteAction.PROXY)))
         assertTrue(route.errors.toString(), route.isValid)
         for (platform in EnginePlatform.entries) {
-            val result = ConfigAssembler.assemble(outbound, route, RunMode.FULL_VPN, "info", platform = platform)
+            val result = ConfigAssembler.assemble(
+                outbound,
+                route,
+                RunMode.FULL_VPN,
+                "info",
+                options = AssemblyOptions(platform = platform),
+            )
             assertFalse(result.isValid)
             assertTrue(result.errors.toString(), result.errors.single().contains("в Эксперте"))
             assertTrue(result.json.isEmpty())

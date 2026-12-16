@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
@@ -41,8 +42,6 @@ import app.lernet.ui.controls.LibraryProfileDetails
 import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.cassetteShelf
 
-internal data class LibraryObject(val id: String, val folder: Boolean)
-
 /** Choosing an object here only inspects the workspace draft. */
 @Composable
 internal fun ExpertLibraryRail(state: ExpertUiState, inspect: (LibraryObject) -> Unit, onAdd: (() -> Unit)? = null) {
@@ -67,38 +66,7 @@ internal fun ExpertLibraryRail(state: ExpertUiState, inspect: (LibraryObject) ->
     Spacer(Modifier.height(6.dp))
     val list = rememberLazyListState()
     LazyColumn(Modifier.fillMaxSize().cassetteShelf(list), state = list) {
-        state.folders.forEach { directory ->
-            val members = grouped[directory.id].orEmpty()
-            val matchesFolder = directory.name.contains(search, ignoreCase = true)
-            val visible = if (matchesFolder) members else members.filter { it.name.contains(search, ignoreCase = true) }
-            if (matchesFolder || visible.isNotEmpty()) {
-                val expanded = search.isNotEmpty() || collapsed[directory.id] != true
-                item("folder/${directory.id}") {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FolderDisclosure(
-                            expanded, { collapsed[directory.id] = expanded },
-                            "library_expand_" + directory.id, enabled = search.isEmpty()
-                        )
-                        Row(
-                            Modifier.weight(1f).clickable(role = Role.Button) { inspect(LibraryObject(directory.id, true)) }
-                                .padding(vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FolderGlyph()
-                            Column {
-                                Text(directory.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ExpertColors.text)
-                                Text(
-                                    "${members.size} в папке", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-                if (expanded) items(visible, key = { "profile/${it.id}" }) { member -> LibraryProfile(member, true, inspect) }
-            }
-        }
+        libraryFolders(state, search, grouped, collapsed, inspect)
         val known = state.folders.map { it.id }.toSet()
         val loose = state.profiles.filter { it.folderId !in known && it.name.contains(search, ignoreCase = true) }
         if (loose.isNotEmpty()) {
@@ -153,6 +121,47 @@ private fun LibraryProfile(profile: ExpertProfile, nested: Boolean, inspect: (Li
                     )
                 }
             }
+        }
+    }
+}
+
+private fun LazyListScope.libraryFolders(
+    state: ExpertUiState,
+    search: String,
+    grouped: Map<String?, List<ExpertProfile>>,
+    collapsed: MutableMap<String, Boolean>,
+    inspect: (LibraryObject) -> Unit,
+) {
+    state.folders.forEach { directory ->
+        val members = grouped[directory.id].orEmpty()
+        val matchesFolder = directory.name.contains(search, ignoreCase = true)
+        val visible = if (matchesFolder) members else members.filter { it.name.contains(search, ignoreCase = true) }
+        if (matchesFolder || visible.isNotEmpty()) {
+            val expanded = search.isNotEmpty() || collapsed[directory.id] != true
+            item("folder/${directory.id}") {
+                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FolderDisclosure(
+                        expanded, { collapsed[directory.id] = expanded },
+                        "library_expand_" + directory.id, enabled = search.isEmpty()
+                    )
+                    Row(
+                        Modifier.weight(1f).clickable(role = Role.Button) { inspect(LibraryObject(directory.id, true)) }
+                            .padding(vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FolderGlyph()
+                        Column {
+                            Text(directory.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ExpertColors.text)
+                            Text(
+                                "${members.size} в папке", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            if (expanded) items(visible, key = { "profile/${it.id}" }) { member -> LibraryProfile(member, true, inspect) }
         }
     }
 }

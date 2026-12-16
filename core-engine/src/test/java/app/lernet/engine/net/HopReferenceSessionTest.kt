@@ -7,9 +7,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Before
 import org.junit.Test
 
 class HopReferenceSessionTest {
+    @Before fun startOnDirectLink() = AppTraffic.set(AppTraffic.Route.Direct)
+
     @After fun reset() = AppTraffic.set(AppTraffic.Route.Direct)
 
     @Test fun onlyMeasuredPublicLiteralsReachTheReaderOnceAcrossBothFamilies() = runTest {

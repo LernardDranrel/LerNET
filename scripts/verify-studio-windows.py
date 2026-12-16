@@ -24,22 +24,34 @@ require = packager["require"]
 digest = packager["digest"]
 # Use separate JVMs for the larger Skia scenes. All groups use synthetic fixtures.
 SUITES = (
-    "StudioIsolationTest DesktopImportTest DesktopTransferTest WindowsConsentTest ConfigListDragTest "
-    "LibraryGestureTest SignInResumeTest DesktopExpertStartGateTest",
-    "DesktopHomeV3RenderTest DesktopStatesRenderTest ConnectionTapeRenderTest TrayChromeTest TrayRenderTest",
-    "DesktopBasicV2RenderTest StudioInteractionTest PaneInteractionTest DialogDecisionTest",
-    "LightGuideRenderTest SvetovodRenderTest NetworkObservationRenderTest",
-    "expert.ExpertHealthSettingsTest expert.ExpertWorkspaceRenderTest expert.ExpertOffscreenTest",
+    "StudioIsolationTest DesktopImportTest DesktopSubscriptionImportTest DesktopArchiveImportTest "
+    "DesktopTransferTest WindowsConsentTest WindowsSessionConsentTest WindowsExpertConsentTest "
+    "WindowsWorkspaceConsentTest ConfigListDragTest LibraryGestureTest SignInResumeTest DesktopExpertStartGateTest",
+    "DesktopHomeV3RenderTest DesktopHomeControlTest DesktopBoostReportTest DesktopBoostGraphTest "
+    "DesktopStatesRenderTest DesktopStatesLibraryTest DesktopStatesJournalTest DesktopStatesWorkspaceTest "
+    "ConnectionTapeRenderTest TrayChromeTest TrayRenderTest",
+    "DesktopBasicV2RenderTest DesktopBranchInteractionTest DesktopBranchTransferTest DesktopBoostInteractionTest "
+    "DesktopFileInteractionTest DesktopFolderInteractionTest DesktopModeInteractionTest StudioInteractionTest "
+    "StudioBranchTest StudioProgramsTest StudioNetworkRuleTest StudioPcbSearchTest StudioRouteValueTest "
+    "StudioSiteTest StudioTraceTest PaneInteractionTest DialogDecisionTest",
+    "LightGuideRenderTest LightGuideSettingsTest LightGuideQuickTest SvetovodRenderTest "
+    "NetworkObservationRenderTest DesktopNetworkConsentTest DesktopReportInteractionTest",
+    "expert.ExpertHealthSettingsTest expert.ExpertWorkspaceRenderTest expert.ExpertOffscreenTest "
+    "expert.ExpertBoardRenderTest expert.ExpertExternalRenderTest expert.ExpertTrafficRenderTest "
+    "expert.ExpertChannelRenderTest expert.ExpertExitsRenderTest expert.ExpertWorkspaceRenderActionsTest "
+    "expert.ExpertBranchRenderTest",
     "expert.DesktopExpertV2Test DesktopDocumentTest DesktopDescriptionTest JournalExportTest ExpertJournalWriteTest",
     "WindowsExpertProtectionTest protection.SimpleTunnelGuardTest WindowsSimpleRestorationTest "
-    "WindowsExpertBackendTest",
-    "ProfileEditorInputTest DesktopUpdatesTest DesktopQrTest SettingSearchTest UserClipboardTest "
-    "WorkspaceGeometryTest RouteCanvasTransformTest app.lernet.ui.controls.ExpertFrameSpecTest "
-    "app.lernet.ui.controls.NetworkLeverTravelTest",
+    "WindowsExpertBackendTest WindowsExpertStatusTest WindowsExpertOutputTest win32.WindowsBindingsTest",
+    "ProfileEditorInputTest ProfileCertificateInputTest ProfileCopyInputTest ProfileDnsInputTest DesktopUpdatesTest "
+    "DesktopQrTest SettingSearchTest UserClipboardTest WorkspaceGeometryTest RouteCanvasTransformTest "
+    "app.lernet.ui.controls.ExpertFrameSpecTest app.lernet.ui.controls.NetworkLeverTravelTest",
     "BasicBlockRuleTest CaptureRouteDiagnosticsTest DesktopConnectionNetworksTest DesktopConnectionTest "
-    "DesktopInstanceTest DesktopLibraryFilesTest DesktopParityDefaultsTest DesktopResilienceTest "
-    "DesktopRouteTreeTest DesktopStoreLegacyTest DesktopSubscriptionsTest ImportMessageTest LibraryChangeTest "
-    "ProbeDiagnosticsTest RecoveryTimerTest SimpleRecoveryTest TlsHandshakeSettingsTest",
+    "DesktopReserveRevisionTest DesktopProbeOverlapTest DesktopBoostPollTest DesktopQuickSwitchTest "
+    "DesktopPortableRulesTest DesktopInstanceTest DesktopLibraryFilesTest DesktopParityDefaultsTest "
+    "DesktopResilienceTest DesktopRouteTreeTest DesktopRouteWriteTest DesktopStoreLegacyTest "
+    "DesktopSubscriptionsTest ImportMessageTest LibraryChangeTest ProbeDiagnosticsTest RecoveryTimerTest "
+    "SimpleRecoveryTest TlsHandshakeSettingsTest",
     "expert.ExpertLifecycleValuesTest expert.ExpertPolicyEditingTest expert.ExpertSimulationFactsTest "
     "expert.LiveTrafficValuesTest ExpertControlClientTest ExpertDraftPersistenceProjectionTest "
     "ExpertUnderlayRecoveryTest protection.ProtectionControlProcessTest WindowsAdapterInventoryTest "

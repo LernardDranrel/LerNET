@@ -1,6 +1,7 @@
 package app.lernet.ui.components
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,4 +42,18 @@ internal fun <T> rememberApplicationCatalogue(
         }
     }
     return snapshot
+}
+
+/** Both the route picker and the VPN exclusions show the same package and fallback label. */
+@Suppress("DEPRECATION")
+internal fun <T> Context.applicationEntries(includeSelf: Boolean, entry: (ApplicationInfo, String) -> T): List<T> {
+    val packages = packageManager
+    return packages.getInstalledApplications(0)
+        .filter { includeSelf || it.packageName != packageName }
+        .distinctBy { it.packageName }
+        .map { info ->
+            val label = runCatching { info.loadLabel(packages).toString() }.getOrNull()
+                ?.takeIf(String::isNotBlank) ?: info.packageName
+            entry(info, label)
+        }
 }

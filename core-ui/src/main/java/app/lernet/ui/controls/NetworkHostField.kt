@@ -42,9 +42,7 @@ fun NetworkHostField(
     label: String,
     value: String,
     set: (String) -> Unit,
-    error: String? = null,
-    numericOnly: Boolean = false,
-    emptyHint: String? = null,
+    options: HostOptions = HostOptions(),
     enabled: Boolean = true,
     onSubmit: (() -> Unit)? = null
 ) {
@@ -54,17 +52,22 @@ fun NetworkHostField(
     val decimal = remember(value) { unpaddedAddress(value) }
     val showDial = dial && value.all { it in '0'..'9' || it == '.' }
     LaunchedEffect(showDial, dial) { if (dial && !showDial) dial = false }
-    val issue = remember(value, error, numericOnly, emptyHint) {
-        hostIssue(value, error, numericOnly, emptyHint, decimal)
+    val issue = remember(value, options.error, options.numericOnly, options.emptyHint) {
+        hostIssue(value, options.error, options.numericOnly, options.emptyHint, decimal)
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         HostEntryMode(label, showDial, enabled) { useDial ->
             if (useDial && !showDial && !validIpv4 && value.isNotBlank()) pending = true else dial = useDial
         }
         if (showDial) {
-            DnsIpv4Field(value, set, enabled, label = null, fieldError = issue)
+            DnsIpv4Field(
+                value,
+                set,
+                enabled,
+                options = Ipv4FieldOptions(label = null, fieldError = issue),
+            )
         } else {
-            val hint = emptyHint ?: if (numericOnly) "IPv4 или IPv6" else "Имя узла или IP"
+            val hint = options.emptyHint ?: if (options.numericOnly) "IPv4 или IPv6" else "Имя узла или IP"
             HostTextField(label, value, set, hint, issue, enabled, onSubmit)
         }
     }
@@ -139,7 +142,8 @@ private fun HostTextField(
 ) {
     val submit = onSubmit?.takeIf { enabled && issue == null && value.isNotBlank() }
     InstrumentField(
-        value, set,
+        value,
+        set,
         Modifier.fillMaxWidth().testTag("host_address")
             .semantics { contentDescription = label }.onPreviewKeyEvent {
                 if (submit != null && it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
@@ -149,19 +153,25 @@ private fun HostTextField(
                     false
                 }
             },
-        singleLine = true, enabled = enabled,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Uri,
-            imeAction = if (onSubmit != null) ImeAction.Done else ImeAction.Default
+        input = FieldInput(
+            enabled = enabled,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                imeAction = if (onSubmit != null) ImeAction.Done else ImeAction.Default
+            ),
+            keyboardActions = if (onSubmit == null) {
+                KeyboardActions.Default
+            } else {
+                KeyboardActions(onDone = { submit?.invoke() })
+            },
+            singleLine = true,
         ),
-        keyboardActions = if (onSubmit == null) {
-            KeyboardActions.Default
-        } else {
-            KeyboardActions(onDone = { submit?.invoke() })
-        },
-        placeholder = { Text(placeholder) },
-        isError = issue != null, validationMessage = issue,
-        supportingText = issue?.let { { Text(it) } }
+        content = FieldContent(placeholder = { Text(placeholder) }),
+        feedback = FieldFeedback(
+            isError = issue != null,
+            validationMessage = issue,
+            supportingText = issue?.let { { Text(it) } },
+        ),
     )
 }
 
@@ -176,7 +186,12 @@ private fun HostReplacement(label: String, current: String, initial: String, can
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Сейчас · $current", style = MaterialTheme.typography.bodyMedium)
-                DnsIpv4Field(draft, { draft = it }, true, label = label, maxRackWidth = 424.dp)
+                DnsIpv4Field(
+                    draft,
+                    { draft = it },
+                    true,
+                    options = Ipv4FieldOptions(label = label, maxRackWidth = 424.dp),
+                )
             }
         },
         dismissButton = { InstrumentAuxKey(back, Modifier.testTag("host_dial_cancel")) { Text("Отмена") } },

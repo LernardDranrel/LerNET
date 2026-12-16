@@ -37,23 +37,8 @@ object JsonConfigParser {
             return ImportResult.Failure(listOf(FieldError("json", "Некорректный JSON")))
         }
         val objects = extractOutboundObjects(element)
-        if (objects.isEmpty()) {
-            return ImportResult.Failure(
-                listOf(FieldError("outbounds", "В JSON нет подходящего сервера (vless, trojan, shadowsocks…)")),
-            )
-        }
-        for (outbound in objects) {
-            when (ServerCertificate.read(outbound)?.check) {
-                ServerCertificate.Check.INVALID -> {
-                    val problem = "Проверьте отпечаток сертификата Hysteria 2 и параметры TLS. Кассета не добавлена."
-                    return ImportResult.Failure(listOf(FieldError(ServerCertificate.FIELD, problem)))
-                }
-                ServerCertificate.Check.INVALID_KEYS -> return ImportResult.Failure(
-                    listOf(FieldError(ServerCertificate.PUBLIC_KEY_FIELD, ServerCertificate.PUBLIC_KEY_ERROR))
-                )
-                else -> Unit
-            }
-        }
+        val problem = validate(objects)
+        if (problem != null) return ImportResult.Failure(listOf(problem))
         val outbounds = objects.mapIndexed { index, obj ->
             val type = obj.string("type") ?: "unknown"
             val tag = obj.string("tag")?.ifBlank { null } ?: "proxy-$index"
@@ -81,6 +66,21 @@ object JsonConfigParser {
         )
     }
 
+    private fun validate(objects: List<JsonObject>): FieldError? {
+        if (objects.isEmpty()) return FieldError("outbounds", "В JSON нет подходящего сервера (vless, trojan, shadowsocks…)")
+        return objects.firstNotNullOfOrNull { outbound ->
+            when (ServerCertificate.read(outbound)?.check) {
+                ServerCertificate.Check.INVALID -> FieldError(
+                    ServerCertificate.FIELD,
+                    "Проверьте отпечаток сертификата Hysteria 2 и параметры TLS. Кассета не добавлена."
+                )
+                ServerCertificate.Check.INVALID_KEYS -> FieldError(ServerCertificate.PUBLIC_KEY_FIELD, ServerCertificate.PUBLIC_KEY_ERROR)
+                ServerCertificate.Check.PIN_AND_CHAIN, ServerCertificate.Check.PIN_ONLY, ServerCertificate.Check.PUBLIC_KEYS,
+                ServerCertificate.Check.UNVERIFIED, null -> null
+            }
+        }
+    }
+
     private fun extractOutboundObjects(element: JsonElement): List<JsonObject> = when (element) {
         is JsonArray -> element.mapNotNull { it as? JsonObject }.filter { it.isConcreteOutbound() }
         is JsonObject -> {
@@ -105,39 +105,38 @@ object JsonConfigParser {
      * A bare outbound (or an array of them) has nothing to drop except service/group entries.
      */
     fun unusedParts(element: JsonElement): List<String> {
-        val parts = mutableListOf<String>()
-        val outboundList: List<JsonObject> = when (element) {
-            is JsonArray -> element.mapNotNull { it as? JsonObject }
-            is JsonObject -> (element["outbounds"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-            else -> emptyList()
+        val config = (element as? JsonObject)?.takeIf { it["outbounds"] is JsonArray }
+        val outboundList = (element as? JsonArray ?: config?.get("outbounds") as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+        return buildList {
+            if (config != null) addRoutingSections(config)
+            addIgnoredOutbounds(outboundList)
+            config?.keys?.filter { it !in usedKeys && it != "route" && it != "inbounds" }
+                ?.sorted()?.forEach { key -> add("раздел «$key»") }
         }
-        val root = element as? JsonObject
-        if (root != null && root["outbounds"] is JsonArray) {
-            val route = root["route"] as? JsonObject
-            if (route != null) {
-                val rules = (route["rules"] as? JsonArray)?.size ?: 0
-                val ruleSets = (route["rule_set"] as? JsonArray)?.size ?: 0
-                val counted = buildList {
-                    if (rules > 0) add("правил: $rules")
-                    if (ruleSets > 0) add("наборов правил: $ruleSets")
-                }.joinToString(", ")
-                parts += "маршрутизация (route${if (counted.isNotEmpty()) ", $counted" else ""}) — работают правила LerNET"
-            }
-            val inbounds = (root["inbounds"] as? JsonArray)?.size ?: 0
-            if (inbounds > 0) parts += "входы (inbounds: $inbounds) — LerNET создаёт свои"
+    }
+
+    private fun MutableList<String>.addRoutingSections(root: JsonObject) {
+        val route = root["route"] as? JsonObject
+        if (route != null) {
+            val rules = (route["rules"] as? JsonArray)?.size ?: 0
+            val ruleSets = (route["rule_set"] as? JsonArray)?.size ?: 0
+            val counted = buildList {
+                if (rules > 0) add("правил: $rules")
+                if (ruleSets > 0) add("наборов правил: $ruleSets")
+            }.joinToString(", ")
+            this += "маршрутизация (route${if (counted.isNotEmpty()) ", $counted" else ""}) — работают правила LerNET"
         }
+        val inbounds = (root["inbounds"] as? JsonArray)?.size ?: 0
+        if (inbounds > 0) this += "входы (inbounds: $inbounds) — LerNET создаёт свои"
+    }
+
+    private fun MutableList<String>.addIgnoredOutbounds(outboundList: List<JsonObject>) {
         val groups = outboundList.filter { it.string("type")?.lowercase() in groupTypes }.map { it.label() }
-        if (groups.isNotEmpty()) parts += "группы selector/urltest: ${groups.joinToString(", ")} — выбор сервера делает LerNET"
+        if (groups.isNotEmpty()) this += "группы selector/urltest: ${groups.joinToString(", ")} — выбор сервера делает LerNET"
         val service = outboundList.filter { it.string("type")?.lowercase() in serviceTypes }.map { it.label() }
-        if (service.isNotEmpty()) parts += "служебные outbound (direct/block/dns): ${service.joinToString(", ")} — у LerNET свои"
+        if (service.isNotEmpty()) this += "служебные outbound (direct/block/dns): ${service.joinToString(", ")} — у LerNET свои"
         val untyped = outboundList.count { it.string("type").isNullOrBlank() }
-        if (untyped > 0) parts += "outbound без типа: $untyped"
-        if (root != null && root["outbounds"] is JsonArray) {
-            root.keys.filter { it !in usedKeys && it != "route" && it != "inbounds" }.sorted().forEach { key ->
-                parts += "раздел «$key»"
-            }
-        }
-        return parts
+        if (untyped > 0) this += "outbound без типа: $untyped"
     }
 
     private val groupTypes = setOf("selector", "urltest")

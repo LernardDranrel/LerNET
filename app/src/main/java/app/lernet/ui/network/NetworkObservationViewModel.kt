@@ -133,28 +133,11 @@ class NetworkObservationViewModel @JvmOverloads constructor(
         ipJob = viewModelScope.launch {
             try {
                 val ip = withContext(Dispatchers.IO) {
-                    // Use a separate pool for the current system tunnel and the authenticated listener.
                     binding.requireCurrent()
-                    if (binding.route != AppTraffic.Route.Direct) return@withContext readRoutedIp(generation, binding)
-                    val connection = openIpConnection()
-                    val cancel = { connection.disconnect() }
-                    try {
-                        currentCoroutineContext().ensureActive()
-                        synchronized(ipLock) {
-                            if (generation != ipGeneration) throw CancellationException("Снимок обновлён")
-                            ipCancel = cancel
-                        }
-                        connection.connectTimeout = 30_000
-                        connection.readTimeout = 30_000
-                        connection.instanceFollowRedirects = false
-                        connection.useCaches = false
-                        connection.setRequestProperty("Cache-Control", "no-cache")
-                        binding.requireCurrent()
-                        require(connection.responseCode == 200) { "HTTP ${connection.responseCode}" }
-                        connection.inputStream.use(::readExternalIp)
-                    } finally {
-                        connection.disconnect()
-                        synchronized(ipLock) { if (ipCancel === cancel) ipCancel = null }
+                    if (binding.route == AppTraffic.Route.Direct) {
+                        readDirectIp(generation, binding)
+                    } else {
+                        readRoutedIp(generation, binding)
                     }
                 }
                 binding.requireCurrent()
@@ -229,13 +212,12 @@ class NetworkObservationViewModel @JvmOverloads constructor(
                 mutable.value = mutable.value.copy(reportReadyAt = current.finishedAt, preparingReport = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: Exception) {
-                val text = if (failure is NetworkReportFile.Invalid) {
-                    failure.problem.exportHint
-                } else {
-                    "Не удалось подготовить отчёт. Обновите снимок и повторите."
-                }
-                mutable.value = mutable.value.copy(preparingReport = false, notice = text)
+            } catch (failure: NetworkReportFile.Invalid) {
+                mutable.value = mutable.value.copy(preparingReport = false, notice = failure.problem.exportHint)
+            } catch (_: Exception) {
+                mutable.value = mutable.value.copy(
+                    preparingReport = false, notice = "Не удалось подготовить отчёт. Обновите снимок и повторите."
+                )
             }
         }
     }
@@ -306,24 +288,45 @@ class NetworkObservationViewModel @JvmOverloads constructor(
         super.onCleared()
     }
 
+    private suspend fun readDirectIp(generation: Long, binding: AppTraffic.Binding): String {
+        val connection = openIpConnection()
+        return withIpRequest(generation, connection::disconnect) {
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 30_000
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.setRequestProperty("Cache-Control", "no-cache")
+            binding.requireCurrent()
+            require(connection.responseCode == 200) { "HTTP ${connection.responseCode}" }
+            connection.inputStream.use(::readExternalIp)
+        }
+    }
+
+    /** The system tunnel and the authenticated proxy must use separate connection pools. */
     private suspend fun readRoutedIp(generation: Long, binding: AppTraffic.Binding): String {
         val request = Request.Builder().url(IP_URL).header("Cache-Control", "no-cache").build()
         val call = binding.client(routedClient ?: ipClient).newCall(request)
-        val cancel = { call.cancel() }
+        return withIpRequest(generation, call::cancel) {
+            binding.requireCurrent()
+            call.execute().use { response ->
+                require(response.code == 200) { "HTTP ${response.code}" }
+                val body = response.body ?: error("Пустой ответ")
+                body.byteStream().use(::readExternalIp)
+            }
+        }
+    }
+
+    /** Invalidation can win before dispatch or while reading. Only the matching request may release the slot. */
+    private suspend fun withIpRequest(generation: Long, cancel: () -> Unit, read: () -> String): String {
         try {
             currentCoroutineContext().ensureActive()
             synchronized(ipLock) {
                 if (generation != ipGeneration) throw CancellationException("Снимок обновлён")
                 ipCancel = cancel
             }
-            binding.requireCurrent()
-            return call.execute().use { response ->
-                require(response.code == 200) { "HTTP ${response.code}" }
-                val body = response.body ?: error("Пустой ответ")
-                body.byteStream().use(::readExternalIp)
-            }
+            return read()
         } finally {
-            call.cancel()
+            cancel()
             synchronized(ipLock) { if (ipCancel === cancel) ipCancel = null }
         }
     }

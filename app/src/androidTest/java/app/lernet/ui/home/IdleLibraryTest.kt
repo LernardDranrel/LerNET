@@ -176,11 +176,32 @@ class IdleLibraryTest {
             Group("g$index", "Папка $index", members.map { it.id })
         }
         val actions = DrawerActions(
-            onSelect = {}, onImport = {}, onImportIntoGroup = {}, onImportArchive = {}, onExportAll = {},
-            onExportGroup = {}, onCreateGroup = {}, onGroupRoutes = {}, onRoutes = {}, onConfig = {},
-            onDelete = {}, onDuplicate = {}, onRename = { _, _ -> }, onProbe = {}, onMoveProfile = { _, _, _ -> },
-            onRenameGroup = { _, _ -> }, onDeleteGroup = {}, onSetAutoFailover = { _, _ -> },
-            onMoveGroup = { _, _ -> }, onReorderUngrouped = { _, _ -> },
+            files = DrawerFiles(
+                onImport = {},
+                onImportIntoGroup = {},
+                onImportArchive = {},
+                onExportAll = {},
+                onExportGroup = {},
+            ),
+            profiles = DrawerProfiles(
+                onSelect = {},
+                onConfig = {},
+                onRoutes = {},
+                onDelete = {},
+                onDuplicate = {},
+                onRename = { _, _ -> },
+                onMoveProfile = { _, _, _ -> },
+                onReorderUngrouped = { _, _ -> },
+            ),
+            folders = DrawerFolders(
+                onCreateGroup = {},
+                onGroupRoutes = {},
+                onRenameGroup = { _, _ -> },
+                onDeleteGroup = {},
+                onSetAutoFailover = { _, _ -> },
+                onMoveGroup = { _, _ -> },
+            ),
+            onProbe = {},
         )
         fun rest(phase: String) {
             SystemClock.sleep(1200)
@@ -208,8 +229,18 @@ class IdleLibraryTest {
                         }
                         ModalNavigationDrawer(drawerState = drawer, drawerContent = {
                             ConfigDrawer(
-                                profiles, groups, "p1", emptyMap(), actions, activeFolderId = "g0",
-                                drawerState = drawer, visible = drawer.targetValue == DrawerValue.Open
+                                DrawerCatalog(
+                                    profiles,
+                                    groups = groups,
+                                    activeProfileId = "p1",
+                                    probes = emptyMap(),
+                                    activeFolderId = "g0",
+                                ),
+                                actions,
+                                window = DrawerWindow(
+                                    visible = drawer.targetValue == DrawerValue.Open,
+                                    drawerState = drawer,
+                                ),
                             )
                         }) { Text("Пульт") }
                     }

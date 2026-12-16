@@ -23,28 +23,29 @@ data class FolderConnection(
         samples: Map<String, MemberMeasurement> = emptyMap(),
         nowMs: Long,
     ): List<String> {
-        val source = members.distinct().filter { it != previous }
-        val region = countries[previous]
-        val eligible = if (previous != null && country == CountryFallback.REQUIRE_PREVIOUS) {
-            if (region == null) emptyList() else source.filter { countries[it] == region }
-        } else {
-            source
-        }
+        val region = previous?.let(countries::get)
+        val preferRegion = country == CountryFallback.PREFER_PREVIOUS && region != null
         val recent = samples.filterValues { it.freshAt(nowMs) }
-        return eligible.sortedWith(
-            compareBy<String> {
-                previous != null && country == CountryFallback.PREFER_PREVIOUS && region != null && countries[it] != region
-            }.thenBy {
-                when (order) {
-                    MemberOrder.IN_ORDER -> 0L
-                    MemberOrder.LATENCY -> recent[it]?.let { sample -> sample.latencyMs ?: Long.MAX_VALUE }
-                        ?: Long.MAX_VALUE - 1
-                    MemberOrder.STABILITY -> recent[it]?.let { sample ->
-                        if (sample.latencyMs == null) Long.MAX_VALUE else -sample.consecutiveSuccesses.toLong()
-                    } ?: 0L
-                }
-            }
+        return eligibleMembers(members, previous, region).sortedWith(
+            compareBy<String> { preferRegion && countries[it] != region }.thenBy { score(recent[it]) }
         )
+    }
+
+    private fun eligibleMembers(members: List<String>, previous: String?, region: String?): List<String> {
+        val others = members.distinct().filter { it != previous }
+        if (previous == null || country != CountryFallback.REQUIRE_PREVIOUS) return others
+        return if (region == null) emptyList() else others.filter { countries[it] == region }
+    }
+
+    // Unknown latency ranks ahead of a failed exit. Ties keep the folder's original order.
+    private fun score(sample: MemberMeasurement?): Long = when (order) {
+        MemberOrder.IN_ORDER -> 0L
+        MemberOrder.LATENCY -> if (sample == null) Long.MAX_VALUE - 1 else sample.latencyMs ?: Long.MAX_VALUE
+        MemberOrder.STABILITY -> when {
+            sample == null -> 0L
+            sample.latencyMs == null -> Long.MAX_VALUE
+            else -> -sample.consecutiveSuccesses.toLong()
+        }
     }
 
     fun remap(ids: Map<String, String>): FolderConnection = copy(

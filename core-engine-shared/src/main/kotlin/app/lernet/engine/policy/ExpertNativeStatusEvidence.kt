@@ -25,20 +25,20 @@ class ExpertFolderIndex(folders: List<PolicyFolderExit>, exits: List<PolicyPhysi
         val rows = body["folders"] as? JsonArray ?: return emptyMap()
         require(rows.size <= 10_000) { "Too many native folder gates" }
         val seen = hashSetOf<String>()
-        return buildMap {
-            for (entry in rows) {
-                val row = entry as? JsonObject ?: continue
-                val tag = (row["tag"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
-                val allowed = byGate[tag] ?: continue
-                if (!seen.add(tag)) {
-                    remove(tag)
-                    continue
-                }
-                val chosen = (row["selected_tag"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
-                allowed[chosen]?.let { put(tag, it) }
+        val selections = mutableMapOf<String, ExpertExitKey>()
+        for (entry in rows) {
+            val row = entry as? JsonObject ?: continue
+            val tag = row.tag("tag")
+            if (tag != null && tag in byGate) {
+                // A duplicate invalidates the gate even if only one selection is valid.
+                val chosen = byGate.getValue(tag)[row.tag("selected_tag")]
+                if (seen.add(tag) && chosen != null) selections[tag] = chosen else selections.remove(tag)
             }
         }
+        return selections
     }
+
+    private fun JsonObject.tag(field: String): String? = (get(field) as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
 
 /** Read only after checking the exact tunnel identity and revision. */

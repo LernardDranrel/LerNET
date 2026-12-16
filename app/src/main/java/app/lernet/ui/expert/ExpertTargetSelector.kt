@@ -46,7 +46,6 @@ internal fun ExpertTargetSelector(
     val choices = remember(directory, policy.channels, scope, links) { directory.targets(policy, scope, links) }
     val selected = remember(choices, target) { choices.firstOrNull { portId(it.first) == portId(target) } }
     var open by remember(target, choices, protected) { mutableStateOf(false) }
-    var chooseTree by remember(target, choices, protected, scope) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         InstrumentKey(onClick = { open = true }, modifier = Modifier.fillMaxWidth().testTag("expert_target")) {
             Text(selected?.second ?: targetTitle(target, bundle, policy), Modifier.weight(1f))
@@ -56,103 +55,7 @@ internal fun ExpertTargetSelector(
             ExpertHint(if (protected) R.string.expert_direct_forbidden else R.string.expert_direct_route_hint)
         }
         if (protected && target == PolicyTarget.Block) ExpertHint(R.string.expert_protected_block_target)
-        val routeScope = when (target) {
-            is PolicyTarget.Profile -> target.routeScope
-            is PolicyTarget.Folder -> target.routeScope
-            PolicyTarget.Direct, PolicyTarget.Block, PolicyTarget.CurrentExit, is PolicyTarget.Channel -> null
-        }
-        if (target is PolicyTarget.Profile || target is PolicyTarget.Folder) {
-            Text(stringResource(R.string.expert_use_target_tree), style = MaterialTheme.typography.labelLarge)
-            InstrumentKey({ chooseTree = true }, Modifier.fillMaxWidth().testTag("expert_subtree")) {
-                Text(routeScope?.let { directory.name(it) } ?: stringResource(R.string.expert_no_child_tree), Modifier.weight(1f))
-                Icon(LerNetSymbols.expandMore(), contentDescription = null)
-            }
-            if (routeScope != null) {
-                ExpertHint(if (protected) R.string.expert_protected_child_tree_hint else R.string.expert_target_tree_hint)
-                InstrumentAuxKey(onClick = {
-                    onChange(
-                        when (target) {
-                            is PolicyTarget.Profile -> target.copy(routeScope = null)
-                            is PolicyTarget.Folder -> target.copy(routeScope = null)
-                        }
-                    )
-                }, modifier = Modifier.testTag("expert_subtree_clear")) { Text(stringResource(R.string.expert_skip_child_tree)) }
-            } else {
-                ExpertHint(R.string.expert_only_selected_exit_hint)
-            }
-            if (chooseTree) {
-                val scopes = directory.childScopes(target)
-                InstrumentDialog(
-                    onDismissRequest = { chooseTree = false }, title = { Text(stringResource(R.string.expert_use_target_tree)) },
-                    scroll = rememberScrollState(), text = {
-                        Column(Modifier.fillMaxWidth()) {
-                            val safe = scopes.filter(links::mayEnter)
-                            (listOf<PolicyScope?>(null) + safe).forEach { owner ->
-                                val tag = when (owner) {
-                                    null -> "none"
-                                    is PolicyScope.Profile -> "profile"
-                                    is PolicyScope.Folder -> "folder"
-                                    PolicyScope.Device -> "device"
-                                }
-                                InstrumentRadioLine(
-                                    owner == routeScope,
-                                    owner?.let { directory.name(it) } ?: stringResource(R.string.expert_no_child_tree),
-                                    onClick = {
-                                        chooseTree = false
-                                        if (owner != routeScope) {
-                                            onChange(
-                                                when (target) {
-                                                    is PolicyTarget.Profile -> target.copy(routeScope = owner)
-                                                    is PolicyTarget.Folder -> target.copy(routeScope = owner)
-                                                }
-                                            )
-                                        }
-                                    }, modifier = Modifier.testTag("expert_subtree_" + tag)
-                                )
-                            }
-                            if (safe.size != scopes.size) {
-                                Text(
-                                    stringResource(R.string.expert_tree_cycle_explanation),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }, confirmButton = { InstrumentAuxKey({ chooseTree = false }) { Text(stringResource(R.string.cancel)) } }
-                )
-            }
-            val fallback = when (target) {
-                is PolicyTarget.Profile -> target.fallback
-                is PolicyTarget.Folder -> target.fallback
-            }
-            fun selectFallback(choice: UnavailableFallback) {
-                onChange(
-                    when (target) {
-                        is PolicyTarget.Profile -> target.copy(fallback = choice)
-                        is PolicyTarget.Folder -> target.copy(fallback = choice)
-                    }
-                )
-            }
-            if (protected) {
-                if (fallback == UnavailableFallback.BLOCK) {
-                    ExpertHint(R.string.expert_fallback_locked)
-                } else {
-                    ExpertHint(R.string.expert_fallback_conflict)
-                    InstrumentAuxKey({ selectFallback(UnavailableFallback.BLOCK) }, Modifier.testTag("expert_fallback_fix")) {
-                        Text(stringResource(R.string.expert_fix_fallback))
-                    }
-                }
-            } else {
-                Text(stringResource(R.string.expert_fallback), style = MaterialTheme.typography.labelLarge)
-                UnavailableFallback.entries.forEach { choice ->
-                    val title = if (choice == UnavailableFallback.BLOCK) R.string.expert_fallback_block else R.string.expert_fallback_direct
-                    InstrumentRadioLine(
-                        fallback == choice, stringResource(title), { selectFallback(choice) },
-                        Modifier.testTag("expert_fallback_" + choice.name)
-                    )
-                }
-                if (fallback == UnavailableFallback.DIRECT) ExpertHint(R.string.expert_fallback_direct_hint)
-            }
-        }
+        TreeSelection(target, protected, directory, links, onChange)
     }
     if (open) {
         PatchBayDialog(
@@ -163,4 +66,133 @@ internal fun ExpertTargetSelector(
             open = false
         }
     }
+}
+
+@Composable
+private fun ChildTreeKey(routeScope: PolicyScope?, protected: Boolean, directory: PolicyOwners, open: () -> Unit) {
+    Text(stringResource(R.string.expert_use_target_tree), style = MaterialTheme.typography.labelLarge)
+    InstrumentKey(open, Modifier.fillMaxWidth().testTag("expert_subtree")) {
+        Text(routeScope?.let { directory.name(it) } ?: stringResource(R.string.expert_no_child_tree), Modifier.weight(1f))
+        Icon(LerNetSymbols.expandMore(), contentDescription = null)
+    }
+    if (routeScope != null) {
+        ExpertHint(if (protected) R.string.expert_protected_child_tree_hint else R.string.expert_target_tree_hint)
+    } else {
+        ExpertHint(R.string.expert_only_selected_exit_hint)
+    }
+}
+
+@Composable
+private fun TreePicker(
+    target: PolicyTarget,
+    routeScope: PolicyScope?,
+    directory: PolicyOwners,
+    links: PolicyLinkRules,
+    close: () -> Unit,
+    select: (PolicyScope?) -> Unit,
+) {
+    val scopes = directory.childScopes(target)
+    InstrumentDialog(
+        onDismissRequest = close, title = { Text(stringResource(R.string.expert_use_target_tree)) },
+        scroll = rememberScrollState(), text = {
+            Column(Modifier.fillMaxWidth()) {
+                val safe = scopes.filter(links::mayEnter)
+                (listOf<PolicyScope?>(null) + safe).forEach { owner ->
+                    val tag = when (owner) {
+                        null -> "none"
+                        is PolicyScope.Profile -> "profile"
+                        is PolicyScope.Folder -> "folder"
+                        PolicyScope.Device -> "device"
+                    }
+                    InstrumentRadioLine(
+                        owner == routeScope,
+                        owner?.let { directory.name(it) } ?: stringResource(R.string.expert_no_child_tree),
+                        onClick = {
+                            close()
+                            select(owner)
+                        }, modifier = Modifier.testTag("expert_subtree_" + tag)
+                    )
+                }
+                if (safe.size != scopes.size) {
+                    Text(
+                        stringResource(R.string.expert_tree_cycle_explanation),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }, confirmButton = { InstrumentAuxKey(close) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
+@Composable
+private fun TargetFallback(target: PolicyTarget, protected: Boolean, onChange: (PolicyTarget) -> Unit) {
+    if (target !is PolicyTarget.Profile && target !is PolicyTarget.Folder) return
+    val fallback = when (target) {
+        is PolicyTarget.Profile -> target.fallback
+        is PolicyTarget.Folder -> target.fallback
+    }
+    fun selectFallback(choice: UnavailableFallback) {
+        onChange(
+            when (target) {
+                is PolicyTarget.Profile -> target.copy(fallback = choice)
+                is PolicyTarget.Folder -> target.copy(fallback = choice)
+            }
+        )
+    }
+    if (protected) {
+        if (fallback == UnavailableFallback.BLOCK) {
+            ExpertHint(R.string.expert_fallback_locked)
+        } else {
+            ExpertHint(R.string.expert_fallback_conflict)
+            InstrumentAuxKey({ selectFallback(UnavailableFallback.BLOCK) }, Modifier.testTag("expert_fallback_fix")) {
+                Text(stringResource(R.string.expert_fix_fallback))
+            }
+        }
+    } else {
+        Text(stringResource(R.string.expert_fallback), style = MaterialTheme.typography.labelLarge)
+        UnavailableFallback.entries.forEach { choice ->
+            val title = if (choice == UnavailableFallback.BLOCK) R.string.expert_fallback_block else R.string.expert_fallback_direct
+            InstrumentRadioLine(
+                fallback == choice, stringResource(title), { selectFallback(choice) },
+                Modifier.testTag("expert_fallback_" + choice.name)
+            )
+        }
+        if (fallback == UnavailableFallback.DIRECT) ExpertHint(R.string.expert_fallback_direct_hint)
+    }
+}
+
+@Composable
+private fun TreeSelection(
+    target: PolicyTarget,
+    protected: Boolean,
+    directory: PolicyOwners,
+    links: PolicyLinkRules,
+    onChange: (PolicyTarget) -> Unit,
+) {
+    if (target !is PolicyTarget.Profile && target !is PolicyTarget.Folder) return
+    var chooseTree by remember(target, directory, protected, links) { mutableStateOf(false) }
+    val routeScope = when (target) {
+        is PolicyTarget.Profile -> target.routeScope
+        is PolicyTarget.Folder -> target.routeScope
+    }
+    ChildTreeKey(routeScope, protected, directory) { chooseTree = true }
+    val changeScope: (PolicyScope?) -> Unit = { owner ->
+        if (owner != routeScope) {
+            onChange(
+                when (target) {
+                    is PolicyTarget.Profile -> target.copy(routeScope = owner)
+                    is PolicyTarget.Folder -> target.copy(routeScope = owner)
+                }
+            )
+        }
+    }
+    if (routeScope != null) {
+        InstrumentAuxKey({ changeScope(null) }, Modifier.testTag("expert_subtree_clear")) {
+            Text(stringResource(R.string.expert_skip_child_tree))
+        }
+    }
+    if (chooseTree) {
+        TreePicker(target, routeScope, directory, links, { chooseTree = false }, changeScope)
+    }
+    TargetFallback(target, protected, onChange)
 }

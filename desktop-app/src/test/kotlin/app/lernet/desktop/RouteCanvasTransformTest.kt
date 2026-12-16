@@ -71,23 +71,27 @@ class RouteCanvasTransformTest {
             for (width in listOf(320f, 800f)) {
                 for (height in listOf(198f, 540f, 1080f)) {
                     val view = Size(width * density, height * density)
-                    for (b in listOf(Rect(-20f, -300f, 320f, 684f), Rect(10f, 18f, 150000f, 940f))) {
-                        val frame = fitPcbCamera(b, null, view, density, fitHeight = true)
-                        val margin = 13f * density
-                        val top = b.topLeft * (frame.scale * density) + frame.offset
-                        val bottom = b.bottomRight * (frame.scale * density) + frame.offset
-                        assertThat(top.x).isAtLeast(margin - .02f)
-                        assertThat(top.y).isAtLeast(margin - .02f)
-                        assertThat(bottom.x).isAtMost(view.width - margin + .02f)
-                        assertThat(bottom.y).isAtMost(view.height - 64f * density - margin + .02f)
-                        assertThat((top.y + bottom.y) / 2).isWithin(.025f).of((view.height - 64f * density) / 2f)
-                        assertThat(constrainPcbCamera(frame, b, view, density, true)).isEqualTo(frame)
-                        if (frame.scale < .01f) assertThat(pcbZoomLabel(frame.scale)).isEqualTo("<1%")
-                    }
+                    checkBoardAt(view, density)
                 }
             }
         }
         assertThat(pcbZoomLabel(1.06f)).isEqualTo("106%")
+    }
+
+    private fun checkBoardAt(view: Size, density: Float) {
+        for (b in listOf(Rect(-20f, -300f, 320f, 684f), Rect(10f, 18f, 150000f, 940f))) {
+            val frame = fitPcbCamera(b, null, view, density, fitHeight = true)
+            val margin = 13f * density
+            val top = b.topLeft * (frame.scale * density) + frame.offset
+            val bottom = b.bottomRight * (frame.scale * density) + frame.offset
+            assertThat(top.x).isAtLeast(margin - .02f)
+            assertThat(top.y).isAtLeast(margin - .02f)
+            assertThat(bottom.x).isAtMost(view.width - margin + .02f)
+            assertThat(bottom.y).isAtMost(view.height - 64f * density - margin + .02f)
+            assertThat((top.y + bottom.y) / 2).isWithin(.025f).of((view.height - 64f * density) / 2f)
+            assertThat(constrainPcbCamera(frame, b, view, density, true)).isEqualTo(frame)
+            if (frame.scale < .01f) assertThat(pcbZoomLabel(frame.scale)).isEqualTo("<1%")
+        }
     }
 
     @Test

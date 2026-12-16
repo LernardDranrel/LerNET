@@ -1,11 +1,15 @@
 package app.lernet.desktop
 
 import app.lernet.config.model.DnsPolicy
+import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.engine.RunMode
+import app.lernet.engine.compile.AssembledConfig
+import app.lernet.engine.compile.AssemblyOptions
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.compile.EnginePlatform
+import app.lernet.engine.compile.ProfileDns
 import app.lernet.engine.text.UserText
 import app.lernet.routing.RouteAction
 import app.lernet.routing.RouteCompiler
@@ -47,8 +51,18 @@ object OutboundProbe {
         timeoutMs: Int = 30_000
     ): OutboundProbeResult {
         val started = System.nanoTime()
-        var stage = "подготовка конфигурации"
         val outbound = profile.selectedOutbound ?: return OutboundProbeResult(message = "Нет выбранного сервера")
+        val assembled = assemble(profile, saved, outbound)
+        if (!assembled.isValid) return OutboundProbeResult(message = assembled.errors.joinToString("; ").take(180))
+        val directory = runCatching {
+            Files.createDirectories(workDirectory)
+            Files.createTempDirectory(workDirectory, "preflight-")
+        }.getOrElse { return OutboundProbeResult(message = "Нет доступа к папке данных для временной проверки") }
+        val check = TemporaryCheck(assembled, saved.healthUrl, directory, timeoutMs, started)
+        return check.run(executable)
+    }
+
+    private fun assemble(profile: StoredProfile, saved: StoredState, outbound: NormalizedOutbound): AssembledConfig {
         val compiled = RouteCompiler.compile(
             listOf(
                 RuleNode("probe-else", null, true, 0, RuleMatch(), RouteAction.PROXY),
@@ -57,61 +71,88 @@ object OutboundProbe {
         val policy = runCatching {
             DnsPolicy.valueOf(if (profile.dnsPolicy == "SYSTEM") saved.defaultDnsPolicy else profile.dnsPolicy)
         }.getOrDefault(DnsPolicy.DEFAULT)
-        val assembled = ConfigAssembler.assemble(
+        return ConfigAssembler.assemble(
             outbound = outbound,
             compiledRoute = compiled,
             mode = RunMode.PROXY,
             logLevel = "debug",
-            dnsJson = profile.dnsJson,
-            dnsPolicy = policy,
-            defaults = saved.engineDefaults(strict = EngineDefaults().strictRoute),
-            platform = EnginePlatform.WINDOWS,
+            dns = ProfileDns(profile.dnsJson, policy),
+            options = AssemblyOptions(
+                defaults = saved.engineDefaults(strict = EngineDefaults().strictRoute),
+                platform = EnginePlatform.WINDOWS,
+            ),
         )
-        if (!assembled.isValid) return OutboundProbeResult(message = assembled.errors.joinToString("; ").take(180))
-        val api = LocalCoreApi()
-        val inboundPort = ServerSocket(0).use { it.localPort }
-        val probeConfig = localInbound(assembled.json, inboundPort)
-        val config = api.inject(bindProbeUnderlay(probeConfig, WindowsPhysicalNetwork.select().name))
-        val directory = runCatching {
-            Files.createDirectories(workDirectory)
-            Files.createTempDirectory(workDirectory, "preflight-")
-        }.getOrElse { return OutboundProbeResult(message = "Нет доступа к папке данных для временной проверки") }
-        val configFile = directory.resolve("probe.json")
-        val logFile = directory.resolve("probe.log")
-        var process: Process? = null
-        var delayFailed = false
-        return try {
-            Files.writeString(configFile, config)
-            stage = "запуск временного ядра"
-            val running = ProcessBuilder(executable.toAbsolutePath().toString(), "run", "-c", configFile.toString())
-                .directory(directory.toFile())
-                .redirectErrorStream(true)
-                .redirectOutput(logFile.toFile())
-                .start()
-            process = running
-            awaitReady(running, api.port, timeoutMs.coerceAtMost(5_000))
-            stage = "HTTP-проверка через локальный delay API ядра"
-            val remaining = (timeoutMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).toInt()
-            check(remaining > 0) { "Бюджет проверки исчерпан при запуске ядра" }
-            val latency = try {
-                api.delay(assembled.proxyTag, saved.healthUrl, remaining)
-            } catch (
-                error: Exception
-            ) {
-                delayFailed = true
-                throw error
+    }
+
+    private enum class Stage(val code: String, val label: String) {
+        PREPARE("prepare", "подготовка конфигурации"),
+        CORE("core", "запуск временного ядра"),
+        HTTP("http", "HTTP-проверка через локальный delay API ядра"),
+    }
+
+    private class TemporaryCheck(
+        private val assembled: AssembledConfig,
+        private val healthUrl: String,
+        private val directory: Path,
+        private val timeoutMs: Int,
+        private val started: Long,
+    ) {
+        private val configFile = directory.resolve("probe.json")
+        private val logFile = directory.resolve("probe.log")
+        private var stage = Stage.PREPARE
+        private var inboundPort = 0
+
+        fun run(executable: Path): OutboundProbeResult {
+            var process: Process? = null
+            return try {
+                val api = LocalCoreApi()
+                inboundPort = ServerSocket(0).use { it.localPort }
+                val probeConfig = localInbound(assembled.json, inboundPort)
+                val config = api.inject(bindProbeUnderlay(probeConfig, WindowsPhysicalNetwork.select().name))
+                Files.writeString(configFile, config)
+                stage = Stage.CORE
+                val running = ProcessBuilder(executable.toAbsolutePath().toString(), "run", "-c", configFile.toString())
+                    .directory(directory.toFile())
+                    .redirectErrorStream(true)
+                    .redirectOutput(logFile.toFile())
+                    .start()
+                process = running
+                awaitReady(running, api.port, timeoutMs.coerceAtMost(5_000))
+                stage = Stage.HTTP
+                measure(api)
+            } catch (error: Exception) {
+                failure(error)
+            } finally {
+                process?.let(::stop)
+                deleteWhenReleased(configFile)
+                deleteWhenReleased(logFile)
+                deleteWhenReleased(directory)
             }
-            OutboundProbeResult(latencyMs = latency, message = "HTTP через выбранный узел", stage = stageCode(stage))
-        } catch (error: Exception) {
+        }
+
+        private fun measure(api: LocalCoreApi): OutboundProbeResult {
+            val remaining = (timeoutMs - elapsedMs()).toInt()
+            check(remaining > 0) { "Бюджет проверки исчерпан при запуске ядра" }
+            return try {
+                val latency = api.delay(assembled.proxyTag, healthUrl, remaining)
+                OutboundProbeResult(latencyMs = latency, message = "HTTP через выбранный узел", stage = stage.code)
+            } catch (error: Exception) {
+                failure(error, delayFailed = true)
+            }
+        }
+
+        private fun elapsedMs() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+        private fun failure(error: Exception, delayFailed: Boolean = false): OutboundProbeResult {
             val message = when (error) {
                 is InterruptedException -> "Проверка прервана"
                 is FileSystemException -> "Нет доступа к файлам временной проверки"
                 else -> UserText.of(error, "Узел не ответил через VPN")
             }
-            val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            val elapsed = elapsedMs()
             val httpDetail = if (delayFailed && error !is InterruptedException && !Thread.currentThread().isInterrupted) {
                 ProbeDiagnostics.httpDetail(
-                    saved.healthUrl, inboundPort, (timeoutMs - elapsed).toInt(),
+                    healthUrl, inboundPort, (timeoutMs - elapsed).toInt(),
                     assembled.userProxy?.let { LocalProxyAccess(inboundPort, it.username, it.password) }
                 )
             } else {
@@ -120,33 +161,24 @@ object OutboundProbe {
             val coreLines = runCatching { Files.readAllLines(logFile).filter(String::isNotBlank).takeLast(40) }
                 .getOrDefault(emptyList())
                 .map(ProbeDiagnostics::clean)
-            OutboundProbeResult(
+            return OutboundProbeResult(
                 message = ProbeDiagnostics.clean(message),
                 diagnostics = listOf(
-                    "Этап: $stage; до отказа $elapsed мс; общий лимит $timeoutMs мс",
+                    "Этап: ${stage.label}; до отказа $elapsed мс; общий лимит $timeoutMs мс",
                     "Локальный API ядра сообщает результат проверки; его HTTP-код не является доказанным ответом проверяемого сайта.",
                     "Причина: ${ProbeDiagnostics.cause(error)}", httpDetail
                 ).filter(String::isNotBlank) + coreLines,
-                stage = stageCode(stage),
+                stage = stage.code,
             )
-        } finally {
-            process?.let { running ->
-                running.destroy()
-                if (runCatching { running.waitFor(2, TimeUnit.SECONDS) }.getOrDefault(false).not()) {
-                    running.destroyForcibly()
-                    runCatching { running.waitFor(2, TimeUnit.SECONDS) }
-                }
-            }
-            deleteWhenReleased(configFile)
-            deleteWhenReleased(logFile)
-            deleteWhenReleased(directory)
         }
-    }
 
-    private fun stageCode(stage: String) = when (stage) {
-        "запуск временного ядра" -> "core"
-        "HTTP-проверка через локальный delay API ядра" -> "http"
-        else -> "prepare"
+        private fun stop(running: Process) {
+            running.destroy()
+            if (runCatching { running.waitFor(2, TimeUnit.SECONDS) }.getOrDefault(false).not()) {
+                running.destroyForcibly()
+                runCatching { running.waitFor(2, TimeUnit.SECONDS) }
+            }
+        }
     }
 
     private fun localInbound(raw: String, port: Int): String {

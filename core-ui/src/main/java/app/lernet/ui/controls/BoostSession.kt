@@ -56,11 +56,13 @@ internal data class BoostSetup(
     fun canRestart(session: BoostSession, state: BoostActivity?): Boolean {
         if (session.expert || session.selectedFolderId != folderId || session.transition() != null || problem != null) return false
         // Neither platform can reconfigure a running proxy after the original primary has been replaced.
-        if (readingSelection(session, state) || inventory?.primaryChanged == true) return false
-        if (state?.resetFailed == true) return names.isNotEmpty()
-        if (!hasReserve(session)) return false
-        if (inventory != null && (inventory.additional.isNotEmpty() || inventory.changed.isNotEmpty())) return true
-        return state?.installed?.matches(draft, names.keys) != true || state.pauseReason != null
+        return when {
+            readingSelection(session, state) || inventory?.primaryChanged == true -> false
+            state?.resetFailed == true -> names.isNotEmpty()
+            !hasReserve(session) -> false
+            inventory != null && (inventory.additional.isNotEmpty() || inventory.changed.isNotEmpty()) -> true
+            else -> state?.installed?.matches(draft, names.keys) != true || state.pauseReason != null
+        }
     }
 
     override fun toString() = "BoostSetup(members=${names.size}, edited=$dirty)"

@@ -27,16 +27,7 @@ internal fun LibraryOpening(
 ) {
     val progress = recovery?.progress?.collectAsStateWithLifecycle()?.value ?: RecoveryProgress.IDLE
     val copying = progress == RecoveryProgress.CHOOSING || progress == RecoveryProgress.WRITING
-    val message = stringResource(
-        when (issue) {
-            LibraryIssue.CONFIGS -> R.string.library_unreadable
-            LibraryIssue.PREFERENCES -> R.string.preferences_unreadable
-            LibraryIssue.NEWER -> R.string.library_newer
-            LibraryIssue.LEGACY -> R.string.library_legacy
-            LibraryIssue.DAMAGED -> R.string.library_damaged
-            else -> R.string.library_opening
-        }
-    )
+    val message = stringResource(openingMessage(issue))
     val failed = issue != null && issue != LibraryIssue.RETRYING
     val hint = if (failed) {
         stringResource(
@@ -65,4 +56,13 @@ internal fun LibraryOpening(
         val bounds = if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize().instrumentDesk().safeDrawingPadding()
         LibraryAccessPanel(caption, bounds, compact, hint, attempt, other = other)
     }
+}
+
+private fun openingMessage(issue: LibraryIssue?): Int = when (issue) {
+    LibraryIssue.CONFIGS -> R.string.library_unreadable
+    LibraryIssue.PREFERENCES -> R.string.preferences_unreadable
+    LibraryIssue.NEWER -> R.string.library_newer
+    LibraryIssue.LEGACY -> R.string.library_legacy
+    LibraryIssue.DAMAGED -> R.string.library_damaged
+    else -> R.string.library_opening
 }

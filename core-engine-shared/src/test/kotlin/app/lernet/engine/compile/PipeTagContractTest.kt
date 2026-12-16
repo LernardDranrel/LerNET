@@ -30,7 +30,13 @@ class PipeTagContractTest {
             )
         )
         EnginePlatform.entries.forEach { platform ->
-            val assembled = ConfigAssembler.assemble(source, route, RunMode.FULL_VPN, "info", platform = platform)
+            val assembled = ConfigAssembler.assemble(
+                source,
+                route,
+                RunMode.FULL_VPN,
+                "info",
+                options = AssemblyOptions(platform = platform),
+            )
             assertTrue(assembled.errors.toString(), assembled.isValid)
             val root = Json.parseToJsonElement(assembled.json).jsonObject
             val tags = root.getValue("outbounds").jsonArray.map { it.jsonObject.getValue("tag").jsonPrimitive.content }

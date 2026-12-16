@@ -17,8 +17,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import app.lernet.review.recordFrame
+import app.lernet.ui.controls.CassetteControls
 import app.lernet.ui.controls.CassetteMechanismButton
 import app.lernet.ui.controls.CassetteMesh
+import app.lernet.ui.controls.CassetteSource
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentDialog
 import app.lernet.ui.controls.ProfileSelector
@@ -74,7 +76,11 @@ class SvetovodRenderTest {
             val scene = ImageComposeScene(300, 360, Density(1f, fontScale)) {
                 MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
                     Surface {
-                        ProfileSelector("Studio A", "Папка «Студия»", "Выбрать", {}, reducedMotion = true)
+                        ProfileSelector(
+                            CassetteSource("Studio A", subtitle = "Папка «Студия»"),
+                            CassetteControls("Выбрать", onChoose = {}),
+                            reducedMotion = true,
+                        )
                     }
                 }
             }

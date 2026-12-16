@@ -9,9 +9,7 @@ import app.lernet.R
 import app.lernet.config.model.FolderRemoval
 import app.lernet.config.policy.ExternalExitRequest
 import app.lernet.config.policy.ImportSourceChanged
-import app.lernet.config.policy.PolicyInventoryChange
 import app.lernet.config.policy.PolicyMigration
-import app.lernet.config.policy.PolicyTemplateChoice
 import app.lernet.config.policy.PolicyTemplateEditor
 import app.lernet.config.policy.PolicyWorkspace
 import app.lernet.config.policy.PolicyWorkspaceRepository
@@ -20,17 +18,17 @@ import app.lernet.config.redact.DiagEvent
 import app.lernet.config.redact.DiagKind
 import app.lernet.config.redact.DiagnosticJournal
 import app.lernet.config.repo.ConfigRepository
-import app.lernet.config.transfer.ArchiveContents
 import app.lernet.config.transfer.ArchiveOptions
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.config.transfer.TransferCodec
 import app.lernet.config.transfer.TransferProfile
-import app.lernet.config.transfer.subscriptionAddresses
 import app.lernet.engine.expert.ExpertAndroidEngine
 import app.lernet.engine.policy.ExpertIntent
+import app.lernet.engine.policy.ExpertInventorySync
 import app.lernet.engine.policy.ExpertPolicyPersistence
 import app.lernet.engine.policy.ExpertRuntimeController
 import app.lernet.engine.policy.ExpertRuntimeState
+import app.lernet.engine.policy.ExpertRuntimeTiming
 import app.lernet.engine.policy.ExpertSessionPhase
 import app.lernet.engine.redact.LerNetLog
 import app.lernet.routing.RoutePlatform
@@ -68,64 +66,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationException
-
-data class ExpertUiState(
-    val runtime: ExpertRuntimeState? = null,
-    val inventory: TransferBundle? = null,
-    val storageError: String? = null,
-    val inventoryNotes: List<String> = emptyList(),
-    val environment: AndroidExpertEnvironmentState? = null,
-    val restoreWarning: String? = null,
-    val selectedTemplateId: String = PolicyWorkspace.DEFAULT_TEMPLATE_ID,
-    val templates: List<PolicyTemplateChoice> = listOf(
-        PolicyTemplateChoice(PolicyWorkspace.DEFAULT_TEMPLATE_ID, PolicyWorkspace.DEFAULT_TEMPLATE_NAME)
-    ),
-    val appliedTemplateId: String? = null,
-)
-
-/** Capture only what is required for consent, without retaining connections or their byte previews. */
-internal class ExpertExportOffer(visible: ExpertUiState) {
-    private val id = visible.selectedTemplateId
-    private val templates = visible.templates
-    private val inventory = visible.inventory
-    private val saved = visible.runtime?.saved
-    private val draft = visible.runtime?.draft
-    val contents = ArchiveContents(
-        folder = null, folders = inventory?.groups.orEmpty().size, profiles = inventory?.profiles.orEmpty().size,
-        subscriptions = inventory?.subscriptionAddresses().orEmpty().size,
-        templates = templates.size.takeIf { inventory != null && saved != null && visible.storageError == null },
-        rules = inventory?.rules.orEmpty().size
-    )
-    fun matches(state: ExpertUiState) = inventory != null &&
-        saved != null &&
-        state.storageError == null &&
-        state.selectedTemplateId == id &&
-        state.templates == templates &&
-        state.inventory == inventory &&
-        state.runtime?.let { it.saved == saved && it.draft == draft } == true
-    fun matches(current: PolicyWorkspace) = current.selectedTemplateId == id &&
-        current.templateChoices == templates &&
-        current.legacy == inventory &&
-        current.saved == saved &&
-        current.draft == draft
-}
-
-internal class ExpertArchiveApproval(val offer: ExpertExportOffer, subscriptions: Boolean) {
-    private val options = ArchiveOptions(templates = true, subscriptions = subscriptions)
-
-    fun encode(current: PolicyWorkspace): String = options.encode(current.legacy, current)
-}
-
-private fun ExpertUiState.withTemplates(workspace: PolicyWorkspace, snapshot: ExpertRuntimeState?) = copy(
-    selectedTemplateId = workspace.selectedTemplateId,
-    templates = workspace.templateChoices,
-    appliedTemplateId = when {
-        snapshot?.appliedPolicy == null -> null
-        snapshot.appliedPolicy == workspace.saved -> workspace.selectedTemplateId
-        else -> appliedTemplateId
-    },
-)
 
 /** Process-lifetime owner. Navigation never closes the Expert session or loses a durable draft. */
 @Singleton
@@ -189,107 +129,22 @@ class ExpertCoordinator @Inject constructor(
     private suspend fun refreshInventory() {
         try {
             val controller = runtime
-            if (controller != null &&
-                (
-                    controller.state.value.applying ||
-                        controller.state.value.phase in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)
-                    )
-            ) {
+            val previous = controller?.state?.value
+            if (previous?.workspaceBusy == true) {
                 reconcilePending = true
                 return
             }
-            val bundle = TransferCodec.decode(configurations.exportTransfer())
-            val previousRuntime = runtime?.state?.value
-            val publishAddition = automaticInventoryAllowed &&
-                PolicyInventoryChange.isAddition(adoptedInventory, bundle) &&
-                previousRuntime?.phase == ExpertSessionPhase.RUNNING &&
-                !previousRuntime.applying &&
-                !previousRuntime.hasDraftChanges &&
-                previousRuntime.appliedRevision == previousRuntime.saved.revision &&
-                previousRuntime.appliedPolicy == previousRuntime.saved
+            val bundle = readLibrary()
+            val update = ExpertInventorySync.plan(previous, adoptedInventory, bundle, automaticInventoryAllowed)
             val saved = workspace.open(bundle)
             backend.updateWorkspace(saved)
             if (controller == null) {
-                val created = ExpertRuntimeController(
-                    initial = saved.saved,
-                    initialInventory = PolicyMigration.inventory(bundle),
-                    initialDraft = saved.draft,
-                    platform = RoutePlatform.ANDROID,
-                    backend = backend,
-                    persistence = ExpertPolicyPersistence { activeSaved, draft -> workspace.persist(activeSaved, draft) },
-                    scope = scope,
-                    clockMs = SystemClock::elapsedRealtime,
-                    onDiagnostic = { line -> LerNetLog.i("expert", line) },
-                )
-                runtime = created
-                adoptedInventory = bundle
-                scope.launch {
-                    created.state.collect { snapshot ->
-                        val before = mutableState.value
-                        val inspected = if (before.environment == null || before.runtime?.phase != snapshot.phase) {
-                            environment.inspect()
-                        } else {
-                            before.environment
-                        }
-                        val appliedChanged = before.runtime?.appliedPolicy != snapshot.appliedPolicy
-                        val durable = if (appliedChanged) workspace.snapshot() else null
-                        mutableState.update {
-                            val ui = if (durable != null) it.withTemplates(durable, snapshot) else it
-                            ui.copy(runtime = snapshot, environment = inspected)
-                        }
-                        ExpertNotificationFeed.update(snapshot, DefaultNetworkMonitor.underlyingNetwork() != null)
-                        if (snapshot.phase == ExpertSessionPhase.RUNNING && before.runtime?.phase != ExpertSessionPhase.RUNNING) {
-                            // Commit handover only after ACK; a failed Expert start can still restore Simple.
-                            withContext(Dispatchers.IO) {
-                                runCatching { SimpleServiceRestorer.clearForExpert() }
-                                    .onFailure { error ->
-                                        if (error is CancellationException) throw error
-                                        LerNetLog.e(
-                                            "LerNET.Restore",
-                                            "Simple handover journal write failed (${error.javaClass.simpleName})"
-                                        )
-                                        mutableState.update { it.copy(storageError = context.getString(R.string.expert_storage_error)) }
-                                    }
-                            }
-                        }
-                        if (reconcilePending &&
-                            !snapshot.applying &&
-                            snapshot.phase !in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)
-                        ) {
-                            scope.launch(Dispatchers.IO) {
-                                mutex.withLock {
-                                    if (reconcilePending) {
-                                        reconcilePending = false
-                                        refreshInventory()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                restoreGate.runtimeReady()?.let(::restoreExpert)
+                installRuntime(saved, bundle)
+                reconcilePending = false
             } else {
-                if (controller.state.value.applying ||
-                    controller.state.value.phase in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)
-                ) {
-                    reconcilePending = true
-                } else {
-                    controller.handle(ExpertIntent.WorkspaceChanged(saved.saved, saved.draft, PolicyMigration.inventory(bundle)))
-                    reconcilePending = controller.state.value.saved != saved.saved || controller.state.value.draft != saved.draft
-                    if (!reconcilePending) {
-                        adoptedInventory = bundle
-                        val current = controller.state.value
-                        if (publishAddition &&
-                            !current.hasDraftChanges &&
-                            current.phase == ExpertSessionPhase.RUNNING &&
-                            !current.applying
-                        ) {
-                            // Only inventory additions publish automatically; imported or unapplied user policies stay pending.
-                            controller.handle(ExpertIntent.ApplySaved)
-                        }
-                    }
-                }
+                reconcilePending = update.reconcile(controller, saved) == ExpertInventorySync.Result.DEFERRED
             }
+            if (!reconcilePending) adoptedInventory = bundle
             val notes = workspace.lastNotes
             val inspected = environment.inspect()
             mutableState.update {
@@ -300,11 +155,68 @@ class ExpertCoordinator @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (error is SerializationException) {
-                LerNetLog.e("LerNET.Expert", "workspace reconciliation failed (${error.javaClass.simpleName})")
-            } else {
-                LerNetLog.e("LerNET.Expert", "workspace reconciliation failed", error)
+            // A parser failure may include the user's raw configuration.
+            LerNetLog.e("LerNET.Expert", "workspace reconciliation failed (${error.javaClass.simpleName})")
+            mutableState.update { it.copy(storageError = context.getString(R.string.expert_storage_error)) }
+        }
+    }
+
+    private suspend fun readLibrary() = TransferCodec.decode(configurations.archives.export())
+
+    private fun installRuntime(saved: PolicyWorkspace, bundle: TransferBundle) {
+        val created = ExpertRuntimeController(
+            initial = saved.saved,
+            initialInventory = PolicyMigration.inventory(bundle),
+            initialDraft = saved.draft,
+            platform = RoutePlatform.ANDROID,
+            backend = backend,
+            persistence = ExpertPolicyPersistence { activeSaved, draft -> workspace.persist(activeSaved, draft) },
+            scope = scope,
+            onDiagnostic = { line -> LerNetLog.i("expert", line) },
+            timing = ExpertRuntimeTiming(clockMs = SystemClock::elapsedRealtime),
+        )
+        runtime = created
+        scope.launch { created.state.collect(::present) }
+        restoreGate.runtimeReady()?.let(::restoreExpert)
+    }
+
+    private suspend fun present(snapshot: ExpertRuntimeState) {
+        val before = mutableState.value
+        val inspected = if (before.environment == null || before.runtime?.phase != snapshot.phase) {
+            environment.inspect()
+        } else {
+            before.environment
+        }
+        val appliedChanged = before.runtime?.appliedPolicy != snapshot.appliedPolicy
+        val durable = if (appliedChanged) workspace.snapshot() else null
+        mutableState.update {
+            val ui = if (durable != null) it.withTemplates(durable, snapshot) else it
+            ui.copy(runtime = snapshot, environment = inspected)
+        }
+        ExpertNotificationFeed.update(snapshot, DefaultNetworkMonitor.underlyingNetwork() != null)
+        if (snapshot.phase == ExpertSessionPhase.RUNNING && before.runtime?.phase != ExpertSessionPhase.RUNNING) {
+            // Commit handover only after ACK; a failed Expert start can still restore Simple.
+            commitHandover()
+        }
+        if (reconcilePending && !snapshot.workspaceBusy) {
+            scope.launch(Dispatchers.IO) {
+                mutex.withLock {
+                    if (reconcilePending) {
+                        reconcilePending = false
+                        refreshInventory()
+                    }
+                }
             }
+        }
+    }
+
+    private suspend fun commitHandover() = withContext(Dispatchers.IO) {
+        try {
+            SimpleServiceRestorer.clearForExpert()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            LerNetLog.e("LerNET.Restore", "Simple handover journal write failed (${error.javaClass.simpleName})")
             mutableState.update { it.copy(storageError = context.getString(R.string.expert_storage_error)) }
         }
     }
@@ -321,182 +233,133 @@ class ExpertCoordinator @Inject constructor(
     }
 
     internal fun start(approval: ExpertStartRequest.Approval?) {
-        if (approval == null) return staleStart()
-        dispatch(ExpertIntent.Start, automaticTicket = null, approval = approval, templateId = approval.request.templateId)
+        val ui = state.value
+        val source = backend.simpleOrigin()
+        if (approval == null || ui.storageError != null || !approval.matches(ui.selectedTemplateId, ui.runtime, ui.inventory, source)) {
+            return staleStart()
+        }
+        val ticket = restoreGate.approve(approval.request.epoch) ?: return staleStart()
+        submit(ExpertIntent.Start, launch = ExpertLaunch(ticket, source, approval))
     }
 
-    fun dispatch(intent: ExpertIntent, visible: ExpertUiState? = null) =
-        dispatch(intent, automaticTicket = null, templateId = visible?.selectedTemplateId, visible = visible)
-
-    private fun restoreExpert(ticket: Long) = dispatch(ExpertIntent.Start, automaticTicket = ticket)
-
-    private fun dispatch(
-        intent: ExpertIntent,
-        automaticTicket: Long?,
-        approval: ExpertStartRequest.Approval? = null,
-        templateId: String? = null,
-        visible: ExpertUiState? = null,
-    ) {
-        val automaticStart = automaticTicket != null
-        val origin = if (intent == ExpertIntent.Start) backend.simpleOrigin() else null
-        val epoch = when {
-            intent == ExpertIntent.Start && !automaticStart -> {
-                val ui = state.value
-                if (approval == null ||
-                    ui.storageError != null ||
-                    !approval.matches(ui.selectedTemplateId, ui.runtime, ui.inventory, requireNotNull(origin))
-                ) {
-                    return staleStart()
-                }
-                restoreGate.approve(approval.request.epoch) ?: return staleStart()
-            }
-            intent == ExpertIntent.Start -> {
-                val ticket = requireNotNull(automaticTicket)
-                if (ticket != restoreGate.epoch) return
-                if (origin?.idle != true || ExpertVpnSession.isOwned) {
-                    restoreGate.finishStart(ticket, runtime?.state?.value?.phase == ExpertSessionPhase.RUNNING)
-                    return
-                }
-                ticket
-            }
-            intent == ExpertIntent.Stop -> restoreGate.stop()
-            else -> restoreGate.epoch
+    private fun restoreExpert(ticket: Long) {
+        if (ticket != restoreGate.epoch) return
+        val source = backend.simpleOrigin()
+        if (!source.idle || ExpertVpnSession.isOwned) {
+            finishStart(ticket)
+            return
         }
-        if (intent == ExpertIntent.Start || intent == ExpertIntent.Stop) backend.noteModeIntent()
+        submit(ExpertIntent.Start, launch = ExpertLaunch(ticket, source, null))
+    }
+
+    private fun finishStart(ticket: Long) = restoreGate.finishStart(ticket, runtime?.state?.value?.phase == ExpertSessionPhase.RUNNING)
+
+    fun dispatch(intent: ExpertIntent, visible: ExpertUiState? = null) {
+        if (intent == ExpertIntent.Start) return staleStart()
+        submit(intent, visible)
+    }
+
+    private fun submit(intent: ExpertIntent, visible: ExpertUiState? = null, launch: ExpertLaunch? = null) {
+        val stopTicket = if (intent == ExpertIntent.Stop) restoreGate.stop() else null
+        if (launch != null || stopTicket != null) backend.noteModeIntent()
         scope.launch(Dispatchers.IO) {
             try {
-                if (intent == ExpertIntent.Stop) {
-                    LerNetLog.i(
-                        "LerNET.Expert",
-                        DiagnosticJournal.wire(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "user_stop", "stage" to "ui"),
-                    )
-                    val stopped = runCatching { runtime?.handle(intent) }
-                    LerNetLog.i(
-                        "LerNET.Expert",
-                        DiagnosticJournal.wire(
-                            DiagEvent.PROCESS_EXIT, DiagKind.EDGE,
-                            "outcome" to "cleanup",
-                            "code" to if (stopped.isSuccess) "ok" else "fail",
-                            "stage" to "ui",
-                        ),
-                    )
-                    stopped.getOrThrow()
-                    return@launch
-                }
-                mutex.withLock {
-                    if (templateId != null && workspace.snapshot().selectedTemplateId != templateId) {
-                        mutableMessages.emit(context.getString(R.string.expert_edit_conflict))
-                        return@launch
-                    }
-                    if (intent == ExpertIntent.Start) {
-                        val source = requireNotNull(origin)
-                        if (epoch != restoreGate.epoch || source != backend.simpleOrigin()) {
-                            if (!automaticStart) staleStart()
-                            return@launch
-                        }
-                        if (approval != null) {
-                            val before = workspace.snapshot()
-                            val current = runtime?.state?.value
-                            if (current == null ||
-                                !approval.matches(before.selectedTemplateId, current, before.legacy, source) ||
-                                before.saved != current.saved ||
-                                before.draft != current.draft ||
-                                before.legacy != TransferCodec.decode(configurations.exportTransfer()) ||
-                                source != backend.simpleOrigin() ||
-                                epoch != restoreGate.epoch
-                            ) {
-                                staleStart()
-                                return@launch
-                            }
-                            approval.handoverId?.let { profileId ->
-                                val target = PolicyTarget.Profile(
-                                    profileId, routeScope = PolicyMigration.effectiveScope(before.legacy, profileId)
-                                )
-                                if (runtime?.prepareVpnHandover(approval.request.saved, target) != true) return@launch
-                            }
-                        }
-                        if (epoch != restoreGate.epoch || source != backend.simpleOrigin()) {
-                            if (!automaticStart) staleStart()
-                            return@launch
-                        }
-                    }
-                    val editor = workspace.snapshot()
-                    val expected = when (intent) {
-                        ExpertIntent.ClearConnectionHistory, is ExpertIntent.WakeExit, is ExpertIntent.SleepExit ->
-                            visible?.runtime?.editorVersion ?: throw IllegalArgumentException("Expert session is no longer visible")
-                        ExpertIntent.DiscardDraft, ExpertIntent.SaveDraft, ExpertIntent.RestoreAppliedToDraft,
-                        ExpertIntent.ApplySaved, is ExpertIntent.UpdateLayout -> {
-                            if (intent is ExpertIntent.UpdateLayout && !intent.clear) {
-                                null
-                            } else {
-                                if (visible?.runtime == null ||
-                                    visible.inventory != editor.legacy ||
-                                    visible.templates != editor.templateChoices
-                                ) {
-                                    mutableMessages.emit(context.getString(R.string.expert_edit_conflict))
-                                    return@launch
-                                }
-                                visible.runtime.editorVersion
-                            }
-                        }
-                        else -> null
-                    }
-                    val restore = if (automaticStart && intent == ExpertIntent.Start) backend.restoreCandidate(editor) else null
-                    backend.updateWorkspace(restore ?: editor)
-                    val controller = runtime
-                    try {
-                        if (intent == ExpertIntent.Start) {
-                            if (epoch != restoreGate.epoch) return@launch
-                            backend.authorizeStart(
-                                automaticStart, requireNotNull(origin),
-                                arm = { restoreGate.arm(epoch) }, current = { epoch == restoreGate.epoch }
-                            )
-                        }
-                        if (restore == null) controller?.handle(intent, expected) else controller?.restore(restore.saved)
-                    } finally {
-                        if (intent == ExpertIntent.Start) backend.clearStartPermit()
-                        backend.updateWorkspace(workspace.snapshot())
-                    }
-                    if (restore != null && controller?.state?.value?.appliedPolicy == restore.saved) {
-                        mutableState.update { it.copy(appliedTemplateId = restore.selectedTemplateId) }
-                    }
-                    val current = controller?.state?.value
-                    if (intent in setOf(ExpertIntent.Start, ExpertIntent.ApplySaved) &&
-                        current?.phase == ExpertSessionPhase.RUNNING &&
-                        current.appliedPolicy == current.saved &&
-                        current.appliedRevision == current.saved.revision
-                    ) {
-                        automaticInventoryAllowed = true
-                    }
-                }
-            } catch (error: CancellationException) {
-                throw error
+                // Stop must be able to interrupt a start that is still holding the workspace mutex.
+                if (stopTicket != null) stopRuntime() else mutex.withLock { applyCommand(intent, visible, launch) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: StaleExpertSelection) {
+                mutableMessages.emit(context.getString(R.string.expert_edit_conflict))
+            } catch (error: IllegalArgumentException) {
+                val conflict = intent.isEditorCommand()
+                reportCommandFailure(error, if (conflict) R.string.expert_edit_conflict else R.string.expert_storage_error)
             } catch (error: Exception) {
-                LerNetLog.e("LerNET.Expert", "workspace action failed", error)
-                mutableMessages.emit(
-                    context.getString(
-                        if (error is IllegalArgumentException &&
-                            (
-                                intent is ExpertIntent.EditChecked ||
-                                    intent in setOf(
-                                        ExpertIntent.SaveDraft, ExpertIntent.DiscardDraft,
-                                        ExpertIntent.RestoreAppliedToDraft, ExpertIntent.ApplySaved, ExpertIntent.ClearConnectionHistory
-                                    )
-                                )
-                        ) {
-                            R.string.expert_edit_conflict
-                        } else {
-                            R.string.expert_storage_error
-                        }
-                    )
-                )
+                reportCommandFailure(error, R.string.expert_storage_error)
             } finally {
-                if (intent == ExpertIntent.Start) {
-                    restoreGate.finishStart(epoch, runtime?.state?.value?.phase == ExpertSessionPhase.RUNNING)
-                }
-                if (intent == ExpertIntent.Stop) restoreGate.finishStop(epoch)
+                launch?.let { finishStart(it.epoch) }
+                stopTicket?.let(restoreGate::finishStop)
             }
         }
+    }
+
+    private suspend fun reportCommandFailure(error: Exception, message: Int) {
+        LerNetLog.e("LerNET.Expert", "workspace action failed (${error.javaClass.simpleName})")
+        mutableMessages.emit(context.getString(message))
+    }
+
+    private suspend fun stopRuntime() {
+        LerNetLog.i(
+            "LerNET.Expert",
+            DiagnosticJournal.wire(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "user_stop", "stage" to "ui"),
+        )
+        val stopped = runCatching { runtime?.handle(ExpertIntent.Stop) }
+        LerNetLog.i(
+            "LerNET.Expert",
+            DiagnosticJournal.wire(
+                DiagEvent.PROCESS_EXIT, DiagKind.EDGE,
+                "outcome" to "cleanup",
+                "code" to if (stopped.isSuccess) "ok" else "fail",
+                "stage" to "ui",
+            ),
+        )
+        stopped.getOrThrow()
+    }
+
+    private suspend fun applyCommand(intent: ExpertIntent, visible: ExpertUiState?, launch: ExpertLaunch?) {
+        val template = launch?.approval?.request?.templateId ?: visible?.selectedTemplateId
+        if (template != null && workspace.snapshot().selectedTemplateId != template) throw StaleExpertSelection()
+        if (launch != null && !prepareStart(launch)) return
+
+        val editor = workspace.snapshot()
+        val expected = intent.expectedVersion(visible, editor)
+        val restore = if (launch?.automatic == true) backend.restoreCandidate(editor) else null
+        backend.updateWorkspace(restore ?: editor)
+        val controller = runtime
+        try {
+            if (launch != null) {
+                if (!current(launch)) return
+                backend.authorizeStart(
+                    launch.automatic, launch.source,
+                    arm = { restoreGate.arm(launch.epoch) }, current = { launch.epoch == restoreGate.epoch }
+                )
+            }
+            if (restore == null) controller?.handle(intent, expected) else controller?.restore(restore.saved)
+        } finally {
+            if (launch != null) backend.clearStartPermit()
+            backend.updateWorkspace(workspace.snapshot())
+        }
+        recordResult(intent, restore, controller?.state?.value)
+    }
+
+    private fun recordResult(intent: ExpertIntent, restore: PolicyWorkspace?, after: ExpertRuntimeState?) {
+        if (restore != null && after?.appliedPolicy == restore.saved) {
+            mutableState.update { it.copy(appliedTemplateId = restore.selectedTemplateId) }
+        }
+        if (intent in setOf(ExpertIntent.Start, ExpertIntent.ApplySaved) && after?.runningSaved == true) {
+            automaticInventoryAllowed = true
+        }
+    }
+
+    private fun current(launch: ExpertLaunch) = launch.epoch == restoreGate.epoch && launch.source == backend.simpleOrigin()
+
+    private suspend fun prepareStart(launch: ExpertLaunch): Boolean {
+        if (!current(launch)) {
+            if (!launch.automatic) staleStart()
+            return false
+        }
+        val approval = launch.approval ?: return true
+        val editor = workspace.snapshot()
+        if (!launch.matches(editor, runtime?.state?.value) || editor.legacy != readLibrary() || !current(launch)) {
+            staleStart()
+            return false
+        }
+        val prepared = approval.handoverId?.let { id ->
+            val target = PolicyTarget.Profile(id, routeScope = PolicyMigration.effectiveScope(editor.legacy, id))
+            runtime?.prepareVpnHandover(approval.request.saved, target) == true
+        } ?: true
+        val valid = current(launch)
+        if (!valid) staleStart()
+        return prepared && valid
     }
 
     fun noteSimpleModeIntent() {
@@ -510,7 +373,7 @@ class ExpertCoordinator @Inject constructor(
             mutex.withLock {
                 val controller = requireNotNull(runtime)
                 val current = controller.state.value
-                if (current.applying || current.phase in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)) {
+                if (current.workspaceBusy) {
                     return@withLock context.getString(R.string.expert_external_busy)
                 }
                 if (current.draftPersistenceError != null) return@withLock context.getString(R.string.expert_storage_error)
@@ -559,7 +422,7 @@ class ExpertCoordinator @Inject constructor(
                 val controller = requireNotNull(runtime)
                 val current = controller.state.value
                 if (templateId != workspace.snapshot().selectedTemplateId) return@withLock context.getString(R.string.expert_edit_conflict)
-                if (current.applying || current.phase in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)) {
+                if (current.workspaceBusy) {
                     return@withLock context.getString(R.string.expert_external_busy)
                 }
                 controller.handle(ExpertIntent.EditChecked(expected, next))
@@ -585,40 +448,22 @@ class ExpertCoordinator @Inject constructor(
         templateId: String,
         expected: PolicyHealthSettings,
         next: PolicyHealthSettings,
-    ): String? = withContext(Dispatchers.IO) {
-        try {
-            awaitInitialized()
-            mutex.withLock {
-                if (templateId != workspace.snapshot().selectedTemplateId) return@withLock context.getString(R.string.expert_edit_conflict)
-                val controller = requireNotNull(runtime)
-                val current = controller.state.value
-                if (current.applying || current.phase in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)) {
-                    return@withLock context.getString(R.string.expert_external_busy)
-                }
-                if (!next.isValid() || (current.draft.health != expected && current.draft.health != next)) {
-                    return@withLock context.getString(R.string.expert_health_save_error)
-                }
-                controller.handle(ExpertIntent.Edit(current.draft.copy(health = next)))
-                val durable = workspace.snapshot()
-                backend.updateWorkspace(durable)
-                if (durable.draft.health == next && controller.state.value.errors.isEmpty()) {
-                    null
-                } else {
-                    context.getString(R.string.expert_health_save_error)
-                }
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            LerNetLog.e("LerNET.Expert", "health settings save failed (${error.javaClass.simpleName})")
-            context.getString(R.string.expert_health_save_error)
-        }
+    ): String? = saveSetting(templateId, R.string.expert_health_save_error) { draft ->
+        if (next.isValid() && (draft.health == expected || draft.health == next)) draft.copy(health = next) else null
     }
 
     suspend fun saveDnsSettings(
         templateId: String,
         expected: PolicyDnsSettings,
         next: PolicyDnsSettings,
+    ): String? = saveSetting(templateId, R.string.expert_dns_save_error) { draft ->
+        if (next.isValid() && (draft.dns == expected || draft.dns == next)) draft.copy(dns = next) else null
+    }
+
+    private suspend fun saveSetting(
+        templateId: String,
+        errorMessage: Int,
+        update: (NetworkPolicy) -> NetworkPolicy?,
     ): String? = withContext(Dispatchers.IO) {
         try {
             awaitInitialized()
@@ -626,26 +471,18 @@ class ExpertCoordinator @Inject constructor(
                 if (templateId != workspace.snapshot().selectedTemplateId) return@withLock context.getString(R.string.expert_edit_conflict)
                 val controller = requireNotNull(runtime)
                 val current = controller.state.value
-                if (current.applying || current.phase in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)) {
-                    return@withLock context.getString(R.string.expert_external_busy)
-                }
-                if (!next.isValid() || (current.draft.dns != expected && current.draft.dns != next)) {
-                    return@withLock context.getString(R.string.expert_dns_save_error)
-                }
-                controller.handle(ExpertIntent.Edit(current.draft.copy(dns = next)))
+                if (current.workspaceBusy) return@withLock context.getString(R.string.expert_external_busy)
+                val next = update(current.draft) ?: return@withLock context.getString(errorMessage)
+                controller.handle(ExpertIntent.Edit(next))
                 val durable = workspace.snapshot()
                 backend.updateWorkspace(durable)
-                if (durable.draft.dns == next && controller.state.value.errors.isEmpty()) {
-                    null
-                } else {
-                    context.getString(R.string.expert_dns_save_error)
-                }
+                if (durable.draft == next && controller.state.value.errors.isEmpty()) null else context.getString(errorMessage)
             }
-        } catch (error: CancellationException) {
-            throw error
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            LerNetLog.e("LerNET.Expert", "DNS settings save failed (${error.javaClass.simpleName})")
-            context.getString(R.string.expert_dns_save_error)
+            LerNetLog.e("LerNET.Expert", "settings save failed (${error.javaClass.simpleName})")
+            context.getString(errorMessage)
         }
     }
 
@@ -654,10 +491,10 @@ class ExpertCoordinator @Inject constructor(
             awaitInitialized()
             mutex.withLock {
                 val session = requireNotNull(runtime).state.value
-                if (session.applying || session.phase in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)) {
+                if (session.workspaceBusy) {
                     return@withLock context.getString(R.string.expert_external_busy)
                 }
-                configurations.saveExternalExit(request, expected)
+                configurations.cassettes.saveExternalExit(request, expected)
                 refreshInventory()
                 null
             }
@@ -678,20 +515,24 @@ class ExpertCoordinator @Inject constructor(
                     return@launch
                 }
                 require(uri.isPickedDocument())
-                val current = configurations.exportBundle()
+                val current = configurations.archives.exportBundle()
                 val raw = approval.encode(workspaceForExport(approval.offer, current))
                 val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Document stream unavailable")
                 stream.use { it.write(raw.toByteArray(Charsets.UTF_8)) }
                 mutableMessages.emit(context.getString(R.string.expert_archive_written))
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: StaleExport) {
+                reportExportFailure(error, R.string.expert_archive_stale)
             } catch (error: Exception) {
-                LerNetLog.e("LerNET.Expert", "workspace export failed (${error.javaClass.simpleName})")
-                mutableMessages.emit(
-                    context.getString(if (error is StaleExport) R.string.expert_archive_stale else R.string.expert_storage_error)
-                )
+                reportExportFailure(error, R.string.expert_storage_error)
             }
         }
+    }
+
+    private suspend fun reportExportFailure(error: Exception, message: Int) {
+        LerNetLog.e("LerNET.Expert", "workspace export failed (${error.javaClass.simpleName})")
+        mutableMessages.emit(context.getString(message))
     }
 
     private class StaleExport : IllegalStateException(ArchiveOptions.CHANGED)
@@ -731,15 +572,12 @@ class ExpertCoordinator @Inject constructor(
 
     private suspend fun commitImport(raw: String, replace: Boolean, approval: ExpertExportOffer?): ImportedWorkspace {
         val session = requireNotNull(runtime)
-        check(
-            !session.state.value.applying &&
-                session.state.value.phase !in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)
-        )
+        check(!session.state.value.workspaceBusy)
         val plan = workspace.previewImported(raw, replace)
         if (replace && (approval?.matches(state.value) != true || !approval.matches(plan.before))) throw ImportSourceChanged()
         val adopted = workspace.commitImported(plan) { bundle ->
             // The Room transaction verifies the same library used to allocate IDs before any deletion.
-            runBlocking { configurations.restoreTransferExact(bundle, plan.before.legacy, replace) }
+            runBlocking { configurations.archives.restoreExact(bundle, plan.before.legacy, replace) }
         }
         automaticInventoryAllowed = false
         backend.updateWorkspace(adopted)
@@ -766,12 +604,12 @@ class ExpertCoordinator @Inject constructor(
 
     suspend fun copyProfile(profileId: String) = withContext(Dispatchers.IO) {
         (context as LerNetApp).libraryWrites.withLock {
-            configurations.duplicateProfile(profileId)
+            configurations.cassettes.duplicate(profileId)
         }
     }
 
     suspend fun renameFolder(id: String, name: String) = withContext(Dispatchers.IO) {
-        configurations.renameGroup(id, name)
+        configurations.folders.rename(id, name)
     }
 
     suspend fun deleteFolder(target: FolderRemoval): String? = withContext(Dispatchers.IO) {

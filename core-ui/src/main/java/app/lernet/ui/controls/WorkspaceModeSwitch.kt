@@ -11,17 +11,22 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun WorkspaceModeSwitch(
     expert: Boolean,
-    vpnLabel: String,
-    expertLabel: String,
-    description: String,
+    labels: WorkspaceLabels,
     onSelect: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     minSegmentHeight: Dp = 34.dp,
     reducedMotion: Boolean = false,
 ) {
     InstrumentTabs(
-        listOf(false, true), expert, { if (it) expertLabel else vpnLabel }, onSelect,
-        modifier.semantics { contentDescription = description }, minKeyHeight = minSegmentHeight, minKeyWidth = 79.dp,
-        reducedMotion = reducedMotion || LocalInstrumentMotionReduced.current
+        listOf(false, true),
+        expert,
+        { if (it) labels.expertLabel else labels.vpnLabel },
+        onSelect,
+        modifier.semantics { contentDescription = labels.description },
+        layout = TabLayout(
+            minKeyWidth = 79.dp,
+            minKeyHeight = minSegmentHeight,
+            reducedMotion = reducedMotion || LocalInstrumentMotionReduced.current,
+        ),
     )
 }

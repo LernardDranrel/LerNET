@@ -84,10 +84,11 @@ sealed class ImportIntent {
     // Input may contain a private link, a document URI or a complete configuration.
     final override fun toString(): String = "ImportIntent(${javaClass.simpleName})"
 
-    data class SetMode(val mode: ImportMode?) : ImportIntent()
-    data class SetInput(val value: String, val conceal: Boolean = false) : ImportIntent()
-    data class SetDisplayName(val value: String) : ImportIntent()
-    data class SetDestination(val folderId: String?) : ImportIntent()
+    sealed class Edit : ImportIntent()
+    data class SetMode(val mode: ImportMode?) : Edit()
+    data class SetInput(val value: String, val conceal: Boolean = false) : Edit()
+    data class SetDisplayName(val value: String) : Edit()
+    data class SetDestination(val folderId: String?) : Edit()
     data class Read(val uri: Uri, val picture: Boolean) : ImportIntent()
     class CancelRead internal constructor() : ImportIntent()
     class CancelDownload internal constructor() : ImportIntent() {
@@ -124,6 +125,21 @@ class ImportViewModel @Inject constructor(
         val current = _state.value
         if (current.busy && intent !== current.cancelDownload) return
         when (intent) {
+            is ImportIntent.Edit -> editInput(current, intent)
+            is ImportIntent.Read -> read(intent)
+            is ImportIntent.CancelRead -> cancelRead(current, intent)
+            is ImportIntent.CancelDownload -> cancelDownload(current, intent)
+            is ImportIntent.Submit -> if (current.actions.submit === intent) submit()
+            is ImportIntent.DiscardResponse -> discardResponse(current, intent)
+            is ImportIntent.CancelArchive -> if (current.actions.cancelArchive === intent) {
+                change { it.copy(archiveReview = null) }
+            }
+            is ImportIntent.AcceptArchive -> if (current.archiveReview === intent.review) submit(intent)
+        }
+    }
+
+    private fun editInput(current: ImportUiState, intent: ImportIntent.Edit) {
+        when (intent) {
             is ImportIntent.SetMode -> if (intent.mode != current.modeOverride) {
                 onInput(current.input, current.concealed, intent.mode)
             }
@@ -133,26 +149,26 @@ class ImportViewModel @Inject constructor(
                 saved[Dest.Import.FOLDER] = intent.folderId
                 change { it.copy(destinationId = intent.folderId, errors = it.errors.filterNot { e -> e.field == "folder" }) }
             }
-            is ImportIntent.Read -> read(intent)
-            is ImportIntent.CancelRead -> if (current.reading && current.actions.cancelRead === intent) {
-                readJob?.cancel()
-                change { it.copy(reading = false) }
-            }
-            is ImportIntent.CancelDownload -> if (current.cancelDownload === intent) {
-                val job = readJob
-                readJob = null
-                change { it.copy(busy = false, cancelDownload = null) }
-                job?.cancel()
-            }
-            is ImportIntent.Submit -> if (current.actions.submit === intent) submit()
-            is ImportIntent.DiscardResponse -> if (current.actions.discard === intent && !current.reading && current.plan?.ready != null) {
-                change { it.copy(plan = it.plan?.discardResponse(), errors = emptyList()) }
-            }
-            is ImportIntent.CancelArchive -> if (current.actions.cancelArchive === intent) {
-                change { it.copy(archiveReview = null) }
-            }
-            is ImportIntent.AcceptArchive -> if (current.archiveReview === intent.review) submit(intent)
         }
+    }
+
+    private fun cancelRead(current: ImportUiState, intent: ImportIntent.CancelRead) {
+        if (!current.reading || current.actions.cancelRead !== intent) return
+        readJob?.cancel()
+        change { it.copy(reading = false) }
+    }
+
+    private fun cancelDownload(current: ImportUiState, intent: ImportIntent.CancelDownload) {
+        if (current.cancelDownload !== intent) return
+        val job = readJob
+        readJob = null
+        change { it.copy(busy = false, cancelDownload = null) }
+        job?.cancel()
+    }
+
+    private fun discardResponse(current: ImportUiState, intent: ImportIntent.DiscardResponse) {
+        if (current.actions.discard !== intent || current.reading || current.plan?.ready == null) return
+        change { it.copy(plan = it.plan?.discardResponse(), errors = emptyList()) }
     }
 
     private fun read(request: ImportIntent.Read) {
@@ -239,7 +255,7 @@ class ImportViewModel @Inject constructor(
                 when {
                     plan.inspection.archive -> {
                         if (accept == null) {
-                            val review = withContext(Dispatchers.IO) { repository.reviewTransfer(current.input.trim()) }
+                            val review = withContext(Dispatchers.IO) { repository.archives.review(current.input.trim()) }
                             change { it.copy(archiveReview = review) }
                         } else {
                             val notice = withContext(Dispatchers.IO) {

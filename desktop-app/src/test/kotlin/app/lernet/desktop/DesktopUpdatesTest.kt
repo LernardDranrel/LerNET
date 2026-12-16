@@ -25,6 +25,8 @@ import app.lernet.config.update.ReleaseAsset
 import app.lernet.config.update.ReleaseUpdates
 import app.lernet.config.update.UpdateMonitor
 import app.lernet.desktop.expert.DesktopExpert
+import app.lernet.desktop.expert.DesktopExpertChrome
+import app.lernet.desktop.expert.ExpertPageRequests
 import app.lernet.desktop.expert.ExpertUiState
 import app.lernet.desktop.protection.SimpleTunnelGuard
 import app.lernet.review.recordFrame
@@ -164,7 +166,12 @@ class DesktopUpdatesTest {
         val store = DesktopStore(Files.createTempDirectory("lernet-route-prompts"))
         store.save(StoredState(autostart = false, crashGuard = false))
         val guard = SimpleTunnelGuard({ error("No firewall") }, { null }, { null })
-        DesktopController(store, guard, coreExecutable = { error("No core") }, physicalConnected = { false }).use { controller ->
+        DesktopController(
+            store,
+            guard,
+            runtime = WindowsRuntime(coreExecutable = { error("No core") }),
+            checks = WindowsLinkChecks(physicalConnected = { false }),
+        ).use { controller ->
             val home = mutableStateOf(0)
             val updates = monitor()
             val host = OfflineUpdates()
@@ -172,8 +179,10 @@ class DesktopUpdatesTest {
                 InstrumentAppearance(100, true) {
                     DesktopUpdatePrompt(updates, host)
                     DesktopScreen(
-                        controller, {}, {}, preview = DesktopScreenPreview(page = "ROUTES"),
-                        reducedMotion = true, homeRequest = home.value, topChrome = {},
+                        controller,
+                        DesktopNavigation({}, onOpenNetwork = {}, homeRequest = home.value),
+                        preview = DesktopScreenPreview(page = "ROUTES"),
+                        appearance = DesktopAppearance(reducedMotion = true, topChrome = {}),
                     )
                 }
             }.use { ui ->
@@ -199,9 +208,15 @@ class DesktopUpdatesTest {
             InstrumentAppearance(100, true) {
                 DesktopUpdatePrompt(updates, host, available = ready.value)
                 DesktopExpert(
-                    state, {}, topChrome = {},
-                    exitsRequested = exits.value, onExitsShown = { exits.value = false },
-                    overviewRequested = overview.value, onOverviewShown = { overview.value = false },
+                    state,
+                    {},
+                    chrome = DesktopExpertChrome(topChrome = {}),
+                    requests = ExpertPageRequests(
+                        overviewRequested = overview.value,
+                        onOverviewShown = { overview.value = false },
+                        exitsRequested = exits.value,
+                        onExitsShown = { exits.value = false },
+                    ),
                 )
             }
         }.use { ui ->
@@ -285,12 +300,17 @@ class DesktopUpdatesTest {
         store.save(library)
         val archive = Files.writeString(dir.resolve("other.lernet.json"), DesktopTransfer.export(library))
         val guard = SimpleTunnelGuard({ error("No firewall") }, { null }, { null })
-        DesktopController(store, guard, coreExecutable = { error("No engine") }, physicalConnected = { false }).use { controller ->
+        DesktopController(
+            store,
+            guard,
+            runtime = WindowsRuntime(coreExecutable = { error("No engine") }),
+            checks = WindowsLinkChecks(physicalConnected = { false }),
+        ).use { controller ->
             val visible = mutableStateOf(false)
             val foreground = mutableStateOf(true)
             val updates = monitor()
             val host = OfflineUpdates()
-            controller.openArchive(archive, expert = true)
+            controller.archives.open(archive, expert = true)
             runBlocking { withTimeout(8_000L) { controller.state.first { it.archive != null } } }
             Window {
                 InstrumentAppearance(100, true) {
@@ -303,27 +323,7 @@ class DesktopUpdatesTest {
                 assertNull(ui.node("update_prompt_body"))
                 assertNull(ui.node("archive-accept"))
                 visible.value = true
-                ui.require("archive-accept")
-                val viewport = ui.require("archive_scroll")
-                assertNotNull(viewport.config.getOrNull(SemanticsActions.ScrollBy))
-                assertNull(ui.node("update_prompt_body"))
-                ui.draw("archive-before-release")
-                assertTrue(viewport.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 1_000f))
-                ui.draw()
-                val key = ui.require("archive-replace")
-                val bounds = key.boundsInRoot
-                val body = ui.require("archive_scroll").boundsInRoot
-                assertTrue(
-                    "The whole key must be visible after scrolling",
-                    bounds.height == key.size.height.toFloat() &&
-                        bounds.width == key.size.width.toFloat() &&
-                        !bounds.isEmpty &&
-                        body.contains(bounds.center)
-                )
-                ui.draw("archive-before-replacement")
-                ui.press("archive-replace")
-                ui.require("archive-replace-confirm")
-                assertNull(ui.node("update_prompt_body"))
+                reviewArchiveBeforeUpdate(ui)
                 ui.press("archive-back")
                 foreground.value = false
                 ui.press("archive-back")
@@ -343,6 +343,30 @@ class DesktopUpdatesTest {
             assertNull(controller.state.value.archive)
             assertEquals(library.groups, controller.state.value.saved.groups)
         }
+    }
+
+    private fun reviewArchiveBeforeUpdate(ui: Window) {
+        ui.require("archive-accept")
+        val viewport = ui.require("archive_scroll")
+        assertNotNull(viewport.config.getOrNull(SemanticsActions.ScrollBy))
+        assertNull(ui.node("update_prompt_body"))
+        ui.draw("archive-before-release")
+        assertTrue(viewport.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 1_000f))
+        ui.draw()
+        val key = ui.require("archive-replace")
+        val bounds = key.boundsInRoot
+        val body = ui.require("archive_scroll").boundsInRoot
+        assertTrue(
+            "The whole key must be visible after scrolling",
+            bounds.height == key.size.height.toFloat() &&
+                bounds.width == key.size.width.toFloat() &&
+                !bounds.isEmpty &&
+                body.contains(bounds.center)
+        )
+        ui.draw("archive-before-replacement")
+        ui.press("archive-replace")
+        ui.require("archive-replace-confirm")
+        assertNull(ui.node("update_prompt_body"))
     }
 
     @Test fun smallPortablePromptOffersOnlyTheReleaseAndCanRetryWithoutOpeningABrowser() {
@@ -400,6 +424,38 @@ class DesktopUpdatesTest {
             assertTrue(host.files.none { Files.exists(it) })
             assertEquals(1, host.launchRequests)
         }
+    }
+
+    @Test fun cancellingAtTheLastByteCannotKeepAFileOrUpdateTheReplacementDownload() = runBlocking {
+        val offline = OfflineUpdates()
+        lateinit var session: InstallerSession
+        val host = object : DesktopUpdateHost by offline {
+            override suspend fun download(release: ClientRelease, progress: (Int) -> Unit): VerifiedInstaller {
+                val file = offline.download(release, progress)
+                if (offline.attempts == 1) {
+                    // Simulate cancellation after the final blocking read, before the file changes hands.
+                    session.cancel(checkNotNull(session.request))
+                    session.download()
+                    progress(87)
+                    assertEquals(0, session.percent)
+                }
+                return file
+            }
+        }
+        session = InstallerSession(this, host, release)
+        session.use {
+            session.download()
+            checkNotNull(session.request).join()
+            session.request?.join()
+            assertEquals(2, offline.files.size)
+            assertFalse(Files.exists(offline.files.first()))
+            assertEquals(offline.files.last(), session.ready?.file)
+            assertEquals(1, offline.accepted)
+        }
+        assertFalse(Files.exists(offline.files.last()))
+        session.download()
+        assertNull(session.request)
+        assertEquals(0, offline.launchRequests)
     }
 
     @Test fun sameVersionWithADifferentDigestDiscardsTheOldConfirmation() {

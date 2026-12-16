@@ -19,6 +19,7 @@ import app.lernet.routing.RouteAction
 import app.lernet.routing.RouteTerminal
 import app.lernet.ui.controls.InstrumentKey
 import app.lernet.ui.controls.InstrumentTabs
+import app.lernet.ui.controls.TabOptions
 import app.lernet.ui.icons.LerNetSymbols
 
 @Composable
@@ -51,9 +52,11 @@ internal fun ActionChips(
     val labels = choices.map { stringResource(it.second) }
     val keys = choices.map { it.first }
     InstrumentTabs(
-        keys, if (branching) "" else node.action.lowercase(), { labels[keys.indexOf(it)] },
+        keys,
+        if (branching) "" else node.action.lowercase(),
+        { labels[keys.indexOf(it)] },
         { onIntent(RouteEditorIntent.RequestOutcome(node.id, choiceFor(it))) },
-        tag = { "route_outcome_" + it }
+        options = TabOptions(tag = { "route_outcome_" + it }),
     )
     if (legacyBlock) {
         Text(
@@ -113,9 +116,11 @@ private fun ProxyModeChips(
     val labels = options.map { stringResource(modeLabel(it.first)) }
     val keys = options.map { it.first }
     InstrumentTabs(
-        keys, shown ?: RouteTerminal.ProxyMode.FORK, { labels[keys.indexOf(it)] },
+        keys,
+        shown ?: RouteTerminal.ProxyMode.FORK,
+        { labels[keys.indexOf(it)] },
         { onIntent(RouteEditorIntent.RequestOutcome(node.id, options[keys.indexOf(it)].second)) },
-        tag = { "route_mode_" + it.name }
+        options = TabOptions(tag = { "route_mode_" + it.name }),
     )
 }
 

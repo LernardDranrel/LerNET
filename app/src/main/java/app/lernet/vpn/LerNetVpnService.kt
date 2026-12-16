@@ -80,42 +80,55 @@ class LerNetVpnService : VpnService(), TunOwner {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         CrashTrail.mark("VpnService.onStartCommand action=${intent?.action}")
         LerNetLog.i(TAG, "onStartCommand action=${intent?.action}")
+        if (acceptsStart(intent, startId)) startServiceSession(intent)
+        return START_NOT_STICKY
+    }
+
+    private fun acceptsStart(intent: Intent?, startId: Int): Boolean {
         // Simple's asynchronous stop intent can outlive its handover to Expert.
         if (intent?.action == AndroidEngineProcessHost.ACTION_HARD_STOP && ExpertVpnSession.isOwned) {
             LerNetLog.i(TAG, "Ignoring Simple stop after Expert reservation")
-            return START_NOT_STICKY
+            return false
         }
         if (intent?.action == ExpertVpnSession.ACTION_START &&
             !ExpertVpnSession.acceptsServiceStart(
                 ExpertVpnToken(intent.getLongExtra(ExpertVpnSession.EXTRA_GENERATION, -1L)), serviceInstance,
             )
         ) {
-            // A cancelled foreground-start request may arrive after its reservation was
-            // released. Acknowledge its foreground request, then stop only that startId
-            // when there is no current owner or descriptor. Newer Simple starts survive.
-            if (!hasStarted || tornDown) {
-                startLernetForeground(NOTIFICATION_ID, ExpertVpnNotification.build(this, CHANNEL_ID))
-                if (!ExpertVpnSession.isOwned && tunDescriptor.descriptor == null) {
-                    runCatching {
-                        if (stopSelfResult(startId)) teardown("stale-expert-start", stopStartId = startId)
-                    }
-                        .onFailure { LerNetLog.w(TAG, "stale Expert stopSelf failed", it) }
-                }
-            }
-            return START_NOT_STICKY
+            discardStaleRequest(startId)
+            return false
         }
         if (tornDown && !teardownConfirmed) {
             teardownSafely("close-unconfirmed")
-            return START_NOT_STICKY
+            return false
         }
-        try {
+        return try {
             ExpertVpnSession.attachService(serviceInstance)
+            true
         } catch (failure: IllegalStateException) {
             startLernetForeground(NOTIFICATION_ID, ExpertVpnNotification.build(this, CHANNEL_ID))
             LerNetLog.w(TAG, "Expert VPN service cannot resume its closed reservation", failure)
             teardownSafely("service-replaced")
-            return START_NOT_STICKY
+            false
         }
+    }
+
+    private fun discardStaleRequest(startId: Int) {
+        // A cancelled foreground-start request may arrive after its reservation was
+        // released. Acknowledge its foreground request, then stop only that startId
+        // when there is no current owner or descriptor. Newer Simple starts survive.
+        if (!hasStarted || tornDown) {
+            startLernetForeground(NOTIFICATION_ID, ExpertVpnNotification.build(this, CHANNEL_ID))
+            if (!ExpertVpnSession.isOwned && tunDescriptor.descriptor == null) {
+                runCatching {
+                    if (stopSelfResult(startId)) teardown("stale-expert-start", stopStartId = startId)
+                }
+                    .onFailure { LerNetLog.w(TAG, "stale Expert stopSelf failed", it) }
+            }
+        }
+    }
+
+    private fun startServiceSession(intent: Intent?) {
         val expert = ExpertVpnSession.isOwned
         val status = if (expert) {
             null
@@ -128,11 +141,11 @@ class LerNetVpnService : VpnService(), TunOwner {
         if (reservationFailed) {
             clearLernetForeground()
             stopSelf()
-            return START_NOT_STICKY
+            return
         }
         if (intent?.action == AndroidEngineProcessHost.ACTION_HARD_STOP) {
             teardownSafely("hard-stop")
-            return START_NOT_STICKY
+            return
         }
         val systemStartup = intent?.action == null || intent.action == VpnService.SERVICE_INTERFACE
         if (systemStartup && !expert && ExpertServiceRestorer.shouldRestore()) {
@@ -140,9 +153,13 @@ class LerNetVpnService : VpnService(), TunOwner {
             // serialized engine entry point after releasing this empty service's platform handle.
             teardownSafely("restore-bootstrap")
             ExpertServiceRestorer.restore()
-            return START_NOT_STICKY
+            return
         }
         if (systemStartup && !expert) SimpleServiceRestorer.restore()
+        attachPlatform(expert, status)
+    }
+
+    private fun attachPlatform(expert: Boolean, status: ConnectionNotification?) {
         tornDown = false
         teardownConfirmed = false
         hasStarted = true
@@ -165,7 +182,6 @@ class LerNetVpnService : VpnService(), TunOwner {
             platform = next
             LibboxPlatformRegistry.register(next)
         }
-        return START_NOT_STICKY
     }
 
     @Synchronized

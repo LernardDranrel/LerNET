@@ -83,16 +83,7 @@ fun <T> RecordedFlowPicker(
     var query by remember { mutableStateOf("") }
     val rows = remember(snapshot, query) {
         val token = query.trim()
-        if (token.isEmpty()) {
-            snapshot
-        } else {
-            snapshot.filter { row ->
-                row.application.contains(token, true) ||
-                    row.destination.contains(token, true) ||
-                    row.transport.contains(token, true) ||
-                    row.details.any { it.contains(token, true) }
-            }
-        }
+        if (token.isEmpty()) snapshot else snapshot.filter { it.matchesQuery(token) }
     }
     val list = rememberLazyListState()
     LaunchedEffect(query) { list.scrollToItem(0) }
@@ -128,34 +119,7 @@ fun <T> RecordedFlowPicker(
                         }
                     }
                     itemsIndexed(rows) { index, row ->
-                        val started = remember(row) { row.startedAtMs?.takeIf { it > 0 }?.let { time.format(Date(it)) } }
-                        Column(
-                            Modifier.fillMaxWidth().heightIn(min = 60.dp).phosphorDisplay()
-                                .testTag("flow_history_item_$index").semantics { selected = row.selected }
-                                .clickable(role = Role.Button, onClickLabel = action) { select(row.item) }
-                                .padding(11.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                row.application, style = MaterialTheme.typography.labelLarge, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, color = LightGuide.ink
-                            )
-                            Text(
-                                row.destination, style = MaterialTheme.typography.bodyMedium, maxLines = 3,
-                                overflow = TextOverflow.Ellipsis, color = LightGuide.phosphor
-                            )
-                            val status = when (row.active) {
-                                true -> "открыто"
-                                false -> "завершено"
-                                else -> "статус неизвестен"
-                            }
-                            Text(
-                                listOfNotNull("Выбрано".takeIf { row.selected }, started, row.transport.takeIf { it.isNotBlank() }, status)
-                                    .joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (row.selected) LightGuide.warning else LightGuide.muted
-                            )
-                        }
+                        RecordedRow(row, index, time, action, select)
                     }
                 }
             }
@@ -232,3 +196,41 @@ fun FlowTransferKey(inspection: FlowInspection?, open: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun <T> RecordedRow(row: RecordedFlow<T>, index: Int, time: SimpleDateFormat, action: String, select: (T) -> Unit) {
+    val started = remember(row) { row.startedAtMs?.takeIf { it > 0 }?.let { time.format(Date(it)) } }
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).phosphorDisplay()
+            .testTag("flow_history_item_$index").semantics { selected = row.selected }
+            .clickable(role = Role.Button, onClickLabel = action) { select(row.item) }
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            row.application, style = MaterialTheme.typography.labelLarge, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, color = LightGuide.ink
+        )
+        Text(
+            row.destination, style = MaterialTheme.typography.bodyMedium, maxLines = 3,
+            overflow = TextOverflow.Ellipsis, color = LightGuide.phosphor
+        )
+        val status = when (row.active) {
+            true -> "открыто"
+            false -> "завершено"
+            else -> "статус неизвестен"
+        }
+        Text(
+            listOfNotNull("Выбрано".takeIf { row.selected }, started, row.transport.takeIf { it.isNotBlank() }, status)
+                .joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (row.selected) LightGuide.warning else LightGuide.muted
+        )
+    }
+}
+
+private fun RecordedFlow<*>.matchesQuery(token: String): Boolean =
+    application.contains(token, true) ||
+        destination.contains(token, true) ||
+        transport.contains(token, true) ||
+        details.any { it.contains(token, true) }

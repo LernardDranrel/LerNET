@@ -2,6 +2,7 @@ package app.lernet.desktop
 
 import app.lernet.config.model.FolderRemoval
 import app.lernet.config.model.Group
+import app.lernet.config.model.LibraryLayout
 import app.lernet.config.model.LibraryMove
 import app.lernet.config.model.LibraryPlacement
 import app.lernet.config.model.LibraryPosition
@@ -53,8 +54,8 @@ internal object DesktopLibrary {
     private fun StoredState.placement(id: String, target: String?, index: Int, undo: LibraryMove? = null): LibraryPlacement? {
         val source = profiles.firstOrNull { it.id == id } ?: return null
         if (source.groupId != null && groups.none { it.id == source.groupId }) return null
-        return LibraryPlacement.plan(
-            folders(), profiles.map { it.id }, id, target, index,
+        return LibraryLayout(folders(), profiles.map { it.id }).plan(
+            id, target, index,
             SubscriptionFolders.owned(source.subscriptionUrl), undo
         )
     }
@@ -161,16 +162,7 @@ internal object DesktopLibrary {
             rules = saved.rules.filterNot { it.profileId == owner }, rulePositions = saved.rulePositions.filterKeys { it !in ids },
         ).withValidSource()
         val receipt = DesktopLibraryUndo("Папка «" + target.name + "» удалена") undo@{ now ->
-            if (now.groups.any { it.id == folder.id } ||
-                now.profiles.any { it.groupId == folder.id } ||
-                now.profiles.count {
-                    it.id in members && it.groupId == null && !SubscriptionFolders.owned(it.subscriptionUrl)
-                } != members.size ||
-                now.rules.any { it.id in ids || it.profileId == owner } ||
-                now.rulePositions.keys.any { it in ids }
-            ) {
-                return@undo null
-            }
+            if (!now.canReturnFolder(folder.id, members, owner, ids)) return@undo null
             val order = now.groups.toMutableList()
             order.add(position.resolve(order.map { it.id }), folder)
             // Individual profile edits survive. Restore the original order within the new folder
@@ -187,6 +179,20 @@ internal object DesktopLibrary {
             ).withValidSource()
         }
         return DesktopLibraryChange(next, receipt)
+    }
+
+    private fun StoredState.canReturnFolder(
+        folderId: String,
+        members: Set<String>,
+        ruleOwner: String,
+        ruleIds: Set<String>,
+    ): Boolean {
+        if (groups.any { it.id == folderId } || profiles.any { it.groupId == folderId }) return false
+        val available = profiles.count {
+            it.id in members && it.groupId == null && !SubscriptionFolders.owned(it.subscriptionUrl)
+        }
+        if (available != members.size || rules.any { it.id in ruleIds || it.profileId == ruleOwner }) return false
+        return rulePositions.keys.none { it in ruleIds }
     }
 
     fun delete(saved: StoredState, id: String): DesktopLibraryChange? {

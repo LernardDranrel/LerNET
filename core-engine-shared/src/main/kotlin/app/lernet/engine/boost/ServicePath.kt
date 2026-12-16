@@ -118,7 +118,8 @@ internal class ServicePath(val route: BoostServiceRoute, private val plan: Boost
         if (recovery) return Check(ranked.firstOrNull { it.tag !in tried } ?: ranked.first(), Kind.RECOVERY)
         val active = requireNotNull(selected)
         val backups = plan.candidates.filter { it != active }
-        if (!automatic && misses == 0 && phase != BoostPhase.CHECKING && now >= scoutAt && backups.isNotEmpty()) {
+        val canScout = !automatic && misses == 0 && phase != BoostPhase.CHECKING
+        if (canScout && now >= scoutAt && backups.isNotEmpty()) {
             return Check(backups[scoutCursor % backups.size], Kind.BACKUP)
         }
         return Check(active, Kind.ACTIVE)

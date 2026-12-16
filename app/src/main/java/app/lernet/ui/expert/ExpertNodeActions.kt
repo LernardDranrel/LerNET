@@ -26,42 +26,36 @@ import app.lernet.ui.icons.LerNetSymbols
 internal fun ExpertNodeActions(
     node: PolicyNode?,
     tree: PolicyTree,
-    onAdd: () -> Unit,
-    onOtherwise: () -> Unit,
-    onMove: (Int) -> Unit,
-    onDelete: () -> Unit,
-    onEdit: (() -> Unit)? = null,
-    onChannel: (() -> Unit)? = null,
-    onChild: (() -> Unit)? = null,
+    actions: ExpertNodeCommands,
     canAdd: Boolean = node == null || ExpertEdits.canAddChild(node),
     showOtherwise: Boolean = node != null && canAddMissingOtherwise(tree, node),
     close: () -> Unit,
     extraItems: @Composable (close: () -> Unit) -> Unit = {},
 ) {
-    if (onEdit != null) {
+    if (actions.onEdit != null) {
         InstrumentMenuItem(
             text = { Text(stringResource(R.string.expert_selected_properties)) },
             onClick = {
                 close()
-                onEdit()
+                actions.onEdit()
             }
         )
     }
-    if (onChannel != null) {
+    if (actions.onChannel != null) {
         InstrumentMenuItem(
             text = { Text(stringResource(R.string.expert_channel_incoming)) },
             onClick = {
                 close()
-                onChannel()
+                actions.onChannel()
             }, modifier = Modifier.testTag("branch-channel")
         )
     }
-    if (onChild != null) {
+    if (actions.onChild != null) {
         InstrumentMenuItem(
             text = { Text(stringResource(R.string.expert_open_child_scheme)) },
             onClick = {
                 close()
-                onChild()
+                actions.onChild()
             }, modifier = Modifier.testTag("branch-scheme-open")
         )
     }
@@ -70,7 +64,7 @@ internal fun ExpertNodeActions(
         enabled = canAdd,
         onClick = {
             close()
-            onAdd()
+            actions.onAdd()
         },
     )
     if (showOtherwise) {
@@ -78,7 +72,7 @@ internal fun ExpertNodeActions(
             text = { Text(stringResource(R.string.expert_add_otherwise)) },
             onClick = {
                 close()
-                onOtherwise()
+                actions.onOtherwise()
             }
         )
     }
@@ -89,7 +83,7 @@ internal fun ExpertNodeActions(
                 enabled = PolicyBranchEditing.canMoveNode(tree, node.id, direction),
                 onClick = {
                     close()
-                    onMove(direction)
+                    actions.onMove(direction)
                 }
             )
         }
@@ -97,7 +91,7 @@ internal fun ExpertNodeActions(
             text = { Text(stringResource(R.string.expert_remove)) },
             onClick = {
                 close()
-                onDelete()
+                actions.onDelete()
             }, modifier = Modifier.testTag("expert_delete_branch")
         )
     }

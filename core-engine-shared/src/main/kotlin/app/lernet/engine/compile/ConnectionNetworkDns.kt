@@ -32,23 +32,23 @@ internal object ConnectionNetworkDns {
 
     /** Match only the direct rules that apply() could have produced, including a direct fallback. */
     fun restoreDirectBranches(root: JsonObject, original: JsonObject, prepared: JsonObject): JsonObject {
-        if (original["disable_cache"] != JsonPrimitive(true)) return prepared
-        val old = original["rules"] as? JsonArray ?: return prepared
-        val next = prepared["rules"] as? JsonArray ?: return prepared
-        if (old.size != next.size || old == next) return prepared
         val route = root["route"] as? JsonObject ?: return prepared
         val rules = (route["rules"] as? JsonArray)?.filterIsInstance<JsonObject>() ?: return prepared
         if (rules.none(::usesUplink)) return prepared
-        val permitted = buildSet {
-            for (rule in rules) {
-                if (rule["outbound"] != JsonPrimitive("direct")) continue
-                val match = PolicyDnsProjection.forRoute(JsonObject(rule - setOf("action", "outbound")), protected = false)
-                    ?: continue
-                if (!match.inexact && match.condition.isNotEmpty()) {
-                    addAll(branch(match.condition, RouteAction.DIRECT, prepared))
-                }
-            }
-        }
+        return restoreRules(route, rules, original, prepared)
+    }
+
+    private fun restoreRules(
+        route: JsonObject,
+        rules: List<JsonObject>,
+        original: JsonObject,
+        prepared: JsonObject,
+    ): JsonObject {
+        val old = original["rules"] as? JsonArray
+        val next = prepared["rules"] as? JsonArray
+        if (original["disable_cache"] != JsonPrimitive(true) || old == null || next == null) return prepared
+        if (old.size != next.size || old == next) return prepared
+        val permitted = directBranches(rules, prepared)
         val fallback = if (route["final"] == JsonPrimitive("direct")) {
             branch(JsonObject(emptyMap()), RouteAction.DIRECT, prepared).single()
         } else {
@@ -59,6 +59,16 @@ internal object ConnectionNetworkDns {
             if (previous != null && (previous in permitted || index == old.lastIndex && previous == fallback)) previous else rule
         }
         return JsonObject(prepared + ("rules" to JsonArray(verified)))
+    }
+
+    private fun directBranches(rules: List<JsonObject>, prepared: JsonObject): Set<JsonObject> = buildSet {
+        for (rule in rules) {
+            if (rule["outbound"] != JsonPrimitive("direct")) continue
+            val match = PolicyDnsProjection.forRoute(JsonObject(rule - setOf("action", "outbound")), protected = false)
+            if (match != null && !match.inexact && match.condition.isNotEmpty()) {
+                addAll(branch(match.condition, RouteAction.DIRECT, prepared))
+            }
+        }
     }
 
     fun usesUplink(rule: JsonObject): Boolean = VpnEntryRules.usesUplink(rule)

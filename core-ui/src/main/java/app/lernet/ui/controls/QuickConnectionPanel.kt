@@ -289,14 +289,11 @@ private fun QuickSearchInput(
 fun QuickConnectionPanel(
     reading: QuickPanelReading,
     sources: List<QuickSource>,
-    pick: (QuickSource) -> Unit,
-    close: () -> Unit,
-    expertExits: (() -> Unit)? = null,
+    actions: QuickPanelActions,
     modifier: Modifier = Modifier,
-    checkPath: (() -> Unit)? = null,
-    search: QuickSearch = rememberQuickSearch(expertExits != null),
+    search: QuickSearch = rememberQuickSearch(actions.expertExits != null),
 ) {
-    val expert = expertExits != null
+    val expert = actions.expertExits != null
     val canSearch = !expert && sources.isNotEmpty()
     val library = rememberLazyListState()
     val list = remember(sources, search.query) {
@@ -315,12 +312,12 @@ fun QuickConnectionPanel(
     val choose: (QuickSource) -> Unit = { source ->
         search.finish()
         library.requestScrollToItem(0)
-        pick(source)
+        actions.pick(source)
     }
     Column(
         modifier.fillMaxWidth().heightIn(max = 600.dp).clip(InstrumentShapes.large).instrumentDesk()
             .testTag("quick_panel")
-            .onPreviewKeyEvent { search.handle(it, canSearch, close) }
+            .onPreviewKeyEvent { search.handle(it, canSearch, actions.close) }
             .focusRequester(shortcuts).focusTarget()
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -330,14 +327,14 @@ fun QuickConnectionPanel(
             toggleSearch = { if (search.visible) search.finish() else search.start() },
             close = {
                 search.finish()
-                close()
+                actions.close()
             },
         ) { field ->
             val only = list.matches.singleOrNull()?.takeUnless { reading.feedback?.pending == true }
             QuickSearchInput(search, only, choose, field)
         }
         QuickChoices(
-            reading, list, search, library, expertExits, checkPath, choose,
+            reading, list, search, library, actions, choose,
             Modifier.fillMaxWidth().weight(1f, fill = false),
         )
     }
@@ -351,29 +348,17 @@ private fun QuickChoices(
     list: QuickListing,
     search: QuickSearch,
     library: LazyListState,
-    expertExits: (() -> Unit)?,
-    checkPath: (() -> Unit)?,
+    actions: QuickPanelActions,
     choose: (QuickSource) -> Unit,
     modifier: Modifier,
 ) {
     val matches = rememberLazyListState()
-    val expert = expertExits != null
+    val expert = actions.expertExits != null
     val searching = search.visible && !expert
     var headerHeight by remember { mutableIntStateOf(0) }
     val feedback = reading.feedback
-    val path = reading.path
-    val receipt = remember(feedback) { QuickReceipt(feedback) }
     val available = !expert && feedback != null && list.accepts(feedback, reading.link)
-    LaunchedEffect(receipt, available) { receipt.observe(available) }
-    LaunchedEffect(receipt, expert) {
-        if (feedback != null && !expert) {
-            library.requestScrollToItem(0)
-            if (!feedback.pending && feedback.result !is QuickResult.Refused) {
-                delay(6_000)
-                receipt.dismiss()
-            }
-        }
-    }
+    val receipt = rememberReceipt(feedback, available, library, expert)
     LaunchedEffect(search.query, searching) {
         if (searching) matches.requestScrollToItem(0)
     }
@@ -400,20 +385,54 @@ private fun QuickChoices(
                 if (!searching) {
                     if (pinStatus) stickyHeader(key = "status") { header() } else item(key = "status") { header() }
                 }
-                if (expertExits != null) {
-                    item { LightGuideKey("Открыть выходы схемы", expertExits, Modifier.fillMaxWidth().testTag("quick_expert_exits")) }
-                    return@LazyColumn
-                }
-                val enabled = feedback?.pending != true
-                if (!searching && path != null && checkPath != null) {
-                    item(key = "path") {
-                        QuickPathKey(path, enabled, checkPath)
-                    }
-                }
-                quickRows(list.matches, searching, enabled, choose)
+                quickActions(actions, reading, list, searching, choose)
             }
         }
     }
+}
+
+@Composable
+private fun rememberReceipt(
+    feedback: QuickFeedback?,
+    available: Boolean,
+    library: LazyListState,
+    expert: Boolean,
+): QuickReceipt {
+    val receipt = remember(feedback) { QuickReceipt(feedback) }
+    LaunchedEffect(receipt, available) { receipt.observe(available) }
+    LaunchedEffect(receipt, expert) {
+        if (feedback != null && !expert) {
+            library.requestScrollToItem(0)
+            if (!feedback.pending && feedback.result !is QuickResult.Refused) {
+                delay(6_000)
+                receipt.dismiss()
+            }
+        }
+    }
+    return receipt
+}
+
+private fun LazyListScope.quickActions(
+    actions: QuickPanelActions,
+    reading: QuickPanelReading,
+    list: QuickListing,
+    searching: Boolean,
+    choose: (QuickSource) -> Unit,
+) {
+    val expertExits = actions.expertExits
+    val checkPath = actions.checkPath
+    val path = reading.path
+    if (expertExits != null) {
+        item { LightGuideKey("Открыть выходы схемы", expertExits, Modifier.fillMaxWidth().testTag("quick_expert_exits")) }
+        return
+    }
+    val enabled = reading.feedback?.pending != true
+    if (!searching && path != null && checkPath != null) {
+        item(key = "path") {
+            QuickPathKey(path, enabled, checkPath)
+        }
+    }
+    quickRows(list.matches, searching, enabled, choose)
 }
 
 private fun LazyListScope.quickRows(rows: List<QuickSource>, searching: Boolean, enabled: Boolean, choose: (QuickSource) -> Unit) {
@@ -532,29 +551,32 @@ private fun QuickPathKey(path: PathReading, enabled: Boolean, check: () -> Unit)
             KeyIcon(KeyGlyph.Pulse, tint = LightGuide.accent)
             Column(Modifier.weight(1f)) {
                 Text(caption)
-                if (path is PathReading.Result) {
-                    val time = remember(path.atMs) {
-                        Instant.ofEpochMilli(path.atMs).atZone(ZoneId.systemDefault())
-                            .format(DateTimeFormatter.ofPattern("HH:mm:ss"))
-                    }
-                    val text = when {
-                        path.routeConflict -> "Конфликт маршрутов"
-                        path.latencyMs == null -> "Без ответа"
-                        path.httpStatus != null && path.httpStatus !in 200..299 ->
-                            "Путь работает · ${path.latencyMs} мс · сайт вернул HTTP ${path.httpStatus}"
-                        else -> "Через выход · ${path.latencyMs} мс"
-                    }
-                    Text(
-                        "$text · $time",
-                        color = when {
-                            path.latencyMs == null -> LightGuide.warning
-                            (path.httpStatus ?: 0) >= 400 -> MaterialTheme.colorScheme.onSurface
-                            else -> LightGuide.phosphor
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+                if (path is PathReading.Result) QuickPathResult(path)
             }
         }
     }
+}
+
+@Composable
+private fun QuickPathResult(path: PathReading.Result) {
+    val time = remember(path.atMs) {
+        Instant.ofEpochMilli(path.atMs).atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+    }
+    val text = when {
+        path.routeConflict -> "Конфликт маршрутов"
+        path.latencyMs == null -> "Без ответа"
+        path.httpStatus != null && path.httpStatus !in 200..299 ->
+            "Путь работает · ${path.latencyMs} мс · сайт вернул HTTP ${path.httpStatus}"
+        else -> "Через выход · ${path.latencyMs} мс"
+    }
+    Text(
+        "$text · $time",
+        color = when {
+            path.latencyMs == null -> LightGuide.warning
+            (path.httpStatus ?: 0) >= 400 -> MaterialTheme.colorScheme.onSurface
+            else -> LightGuide.phosphor
+        },
+        style = MaterialTheme.typography.bodySmall
+    )
 }

@@ -1,5 +1,6 @@
 package app.lernet.engine.policy
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -99,5 +100,23 @@ class ExpertWorkspaceGateTest {
         )
         assertEquals("loaded", ready)
         assertEquals(1, refreshes)
+    }
+
+    @Test(expected = CancellationException::class)
+    fun cancelledRefreshDoesNotStartPolling() {
+        runBlocking {
+            ExpertWorkspaceGate.await<String>(
+                get = { null },
+                refreshOnce = { throw CancellationException("Workspace closed") },
+                timeoutMs = 1,
+            )
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun invalidPollingIntervalCannotSpinForever() {
+        runBlocking {
+            ExpertWorkspaceGate.await<String>(get = { null }, refreshOnce = {}, stepMs = 0)
+        }
     }
 }

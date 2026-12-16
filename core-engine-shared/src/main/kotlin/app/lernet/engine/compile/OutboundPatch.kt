@@ -104,7 +104,13 @@ object OutboundPatch {
         )
     }
 
-    /** A null fingerprint keeps the source, an empty one selects LerNET's default. Disabling uTLS preserves its other fields. */
+    /** Unchanged preserves the original block, including unknown vendor options. */
+    sealed interface FingerprintEdit {
+        data object Unchanged : FingerprintEdit
+        data object Disable : FingerprintEdit
+        class Use(val name: String) : FingerprintEdit
+    }
+
     fun write(
         singBoxJson: String,
         server: String,
@@ -112,8 +118,7 @@ object OutboundPatch {
         sni: String,
         path: String,
         mode: String,
-        fingerprint: String? = null,
-        disableUtls: Boolean = false,
+        fingerprint: FingerprintEdit = FingerprintEdit.Unchanged,
     ): String {
         val root = parse(singBoxJson) ?: return singBoxJson
         val next = root.toMutableMap()
@@ -128,9 +133,12 @@ object OutboundPatch {
                     }
                 )
             }
-            if ((fingerprint != null || disableUtls) && OutboundTls.supportsFingerprint(text(root, "type")) && OutboundTls.goEngine(tls)) {
-                require(!disableUtls || !OutboundTls.realityEnabled(tls))
-                writeFingerprint(next, fingerprint.orEmpty().trim().lowercase(), disableUtls)
+            if (fingerprint != FingerprintEdit.Unchanged &&
+                OutboundTls.supportsFingerprint(text(root, "type")) &&
+                OutboundTls.goEngine(tls)
+            ) {
+                require(fingerprint != FingerprintEdit.Disable || !OutboundTls.realityEnabled(tls))
+                writeFingerprint(next, fingerprint)
             }
         }
         writeTransport(root, next, path, mode)
@@ -152,12 +160,17 @@ object OutboundPatch {
         return JsonObject(updated).toString()
     }
 
-    private fun writeFingerprint(next: MutableMap<String, JsonElement>, fingerprint: String, disableUtls: Boolean) {
+    private fun writeFingerprint(next: MutableMap<String, JsonElement>, edit: FingerprintEdit) {
         val tls = next["tls"] as? JsonObject ?: return
         val utls = (tls["utls"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
-        utls["enabled"] = JsonPrimitive(!disableUtls)
-        if (!disableUtls) {
-            if (fingerprint.isBlank()) utls.remove("fingerprint") else utls["fingerprint"] = JsonPrimitive(fingerprint)
+        when (edit) {
+            FingerprintEdit.Unchanged -> return
+            FingerprintEdit.Disable -> utls["enabled"] = JsonPrimitive(false)
+            is FingerprintEdit.Use -> {
+                val name = edit.name.trim().lowercase()
+                utls["enabled"] = JsonPrimitive(true)
+                if (name.isBlank()) utls.remove("fingerprint") else utls["fingerprint"] = JsonPrimitive(name)
+            }
         }
         val tlsNext = tls.toMutableMap()
         tlsNext["utls"] = JsonObject(utls)

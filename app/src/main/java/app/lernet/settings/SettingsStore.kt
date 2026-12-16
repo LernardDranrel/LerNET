@@ -184,6 +184,8 @@ class SettingsStore internal constructor(private val preferences: DataStore<Pref
     private fun Preferences.toSettings(): AppSettings {
         val modeRaw = this[MODE]
         val mode = RunMode.entries.firstOrNull { it.name == modeRaw } ?: RunMode.FULL_VPN
+        val level = this[LOG_LEVEL] ?: "warn"
+        DiagnosticLevels.apply(level)
         return AppSettings(
             mode = mode,
             activeProfileId = this[ACTIVE_PROFILE],
@@ -192,18 +194,9 @@ class SettingsStore internal constructor(private val preferences: DataStore<Pref
             healthUrl = this[HEALTH_URL]?.let(HealthEndpoint::saved)?.url ?: HealthEndpoint.DEFAULT,
             failoverEnabled = this[FAILOVER] ?: false,
             failoverGroupId = this[FAILOVER_GROUP],
-            logLevel = DiagnosticLevels.apply(this[LOG_LEVEL] ?: "warn").let { this[LOG_LEVEL] ?: "warn" },
+            logLevel = level,
             journalMaxMb = JournalCeiling.mb(this[JOURNAL_MB] ?: JournalCeiling.DEFAULT_MB),
-            engineDefaults = EngineDefaults(
-                tunMtu = (this[TUN_MTU] ?: 1500).coerceIn(1280, 9000),
-                // The old «потоков на соединение» value (xmux_concurrency) is not carried over: the pool is now
-                // bounded by connections, 2 by default, 1 with «Один канал».
-                xmuxChannels = (this[XMUX_CHANNELS] ?: XhttpMode.DEFAULT_CHANNELS).coerceIn(1, 2),
-                directDnsServer = this[DIRECT_DNS_SERVER]?.takeIf { EngineDefaults.validIpv4(it) } ?: "1.1.1.1",
-                tlsRecordFragment = this[TLS_RECORD_FRAGMENT] ?: false,
-                realityKeyShare = RealityKeyShare.fromStorage(this[REALITY_KEY_SHARE]).storage,
-                bypassApps = this[BYPASS_APPS].orEmpty().sorted(),
-            ),
+            engineDefaults = engineDefaults(),
             defaultDnsPolicy = DnsPolicy.fromStorage(this[DEFAULT_DNS_POLICY] ?: DnsPolicy.DEFAULT.name),
             lockdownHintDismissed = this[LOCKDOWN_HINT_DISMISSED] ?: false,
             notificationsAsked = this[NOTIFICATIONS_ASKED] ?: false,
@@ -215,6 +208,17 @@ class SettingsStore internal constructor(private val preferences: DataStore<Pref
             proxyPassword = this[PROXY_PASSWORD].orEmpty(),
         )
     }
+
+    private fun Preferences.engineDefaults() = EngineDefaults(
+        tunMtu = (this[TUN_MTU] ?: 1500).coerceIn(1280, 9000),
+        // The old «потоков на соединение» value (xmux_concurrency) is not carried over: the pool is now
+        // bounded by connections, 2 by default, 1 with «Один канал».
+        xmuxChannels = (this[XMUX_CHANNELS] ?: XhttpMode.DEFAULT_CHANNELS).coerceIn(1, 2),
+        directDnsServer = this[DIRECT_DNS_SERVER]?.takeIf { EngineDefaults.validIpv4(it) } ?: "1.1.1.1",
+        tlsRecordFragment = this[TLS_RECORD_FRAGMENT] ?: false,
+        realityKeyShare = RealityKeyShare.fromStorage(this[REALITY_KEY_SHARE]).storage,
+        bypassApps = this[BYPASS_APPS].orEmpty().sorted(),
+    )
 
     private companion object {
         val MODE = stringPreferencesKey("mode")

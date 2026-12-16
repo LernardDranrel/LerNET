@@ -48,7 +48,7 @@ fun LibraryAccessPanel(
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!short) {
-                    Box(Modifier.widthIn(max = 268.dp)) { CassetteFace("", "LerNET", "") }
+                    Box(Modifier.widthIn(max = 268.dp)) { CassetteFace(CassettePrint("", name = "LerNET", detail = "")) }
                 } else if (compact) {
                     LibraryMediaGlyph(false)
                 }

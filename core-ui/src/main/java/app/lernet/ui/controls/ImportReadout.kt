@@ -54,44 +54,7 @@ fun ImportReadout(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (inspection != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val ink = if (inspection.warning) LightGuide.warning else LightGuide.phosphor
-                InstrumentLamp(ink)
-                Text(
-                    inspection.kind, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = ink,
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-            if (progress != null) {
-                DownloadReadings(progress, inspection.warning)
-            } else {
-                Text(inspection.detail, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
-            }
-            if (inspection.certificates.isNotEmpty()) CertificateChangesButton(inspection.certificates)
-            if (inspection.adding > 0) {
-                Text(
-                    when (dnsPolicy) {
-                        DnsPolicy.TUNNEL -> "DNS новых кассет · через туннель"
-                        DnsPolicy.UNDERLAY -> "DNS новых кассет · сеть устройства вне туннеля"
-                        DnsPolicy.PROFILE -> if (inspection.addingDns == inspection.adding) {
-                            "DNS новых кассет · из конфига"
-                        } else {
-                            "DNS из конфига выбран, но раздел DNS есть не везде."
-                        }
-                    },
-                    color = if (dnsPolicy == DnsPolicy.UNDERLAY ||
-                        (
-                            dnsPolicy == DnsPolicy.PROFILE &&
-                                inspection.addingDns != inspection.adding
-                            )
-                    ) {
-                        LightGuide.warning
-                    } else {
-                        LightGuide.muted
-                    },
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
+            inspection.Summary(progress, dnsPolicy)
             if (discard != null) {
                 InstrumentAuxKey(
                     discard, Modifier.fillMaxWidth().testTag("import_discard_response"),
@@ -129,6 +92,40 @@ fun ImportReadout(
             }, Modifier.fillMaxWidth().testTag("import_undo_unique"), enabled = enabled) { Text("Вернуть повторы") }
         }
     }
+}
+
+@Composable
+private fun ImportInspection.Summary(progress: SourceProgress?, dnsPolicy: DnsPolicy) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val ink = if (warning) LightGuide.warning else LightGuide.phosphor
+        InstrumentLamp(ink)
+        Text(
+            kind, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = ink,
+            style = MaterialTheme.typography.titleSmall
+        )
+    }
+    if (progress != null) {
+        DownloadReadings(progress, warning)
+    } else {
+        Text(detail, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall)
+    }
+    if (certificates.isNotEmpty()) CertificateChangesButton(certificates)
+    if (adding > 0) DnsNote(dnsPolicy)
+}
+
+@Composable
+private fun ImportInspection.DnsNote(dnsPolicy: DnsPolicy) {
+    val missingDns = dnsPolicy == DnsPolicy.PROFILE && addingDns != adding
+    val warn = dnsPolicy == DnsPolicy.UNDERLAY || missingDns
+    Text(
+        when (dnsPolicy) {
+            DnsPolicy.TUNNEL -> "DNS новых кассет · через туннель"
+            DnsPolicy.UNDERLAY -> "DNS новых кассет · сеть устройства вне туннеля"
+            DnsPolicy.PROFILE -> if (missingDns) "DNS из конфига выбран, но раздел DNS есть не везде." else "DNS новых кассет · из конфига"
+        },
+        color = if (warn) LightGuide.warning else LightGuide.muted,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 @Composable

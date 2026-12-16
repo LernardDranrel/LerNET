@@ -15,28 +15,36 @@ data class BoostTraffic(
 ) {
     override fun toString() = "BoostTraffic"
 
+    /** Unclassified platform input. Excluded endpoints must never enter the traffic window or a log. */
+    class Route(
+        val host: String,
+        val port: Int,
+        val network: String?,
+        val inbound: String,
+        val outbound: String?,
+    ) {
+        override fun toString() = "BoostTraffic.Route"
+    }
+
     companion object {
         fun userHttps(
             id: String,
-            host: String,
-            port: Int,
-            network: String?,
-            inbound: String,
-            outbound: String?,
+            route: Route,
             startedAt: Long,
             closedAt: Long?,
             sent: Long,
             received: Long,
             omissions: BoostOmissions? = null,
         ): BoostTraffic? {
+            val inbound = route.inbound
             if (id.isBlank() || inbound != LocalListeners.USER_TUN_TAG && inbound != LocalListeners.USER_PROXY_TAG) return null
             val reason = when {
-                port !in 1..65535 -> BoostExclusion.INCOMPLETE
-                port != 443 -> BoostExclusion.OTHER_PORT
-                network.equals("udp", ignoreCase = true) -> BoostExclusion.UDP_443
-                !network.equals("tcp", ignoreCase = true) -> BoostExclusion.INCOMPLETE
-                outbound.isNullOrBlank() -> BoostExclusion.UNKNOWN_EXIT
-                else -> return BoostTraffic(id, host, outbound, startedAt, closedAt, sent, received)
+                route.port !in 1..65535 -> BoostExclusion.INCOMPLETE
+                route.port != 443 -> BoostExclusion.OTHER_PORT
+                route.network.equals("udp", ignoreCase = true) -> BoostExclusion.UDP_443
+                !route.network.equals("tcp", ignoreCase = true) -> BoostExclusion.INCOMPLETE
+                route.outbound.isNullOrBlank() -> BoostExclusion.UNKNOWN_EXIT
+                else -> return BoostTraffic(id, route.host, route.outbound, startedAt, closedAt, sent, received)
             }
             omissions?.record(reason, startedAt)
             return null
@@ -229,6 +237,13 @@ internal class BoostTrafficFailures(
             if (known != null && (known.replied || !replied || known.startedAt != flow.startedAt)) return
             val path = eligiblePath(flow, known) ?: return
             if (!replied && !silent(flow)) return
+            record(flow, path, known, replied)
+            if (flow.startedAt >= fresh && (known == null || currentExit(path.domain, path.outbound))) {
+                trackReplies(path, flow.startedAt, replied)
+            }
+        }
+
+        private fun record(flow: BoostTraffic, path: Path, known: Verdict?, replied: Boolean) {
             val hidden = known?.hidden == true || flow.startedAt < hiddenBefore
             val late = when {
                 hidden -> null
@@ -244,13 +259,14 @@ internal class BoostTrafficFailures(
                 counts.evaluated + if (known == null) 1 else 0,
                 counts.replied + if (replied) 1 else 0,
             )
-            if (flow.startedAt >= fresh && (known == null || currentExit(path.domain, path.outbound))) {
-                val sequence = recent.getOrPut(path, ::RecentReplies)
-                if (replied) {
-                    if (sequence.answered(flow.startedAt)) ready.remove(path)
-                } else if (sequence.unanswered(flow.startedAt)) {
-                    ready += path
-                }
+        }
+
+        private fun trackReplies(path: Path, startedAt: Long, replied: Boolean) {
+            val sequence = recent.getOrPut(path, ::RecentReplies)
+            if (replied) {
+                if (sequence.answered(startedAt)) ready.remove(path)
+            } else if (sequence.unanswered(startedAt)) {
+                ready += path
             }
         }
 

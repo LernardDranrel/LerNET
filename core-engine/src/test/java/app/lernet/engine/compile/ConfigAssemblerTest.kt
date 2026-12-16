@@ -41,7 +41,13 @@ class ConfigAssemblerTest {
             )
         )
         for (platform in EnginePlatform.entries) {
-            val assembled = ConfigAssembler.assemble(sampleOutbound(), branches, RunMode.FULL_VPN, "info", platform = platform)
+            val assembled = ConfigAssembler.assemble(
+                sampleOutbound(),
+                branches,
+                RunMode.FULL_VPN,
+                "info",
+                options = AssemblyOptions(platform = platform),
+            )
             assertThat(assembled.errors).isEmpty()
             val config = Json.parseToJsonElement(assembled.json).jsonObject
             val rules = config.getValue("route").jsonObject.getValue("rules").jsonArray.map { it.jsonObject }
@@ -74,8 +80,8 @@ class ConfigAssemblerTest {
         for (platform in EnginePlatform.entries) {
             val result = ConfigAssembler.assemble(
                 sampleOutbound(), RouteCompiler.compile(nodes), RunMode.FULL_VPN, "info",
-                dnsJson = dnsJson,
-                dnsPolicy = DnsPolicy.TUNNEL, defaults = EngineDefaults(directDnsServer = "9.9.9.9"), platform = platform
+                dns = ProfileDns(dnsJson, DnsPolicy.TUNNEL),
+                options = AssemblyOptions(defaults = EngineDefaults(directDnsServer = "9.9.9.9"), platform = platform),
             )
             assertThat(result.errors).isEmpty()
             fun check(encoded: String) {
@@ -107,8 +113,8 @@ class ConfigAssemblerTest {
     fun globalDefaultsAffectOnlyMissingValuesInFinalConfig() {
         val defaults = EngineDefaults(tunMtu = 1400, xmuxChannels = 1, directDnsServer = "9.9.9.9")
         val assembled = ConfigAssembler.assemble(
-            xhttpOutbound(), catchAllProxy(), RunMode.FULL_VPN,
-            "info", defaults = defaults
+            xhttpOutbound(), catchAllProxy(), RunMode.FULL_VPN, "info",
+            options = AssemblyOptions(defaults = defaults),
         )
         assertThat(assembled.isValid).isTrue()
         val root = json.parseToJsonElement(assembled.json).jsonObject
@@ -132,12 +138,14 @@ class ConfigAssemblerTest {
         )
         val assembled = ConfigAssembler.assemble(
             active, catchAllProxy(), RunMode.FULL_VPN, "info",
-            standby = listOf(
-                backup("b1", "b1.example.com"),
-                active,
-                backup("chained", "c.example.com", ""","detour":"proxy""""),
-                NormalizedOutbound(id = "ext", tag = "proxy", type = "direct", singBoxJson = """{"type":"direct","tag":"proxy"}"""),
-                backup("b2", "b2.example.com"),
+            options = AssemblyOptions(
+                standby = listOf(
+                    backup("b1", "b1.example.com"),
+                    active,
+                    backup("chained", "c.example.com", ""","detour":"proxy""""),
+                    NormalizedOutbound(id = "ext", tag = "proxy", type = "direct", singBoxJson = """{"type":"direct","tag":"proxy"}"""),
+                    backup("b2", "b2.example.com"),
+                ),
             ),
         )
         assertThat(assembled.isValid).isTrue()
@@ -160,7 +168,8 @@ class ConfigAssemblerTest {
         val ignored = List(6) { sampleOutbound().copy(id = "chain-$it", singBoxJson = """{"type":"vless","detour":"chain"}""") }
         val candidate = sampleOutbound().copy(id = "good")
         fun build(profiles: List<NormalizedOutbound>) = ConfigAssembler.assemble(
-            active, catchAllProxy(), RunMode.FULL_VPN, "warn", standby = profiles,
+            active, catchAllProxy(), RunMode.FULL_VPN, "warn",
+            options = AssemblyOptions(standby = profiles),
         )
         val proposal = build(ignored + candidate)
         assertThat(proposal.standbyTags.keys).containsExactly("good")
@@ -177,7 +186,13 @@ class ConfigAssemblerTest {
     @Test
     fun vpnTunCarriesIpv6TheSameWayOnBothPlatforms() {
         val addresses = EnginePlatform.entries.map { platform ->
-            val assembled = ConfigAssembler.assemble(sampleOutbound(), catchAllProxy(), RunMode.FULL_VPN, "warn", platform = platform)
+            val assembled = ConfigAssembler.assemble(
+                sampleOutbound(),
+                catchAllProxy(),
+                RunMode.FULL_VPN,
+                "warn",
+                options = AssemblyOptions(platform = platform),
+            )
             assertThat(assembled.isValid).isTrue()
             json.parseToJsonElement(assembled.json).jsonObject["inbounds"]!!.jsonArray.first()
                 .jsonObject["address"]!!.jsonArray.map { it.jsonPrimitive.content }
@@ -301,12 +316,8 @@ class ConfigAssemblerTest {
             singBoxJson = root["outbounds"]!!.jsonArray.first().toString(),
         )
         val assembled = ConfigAssembler.assemble(
-            outbound,
-            catchAllProxy(),
-            RunMode.FULL_VPN,
-            "warn",
-            dnsJson = root["dns"]!!.toString(),
-            dnsPolicy = DnsPolicy.UNDERLAY,
+            outbound, catchAllProxy(), RunMode.FULL_VPN, "warn",
+            dns = ProfileDns(root["dns"]!!.toString(), DnsPolicy.UNDERLAY),
         )
         assertThat(assembled.isValid).isTrue()
         val compiled = json.parseToJsonElement(assembled.json).jsonObject
@@ -334,11 +345,8 @@ class ConfigAssemblerTest {
     @Test
     fun defaultDnsServersUse114TypedForm() {
         val assembled = ConfigAssembler.assemble(
-            sampleOutbound(),
-            catchAllProxy(),
-            RunMode.FULL_VPN,
-            "warn",
-            dnsPolicy = DnsPolicy.UNDERLAY
+            sampleOutbound(), catchAllProxy(), RunMode.FULL_VPN, "warn",
+            dns = ProfileDns(policy = DnsPolicy.UNDERLAY),
         )
         val servers = json.parseToJsonElement(assembled.json).jsonObject["dns"]!!.jsonObject["servers"]!!.jsonArray
         val types = servers.map { it.jsonObject["type"]!!.jsonPrimitive.content }
@@ -380,12 +388,8 @@ class ConfigAssemblerTest {
             ],"final":"dns-remote"}
         """.trimIndent()
         val assembled = ConfigAssembler.assemble(
-            sampleOutbound(),
-            catchAllProxy(),
-            RunMode.FULL_VPN,
-            "info",
-            dnsJson = dns,
-            dnsPolicy = DnsPolicy.UNDERLAY,
+            sampleOutbound(), catchAllProxy(), RunMode.FULL_VPN, "info",
+            dns = ProfileDns(dns, DnsPolicy.UNDERLAY),
         )
         assertThat(assembled.isValid).isTrue()
         assertThat(assembled.notes.joinToString()).contains("dropped detour=direct")
@@ -407,12 +411,8 @@ class ConfigAssemblerTest {
             ],"final":"remote"}
         """.trimIndent()
         val assembled = ConfigAssembler.assemble(
-            sampleOutbound(),
-            catchAllProxy(),
-            RunMode.FULL_VPN,
-            "warn",
-            dnsJson = modern,
-            dnsPolicy = DnsPolicy.UNDERLAY,
+            sampleOutbound(), catchAllProxy(), RunMode.FULL_VPN, "warn",
+            dns = ProfileDns(modern, DnsPolicy.UNDERLAY),
         )
         assertUnderlayDns(assembled.json, assembled.notes)
         assertThat(assembled.json).doesNotContain("\"type\":\"tls\"")
@@ -467,12 +467,8 @@ class ConfigAssemblerTest {
             """.trimIndent(),
         ).forEach { dns ->
             val assembled = ConfigAssembler.assemble(
-                sampleOutbound(),
-                catchAllProxy(),
-                RunMode.FULL_VPN,
-                "info",
-                dnsJson = dns,
-                dnsPolicy = DnsPolicy.UNDERLAY,
+                sampleOutbound(), catchAllProxy(), RunMode.FULL_VPN, "info",
+                dns = ProfileDns(dns, DnsPolicy.UNDERLAY),
             )
             assertThat(assembled.isValid).isTrue()
             assertUnderlayDns(assembled.json, assembled.notes)
@@ -489,12 +485,8 @@ class ConfigAssemblerTest {
             ],"final":"local"}
         """.trimIndent()
         val assembled = ConfigAssembler.assemble(
-            sampleOutbound(),
-            catchAllProxy(),
-            RunMode.PROXY,
-            "warn",
-            dnsJson = legacy,
-            dnsPolicy = DnsPolicy.UNDERLAY,
+            sampleOutbound(), catchAllProxy(), RunMode.PROXY, "warn",
+            dns = ProfileDns(legacy, DnsPolicy.UNDERLAY),
         )
         val servers = json.parseToJsonElement(assembled.json).jsonObject["dns"]!!.jsonObject["servers"]!!.jsonArray
         assertThat(servers[0].jsonObject["type"]?.jsonPrimitive?.content).isEqualTo("local")
@@ -515,12 +507,8 @@ class ConfigAssemblerTest {
             ],"final":"remote"}
         """.trimIndent()
         val assembled = ConfigAssembler.assemble(
-            sampleOutbound(),
-            catchAllProxy(),
-            RunMode.FULL_VPN,
-            "info",
-            dnsJson = dns,
-            dnsPolicy = DnsPolicy.UNDERLAY,
+            sampleOutbound(), catchAllProxy(), RunMode.FULL_VPN, "info",
+            dns = ProfileDns(dns, DnsPolicy.UNDERLAY),
         )
         val servers = json.parseToJsonElement(assembled.json).jsonObject["dns"]!!.jsonObject["servers"]!!.jsonArray
         assertThat(servers.map { it.jsonObject["tag"]?.jsonPrimitive?.content }).doesNotContain("remote")
@@ -535,12 +523,8 @@ class ConfigAssemblerTest {
         val fixture = fixture("user-dns-remote-no-local.json")
         val dnsJson = json.parseToJsonElement(fixture).jsonObject["dns"]!!.toString()
         val assembled = ConfigAssembler.assemble(
-            xhttpOutbound(),
-            catchAllProxy(),
-            RunMode.FULL_VPN,
-            "warn",
-            dnsJson = dnsJson,
-            dnsPolicy = DnsPolicy.UNDERLAY,
+            xhttpOutbound(), catchAllProxy(), RunMode.FULL_VPN, "warn",
+            dns = ProfileDns(dnsJson, DnsPolicy.UNDERLAY),
         )
         assertThat(assembled.isValid).isTrue()
         val root = json.parseToJsonElement(assembled.json).jsonObject
@@ -566,7 +550,13 @@ class ConfigAssemblerTest {
 
     @Test
     fun typicalVlessXhttpDnsHasNoDanglingTags() {
-        val assembled = ConfigAssembler.assemble(xhttpOutbound(), catchAllProxy(), RunMode.FULL_VPN, "warn", dnsPolicy = DnsPolicy.UNDERLAY)
+        val assembled = ConfigAssembler.assemble(
+            xhttpOutbound(),
+            catchAllProxy(),
+            RunMode.FULL_VPN,
+            "warn",
+            dns = ProfileDns(policy = DnsPolicy.UNDERLAY),
+        )
         val root = json.parseToJsonElement(assembled.json).jsonObject
         assertThat(DnsDependency.dangling(root)).isEmpty()
         val dns = root["dns"]!!.jsonObject
@@ -589,11 +579,8 @@ class ConfigAssemblerTest {
             }
         ).forEach { dnsJson ->
             val assembled = ConfigAssembler.assemble(
-                xhttpOutbound(),
-                catchAllProxy(),
-                RunMode.FULL_VPN,
-                "info",
-                dnsJson = dnsJson,
+                xhttpOutbound(), catchAllProxy(), RunMode.FULL_VPN, "info",
+                dns = ProfileDns(dnsJson),
             )
             assertNoDanglingDns(assembled.json)
         }
@@ -670,11 +657,8 @@ class ConfigAssemblerTest {
     fun countryRuleUsesLocalGeoipRuleSet() {
         val compiled = countryRoute(listOf("ru", "!us"))
         val assembled = ConfigAssembler.assemble(
-            sampleOutbound(),
-            compiled,
-            RunMode.FULL_VPN,
-            "warn",
-            ruleSetDirectory = "/data/rule-set",
+            sampleOutbound(), compiled, RunMode.FULL_VPN, "warn",
+            options = AssemblyOptions(ruleSetDirectory = "/data/rule-set"),
         )
         assertThat(assembled.isValid).isTrue()
         assertThat(SingBox114Guard.legacyProblems(assembled.json)).isEmpty()

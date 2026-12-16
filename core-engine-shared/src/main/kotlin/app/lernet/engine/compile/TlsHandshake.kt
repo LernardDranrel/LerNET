@@ -1,6 +1,7 @@
 package app.lernet.engine.compile
 
 import app.lernet.config.model.OutboundTls
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -47,14 +48,7 @@ object TlsHandshake {
         val tls = outbound["tls"] as? JsonObject ?: return outbound
         if (!OutboundTls.enabled(tls) || !OutboundTls.goEngine(tls)) return outbound
         val next = tls.toMutableMap()
-        val utls = tls["utls"] as? JsonObject
-        if ("utls" !in tls || OutboundTls.disabledUtls(tls) && OutboundTls.realityEnabled(tls)) {
-            next["utls"] = JsonObject(
-                utls.orEmpty() + mapOf("enabled" to JsonPrimitive(true), "fingerprint" to JsonPrimitive(DEFAULT_FINGERPRINT))
-            )
-        } else if (utls != null && OutboundTls.enabled(utls) && utls["fingerprint"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) {
-            next["utls"] = JsonObject(utls.toMutableMap().apply { put("fingerprint", JsonPrimitive(DEFAULT_FINGERPRINT)) })
-        }
+        applyFingerprint(tls, next)
         if (defaults.tlsRecordFragment && "record_fragment" !in tls && "fragment" !in tls) {
             next["record_fragment"] = JsonPrimitive(true)
         }
@@ -64,5 +58,16 @@ object TlsHandshake {
             next["reality"] = JsonObject(reality.toMutableMap().apply { put("key_share", JsonPrimitive(keyShare.storage)) })
         }
         return JsonObject(outbound.toMutableMap().apply { put("tls", JsonObject(next)) })
+    }
+
+    private fun applyFingerprint(tls: JsonObject, next: MutableMap<String, JsonElement>) {
+        val utls = tls["utls"] as? JsonObject
+        if ("utls" !in tls || OutboundTls.disabledUtls(tls) && OutboundTls.realityEnabled(tls)) {
+            next["utls"] = JsonObject(
+                utls.orEmpty() + mapOf("enabled" to JsonPrimitive(true), "fingerprint" to JsonPrimitive(DEFAULT_FINGERPRINT))
+            )
+        } else if (utls != null && OutboundTls.enabled(utls) && utls["fingerprint"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) {
+            next["utls"] = JsonObject(utls.toMutableMap().apply { put("fingerprint", JsonPrimitive(DEFAULT_FINGERPRINT)) })
+        }
     }
 }

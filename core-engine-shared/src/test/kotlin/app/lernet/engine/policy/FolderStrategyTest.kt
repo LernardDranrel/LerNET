@@ -1,22 +1,30 @@
 package app.lernet.engine.policy
 
+import app.lernet.routing.policy.FolderPolicy
+import app.lernet.routing.policy.FolderSelection
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FolderStrategyTest {
-    @Test fun `fast switch needs both 40 ms and 25 percent`() {
-        assertTrue(FastSwitchRule.shouldSwitch(200, 150, null, 0)) // 50 ms, 25 %
-        assertFalse(FastSwitchRule.shouldSwitch(400, 350, null, 0)) // 50 ms but 12.5 %
-        assertFalse(FastSwitchRule.shouldSwitch(100, 70, null, 0)) // 30 %, only 30 ms
-        assertFalse(FastSwitchRule.shouldSwitch(100, 0, null, 0))
+    @Test fun legacyFastestDoesNotDisplaceAHealthyExitAfterTenMinutes() {
+        val now = 10 * 60_000L
+        val samples = listOf(ExitHealthSample("current", now, 300), ExitHealthSample("other", now, 20))
+        val policy = FolderPolicy("folder", selection = FolderSelection.LOWEST_LATENCY, autoSwap = true)
+        val choice = FolderExitSelection.select(policy, listOf("other", "current"), samples, now, "current")
+        assertEquals(FolderExitDecision.Selected("current"), choice)
     }
 
-    @Test fun `fast switch at most once per ten minutes`() {
-        assertFalse(FastSwitchRule.shouldSwitch(300, 100, lastSwitchAtMs = 0, nowMs = 9 * 60_000))
-        assertTrue(FastSwitchRule.shouldSwitch(300, 100, lastSwitchAtMs = 0, nowMs = 10 * 60_000))
+    @Test fun legacyFastestUsesStabilityWhenChoosingANewExit() {
+        val now = 1_000_000L
+        val samples = listOf(
+            ExitHealthSample("fast", now, 20), ExitHealthSample("fast", now - 1_000, null),
+            ExitHealthSample("stable", now, 300), ExitHealthSample("stable", now - 1_000, 310),
+        )
+        val policy = FolderPolicy("folder", selection = FolderSelection.LOWEST_LATENCY)
+        val choice = FolderExitSelection.select(policy, listOf("fast", "stable"), samples, now)
+        assertEquals(FolderExitDecision.Selected("stable"), choice)
     }
 
     @Test fun `stable rank prefers a clean record over speed`() {

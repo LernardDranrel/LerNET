@@ -167,25 +167,22 @@ internal class ExpertRestartJournal(private val storage: ExpertRestartStorage) {
             val raw = storage.read() ?: return@runCatching null
             require(raw.length <= 4_096)
             val body = Json.parseToJsonElement(raw) as? JsonObject ?: return@runCatching null
-            val version = body["version"] as? JsonPrimitive
-            val eligible = body["eligible"] as? JsonPrimitive
-            val captured = body["fingerprint"] as? JsonPrimitive
-            val revision = body["revision"] as? JsonPrimitive
-            if (version?.takeUnless { it.isString }?.longOrNull != 1L ||
-                eligible?.takeUnless { it.isString }?.booleanOrNull != true
-            ) {
-                return null
-            }
-            val hash = captured?.takeIf { it.isString }?.content ?: return null
-            val rev = revision?.takeUnless { it.isString }?.longOrNull?.takeIf { it >= 0 } ?: return null
-            val id = if ("template" in body) {
-                (body["template"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-            } else {
-                PolicyWorkspace.DEFAULT_TEMPLATE_ID
-            }
-            Ack(id, rev, hash)
+            decodeAck(body)
         }.getOrNull()
     }
+
+    private fun decodeAck(body: JsonObject): Ack? {
+        val version = (body["version"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        val eligible = (body["eligible"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        if (version != 1L || eligible != true) return null
+        val hash = body.string("fingerprint")
+        val revision = (body["revision"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        val id = if ("template" in body) body.string("template") else PolicyWorkspace.DEFAULT_TEMPLATE_ID
+        if (id == null || revision == null || revision < 0 || hash == null) return null
+        return Ack(id, revision, hash)
+    }
+
+    private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     private fun record(
         eligible: Boolean,

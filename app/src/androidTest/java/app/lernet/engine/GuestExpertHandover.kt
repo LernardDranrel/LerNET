@@ -13,6 +13,7 @@ import app.lernet.config.db.LerNetDatabase
 import app.lernet.config.net.AppTraffic
 import app.lernet.config.policy.PolicyWorkspace
 import app.lernet.config.repo.RuleNodeRecord
+import app.lernet.di.AndroidConnectionSource
 import app.lernet.di.AppModule
 import app.lernet.engine.compile.EnginePlatform
 import app.lernet.engine.expert.ExpertAndroidEngine
@@ -21,6 +22,7 @@ import app.lernet.engine.expert.ExpertNativeSession
 import app.lernet.engine.expert.ExpertSessionProvider
 import app.lernet.engine.policy.ExpertBackendEvent
 import app.lernet.engine.policy.ExpertTunnelAck
+import app.lernet.engine.policy.PolicyAssemblyOptions
 import app.lernet.engine.policy.PolicyConfigAssembler
 import app.lernet.routing.policy.PolicyProgram
 import app.lernet.settings.SettingsStore
@@ -75,8 +77,8 @@ internal class GuestExpertHandover(
         }
     }
     private val simple = AppModule.connectionController(
-        engine, scope, AppModule.outboundDialer(), context, SimpleSessionStore(context), repository,
-        settings, LibraryMonitor(repository, settings, scope)
+        engine, scope, AppModule.outboundDialer(), context, SimpleSessionStore(context),
+        AndroidConnectionSource(context, repository, settings, LibraryMonitor(repository, settings, scope), scope),
     )
     private val expert = ExpertAndroidEngine(
         context, native, simple, AndroidExpertEnvironment(app), settings, scope, this
@@ -127,7 +129,7 @@ internal class GuestExpertHandover(
     }
 
     private suspend fun connectSimple() {
-        repository.restoreTransferExact(initial.legacy)
+        repository.archives.restoreExact(initial.legacy)
         settings.setActiveProfile(primary, null)
         settings.setMode(RunMode.FULL_VPN)
         check(settings.setHealthUrl(healthUrl))
@@ -136,7 +138,12 @@ internal class GuestExpertHandover(
             id = "all", profileId = primary, parentId = null, enabled = true, sortIndex = 0, action = "proxy",
             apps = emptyList(), domains = emptyList(), domainSuffixes = emptyList(), ipCidrs = emptyList(), geoip = emptyList(),
         )
-        simple.connect(profile, listOf(fallback), RunMode.FULL_VPN, healthUrl = healthUrl)
+        simple.connect(
+            profile,
+            listOf(fallback),
+            RunMode.FULL_VPN,
+            settings = ConnectionSettings(healthUrl = healthUrl),
+        )
     }
 
     private suspend fun verifySimple(expected: Int): AppTraffic.Binding {
@@ -155,7 +162,11 @@ internal class GuestExpertHandover(
     }
 
     private fun compile(workspace: PolicyWorkspace): PolicyProgram {
-        val plan = PolicyConfigAssembler.assemble(workspace, EnginePlatform.ANDROID, probeUrl = healthUrl)
+        val plan = PolicyConfigAssembler.assemble(
+            workspace,
+            EnginePlatform.ANDROID,
+            PolicyAssemblyOptions(probeUrl = healthUrl),
+        )
         check(plan.isValid)
         expert.updateWorkspace(workspace)
         return plan.program

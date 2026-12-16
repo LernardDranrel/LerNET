@@ -21,7 +21,7 @@ internal class LocalEngineStreams(
     /** Called on a worker, never from the Go callback. Each attempt owns its own mailbox,
      * so a late callback from an old subscription cannot append a delta to a new snapshot. */
     suspend fun watch(stream: LocalStream, publish: suspend (EngineEvent) -> Unit) {
-        val connections = stream == LocalStream.CONNECTIONS
+        val isList = stream == LocalStream.CONNECTIONS
         var retry = false
         var reported = false
         var backoff = 0
@@ -32,47 +32,21 @@ internal class LocalEngineStreams(
                 val accepted = events.trySend(event)
                 // Never block a native callback. A lost delta invalidates all later deltas.
                 // Verbose log bursts are already persisted by the native adapter.
-                if (accepted.isFailure && (connections || event is EngineEvent.Status)) events.cancel()
+                if (accepted.isFailure && (isList || event is EngineEvent.Status)) events.cancel()
             }, { events.cancel() })
-            var startedAt: Long? = null
-            try {
-                if (client != null) {
-                    if (connections) {
-                        // The daemon always sends a complete initial snapshot, including when
-                        // it is empty. Once received, an idle stream may be silent for hours.
-                        val first = withTimeoutOrNull(START_TIMEOUT_MS) { events.receiveCatching().getOrNull() }
-                        if (first is EngineEvent.Connections && first.reset) {
-                            startedAt = elapsed()
-                            reported = false
-                            publish(first)
-                            while (true) {
-                                val event = events.receiveCatching().getOrNull() as? EngineEvent.Connections ?: break
-                                publish(event)
-                            }
-                        }
-                    } else {
-                        // Counters have a heartbeat independent of application traffic. DNS and
-                        // log messages cannot stand in for a missing counter update.
-                        var lastStatus = elapsed()
-                        while (true) {
-                            val remaining = START_TIMEOUT_MS - (elapsed() - lastStatus)
-                            val event = withTimeoutOrNull(remaining) { events.receiveCatching().getOrNull() } ?: break
-                            if (event is EngineEvent.Status) {
-                                lastStatus = elapsed()
-                                if (startedAt == null) startedAt = lastStatus
-                                reported = false
-                            }
-                            publish(event)
-                        }
-                    }
+            val startedAt = try {
+                when {
+                    client == null -> null
+                    isList -> connections(events, publish)
+                    else -> counters(events, publish)
                 }
             } finally {
                 events.cancel()
                 client?.close()
             }
             currentCoroutineContext().ensureActive()
-            if (!reported) {
-                publish(if (connections) EngineEvent.ConnectionFeedLost else EngineEvent.StatusFeedLost)
+            if (!reported || startedAt != null) {
+                publish(if (isList) EngineEvent.ConnectionFeedLost else EngineEvent.StatusFeedLost)
                 reported = true
             }
             if (startedAt != null && elapsed() - startedAt >= STABLE_MS) backoff = 0
@@ -80,6 +54,36 @@ internal class LocalEngineStreams(
             delay(RETRY_MS[backoff])
             backoff = (backoff + 1).coerceAtMost(RETRY_MS.lastIndex)
         }
+    }
+
+    private suspend fun connections(events: Channel<EngineEvent>, publish: suspend (EngineEvent) -> Unit): Long? {
+        // The daemon always sends a complete initial snapshot, even for an idle tunnel.
+        // After this handshake an idle stream may be silent for hours.
+        val first = withTimeoutOrNull(START_TIMEOUT_MS) { events.receiveCatching().getOrNull() }
+        if (first !is EngineEvent.Connections || !first.reset) return null
+        val startedAt = elapsed()
+        publish(first)
+        while (true) {
+            val event = events.receiveCatching().getOrNull() as? EngineEvent.Connections ?: break
+            publish(event)
+        }
+        return startedAt
+    }
+
+    private suspend fun counters(events: Channel<EngineEvent>, publish: suspend (EngineEvent) -> Unit): Long? {
+        // DNS and log bursts do not reset the independent counter heartbeat.
+        var startedAt: Long? = null
+        var lastStatus = elapsed()
+        while (true) {
+            val remaining = START_TIMEOUT_MS - (elapsed() - lastStatus)
+            val event = withTimeoutOrNull(remaining) { events.receiveCatching().getOrNull() } ?: break
+            if (event is EngineEvent.Status) {
+                lastStatus = elapsed()
+                if (startedAt == null) startedAt = lastStatus
+            }
+            publish(event)
+        }
+        return startedAt
     }
 
     private companion object {

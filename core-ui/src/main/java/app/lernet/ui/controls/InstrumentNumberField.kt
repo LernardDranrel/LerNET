@@ -33,46 +33,16 @@ fun InstrumentNumberField(
     label: String,
     value: String,
     set: (String) -> Unit,
-    range: IntRange,
+    format: NumberFormatSpec,
     modifier: Modifier = Modifier,
-    unit: String = "",
-    error: String? = null,
-    hint: String? = null,
-    initial: Int = range.first,
-    trailingKeys: Boolean = false,
-    blankUsesDefault: Boolean = false,
-    blankIsUnknown: Boolean = false,
-    emptyPrompt: String? = null,
-    enabled: Boolean = true,
-    onCommit: ((String) -> Unit)? = null
+    presentation: NumberPresentation = NumberPresentation(),
+    onCommit: ((String) -> Unit)? = null,
 ) {
-    val number = value.toIntOrNull()
-    val bounded = (number ?: initial).coerceIn(range)
-    val valid = number != null && number in range
-    val inherited = (blankUsesDefault || blankIsUnknown) && value.isEmpty()
-    val prompt = emptyPrompt?.takeIf { value.isEmpty() && onCommit == null && !inherited }
-    val feedback = error ?: if (valid || inherited || prompt != null) null else "Введите число от " + range.first + " до " + range.last
-    val fraction = (bounded.toLong() - range.first).toFloat() / (range.last.toLong() - range.first).coerceAtLeast(1L)
+    val draft = NumberDraft(value, format, presentation, commitOnEdit = onCommit != null)
     fun step(direction: Int) {
-        if (!enabled) return
-        val next = if (!valid && (!inherited || blankIsUnknown)) {
-            bounded
-        } else {
-            (bounded.toLong() + direction).coerceIn(range.first.toLong(), range.last.toLong()).toInt()
-        }
-        val raw = next.toString()
-        if (raw == value) return
+        val raw = draft.step(direction) ?: return
         set(raw)
         onCommit?.invoke(raw)
-    }
-    val focus = if (onCommit == null) {
-        Modifier
-    } else {
-        var editing by remember { mutableStateOf(false) }
-        Modifier.onFocusChanged { state ->
-            if (enabled && editing && !state.isFocused && feedback == null) onCommit(value)
-            editing = state.isFocused
-        }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = LightGuide.muted)
@@ -81,76 +51,93 @@ fun InstrumentNumberField(
                 InstrumentIconKey(
                     { step(-1) },
                     Modifier.semantics { contentDescription = "Уменьшить — $label" },
-                    enabled = enabled && (number == null || number > range.first)
+                    enabled = draft.canDecrease
                 ) {
                     KeyIcon(KeyGlyph.Remove)
                 }
             }
-            if (!trailingKeys) decrease()
-            InstrumentField(
-                value, { next ->
-                    // Keep an extra digit visible and invalid. Pasting 100000 must not silently leave a valid 10000.
-                    val entered = next.trim()
-                    if (entered.length <= 16 && entered.all { it in '0'..'9' }) set(entered)
-                },
-                Modifier.weight(1f).then(focus).onPreviewKeyEvent { key ->
-                    if (!enabled || key.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (key.key) {
-                        Key.DirectionUp -> if (number == null || number < range.last) step(1)
-                        Key.DirectionDown -> if (number == null || number > range.first) step(-1)
-                        else -> return@onPreviewKeyEvent false
-                    }
-                    true
-                }.semantics {
-                    contentDescription = label
-                    stateDescription = if (inherited && blankIsUnknown) {
-                        "Неизвестно"
-                    } else if (inherited) {
-                        "По умолчанию " + initial
-                    } else {
-                        "От " + range.first + " до " + range.last + if (unit.isBlank()) "" else " " + unit
-                    }
-                },
-                singleLine = true, enabled = enabled,
-                placeholder = if (blankIsUnknown) {
-                    ({ Text("Неизвестно") })
-                } else if (blankUsesDefault) {
-                    (
-                        { Text(initial.toString()) }
-                        )
-                } else {
-                    null
-                },
-                suffix = if (unit.isEmpty()) {
-                    null
-                } else {
-                    { Text(unit) }
-                },
-                isError = feedback != null,
-                validationMessage = feedback, fraction = fraction.takeIf { valid },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = if (onCommit == null) ImeAction.Default else ImeAction.Done
-                ),
-                keyboardActions = if (onCommit == null) {
-                    KeyboardActions.Default
-                } else {
-                    KeyboardActions(onDone = {
-                        if (enabled && feedback == null) onCommit(value)
-                    })
-                }
-            )
-            if (trailingKeys) decrease()
+            if (!presentation.trailingKeys) decrease()
+            NumberEditor(label, draft, set, onCommit, ::step, Modifier.weight(1f))
+            if (presentation.trailingKeys) decrease()
             InstrumentIconKey(
                 { step(1) },
                 Modifier.semantics { contentDescription = "Увеличить — $label" },
-                enabled = enabled && (number == null || number < range.last)
+                enabled = draft.canIncrease
             ) {
                 KeyIcon(KeyGlyph.Add)
             }
         }
-        (feedback ?: prompt ?: hint)?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = if (feedback == null) LightGuide.muted else LightGuide.problem)
+        draft.caption?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = if (draft.error == null) LightGuide.muted else LightGuide.problem)
         }
     }
 }
+
+@Composable
+private fun NumberEditor(
+    label: String,
+    draft: NumberDraft,
+    set: (String) -> Unit,
+    onCommit: ((String) -> Unit)?,
+    step: (Int) -> Unit,
+    modifier: Modifier,
+) {
+    val value = draft.value
+    val enabled = draft.presentation.enabled
+    val feedback = draft.error
+    val focus = rememberNumberFocus(draft, onCommit)
+    InstrumentField(
+        value,
+        { next ->
+            // Keep an extra digit visible and invalid. Pasting 100000 must not silently leave a valid 10000.
+            val entered = next.trim()
+            if (entered.length <= 16 && entered.all { it in '0'..'9' }) set(entered)
+        },
+        modifier.then(focus).numberKeys(draft, step).semantics {
+            contentDescription = label
+            stateDescription = draft.description
+        },
+        input = FieldInput(
+            enabled = enabled,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number,
+                imeAction = if (onCommit == null) ImeAction.Default else ImeAction.Done
+            ),
+            keyboardActions = if (onCommit == null) {
+                KeyboardActions.Default
+            } else {
+                KeyboardActions(onDone = {
+                    if (enabled && feedback == null) onCommit(value)
+                })
+            },
+            singleLine = true,
+        ),
+        content = FieldContent(
+            placeholder = draft.placeholder?.let { label -> { Text(label) } },
+            suffix = draft.format.unit.takeIf { it.isNotEmpty() }?.let { unit -> { Text(unit) } },
+        ),
+        feedback = FieldFeedback(isError = feedback != null, validationMessage = feedback),
+        well = FieldWell(fraction = draft.fraction),
+    )
+}
+
+@Composable
+private fun rememberNumberFocus(draft: NumberDraft, onCommit: ((String) -> Unit)?): Modifier {
+    if (onCommit == null) return Modifier
+    var editing by remember { mutableStateOf(false) }
+    return Modifier.onFocusChanged { state ->
+        if (draft.presentation.enabled && editing && !state.isFocused && draft.error == null) onCommit(draft.value)
+        editing = state.isFocused
+    }
+}
+
+private fun Modifier.numberKeys(draft: NumberDraft, step: (Int) -> Unit) =
+    onPreviewKeyEvent { key ->
+        if (!draft.presentation.enabled || key.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (key.key) {
+            Key.DirectionUp -> if (draft.canIncrease) step(1)
+            Key.DirectionDown -> if (draft.canDecrease) step(-1)
+            else -> return@onPreviewKeyEvent false
+        }
+        true
+    }

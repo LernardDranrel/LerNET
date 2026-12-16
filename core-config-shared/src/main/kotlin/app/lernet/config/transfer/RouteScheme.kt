@@ -38,61 +38,69 @@ data class RouteScheme(
     private fun validate() {
         schemeCheck(format == FORMAT && version == 1, SchemeIssue.VERSION)
         schemeCheck(title.isNotBlank() && (rules != null) != (tree != null), SchemeIssue.CONTENT)
-        if (rules != null) {
-            val ids = rules.mapTo(hashSetOf()) { it.id }
-            schemeCheck(channels.isEmpty(), SchemeIssue.CONTENT)
-            schemeCheck(
-                layout.all { (key, point) ->
-                    point.isValid() && (TransferBoard.ruleId(key)?.let(ids::contains) != false)
-                },
-                SchemeIssue.LAYOUT
-            )
-            try {
-                TransferCodec.validate(
-                    TransferBundle(
-                        scope = "group",
-                        groups = listOf(TransferGroup("scheme", title, emptyList())), profiles = emptyList(), rules = rules
-                    )
+        if (rules != null) validateVpn(rules) else validateExpert(requireNotNull(tree))
+    }
+
+    private fun validateVpn(rules: List<TransferRule>) {
+        val ids = rules.mapTo(hashSetOf()) { it.id }
+        schemeCheck(channels.isEmpty(), SchemeIssue.CONTENT)
+        schemeCheck(
+            layout.all { (key, point) ->
+                point.isValid() && (TransferBoard.ruleId(key)?.let(ids::contains) != false)
+            },
+            SchemeIssue.LAYOUT
+        )
+        try {
+            TransferCodec.validate(
+                TransferBundle(
+                    scope = "group",
+                    groups = listOf(TransferGroup("scheme", title, emptyList())), profiles = emptyList(), rules = rules
                 )
-            } catch (_: IllegalArgumentException) {
-                throw InvalidScheme(SchemeIssue.RULES)
-            }
-        } else {
-            val source = requireNotNull(tree)
-            schemeCheck(layout.isEmpty(), SchemeIssue.CONTENT)
-            schemeCheck(source.nodes.size <= 10_000 && channels.size <= 10_000, SchemeIssue.ELEMENTS)
-            val ids = source.nodes.associateBy { it.id }
-            schemeCheck(
-                source.nodes.size == ids.size &&
-                    source.nodes.all { node ->
-                        if (node.id.isBlank()) return@all false
-                        var id = node.parentId
-                        var depth = 1
-                        while (id != null) {
-                            if (++depth > RouteTree.MAX_DEPTH) return@all false
-                            val parent = ids[id] ?: return@all false
-                            id = parent.parentId
-                        }
-                        true
-                    },
-                SchemeIssue.RULES
             )
-            val owned = channels.mapTo(hashSetOf()) { it.id }
-            fun available(target: PolicyTarget) = target !is PolicyTarget.Channel || target.id in owned
-            schemeCheck(
-                owned.size == channels.size &&
-                    available(source.defaultTarget) &&
-                    channels.all { it.id.isNotBlank() && it.name.isNotBlank() && it.owner == source.scope && available(it.target) } &&
-                    source.nodes.all { available(it.target) },
-                SchemeIssue.CHANNEL
-            )
-            val validKeys = buildSet {
-                add(PolicyCanvasKeys.ROOT)
-                owned.mapTo(this, PolicyCanvasKeys::channel)
-                ids.keys.mapTo(this, PolicyCanvasKeys::node)
-            }
-            schemeCheck(source.positions.all { (key, point) -> point.isValid() && key in validKeys }, SchemeIssue.LAYOUT)
+        } catch (_: IllegalArgumentException) {
+            throw InvalidScheme(SchemeIssue.RULES)
         }
+    }
+
+    private fun validateExpert(source: PolicyTree) {
+        schemeCheck(layout.isEmpty(), SchemeIssue.CONTENT)
+        schemeCheck(source.nodes.size <= 10_000 && channels.size <= 10_000, SchemeIssue.ELEMENTS)
+        val ids = source.nodes.associateBy { it.id }
+        schemeCheck(
+            source.nodes.size == ids.size &&
+                source.nodes.all { node ->
+                    if (node.id.isBlank()) return@all false
+                    var id = node.parentId
+                    var depth = 1
+                    while (id != null) {
+                        if (++depth > RouteTree.MAX_DEPTH) return@all false
+                        val parent = ids[id] ?: return@all false
+                        id = parent.parentId
+                    }
+                    true
+                },
+            SchemeIssue.RULES
+        )
+        val owned = validateChannels(source)
+        val validKeys = buildSet {
+            add(PolicyCanvasKeys.ROOT)
+            owned.mapTo(this, PolicyCanvasKeys::channel)
+            ids.keys.mapTo(this, PolicyCanvasKeys::node)
+        }
+        schemeCheck(source.positions.all { (key, point) -> point.isValid() && key in validKeys }, SchemeIssue.LAYOUT)
+    }
+
+    private fun validateChannels(source: PolicyTree): Set<String> {
+        val owned = channels.mapTo(hashSetOf()) { it.id }
+        fun available(target: PolicyTarget) = target !is PolicyTarget.Channel || target.id in owned
+        schemeCheck(
+            owned.size == channels.size &&
+                available(source.defaultTarget) &&
+                channels.all { it.id.isNotBlank() && it.name.isNotBlank() && it.owner == source.scope && available(it.target) } &&
+                source.nodes.all { available(it.target) },
+            SchemeIssue.CHANNEL
+        )
+        return owned
     }
 
     fun forVpnOwner(owner: String): Pair<List<TransferRule>, Map<String, PolicyCanvasPoint>> {
@@ -117,42 +125,17 @@ data class RouteScheme(
         val source = tree ?: throw InvalidScheme(SchemeIssue.EXPERT)
         validate()
         val ids = source.nodes.associate { it.id to UUID.randomUUID().toString() }
-        val foreign = policy.channels.filterNot { it.owner == scope }.mapTo(hashSetOf()) { it.id }
-        val channelIds = channels.associate { channel ->
-            val id = if (scope == source.scope) {
-                channel.id
-            } else {
-                UUID.nameUUIDFromBytes(
-                    json.encodeToString(listOf(json.encodeToString(scope), channel.id)).toByteArray()
-                ).toString()
-            }
-            schemeCheck(id !in foreign, SchemeIssue.CHANNEL)
-            channel.id to id
-        }
-        fun scoped(reference: PolicyScope?) = if (reference == source.scope) scope else reference
-        fun target(old: PolicyTarget): PolicyTarget = when (old) {
-            is PolicyTarget.Channel -> old.copy(id = channelIds.getValue(old.id))
-            is PolicyTarget.Folder ->
-                old.copy(
-                    id = if (source.scope == PolicyScope.Folder(old.id) && scope is PolicyScope.Folder) scope.id else old.id,
-                    routeScope = scoped(old.routeScope)
-                )
-            is PolicyTarget.Profile ->
-                old.copy(
-                    id = if (source.scope == PolicyScope.Profile(old.id) && scope is PolicyScope.Profile) scope.id else old.id,
-                    routeScope = scoped(old.routeScope)
-                )
-            else -> old
-        }
+        val channelIds = remapChannels(policy, source.scope, scope)
+        val mapping = TargetMapping(source.scope, scope, channelIds)
         val tree = source.copy(
-            scope = scope, defaultTarget = target(source.defaultTarget),
+            scope = scope, defaultTarget = mapping.target(source.defaultTarget),
             nodes = source.nodes.map {
                 it.copy(
                     id = ids.getValue(it.id),
                     parentId = it.parentId?.let { parent ->
                         requireNotNull(ids[parent]) { "У правила отсутствует родитель" }
                     },
-                    target = target(it.target)
+                    target = mapping.target(it.target)
                 )
             },
             positions = source.positions.mapKeys { (key, _) ->
@@ -169,9 +152,53 @@ data class RouteScheme(
             device = if (scope == PolicyScope.Device) tree else policy.device,
             trees = if (scope == PolicyScope.Device) policy.trees else policy.trees.filterNot { it.scope == scope } + tree,
             channels = policy.channels.filterNot { it.owner == scope } + channels.map {
-                it.copy(id = channelIds.getValue(it.id), owner = scope, target = target(it.target))
+                it.copy(id = channelIds.getValue(it.id), owner = scope, target = mapping.target(it.target))
             }
         )
+        validatePolicy(next, inventory, tree)
+        return next
+    }
+
+    private class TargetMapping(
+        private val from: PolicyScope,
+        private val scope: PolicyScope,
+        private val channelIds: Map<String, String>,
+    ) {
+        private fun scoped(reference: PolicyScope?) = if (reference == from) scope else reference
+
+        fun target(old: PolicyTarget): PolicyTarget = when (old) {
+            is PolicyTarget.Channel -> old.copy(id = channelIds.getValue(old.id))
+            is PolicyTarget.Folder ->
+                old.copy(
+                    id = if (from == PolicyScope.Folder(old.id) && scope is PolicyScope.Folder) scope.id else old.id,
+                    routeScope = scoped(old.routeScope)
+                )
+            is PolicyTarget.Profile ->
+                old.copy(
+                    id = if (from == PolicyScope.Profile(old.id) && scope is PolicyScope.Profile) scope.id else old.id,
+                    routeScope = scoped(old.routeScope)
+                )
+            PolicyTarget.Direct, PolicyTarget.Block, PolicyTarget.CurrentExit -> old
+        }
+    }
+
+    private fun remapChannels(policy: NetworkPolicy, from: PolicyScope, scope: PolicyScope): Map<String, String> {
+        val foreign = policy.channels.filterNot { it.owner == scope }.mapTo(hashSetOf()) { it.id }
+        return channels.associate { channel ->
+            val id = if (scope == from) {
+                channel.id
+            } else {
+                UUID.nameUUIDFromBytes(
+                    json.encodeToString(listOf(json.encodeToString(scope), channel.id)).toByteArray()
+                ).toString()
+            }
+            schemeCheck(id !in foreign, SchemeIssue.CHANNEL)
+            channel.id to id
+        }
+    }
+
+    private fun validatePolicy(next: NetworkPolicy, inventory: PolicyInventory, tree: PolicyTree) {
+        val scope = tree.scope
         val errors = PolicyValidator.validate(next, inventory)
         errors.firstOrNull()?.let { error ->
             throw InvalidScheme(
@@ -190,7 +217,6 @@ data class RouteScheme(
                 }
             )
         }
-        return next
     }
 
     companion object {

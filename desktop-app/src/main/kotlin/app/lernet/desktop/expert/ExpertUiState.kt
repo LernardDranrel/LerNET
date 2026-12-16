@@ -290,22 +290,25 @@ internal data class GuardEvidence(
 data class ExpertEditReceipt(val requestId: String, val failure: String?)
 
 sealed interface ExpertIntent {
+    sealed interface Editor : ExpertIntent
+    sealed interface SystemGuard : ExpertIntent
+
     data class EditPolicy(
         val policy: NetworkPolicy,
         val base: NetworkPolicy,
         val templateId: String,
         val requestId: String? = null,
-    ) : ExpertIntent
+    ) : Editor
     data class UpdateLayout(
         val scope: PolicyScope,
         val points: Map<String, PolicyCanvasPoint> = emptyMap(),
         val clear: Boolean = false,
-    ) : ExpertIntent
-    data class SelectScope(val scope: PolicyScope) : ExpertIntent
-    data object SaveDraft : ExpertIntent
-    data object DiscardDraft : ExpertIntent
-    data object RestoreAppliedToDraft : ExpertIntent
-    data object ApplySaved : ExpertIntent
+    ) : Editor
+    data class SelectScope(val scope: PolicyScope) : Editor
+    data object SaveDraft : Editor
+    data object DiscardDraft : Editor
+    data object RestoreAppliedToDraft : Editor
+    data object ApplySaved : Editor
     data object Start : ExpertIntent
     data object Stop : ExpertIntent
     data object Refresh : ExpertIntent
@@ -313,10 +316,10 @@ sealed interface ExpertIntent {
     data object OpenNetworkObservation : ExpertIntent
     data object Import : ExpertIntent
     data object Export : ExpertIntent
-    data object InspectSystemGuard : ExpertIntent
-    data object EnableSystemGuard : ExpertIntent
-    data object DisableSystemGuard : ExpertIntent
-    data object RecoverSystemGuard : ExpertIntent
+    data object InspectSystemGuard : SystemGuard
+    data object EnableSystemGuard : SystemGuard
+    data object DisableSystemGuard : SystemGuard
+    data object RecoverSystemGuard : SystemGuard
     data object RefreshInterfaces : ExpertIntent
     data class SaveExternalExit(
         val profileId: String?,

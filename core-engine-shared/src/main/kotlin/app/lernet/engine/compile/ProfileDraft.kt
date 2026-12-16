@@ -4,6 +4,7 @@ import app.lernet.config.model.DnsPolicy
 import app.lernet.config.model.ProfileExtensions
 import app.lernet.config.model.ServerCertificate
 import app.lernet.engine.RunMode
+import app.lernet.engine.compile.OutboundPatch.FingerprintEdit
 import app.lernet.routing.policy.PolicyDestinationAddress
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -57,21 +58,14 @@ class ProfileEditSource(
     }
 
     internal fun patch(edit: ProfileDraft): String {
-        val keepTransport = edit.server == owned.server &&
-            edit.port == owned.port &&
-            edit.sni == owned.sni &&
-            edit.path == owned.path &&
-            edit.mode == owned.mode &&
-            edit.fingerprint == owned.fingerprint &&
-            edit.utlsDisabled == owned.utlsDisabled
+        val keepTransport = edit.matchesTransport(owned)
         val raw = if (keepTransport) {
             outboundJson
         } else {
             OutboundPatch.write(
                 outboundJson, edit.server, edit.port.toInt(),
                 edit.sni, edit.path, edit.mode,
-                edit.fingerprint.takeUnless { it == owned.fingerprint && edit.utlsDisabled == owned.utlsDisabled },
-                disableUtls = edit.utlsDisabled && !owned.utlsDisabled
+                fingerprint = edit.fingerprintEdit(owned),
             )
         }
         return if (edit.certificate == owned.certificate) raw else OutboundPatch.changeCertificate(raw, edit.certificate)
@@ -119,13 +113,26 @@ data class ProfileDraft(
 ) {
     override fun toString() = "ProfileDraft(…)"
 
-    fun issue(owned: OwnedOutbound): ProfilePart? {
-        if (name.isBlank() || name.any(Char::isISOControl)) return ProfilePart.NAME
-        if (modeOverride != null && RunMode.entries.none { it.name == modeOverride }) return ProfilePart.RUN_MODE
-        exitIssue(owned)?.let { return it }
-        if (dnsPolicy == DnsPolicy.PROFILE && !DnsDraft.validAll(dnsRows)) return ProfilePart.DNS
-        if (runCatching { ProfileExtensions.parse(extensions) }.isFailure) return ProfilePart.EXTENSIONS
-        return null
+    fun issue(owned: OwnedOutbound): ProfilePart? = when {
+        name.isBlank() || name.any(Char::isISOControl) -> ProfilePart.NAME
+        modeOverride != null && RunMode.entries.none { it.name == modeOverride } -> ProfilePart.RUN_MODE
+        else -> exitIssue(owned) ?: settingsIssue()
+    }
+
+    private fun settingsIssue(): ProfilePart? = when {
+        dnsPolicy == DnsPolicy.PROFILE && !DnsDraft.validAll(dnsRows) -> ProfilePart.DNS
+        runCatching { ProfileExtensions.parse(extensions) }.isFailure -> ProfilePart.EXTENSIONS
+        else -> null
+    }
+
+    internal fun matchesTransport(owned: OwnedOutbound): Boolean =
+        server == owned.server && port == owned.port && sni == owned.sni &&
+            path == owned.path && mode == owned.mode && fingerprintEdit(owned) == FingerprintEdit.Unchanged
+
+    internal fun fingerprintEdit(owned: OwnedOutbound): FingerprintEdit = when {
+        utlsDisabled && !owned.utlsDisabled -> FingerprintEdit.Disable
+        fingerprint == owned.fingerprint && utlsDisabled == owned.utlsDisabled -> FingerprintEdit.Unchanged
+        else -> FingerprintEdit.Use(fingerprint)
     }
 
     internal fun exitIssue(owned: OwnedOutbound): ProfilePart? = when {
@@ -133,10 +140,16 @@ data class ProfileDraft(
         port.isEmpty() || port.any { it !in '0'..'9' } || port.toIntOrNull() !in 1..65535 -> ProfilePart.PORT
         owned.hasTls && !validTlsName(sni) -> ProfilePart.SNI
         !owned.accepts(certificate) -> ProfilePart.CERTIFICATE
-        utlsDisabled != owned.utlsDisabled && (!owned.supportsFingerprint || utlsDisabled && !owned.canDisableUtls) ->
-            ProfilePart.FINGERPRINT
-        fingerprint != owned.fingerprint && (!owned.supportsFingerprint || utlsDisabled) -> ProfilePart.FINGERPRINT
-        owned.supportsFingerprint && fingerprint != owned.fingerprint && fingerprint !in TlsHandshake.CHOICES -> ProfilePart.FINGERPRINT
+        !acceptsFingerprint(owned) -> ProfilePart.FINGERPRINT
+        else -> transportIssue(owned)
+    }
+
+    private fun acceptsFingerprint(owned: OwnedOutbound): Boolean {
+        if (utlsDisabled != owned.utlsDisabled && (!owned.supportsFingerprint || utlsDisabled && !owned.canDisableUtls)) return false
+        return fingerprint == owned.fingerprint || owned.supportsFingerprint && !utlsDisabled && fingerprint in TlsHandshake.CHOICES
+    }
+
+    private fun transportIssue(owned: OwnedOutbound): ProfilePart? = when {
         owned.transportField == TransportField.PATH && !validPath(path) -> ProfilePart.PATH
         owned.transportField == TransportField.SERVICE && path.any { it.isISOControl() || it.isWhitespace() } -> ProfilePart.SERVICE
         owned.transportType in setOf("xhttp", "splithttp") && mode !in XhttpMode.choices(owned.mode) -> ProfilePart.MODE
@@ -146,6 +159,12 @@ data class ProfileDraft(
     fun changesFrom(base: ProfileDraft, owned: OwnedOutbound): Set<ProfilePart> = buildSet {
         if (name != base.name) add(ProfilePart.NAME)
         if (modeOverride != base.modeOverride) add(ProfilePart.RUN_MODE)
+        addAll(exitChanges(base, owned))
+        if (dnsPolicy != base.dnsPolicy || dnsPolicy == DnsPolicy.PROFILE && dnsRows != base.dnsRows) add(ProfilePart.DNS)
+        if (extensions != base.extensions) add(ProfilePart.EXTENSIONS)
+    }
+
+    private fun exitChanges(base: ProfileDraft, owned: OwnedOutbound): Set<ProfilePart> = buildSet {
         if (server != base.server) add(ProfilePart.SERVER)
         if (port != base.port) add(ProfilePart.PORT)
         if (sni != base.sni) add(ProfilePart.SNI)
@@ -153,8 +172,6 @@ data class ProfileDraft(
         if (mode != base.mode) add(ProfilePart.MODE)
         if (fingerprint != base.fingerprint || utlsDisabled != base.utlsDisabled) add(ProfilePart.FINGERPRINT)
         if (certificate != base.certificate) add(ProfilePart.CERTIFICATE)
-        if (dnsPolicy != base.dnsPolicy || dnsPolicy == DnsPolicy.PROFILE && dnsRows != base.dnsRows) add(ProfilePart.DNS)
-        if (extensions != base.extensions) add(ProfilePart.EXTENSIONS)
     }
 
     fun restore(part: ProfilePart, base: ProfileDraft): ProfileDraft = when (part) {

@@ -1,5 +1,8 @@
 package app.lernet.desktop.protection
 
+import app.lernet.desktop.win32.Advapi32
+import app.lernet.desktop.win32.Kernel32
+import app.lernet.desktop.win32.WindowsGrants
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
@@ -8,7 +11,6 @@ import com.sun.jna.platform.win32.KnownFolders
 import com.sun.jna.platform.win32.Shell32Util
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
-import com.sun.jna.win32.StdCallLibrary
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -22,8 +24,8 @@ object WindowsProtectionService : ProtectionGuardian {
     private const val CORE_FILE_NAME = "lernet-core.exe"
     private val CORE_DEPENDENCIES = listOf("wintun.dll", "libcronet.dll")
     private const val SERVICE_ACCESS = 0xF01FF
-    private val api: ServiceApi by lazy { Native.load("advapi32", ServiceApi::class.java) }
-    private val kernel: ServiceKernel by lazy { Native.load("kernel32", ServiceKernel::class.java) }
+    private val api: Advapi32 get() = Advapi32.INSTANCE
+    private val kernel: Kernel32 get() = Kernel32.INSTANCE
 
     private fun installRoot(): Path = Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_ProgramFilesX64), "LerNETProtection")
 
@@ -227,57 +229,72 @@ object WindowsProtectionService : ProtectionGuardian {
         val executable = protectArtifact(bytes, FILE_NAME)
         val binary = "\"$executable\""
         manager(3).use { manager ->
-            var service = api.OpenServiceW(manager.value, WString(ProtectionPlan.SERVICE_NAME), SERVICE_ACCESS)
-            if (service == null) {
-                check(Native.getLastError() == 1060) { "Не удалось проверить службу защиты (${Native.getLastError()})" }
-                val dependencies = Memory(10).also {
-                    it.clear()
-                    it.setWideString(0, "BFE\u0000")
-                }
-                service = api.CreateServiceW(
-                    manager.value, WString(ProtectionPlan.SERVICE_NAME), WString("LerNET — защита сети"),
-                    SERVICE_ACCESS, 0x10, 2, 1, WString(binary), null, null, dependencies, null, null
-                )
-                check(service != null) { "Не удалось установить службу LerNET (${Native.getLastError()})" }
-            }
-            ServiceHandle(checkNotNull(service)).use { owned ->
-                val existing = configuration(owned.value)
-                check(
-                    ServiceBinaryPolicy.isOwned(existing.binaryPath, root.toString()) &&
-                        existing.serviceType == 0x10 &&
-                        existing.account.equals("LocalSystem", true)
-                ) {
-                    "Служба с этим именем имеет другой путь или владельца; она не изменена"
-                }
-                // A new content-addressed binary applies on the next service start. Updating never clears filters.
-                check(api.ChangeServiceConfigW(owned.value, -1, 2, -1, WString(binary), null, null, null, null, null, null) != 0) {
-                    "Не удалось включить автоматический запуск службы LerNET (${Native.getLastError()})"
-                }
-                val current = Memory(36)
-                check(api.QueryServiceStatusEx(owned.value, 0, current, 36, IntByReference()) != 0)
-                if (current.getInt(4) == 4 && runningImage(current.getInt(28))?.equals(executable.toString(), true) != true) {
-                    check(api.ControlService(owned.value, 1, Memory(28)) != 0) { "Не удалось остановить старую службу защиты" }
-                    val stopDeadline = System.nanoTime() + 30_000_000_000L
-                    while (true) {
-                        check(api.QueryServiceStatusEx(owned.value, 0, current, 36, IntByReference()) != 0)
-                        if (current.getInt(4) == 1) break
-                        check(System.nanoTime() < stopDeadline) { "Старая служба защиты не остановилась; запрет сохранён" }
-                        Thread.sleep(100)
-                    }
-                }
-                val started = api.StartServiceW(owned.value, 0, null)
-                check(started != 0 || Native.getLastError() == 1056) { "Не удалось запустить службу защиты (${Native.getLastError()})" }
-                val deadline = System.nanoTime() + 10_000_000_000L
-                while (true) {
-                    val status = Memory(36)
-                    check(api.QueryServiceStatusEx(owned.value, 0, status, 36, IntByReference()) != 0)
-                    if (status.getInt(4) == 4) break
-                    check(status.getInt(4) != 1 && System.nanoTime() < deadline) { "Служба защиты LerNET не перешла в рабочее состояние" }
-                    Thread.sleep(100)
-                }
+            openOrInstall(manager.value, binary).use { owned ->
+                updateOwnedService(owned.value, root, binary)
+                stopObsoleteImage(owned.value, executable)
+                startAndWait(owned.value)
             }
         }
         check(isReady()) { "Автоматическая служба защиты Windows не подтверждена" }
+    }
+
+    private fun openOrInstall(manager: Pointer, binary: String): ServiceHandle {
+        val existing = api.OpenServiceW(manager, WString(ProtectionPlan.SERVICE_NAME), SERVICE_ACCESS)
+        if (existing != null) return ServiceHandle(existing)
+        check(Native.getLastError() == 1060) { "Не удалось проверить службу защиты (${Native.getLastError()})" }
+        val dependencies = Memory(10).also {
+            it.clear()
+            it.setWideString(0, "BFE\u0000")
+        }
+        val service = api.CreateServiceW(
+            manager, WString(ProtectionPlan.SERVICE_NAME), WString("LerNET — защита сети"),
+            SERVICE_ACCESS, 0x10, 2, 1, WString(binary), null, null, dependencies, null, null
+        )
+        check(service != null) { "Не удалось установить службу LerNET (${Native.getLastError()})" }
+        return ServiceHandle(service)
+    }
+
+    private fun updateOwnedService(service: Pointer, root: Path, binary: String) {
+        val existing = configuration(service)
+        check(
+            ServiceBinaryPolicy.isOwned(existing.binaryPath, root.toString()) &&
+                existing.serviceType == 0x10 &&
+                existing.account.equals("LocalSystem", true)
+        ) {
+            "Служба с этим именем имеет другой путь или владельца; она не изменена"
+        }
+        // A new content-addressed binary applies on the next service start. Updating never clears filters.
+        check(api.ChangeServiceConfigW(service, -1, 2, -1, WString(binary), null, null, null, null, null, null) != 0) {
+            "Не удалось включить автоматический запуск службы LerNET (${Native.getLastError()})"
+        }
+    }
+
+    private fun stopObsoleteImage(service: Pointer, executable: Path) {
+        val current = Memory(36)
+        check(api.QueryServiceStatusEx(service, 0, current, 36, IntByReference()) != 0)
+        if (current.getInt(4) == 4 && runningImage(current.getInt(28))?.equals(executable.toString(), true) != true) {
+            check(api.ControlService(service, 1, Memory(28)) != 0) { "Не удалось остановить старую службу защиты" }
+            val stopDeadline = System.nanoTime() + 30_000_000_000L
+            while (true) {
+                check(api.QueryServiceStatusEx(service, 0, current, 36, IntByReference()) != 0)
+                if (current.getInt(4) == 1) break
+                check(System.nanoTime() < stopDeadline) { "Старая служба защиты не остановилась; запрет сохранён" }
+                Thread.sleep(100)
+            }
+        }
+    }
+
+    private fun startAndWait(service: Pointer) {
+        val started = api.StartServiceW(service, 0, null)
+        check(started != 0 || Native.getLastError() == 1056) { "Не удалось запустить службу защиты (${Native.getLastError()})" }
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (true) {
+            val status = Memory(36)
+            check(api.QueryServiceStatusEx(service, 0, status, 36, IntByReference()) != 0)
+            if (status.getInt(4) == 4) break
+            check(status.getInt(4) != 1 && System.nanoTime() < deadline) { "Служба защиты LerNET не перешла в рабочее состояние" }
+            Thread.sleep(100)
+        }
     }
 
     private fun protectArtifact(bytes: ByteArray, fileName: String, directoryDigest: String? = null): Path {
@@ -429,68 +446,6 @@ object WindowsProtectionService : ProtectionGuardian {
             check(api.CloseServiceHandle(value) != 0) { "Не удалось закрыть дескриптор службы" }
         }
     }
-
-    internal interface ServiceApi : StdCallLibrary {
-        fun OpenSCManagerW(machine: Pointer?, database: Pointer?, access: Int): Pointer?
-        fun OpenServiceW(manager: Pointer, name: WString, access: Int): Pointer?
-        fun CloseServiceHandle(handle: Pointer): Int
-        fun QueryServiceConfigW(service: Pointer, data: Pointer?, size: Int, needed: IntByReference): Int
-        fun ChangeServiceConfigW(
-            service: Pointer,
-            type: Int,
-            start: Int,
-            error: Int,
-            binary: WString?,
-            group: Pointer?,
-            tag: Pointer?,
-            dependencies: Pointer?,
-            account: WString?,
-            password: WString?,
-            display: WString?
-        ): Int
-        fun CreateServiceW(
-            manager: Pointer,
-            name: WString,
-            display: WString,
-            access: Int,
-            type: Int,
-            start: Int,
-            error: Int,
-            binary: WString,
-            group: Pointer?,
-            tag: Pointer?,
-            dependencies: Pointer?,
-            account: WString?,
-            password: WString?
-        ): Pointer?
-        fun StartServiceW(service: Pointer, count: Int, arguments: Pointer?): Int
-        fun QueryServiceStatusEx(service: Pointer, level: Int, status: Pointer, size: Int, needed: IntByReference): Int
-        fun ControlService(service: Pointer, control: Int, status: Pointer): Int
-        fun DeleteService(service: Pointer): Int
-        fun ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            text: WString,
-            revision: Int,
-            descriptor: PointerByReference,
-            size: Pointer?
-        ): Int
-        fun SetFileSecurityW(path: WString, information: Int, descriptor: Pointer): Int
-        fun GetFileSecurityW(path: WString, information: Int, descriptor: Pointer?, size: Int, needed: IntByReference): Int
-        fun ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            descriptor: Pointer,
-            revision: Int,
-            information: Int,
-            text: PointerByReference,
-            length: Pointer?
-        ): Int
-    }
-
-    internal interface ServiceKernel : StdCallLibrary {
-        fun GetFileAttributesW(path: WString): Int
-        fun LocalFree(memory: Pointer): Pointer?
-        fun OpenProcess(access: Int, inherit: Int, pid: Int): Pointer?
-        fun QueryFullProcessImageNameW(process: Pointer, flags: Int, name: Pointer, size: IntByReference): Int
-        fun CloseHandle(handle: Pointer): Int
-    }
 }
 
 internal object ServiceFilePolicy {
@@ -498,27 +453,14 @@ internal object ServiceFilePolicy {
         val owner = Regex("O:(.*?)(?=[GDS]:|$)").find(sddl)?.groupValues?.get(1)
         if (owner !in setOf("BA", "SY", "S-1-5-32-544", "S-1-5-18")) return false
         val dacl = sddl.substringAfter("D:", missingDelimiterValue = "").substringBefore("S:")
-        if (!Regex("P(?:AI|AR){0,2}").matches(dacl.substringBefore('('))) return false
-        val entries = Regex("\\(([^()]*)\\)").findAll(dacl).map { it.groupValues[1].split(';') }.toList()
-        if (entries.size != 3) return false
-        val trustees = mutableSetOf<String>()
-        return entries.all { ace ->
-            if (ace.size != 6 || ace[0] != "A" || ace[1].isNotEmpty() || ace[3].isNotEmpty() || ace[4].isNotEmpty()) return@all false
-            val trustee = when (ace[5]) {
-                "SY", "S-1-5-18" -> "SY"
-                "BA", "S-1-5-32-544" -> "BA"
-                "BU", "S-1-5-32-545" -> "BU"
-                else -> return@all false
-            }
-            if (!trustees.add(trustee)) return@all false
-            if (trustee == "BU") {
-                ace[2] in (if (allowUserExecute) setOf("FRFX", "FXFR", "0x1200a9") else setOf("FR", "0x120089"))
-            } else {
-                ace[2] in setOf("FA", "0x1f01ff")
-            }
-        } &&
-            trustees == setOf("SY", "BA", "BU")
+        val flags = dacl.substringBefore('(')
+        if (!Regex("P(?:AI|AR){0,2}").matches(flags)) return false
+        val rights = WindowsGrants.read(dacl.drop(flags.length), "")
+        val users = if (allowUserExecute) setOf("FRFX", "FXFR", "0x1200a9") else setOf("FR", "0x120089")
+        return rights.size == 3 && rights["SY"] in FULL && rights["BA"] in FULL && rights["BU"] in users
     }
+
+    private val FULL = setOf("FA", "0x1f01ff")
 }
 
 /** An unquoted SCM binary path, extra arguments, another folder or a junction must not be adopted. */

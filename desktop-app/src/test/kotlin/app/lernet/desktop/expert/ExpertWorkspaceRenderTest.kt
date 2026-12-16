@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import app.lernet.desktop.DesktopController
 import app.lernet.desktop.DesktopModeTabs
+import app.lernet.desktop.DesktopSettingActions
 import app.lernet.desktop.DesktopStore
 import app.lernet.desktop.Settings
 import app.lernet.desktop.desktopColors
@@ -40,12 +41,18 @@ class ExpertWorkspaceRenderTest {
                     DesktopExpert(
                         ExpertUiState(NetworkPolicy(), administrator = true, reducedMotion = true),
                         intents::add,
-                        topChrome = { DesktopModeTabs(true, {}, reducedMotion = true) },
-                        appSettings = { area ->
-                            Box(area) {
-                                Settings(controller.state.value.saved, controller, { error("elevation") })
-                            }
-                        },
+                        chrome = DesktopExpertChrome(
+                            appSettings = { area ->
+                                Box(area) {
+                                    Settings(
+                                        controller.state.value.saved,
+                                        controller,
+                                        DesktopSettingActions({ error("elevation") }),
+                                    )
+                                }
+                            },
+                            topChrome = { DesktopModeTabs(true, {}, reducedMotion = true) },
+                        ),
                     )
                 }
             }
@@ -130,7 +137,9 @@ class ExpertWorkspaceRenderTest {
                         DesktopExpert(
                             ExpertUiState(NetworkPolicy(), administrator = true, reducedMotion = true),
                             intents::add,
-                            topChrome = { DesktopModeTabs(true, modes::add, reducedMotion = true) },
+                            chrome = DesktopExpertChrome(
+                                topChrome = { DesktopModeTabs(true, modes::add, reducedMotion = true) },
+                            ),
                         )
                     }
                 }

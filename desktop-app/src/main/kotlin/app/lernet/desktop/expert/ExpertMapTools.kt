@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -98,19 +99,7 @@ internal fun MapSearch(
     val results = remember(search, query) { if (query.isBlank()) emptyList() else search.find(query) }
     var hit by remember(branches, query) { mutableIntStateOf(0) }
     val resultsScroll = rememberLazyListState()
-    LaunchedEffect(results, hit) {
-        if (hit in results.indices) {
-            val viewport = resultsScroll.layoutInfo
-            val row = viewport.visibleItemsInfo.firstOrNull { it.index == hit }
-            if (hit == 0 ||
-                row == null ||
-                row.offset < viewport.viewportStartOffset ||
-                row.offset + row.size > viewport.viewportEndOffset
-            ) {
-                resultsScroll.scrollToItem(hit)
-            }
-        }
-    }
+    FollowSearchHit(resultsScroll, results, hit)
     Box(modifier) {
         InstrumentSearch(
             query, setQuery, "Найти правило", Modifier.fillMaxWidth(),
@@ -149,24 +138,7 @@ internal fun MapSearch(
                         LazyColumn(Modifier.heightIn(max = 270.dp).padding(4.dp), state = resultsScroll) {
                             if (results.isEmpty()) item { Text("Совпадений нет", Modifier.padding(10.dp), color = ExpertColors.muted) }
                             items(results, key = { it.node.id }) { result ->
-                                val node = result.node
-                                Column(
-                                    Modifier.fillMaxWidth().testTag("branch-search-result:" + node.id).clip(RoundedCornerShape(4.dp))
-                                        .background(
-                                            if (results.getOrNull(hit)?.node?.id == node.id) {
-                                                ExpertColors.blue.copy(alpha = .11f)
-                                            } else {
-                                                Color.Transparent
-                                            }
-                                        ).clickable(role = Role.Button) { choose(node) }
-                                        .padding(horizontal = 9.dp, vertical = 7.dp)
-                                ) {
-                                    Text(policyNodeTitle(node), color = ExpertColors.text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    result.value?.let { Text(it, color = ExpertColors.text, fontSize = 13.sp) }
-                                    val path = listOf("Вся схема") + branches.path(node.id).dropLast(1).map(::policyNodeTitle)
-                                    val shown = if (path.size > 5) path.take(2) + "…" + path.takeLast(2) else path
-                                    Text(shown.joinToString(" › "), color = ExpertColors.muted, fontSize = 12.sp)
-                                }
+                                SearchHit(result, results.getOrNull(hit)?.node?.id == result.node.id, branches, choose)
                             }
                         }
                     }
@@ -225,60 +197,54 @@ internal fun RuleInspector(
 
 @Composable
 internal fun BranchRuleInspector(
-    node: PolicyNode?,
-    branches: DesktopRuleBranches,
+    selection: InspectedRule,
     modifier: Modifier,
     dismissal: InspectorDismissal,
-    focusId: String?,
-    go: (String?) -> Unit,
-    status: String?,
-    destination: String,
-    onEdit: () -> Unit,
-    onAdd: (() -> Unit)?,
+    controls: RuleInspectorActions,
     actions: @Composable () -> Unit,
 ) {
-    val children = branches.children[node?.id].orEmpty()
+    val children = selection.branches.children[selection.node?.id].orEmpty()
     RuleInspector(
-        node?.let(::policyNodeTitle) ?: "Весь трафик",
+        selection.node?.let(::policyNodeTitle) ?: "Весь трафик",
         if (children.isNotEmpty()) "Выбранная ветка" else "Выбранное правило", modifier, dismissal.selection
     ) {
-        if (node != null) {
-            val directory = rememberConditionDirectory(node)
+        if (selection.node != null) {
+            val directory = rememberConditionDirectory(selection.node)
             if (directory == null) {
-                InspectorValue("Условие", ExpertPolicyEditing.conditionSummary(node))
+                InspectorValue("Условие", ExpertPolicyEditing.conditionSummary(selection.node))
             } else {
                 InspectorValue("Условие", directory.summary)
-                directory.OpenKey(policyNodeTitle(node), Modifier.fillMaxWidth())
+                directory.OpenKey(policyNodeTitle(selection.node), Modifier.fillMaxWidth())
             }
-            if (children.isEmpty()) InspectorValue("Направить через", destination)
-            status?.let { InspectorValue("Состояние", it) }
+            if (children.isEmpty()) InspectorValue("Направить через", selection.destination)
+            selection.status?.let { InspectorValue("Состояние", it) }
         }
         if (children.isNotEmpty()) InspectorValue("Дочерние правила", children.size.toString())
-        if (node == null) InspectorValue("По умолчанию", destination)
+        if (selection.node == null) InspectorValue("По умолчанию", selection.destination)
         HorizontalDivider(color = ExpertColors.border)
-        if (node != null && children.isNotEmpty() && node.id != focusId) {
+        if (selection.node != null && children.isNotEmpty() && selection.node.id != controls.focusId) {
             MapButton("В фокус", {
-                go(node.id)
+                controls.go(selection.node.id)
                 dismissal.drawer?.invoke()
             }, primary = true, modifier = Modifier.fillMaxWidth())
         }
         MapButton(
-            if (node == null) "Настроить ИНАЧЕ" else "Редактировать",
+            if (selection.node == null) "Настроить ИНАЧЕ" else "Редактировать",
             {
-                onEdit()
+                controls.onEdit()
                 dismissal.drawer?.invoke()
-            }, primary = node != null && children.isEmpty(), modifier = Modifier.fillMaxWidth().testTag("inspector-edit")
+            }, primary = selection.node != null && children.isEmpty(), modifier = Modifier.fillMaxWidth().testTag("inspector-edit")
         )
-        if (onAdd != null) {
+        if (controls.onAdd != null) {
             MapButton("+ Дочернее правило", {
-                onAdd()
+                controls.onAdd()
                 dismissal.drawer?.invoke()
             }, modifier = Modifier.fillMaxWidth())
         }
         actions()
         HorizontalDivider(color = ExpertColors.border)
-        InspectorTrail(branches.path(node?.id)) {
-            go(it)
+        InspectorTrail(selection.branches.path(selection.node?.id)) {
+            controls.go(it)
             dismissal.drawer?.invoke()
         }
     }
@@ -385,3 +351,47 @@ internal fun rememberPolicyOwners(state: ExpertUiState): PolicyOwners =
                 }
         )
     }
+
+@Composable
+private fun SearchHit(
+    result: RuleSearch.Hit,
+    selected: Boolean,
+    branches: DesktopRuleBranches,
+    choose: (PolicyNode) -> Unit,
+) {
+    val node = result.node
+    Column(
+        Modifier.fillMaxWidth().testTag("branch-search-result:" + node.id).clip(RoundedCornerShape(4.dp))
+            .background(
+                if (selected) {
+                    ExpertColors.blue.copy(alpha = .11f)
+                } else {
+                    Color.Transparent
+                }
+            ).clickable(role = Role.Button) { choose(node) }
+            .padding(horizontal = 9.dp, vertical = 7.dp)
+    ) {
+        Text(policyNodeTitle(node), color = ExpertColors.text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        result.value?.let { Text(it, color = ExpertColors.text, fontSize = 13.sp) }
+        val path = listOf("Вся схема") + branches.path(node.id).dropLast(1).map(::policyNodeTitle)
+        val shown = if (path.size > 5) path.take(2) + "…" + path.takeLast(2) else path
+        Text(shown.joinToString(" › "), color = ExpertColors.muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun FollowSearchHit(resultsScroll: LazyListState, results: List<RuleSearch.Hit>, hit: Int) {
+    LaunchedEffect(results, hit) {
+        if (hit in results.indices) {
+            val viewport = resultsScroll.layoutInfo
+            val row = viewport.visibleItemsInfo.firstOrNull { it.index == hit }
+            if (hit == 0 ||
+                row == null ||
+                row.offset < viewport.viewportStartOffset ||
+                row.offset + row.size > viewport.viewportEndOffset
+            ) {
+                resultsScroll.scrollToItem(hit)
+            }
+        }
+    }
+}

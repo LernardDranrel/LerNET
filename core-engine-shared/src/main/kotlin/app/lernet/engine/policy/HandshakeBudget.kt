@@ -24,8 +24,8 @@ data class HandshakeKey(val host: String, val port: Int, val sni: String) {
         }
 
         fun fromOutbound(obj: JsonObject): HandshakeKey? {
-            val server = obj["server"] as? JsonPrimitive ?: return null
-            val host = server.takeIf { it.isString }?.contentOrNull?.trim()?.lowercase().orEmpty()
+            val server = obj["server"] as? JsonPrimitive
+            val host = server?.takeIf { it.isString }?.contentOrNull?.trim()?.lowercase().orEmpty()
             if (host.isEmpty()) return null
             val port = when (val value = obj["server_port"]) {
                 null, JsonNull -> 443

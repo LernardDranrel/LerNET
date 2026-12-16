@@ -62,10 +62,11 @@ class LibraryShelfLayoutTest {
 
     @Test fun expertShelfCanCreateAndImportWithoutMountingAProfile() {
         val called = mutableListOf<String>()
-        val base = DrawerActions(
-            {}, { called += "import" }, {}, {}, {}, {}, { called += it }, {}, {},
-            { called += "inspect-$it" }, {}, {}, { _, _ -> }, {}, { _, _, _ -> }, { _, _ -> }, {},
-            { _, _ -> }, { _, _ -> }, { _, _ -> }, managementOnly = true
+        val base = idleDrawerActions.copy(
+            files = idleDrawerActions.files.copy(onImport = { called += "import" }),
+            profiles = idleDrawerActions.profiles.copy(onConfig = { called += "inspect-$it" }),
+            folders = idleDrawerActions.folders.copy(onCreateGroup = { called += it }),
+            managementOnly = true,
         )
         val p = Profile(
             id = "a", name = "Кассета", createdAtEpochMs = 0, updatedAtEpochMs = 0,
@@ -73,7 +74,14 @@ class LibraryShelfLayoutTest {
             subscriptionUrl = null, lastRefreshEpochMs = null
         )
         ui.mainClock.autoAdvance = false
-        ui.setContent { LerNetTheme { ConfigDrawer(listOf(p), emptyList(), null, emptyMap(), base) } }
+        ui.setContent {
+            LerNetTheme {
+                ConfigDrawer(
+                    DrawerCatalog(listOf(p), groups = emptyList(), activeProfileId = null, probes = emptyMap()),
+                    base,
+                )
+            }
+        }
         fun settle() = ui.mainClock.advanceTimeBy(400)
         settle()
         fun label(id: Int) = ui.activity.getString(id)
@@ -98,10 +106,7 @@ class LibraryShelfLayoutTest {
     @Test fun folderFaceSelectsAndLeadingArrowOnlyExpands() {
         ui.mainClock.autoAdvance = false
         val selected = mutableListOf<String>()
-        val actions = DrawerActions(
-            {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
-            { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, onSelectFolder = { selected += it }
-        )
+        val actions = idleDrawerActions.copy(folders = idleDrawerActions.folders.copy(onSelectFolder = { selected += it }))
         val profile = Profile(
             id = "de", name = "Germany", createdAtEpochMs = 0, updatedAtEpochMs = 0,
             source = ProfileSource.VLESS, selectedOutboundId = "main", outbounds = emptyList(),
@@ -110,14 +115,18 @@ class LibraryShelfLayoutTest {
         ui.setContent {
             LerNetTheme {
                 ConfigDrawer(
-                    listOf(profile),
-                    listOf(
-                        Group(
-                            "work", "Работа",
-                            listOf("de")
-                        )
+                    DrawerCatalog(
+                        listOf(profile),
+                        groups = listOf(
+                            Group(
+                                "work", "Работа",
+                                listOf("de")
+                            )
+                        ),
+                        activeProfileId = null,
+                        probes = emptyMap(),
                     ),
-                    null, emptyMap(), actions
+                    actions,
                 )
             }
         }
@@ -191,17 +200,22 @@ class LibraryShelfLayoutTest {
             selectedOutboundId = "main", outbounds = emptyList(), subscriptionUrl = null, lastRefreshEpochMs = null
         )
         val configs = listOf(profile("de", "Germany"), profile("nl", "Netherlands"), profile("local", "Личный профиль"))
-        val actions = DrawerActions(
-            {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
-            { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }
-        )
+        val actions = idleDrawerActions
         ui.mainClock.autoAdvance = false
         val restoration = StateRestorationTester(ui)
         restoration.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
                 LerNetTheme {
                     Box(Modifier.fillMaxSize().instrumentDesk()) {
-                        ConfigDrawer(configs, emptyList(), "de", mapOf("de" to ProfileProbe(tcpMs = 48, reachable = true)), actions)
+                        ConfigDrawer(
+                            DrawerCatalog(
+                                configs,
+                                groups = emptyList(),
+                                activeProfileId = "de",
+                                probes = mapOf("de" to ProfileProbe(tcpMs = 48, reachable = true)),
+                            ),
+                            actions,
+                        )
                     }
                 }
             }

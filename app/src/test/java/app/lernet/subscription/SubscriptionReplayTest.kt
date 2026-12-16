@@ -57,7 +57,7 @@ class SubscriptionReplayTest {
         } catch (_: SubscriptionInUse) {
             false
         }
-        override suspend fun configs() = repo.subscribedConfigs(url)
+        override suspend fun configs() = repo.subscriptions.configs(url)
         override suspend fun remove() {
             writes.withLock {
                 val group = repo.groups.first().single { it.subscriptionUrl == url }

@@ -40,15 +40,30 @@ object NetworkRouteSelection {
                     "Нельзя определить приоритет пути по неполному снимку."
             )
         }
-        val eligible = snapshot.routes.mapNotNull { route ->
+        return rank(snapshot, destination, eligible(snapshot, address, currentCompartment))
+    }
+
+    private fun eligible(
+        snapshot: NetworkSnapshot,
+        address: IpLiteral,
+        currentCompartment: String,
+    ): List<Pair<ObservedRoute, Int>> {
+        val down = snapshot.adapters.filterNot { it.up }.mapTo(hashSetOf()) { it.id }
+        return snapshot.routes.mapNotNull { route ->
             if (!route.store.equals("ActiveStore", ignoreCase = true)) return@mapNotNull null
             if (route.compartment.isNotBlank() && route.compartment != currentCompartment) return@mapNotNull null
-            val prefix = IpPrefix.parse(route.prefix) ?: return@mapNotNull null
-            if (!prefix.contains(address)) return@mapNotNull null
-            // An absent adapter is incomplete evidence; a known down adapter is ineligible.
-            if (snapshot.adapters.any { it.id == route.adapterId && !it.up }) return@mapNotNull null
+            // An absent adapter is incomplete evidence. A known down adapter is ineligible.
+            if (route.adapterId in down) return@mapNotNull null
+            val prefix = IpPrefix.parse(route.prefix)?.takeIf { it.contains(address) } ?: return@mapNotNull null
             route to prefix.bits
         }
+    }
+
+    private fun rank(
+        snapshot: NetworkSnapshot,
+        destination: String,
+        eligible: List<Pair<ObservedRoute, Int>>,
+    ): RouteSelection {
         val longest = eligible.maxOfOrNull { it.second }
             ?: return RouteSelection(
                 destination,

@@ -15,10 +15,7 @@ object LinkCheck {
     /** One step's limit; the same as the tunnel checks of the monitor. */
     const val TIMEOUT_MS: Int = TunnelProbeSchedule.CHECK_TIMEOUT_MS.toInt()
 
-    /**
-     * Щадящая — по умолчанию, без второго ядра и лишнего рукопожатия.
-     * Полная — только осознанно: поднимает временное ядро / полный путь (лишнее рукопожатие ради диагностики).
-     */
+    /** A separate handshake is an explicit user choice. */
     enum class Intensity {
         GENTLE,
         FULL,
@@ -32,23 +29,7 @@ object LinkCheck {
             "Нужно только для диагностики, когда щадящей проверки мало. Продолжить?"
     const val FULL_CONFIRM = "Проверить полностью"
 
-    /** How «До сервера» is measured. */
-    enum class Server {
-        /** The running config: the value measured by the connection itself; nothing new is opened. */
-        LIVE,
-
-        /**
-         * Legacy: TCP CONNECT through the running VPN to another config's host.
-         * Not chosen by [plan] any more — that path only proved the active tunnel, not the backup.
-         */
-        THROUGH_VPN,
-
-        /** A TCP connection straight to the server (outside the tunnel). */
-        DIRECT,
-    }
-
-    /** How «Интернет через VPN» is measured. */
-    enum class FullPath {
+    enum class Plan {
         /** One fresh request to the check address through the running VPN. */
         RUNNING_VPN,
 
@@ -62,34 +43,18 @@ object LinkCheck {
         DIAGNOSTIC,
     }
 
-    data class Plan(val server: Server, val fullPath: FullPath)
-
-    /**
-     * @param tcp kept so Android and Windows call sites stay identical; UDP still cannot CONNECT-preflight
-     *   and falls through the same DIRECT / ON_SWITCH words.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    fun plan(active: Boolean, vpnRunning: Boolean, tcp: Boolean, intensity: Intensity = Intensity.GENTLE): Plan = when {
-        // Active config may use the live tunnel even for a full press — nothing else is more honest.
-        active && vpnRunning -> Plan(Server.LIVE, FullPath.RUNNING_VPN)
-        // Conscious full check of any other config (VPN on or off): separate path, not the live tunnel.
-        intensity == Intensity.FULL -> Plan(Server.DIRECT, FullPath.DIAGNOSTIC)
-        // VPN on, another config: «До сервера» straight to the host; full path waits for switch / full button.
-        vpnRunning -> Plan(Server.DIRECT, FullPath.ON_SWITCH)
-        else -> Plan(Server.DIRECT, FullPath.ON_CONNECT)
+    /** A user check of a spare cassette goes directly to that endpoint. Platform code handles TCP vs UDP. */
+    fun plan(active: Boolean, vpnRunning: Boolean, intensity: Intensity = Intensity.GENTLE): Plan = when {
+        active && vpnRunning -> Plan.RUNNING_VPN
+        intensity == Intensity.FULL -> Plan.DIAGNOSTIC
+        vpnRunning -> Plan.ON_SWITCH
+        else -> Plan.ON_CONNECT
     }
 
     /** The words under «Интернет через VPN» when it was not measured, the same on both platforms. */
-    fun notMeasured(fullPath: FullPath): String? = when (fullPath) {
-        FullPath.RUNNING_VPN, FullPath.DIAGNOSTIC -> null
-        FullPath.ON_SWITCH -> "Проверим при переключении"
-        FullPath.ON_CONNECT -> "Проверим при подключении"
-    }
-
-    /** Honest label under the full-path row for the chosen intensity. */
-    fun fullPathHint(fullPath: FullPath, intensity: Intensity): String? = when {
-        fullPath == FullPath.DIAGNOSTIC -> "полная проверка · отдельное рукопожатие"
-        intensity == Intensity.GENTLE -> notMeasured(fullPath)
-        else -> notMeasured(fullPath)
+    fun notMeasured(fullPath: Plan): String? = when (fullPath) {
+        Plan.RUNNING_VPN, Plan.DIAGNOSTIC -> null
+        Plan.ON_SWITCH -> "Проверим при переключении"
+        Plan.ON_CONNECT -> "Проверим при подключении"
     }
 }

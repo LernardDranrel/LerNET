@@ -220,28 +220,7 @@ private fun ImportForm(
                     state.destinationId == null ||
                     folders.any { it.first == state.destinationId }
                 if (state.done) ImportReceipt(state, onOpenRoutes)
-                InstrumentPlate(fasteners = true) {
-                    ImportDestination(state.plan, state.destinationId, folders, enabled) {
-                        onIntent(ImportIntent.SetDestination(it))
-                    }
-                    if (state.input.isEmpty()) {
-                        Text(
-                            stringResource(R.string.import_hint),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (state.inspection?.archive == true) {
-                        InstrumentAuxKey({ onIntent(ImportIntent.SetInput("")) }, Modifier.fillMaxWidth(), enabled) {
-                            Text(stringResource(R.string.archive_clear))
-                        }
-                    } else {
-                        ImportInput(
-                            state.input, !state.busy, state.concealed,
-                            state.errors.any { it.field != "folder" }, state.effectiveMode, { onIntent(ImportIntent.SetInput(it)) }
-                        )
-                    }
-                    ImportSourceButtons(state, onIntent)
-                }
+                ImportFields(state, folders, enabled, onIntent)
                 ImportReadout(
                     state.inspection, state.input, enabled, dnsPolicy,
                     progress = state.cancelDownload?.progress,
@@ -436,5 +415,36 @@ internal fun ImportUnusedParts(parts: List<String>) {
         parts.forEach { part ->
             Text("• $part", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun ImportFields(
+    state: ImportUiState,
+    folders: List<Pair<String, String>>,
+    enabled: Boolean,
+    onIntent: (ImportIntent) -> Unit,
+) {
+    InstrumentPlate(fasteners = true) {
+        ImportDestination(state.plan, state.destinationId, folders, enabled) {
+            onIntent(ImportIntent.SetDestination(it))
+        }
+        if (state.input.isEmpty()) {
+            Text(
+                stringResource(R.string.import_hint),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (state.inspection?.archive == true) {
+            InstrumentAuxKey({ onIntent(ImportIntent.SetInput("")) }, Modifier.fillMaxWidth(), enabled) {
+                Text(stringResource(R.string.archive_clear))
+            }
+        } else {
+            ImportInput(
+                state.input, !state.busy, state.concealed,
+                state.errors.any { it.field != "folder" }, state.effectiveMode, { onIntent(ImportIntent.SetInput(it)) }
+            )
+        }
+        ImportSourceButtons(state, onIntent)
     }
 }

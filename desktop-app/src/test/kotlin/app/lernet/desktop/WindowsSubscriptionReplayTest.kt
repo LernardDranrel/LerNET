@@ -19,8 +19,12 @@ class WindowsSubscriptionReplayTest {
         private val controller = DesktopController(
             store,
             SimpleTunnelGuard({ error("No firewall") }, { error("No adapters") }, { error("No DHCP") }),
-            readDiagnostics = { CoreDiagnostics() }, coreExecutable = { error("No native process") },
-            networkSignature = { "fixture" }, physicalConnected = { true }, importer = ImportCoordinator(source)
+            runtime = WindowsRuntime(
+                readDiagnostics = { CoreDiagnostics() },
+                coreExecutable = { error("No native process") },
+            ),
+            checks = WindowsLinkChecks(networkSignature = { "fixture" }, physicalConnected = { true }),
+            importer = ImportCoordinator(source),
         ).also {
             it.expertLibrary = {
                 mountedId?.let { id ->
@@ -31,21 +35,21 @@ class WindowsSubscriptionReplayTest {
                 }
             }
         }
-        override suspend fun preview(plan: ImportPlan) = controller.downloadImport(plan)
-        override suspend fun save(plan: ImportPlan) = controller.saveImport(plan, null, "") === DesktopImportResult.Saved
+        override suspend fun preview(plan: ImportPlan) = controller.imports.download(plan)
+        override suspend fun save(plan: ImportPlan) = controller.imports.save(plan, null, "") === DesktopImportResult.Saved
         override suspend fun configs() = DesktopSubscriptions.configs(store.load(), url)
         override suspend fun remove() {
             val state = controller.state.value.saved
-            controller.deleteGroup(DesktopLibrary.removal(state, state.groups.single { it.subscriptionUrl == url }))
+            controller.library.deleteGroup(DesktopLibrary.removal(state, state.groups.single { it.subscriptionUrl == url }))
         }
         override suspend fun waitForConnection(enabled: Boolean) {
-            controller.waitForSubscriptionConnection(url, enabled)
+            controller.subscriptions.waitForConnection(url, enabled)
         }
         override suspend fun schedule(hours: Int?) {
-            controller.scheduleSubscription(url, hours)
+            controller.subscriptions.schedule(url, hours)
         }
-        override val approval get() = controller.subscriptionApproval
-        override suspend fun refresh(automatic: Boolean) = controller.refreshSubscriptionNow(url, automatic)
+        override val approval get() = controller.subscriptions.approval
+        override suspend fun refresh(automatic: Boolean) = controller.subscriptions.refreshNow(url, automatic)
         override fun close() = controller.close()
     }
 

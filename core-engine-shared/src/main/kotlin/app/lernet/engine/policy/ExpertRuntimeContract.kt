@@ -74,6 +74,9 @@ interface ExpertRuntimeBackend {
 
 sealed interface ExpertBackendEvent {
     val identity: TunIdentity? get() = null
+
+    /** Snapshot events belong to the acknowledged revision. Per-flow observations can span a hot apply. */
+    val revision: Long? get() = null
     data class UserTraffic(val key: ExpertExitKey, val flowId: String, override val identity: TunIdentity? = null) : ExpertBackendEvent
     data class FlowClosed(val key: ExpertExitKey, val flowId: String, override val identity: TunIdentity? = null) : ExpertBackendEvent
     data class Health(
@@ -86,14 +89,14 @@ sealed interface ExpertBackendEvent {
     /** Native physical-network epoch, captured with the actual tunnel acknowledgement. */
     data class NetworkChanged(
         override val identity: TunIdentity,
-        val revision: Long,
+        override val revision: Long,
         val epoch: Long,
     ) : ExpertBackendEvent
 
     /** Current network evidence; underlay loss does not revoke Start. */
     data class NetworkStatus(
         override val identity: TunIdentity,
-        val revision: Long,
+        override val revision: Long,
         val reason: String?,
         val recovering: Boolean = false,
     ) : ExpertBackendEvent
@@ -101,7 +104,7 @@ sealed interface ExpertBackendEvent {
     data class DirectNetworkSnapshot(
         val facts: ExpertDirectNetworkFacts,
         override val identity: TunIdentity,
-        val revision: Long,
+        override val revision: Long,
     ) : ExpertBackendEvent
 
     /** Native history is bounded independently of the shared UI history. */
@@ -113,33 +116,33 @@ sealed interface ExpertBackendEvent {
         /** All observations in one native read, including sockets still on an older policy. */
         val connections: List<ExpertConnectionObservation> = emptyList(),
         /** Revision of the read itself. Individual connections carry their admission revision. */
-        val revision: Long? = null,
+        override val revision: Long? = null,
     ) : ExpertBackendEvent
 
     /** Native queue counts are factual; polling a native cold exit does not manufacture a Kotlin flow. */
     data class ExitStatus(
         val state: ExpertExitState,
         override val identity: TunIdentity? = null,
-        val revision: Long? = null,
+        override val revision: Long? = null,
     ) : ExpertBackendEvent
     data class ExitsSnapshot(
         val exits: List<ExpertExitState>,
         override val identity: TunIdentity? = null,
-        val revision: Long? = null,
+        override val revision: Long? = null,
         /** Same poll and revision as the counters. Null preserves a legacy partial update. */
         val selections: Map<String, ExpertExitKey>? = null,
     ) : ExpertBackendEvent
     data class FolderSelectionsSnapshot(
         val selections: Map<String, ExpertExitKey>,
         override val identity: TunIdentity? = null,
-        val revision: Long? = null,
+        override val revision: Long? = null,
     ) : ExpertBackendEvent
 
     /** Failed retirement belongs to an older generation, independently of the current exit health. */
     data class RetiredCleanupSnapshot(
         val failures: List<ExpertRetiredCleanupFailure>,
         override val identity: TunIdentity,
-        val revision: Long,
+        override val revision: Long,
     ) : ExpertBackendEvent
 }
 
@@ -290,6 +293,13 @@ data class ExpertRuntimeState(
     val policyHistory: ExpertPolicyHistory = ExpertPolicyHistory.Empty,
 ) {
     val hasDraftChanges: Boolean get() = saved != draft
+
+    val workspaceBusy: Boolean
+        get() = applying || phase == ExpertSessionPhase.STARTING || phase == ExpertSessionPhase.STOPPING
+
+    val runningSaved: Boolean
+        get() = phase == ExpertSessionPhase.RUNNING && appliedRevision == saved.revision && appliedPolicy == saved
+
     fun recordedPolicy(flow: ExpertConnectionObservation): NetworkPolicy? {
         if (flow.identity != null) return policyHistory.policy(flow.identity, flow.policyRevision)
         return appliedPolicy?.takeIf { it.revision == flow.policyRevision }
@@ -346,21 +356,24 @@ data class ExpertRuntimeState(
 }
 
 sealed interface ExpertIntent {
+    /** Editor commands are serialized with tunnel transitions but never launch the backend. */
+    sealed interface Workspace : ExpertIntent
+
     data object Start : ExpertIntent
     data object Stop : ExpertIntent
-    data class Edit(val policy: NetworkPolicy) : ExpertIntent
-    data class EditChecked(val base: NetworkPolicy, val policy: NetworkPolicy) : ExpertIntent
+    data class Edit(val policy: NetworkPolicy) : Workspace
+    data class EditChecked(val base: NetworkPolicy, val policy: NetworkPolicy) : Workspace
     data class UpdateLayout(
         val scope: PolicyScope,
         val points: Map<String, PolicyCanvasPoint> = emptyMap(),
         val clear: Boolean = false,
-    ) : ExpertIntent
-    data object SaveDraft : ExpertIntent
-    data object DiscardDraft : ExpertIntent
-    data object RestoreAppliedToDraft : ExpertIntent
+    ) : Workspace
+    data object SaveDraft : Workspace
+    data object DiscardDraft : Workspace
+    data object RestoreAppliedToDraft : Workspace
     data object ApplySaved : ExpertIntent
-    data class InventoryChanged(val inventory: PolicyInventory) : ExpertIntent
-    data class WorkspaceChanged(val saved: NetworkPolicy, val draft: NetworkPolicy, val inventory: PolicyInventory) : ExpertIntent
+    data class InventoryChanged(val inventory: PolicyInventory) : Workspace
+    data class WorkspaceChanged(val saved: NetworkPolicy, val draft: NetworkPolicy, val inventory: PolicyInventory) : Workspace
     data class WakeExit(val key: ExpertExitKey) : ExpertIntent
     data class SleepExit(val key: ExpertExitKey) : ExpertIntent
     data object NetworkChanged : ExpertIntent

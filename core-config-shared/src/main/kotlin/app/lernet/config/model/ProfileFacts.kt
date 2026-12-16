@@ -41,47 +41,17 @@ class ProfileFacts private constructor(private val fields: Map<String, String>, 
             hasExtensions: Boolean,
             subscription: Boolean
         ): ProfileFacts {
-            val root = outbound?.let { runCatching { Json.parseToJsonElement(it.singBoxJson) as? JsonObject }.getOrNull() }
-            fun JsonObject?.value(key: String) = (this?.get(key) as? JsonPrimitive)?.contentOrNull
-            fun JsonObject?.part(key: String) = this?.get(key) as? JsonObject
-            fun JsonObject?.enabled() = OutboundTls.enabled(this)
-            fun state(on: Boolean) = when {
-                root == null -> "Нет данных"
-                on -> "Вкл."
-                else -> "Выкл."
-            }
-            fun presence(on: Boolean) = if (on) "Есть" else "Нет"
-            val tls = root.part("tls")
-            val transport = root.part("transport").value("type")?.lowercase()
-            val type = (root.value("type") ?: outbound?.type)?.lowercase()
-            val server = root.value("server")
-            val port = root.value("server_port")
-            val browser = tls.enabled() && OutboundTls.supportsFingerprint(type) && OutboundTls.goEngine(tls)
-            val client = when {
-                !browser -> state(false)
-                OutboundTls.realityEnabled(tls) && OutboundTls.disabledUtls(tls) -> "Вкл. для Reality"
-                tls?.get("utls") == null -> "По умолчанию"
-                else -> state(tls.part("utls").enabled())
-            }
+            val details = OutboundFacts(outbound)
             return ProfileFacts(
                 linkedMapOf(
-                    "Протокол" to when (type) {
-                        null -> "Нет данных"
-                        in protocols -> type.uppercase()
-                        else -> "Другой"
-                    },
-                    "Сервер" to (if (server == null) "—" else PolicyDestinationAddress.normalize(server) ?: "Скрыт"),
-                    "Порт" to (port?.toIntOrNull()?.takeIf { it in 1..65535 }?.toString() ?: "—"),
-                    "Транспорт" to when {
-                        root == null -> "Нет данных"
-                        transport.isNullOrBlank() -> "По умолчанию"
-                        transport in transports -> transport.uppercase()
-                        else -> "Другой"
-                    },
-                    "TLS" to state(tls.enabled()),
-                    "Reality" to state(tls.enabled() && tls.part("reality").enabled()),
-                    "uTLS" to client,
-                    "Мультиплексирование" to state(root.part("multiplex").enabled()),
+                    "Протокол" to details.protocol(),
+                    "Сервер" to details.server(),
+                    "Порт" to details.port(),
+                    "Транспорт" to details.transport(),
+                    "TLS" to details.tlsState,
+                    "Reality" to details.realityState,
+                    "uTLS" to details.client(),
+                    "Мультиплексирование" to details.multiplexState,
                     "Режим конфига" to when (mode) {
                         "PROXY" -> "Прокси"
                         "FULL_VPN" -> "VPN"
@@ -98,8 +68,62 @@ class ProfileFacts private constructor(private val fields: Map<String, String>, 
                     "Выходов" to count.toString(),
                     "Источник" to if (subscription) "Подписка" else "Своя копия",
                 ),
-                root != null
+                details.readable
             )
+        }
+
+        private fun presence(on: Boolean) = if (on) "Есть" else "Нет"
+
+        private class OutboundFacts(outbound: NormalizedOutbound?) {
+            private val root = outbound?.let { runCatching { Json.parseToJsonElement(it.singBoxJson) as? JsonObject }.getOrNull() }
+            val readable = root != null
+            private val tls = root.part("tls")
+            private val type = (root.value("type") ?: outbound?.type)?.lowercase()
+            val tlsState = state(tls.enabled())
+            val realityState = state(tls.enabled() && tls.part("reality").enabled())
+            val multiplexState = state(root.part("multiplex").enabled())
+
+            fun protocol(): String = when (type) {
+                null -> "Нет данных"
+                in protocols -> type.uppercase()
+                else -> "Другой"
+            }
+
+            fun server(): String {
+                val server = root.value("server") ?: return "—"
+                return PolicyDestinationAddress.normalize(server) ?: "Скрыт"
+            }
+
+            fun port(): String = root.value("server_port")?.toIntOrNull()?.takeIf { it in 1..65535 }?.toString() ?: "—"
+
+            fun transport(): String {
+                val transport = root.part("transport").value("type")?.lowercase()
+                return when {
+                    !readable -> "Нет данных"
+                    transport.isNullOrBlank() -> "По умолчанию"
+                    transport in transports -> transport.uppercase()
+                    else -> "Другой"
+                }
+            }
+
+            fun client(): String {
+                val browser = tls.enabled() && OutboundTls.supportsFingerprint(type) && OutboundTls.goEngine(tls)
+                return when {
+                    !browser -> state(false)
+                    OutboundTls.realityEnabled(tls) && OutboundTls.disabledUtls(tls) -> "Вкл. для Reality"
+                    tls?.get("utls") == null -> "По умолчанию"
+                    else -> state(tls.part("utls").enabled())
+                }
+            }
+
+            private fun JsonObject?.value(key: String) = (this?.get(key) as? JsonPrimitive)?.contentOrNull
+            private fun JsonObject?.part(key: String) = this?.get(key) as? JsonObject
+            private fun JsonObject?.enabled() = OutboundTls.enabled(this)
+            private fun state(on: Boolean) = when {
+                root == null -> "Нет данных"
+                on -> "Вкл."
+                else -> "Выкл."
+            }
         }
     }
 }

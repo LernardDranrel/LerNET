@@ -38,8 +38,8 @@ internal class BoostRuleStorage(path: Path) {
                 for (file in files) {
                     runCatching {
                         val name = file.fileName.toString()
-                        if (name !in keep &&
-                            (FILE.matches(name) || TEMP.matches(name)) &&
+                        val owned = FILE.matches(name) || TEMP.matches(name)
+                        if (owned && name !in keep &&
                             Files.isRegularFile(file, NOFOLLOW_LINKS) &&
                             Files.getLastModifiedTime(file, NOFOLLOW_LINKS).toMillis() <= now - BoostJournal.DAY_MS
                         ) {

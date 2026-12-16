@@ -50,8 +50,8 @@ class PolicyChanges private constructor(
             profile: (String) -> String? = { null },
             folder: (String) -> String? = { null },
         ): PolicyChanges {
-            val review = Review(profile, folder)
-            review.compare(before, after)
+            val review = Review(profile, folder, before, after)
+            review.compare()
             return PolicyChanges(
                 review.entries.sortedWith(compareBy<Entry>({ !it.reviewProtection }, { it.presentationOnly })),
                 before.revision, after.revision
@@ -59,7 +59,14 @@ class PolicyChanges private constructor(
         }
     }
 
-    private class Review(val profile: (String) -> String?, val folder: (String) -> String?) {
+    private class Review(
+        val profile: (String) -> String?,
+        val folder: (String) -> String?,
+        private val before: NetworkPolicy,
+        private val after: NetworkPolicy,
+    ) {
+        private val oldChannels = before.channels.associateBy { it.id }
+        private val newChannels = after.channels.associateBy { it.id }
         val entries = mutableListOf<Entry>()
         private fun add(subject: String, lines: List<String>, attention: Boolean = false, appearance: Boolean = false) {
             if (lines.isNotEmpty()) entries += Entry(subject, lines, attention, appearance)
@@ -87,10 +94,6 @@ class PolicyChanges private constructor(
             is PolicyTarget.Folder -> "папка «${directory(value.id)}»"
             is PolicyTarget.Channel -> "канал «${label(channels[value.id]?.name, "без названия")}»"
         }
-        private fun PolicyTarget.bypass() = this == PolicyTarget.Direct ||
-            this is PolicyTarget.Profile && fallback == UnavailableFallback.DIRECT ||
-            this is PolicyTarget.Folder && fallback == UnavailableFallback.DIRECT
-
         private fun PolicyTarget.scope() = when (this) {
             is PolicyTarget.Profile -> routeScope
             is PolicyTarget.Folder -> routeScope
@@ -119,18 +122,20 @@ class PolicyChanges private constructor(
             }
         }
 
+        private fun caption(kind: ConditionKind) = when (kind) {
+            ConditionKind.DOMAIN -> "домен"
+            ConditionKind.CIDR -> "адрес"
+            ConditionKind.GEOIP -> "страна"
+            ConditionKind.PRIVATE -> "локальная сеть"
+            ConditionKind.APP -> "приложение"
+            ConditionKind.PROCESS -> "процесс"
+            ConditionKind.CONNECTION_NETWORK -> "сеть устройства"
+            ConditionKind.NETWORK -> "транспорт"
+            ConditionKind.PORT -> "порт"
+        }
+
         private fun condition(block: ConditionBlock): String {
-            val caption = when (block.kind) {
-                ConditionKind.DOMAIN -> "домен"
-                ConditionKind.CIDR -> "адрес"
-                ConditionKind.GEOIP -> "страна"
-                ConditionKind.PRIVATE -> "локальная сеть"
-                ConditionKind.APP -> "приложение"
-                ConditionKind.PROCESS -> "процесс"
-                ConditionKind.CONNECTION_NETWORK -> "сеть устройства"
-                ConditionKind.NETWORK -> "транспорт"
-                ConditionKind.PORT -> "порт"
-            }
+            val caption = caption(block.kind)
             val sample = when (block.kind) {
                 ConditionKind.PORT -> block.displayValues().take(3).filter { it.length <= 12 && it.all { c -> c in "0123456789!–-:" } }
                 ConditionKind.NETWORK -> block.displayValues().take(3).filter { it.removePrefix("!") in setOf("TCP", "UDP", "ICMP") }
@@ -169,51 +174,13 @@ class PolicyChanges private constructor(
             if (old.maxPendingFlows != now.maxPendingFlows) add(change("Очередь", old.maxPendingFlows, now.maxPendingFlows))
         }
 
-        private var oldChannels = emptyMap<String, PolicyChannel>()
-        private var newChannels = emptyMap<String, PolicyChannel>()
-
-        fun compare(a: NetworkPolicy, b: NetworkPolicy) {
+        fun compare() {
+            val a = before
+            val b = after
             if (a == b) return
-            oldChannels = a.channels.associateBy { it.id }
-            newChannels = b.channels.associateBy { it.id }
             if (a.schemaVersion != b.schemaVersion) add("Формат", listOf(change("Версия", a.schemaVersion, b.schemaVersion)))
-            if (a.dns != b.dns) {
-                fun dns(x: PolicyDnsSettings) = when {
-                    x.mode == PolicyDnsMode.SYSTEM -> "системный"
-                    x.isValid() -> x.server
-                    else -> "адрес требует проверки"
-                }
-                add(
-                    "DNS устройства",
-                    listOf(
-                        if (dns(a.dns) != dns(b.dns)) {
-                            change("Сервер", dns(a.dns), dns(b.dns))
-                        } else {
-                            "Изменён сохранённый адрес DNS"
-                        }
-                    ),
-                    attention = dns(a.dns) != dns(b.dns)
-                )
-            }
-            val old = a.health
-            val now = b.health
-            if (old != now) {
-                add(
-                    "Проверка выходов",
-                    buildList {
-                        fun interval(v: PolicyHealthSettings) = duration(v.minimumIntervalMs) + " – " + duration(v.maximumIntervalMs)
-                        if (interval(old) != interval(now)) add(change("Интервал", interval(old), interval(now)))
-                        if (old.activeTimeoutMs != now.activeTimeoutMs) {
-                            add(
-                                change("Ждать ответ", duration(old.activeTimeoutMs), duration(now.activeTimeoutMs))
-                            )
-                        }
-                        if (old.failedChecksBeforeRecovery != now.failedChecksBeforeRecovery) {
-                            add(change("Сбоев до восстановления", old.failedChecksBeforeRecovery, now.failedChecksBeforeRecovery))
-                        }
-                    }
-                )
-            }
+            if (a.dns != b.dns) compareDns(a.dns, b.dns)
+            if (a.health != b.health) compareHealth(a.health, b.health)
             val oldTrees = (listOf(a.device) + a.trees).associateBy { it.scope }
             val newTrees = (listOf(b.device) + b.trees).associateBy { it.scope }
             for (id in oldTrees.keys + newTrees.keys) tree(id, oldTrees[id], newTrees[id])
@@ -235,109 +202,53 @@ class PolicyChanges private constructor(
             }
         }
 
+        private fun compareDns(a: PolicyDnsSettings, b: PolicyDnsSettings) {
+            fun dns(x: PolicyDnsSettings) = when {
+                x.mode == PolicyDnsMode.SYSTEM -> "системный"
+                x.isValid() -> x.server
+                else -> "адрес требует проверки"
+            }
+            add(
+                "DNS устройства",
+                listOf(
+                    if (dns(a) != dns(b)) {
+                        change("Сервер", dns(a), dns(b))
+                    } else {
+                        "Изменён сохранённый адрес DNS"
+                    }
+                ),
+                attention = dns(a) != dns(b)
+            )
+        }
+
+        private fun compareHealth(old: PolicyHealthSettings, now: PolicyHealthSettings) {
+            add(
+                "Проверка выходов",
+                buildList {
+                    fun interval(v: PolicyHealthSettings) = duration(v.minimumIntervalMs) + " – " + duration(v.maximumIntervalMs)
+                    if (interval(old) != interval(now)) add(change("Интервал", interval(old), interval(now)))
+                    if (old.activeTimeoutMs != now.activeTimeoutMs) {
+                        add(
+                            change("Ждать ответ", duration(old.activeTimeoutMs), duration(now.activeTimeoutMs))
+                        )
+                    }
+                    if (old.failedChecksBeforeRecovery != now.failedChecksBeforeRecovery) {
+                        add(change("Сбоев до восстановления", old.failedChecksBeforeRecovery, now.failedChecksBeforeRecovery))
+                    }
+                }
+            )
+        }
+
         private fun tree(id: PolicyScope, a: PolicyTree?, b: PolicyTree?) {
             if (a == b) return
             val place = scope(id)
-            if (a == null || b == null || a.defaultTarget != b.defaultTarget) {
-                val previous = a?.defaultTarget
-                val next = b?.defaultTarget
-                add(
-                    "$place · по умолчанию",
-                    buildList {
-                        if (a == null) add("Добавлена схема")
-                        if (b == null) add("Схема удалена")
-                        targets(previous, next)
-                    },
-                    attention = (next?.bypass() == true && previous?.bypass() != true) ||
-                        previous == PolicyTarget.Block || b == null
-                )
+            if (a == null || b == null || a.defaultTarget != b.defaultTarget) defaultTarget(a, b, place)
+            val changes = PolicyNodeChange.compare(a, b)
+            for (edit in changes) {
+                if (!edit.onlyRenumbered) node(place, edit)
             }
-            val left = a?.nodes.orEmpty().associateBy { it.id }
-            val right = b?.nodes.orEmpty().associateBy { it.id }
-            val peers = left.keys.intersect(right.keys).filterTo(mutableSetOf()) { left[it]?.parentId == right[it]?.parentId }
-            fun order(rows: Map<String, PolicyNode>) = buildMap<String, Int> {
-                rows.values.filter { it.id in peers }.groupBy { it.parentId }.values.forEach { siblings ->
-                    siblings.sortedWith(compareBy({ it.sortIndex }, { it.id })).forEachIndexed { index, node ->
-                        put(node.id, index + 1)
-                    }
-                }
-            }
-            val oldOrder = order(left)
-            val newOrder = order(right)
-
-            // Removed/disabled parents can disable a protected descendant. Walk up iteratively,
-            // including malformed and circular drafts, without relying on successful compilation.
-            fun critical(rows: Map<String, PolicyNode>): Set<String> {
-                val seen = hashSetOf<String>()
-                rows.values.filter { it.protected || it.target == PolicyTarget.Block }.forEach { node ->
-                    var cursor: PolicyNode? = node
-                    while (cursor != null && seen.add(cursor.id)) cursor = cursor.parentId?.let(rows::get)
-                }
-                return seen
-            }
-            val guarded = critical(left)
             val moved = a?.positions.orEmpty() != b?.positions.orEmpty()
-            var renumbered = false
-            for ((index, key) in (left.keys + right.keys).withIndex()) {
-                val prev = left[key]
-                val next = right[key]
-                val rank = key in peers && oldOrder[key] != newOrder[key]
-                if (prev == next && !rank) continue
-                val node = next ?: requireNotNull(prev)
-                val title = label(node.title, if (node.otherwise) "Иначе" else "Правило ${index + 1}")
-                val cosmetic = prev != null && next != null && !rank &&
-                    prev.copy(title = next.title, sortIndex = next.sortIndex) == next
-                if (cosmetic && prev.title == next.title) {
-                    renumbered = true
-                    continue
-                }
-                val detail = buildList {
-                    when {
-                        prev == null -> add("Добавлено · ${conditions(node.conditions)}")
-                        next == null -> add("Удалено · ${conditions(node.conditions)}")
-                        else -> {
-                            if (prev.title != next.title) {
-                                add(
-                                    change("Название", label(prev.title, "без названия"), label(next.title, "без названия"))
-                                )
-                            }
-                            if (prev.parentId != next.parentId) add("Другая родительская ветка")
-                            if (rank) add(change("Очерёдность", oldOrder[key], newOrder[key]))
-                            if (prev.otherwise != next.otherwise) {
-                                add(
-                                    if (next.otherwise) "Стало веткой «Иначе»" else "Проверяется по условию"
-                                )
-                            }
-                            if (prev.conditions != next.conditions) {
-                                val old = conditions(prev.conditions)
-                                val now = conditions(next.conditions)
-                                add(if (old == now) "Заменены значения · $now" else change("Условие", old, now))
-                            }
-                        }
-                    }
-                    if (prev?.enabled != next?.enabled && (next?.enabled == false || prev?.enabled == false && next != null)) {
-                        add(if (next.enabled) "Включено" else "Выключено")
-                    }
-                    if (prev?.detached != next?.detached && next != null && (next.detached || prev != null)) {
-                        add(if (next.detached) "Отсоединено от схемы" else "Присоединено к схеме")
-                    }
-                    if (prev?.protected == true && next?.protected != true) add("Убрана защита")
-                    if (next?.protected == true && prev?.protected != true) add("Включена защита")
-                    targets(prev?.target, next?.target)
-                    if (prev?.redirect != next?.redirect) {
-                        if (prev?.redirect?.address != next?.redirect?.address) {
-                            add(if (next?.redirect?.address == null) "Убрана подмена адреса" else "Изменён адрес назначения")
-                        }
-                        val oldPort = prev?.redirect?.port
-                        val newPort = next?.redirect?.port
-                        if (oldPort != newPort) add(change("Порт назначения", oldPort, newPort))
-                    }
-                }
-                val attention = (!cosmetic && key in guarded) ||
-                    next?.target?.bypass() == true && (prev?.target?.bypass() != true || rank || prev.conditions != next.conditions) ||
-                    next?.redirect != null && next.redirect != prev?.redirect
-                add("$place · $title", detail, attention, cosmetic)
-            }
+            val renumbered = changes.any { it.onlyRenumbered }
             if (moved || renumbered) {
                 add(
                     "$place · плата",
@@ -348,6 +259,80 @@ class PolicyChanges private constructor(
                     appearance = true
                 )
             }
+        }
+
+        private fun defaultTarget(a: PolicyTree?, b: PolicyTree?, place: String) {
+            val previous = a?.defaultTarget
+            val next = b?.defaultTarget
+            add(
+                "$place · по умолчанию",
+                buildList {
+                    if (a == null) add("Добавлена схема")
+                    if (b == null) add("Схема удалена")
+                    targets(previous, next)
+                },
+                attention = (next?.bypass() == true && previous?.bypass() != true) ||
+                    previous == PolicyTarget.Block ||
+                    b == null
+            )
+        }
+
+        private fun node(place: String, edit: PolicyNodeChange) {
+            val prev = edit.before
+            val next = edit.after
+            val node = edit.node
+            val title = label(node.title, if (node.otherwise) "Иначе" else "Правило ${edit.index + 1}")
+            val detail = buildList {
+                when {
+                    prev == null -> add("Добавлено · ${conditions(node.conditions)}")
+                    next == null -> add("Удалено · ${conditions(node.conditions)}")
+                    else -> rule(prev, next, edit)
+                }
+                activation(prev, next)
+                targets(prev?.target, next?.target)
+                if (prev?.redirect != next?.redirect) redirect(prev, next)
+            }
+            add("$place · $title", detail, edit.reviewProtection(), edit.cosmetic)
+        }
+
+        private fun MutableList<String>.rule(prev: PolicyNode, next: PolicyNode, edit: PolicyNodeChange) {
+            if (prev.title != next.title) {
+                add(
+                    change("Название", label(prev.title, "без названия"), label(next.title, "без названия"))
+                )
+            }
+            if (prev.parentId != next.parentId) add("Другая родительская ветка")
+            if (edit.reordered) add(change("Очерёдность", edit.oldOrder, edit.newOrder))
+            if (prev.otherwise != next.otherwise) {
+                add(
+                    if (next.otherwise) "Стало веткой «Иначе»" else "Проверяется по условию"
+                )
+            }
+            if (prev.conditions != next.conditions) {
+                val old = conditions(prev.conditions)
+                val now = conditions(next.conditions)
+                add(if (old == now) "Заменены значения · $now" else change("Условие", old, now))
+            }
+        }
+
+        private fun MutableList<String>.activation(prev: PolicyNode?, next: PolicyNode?) {
+            if (prev?.enabled != next?.enabled && (next?.enabled == false || prev?.enabled == false && next != null)) {
+                add(if (next.enabled) "Включено" else "Выключено")
+            }
+            if (prev?.detached != next?.detached && next != null && (next.detached || prev != null)) {
+                add(if (next.detached) "Отсоединено от схемы" else "Присоединено к схеме")
+            }
+            if (prev?.protected == true && next?.protected != true) add("Убрана защита")
+            if (next?.protected == true && prev?.protected != true) add("Включена защита")
+        }
+
+        private fun MutableList<String>.redirect(prev: PolicyNode?, next: PolicyNode?) {
+            if (prev?.redirect?.address != next?.redirect?.address) {
+                add(if (next?.redirect?.address == null) "Убрана подмена адреса" else "Изменён адрес назначения")
+            }
+            val oldPort = prev?.redirect?.port
+            val newPort = next?.redirect?.port
+            if (oldPort != newPort) add(change("Порт назначения", oldPort, newPort))
         }
 
         private fun channel(a: PolicyChannel?, b: PolicyChannel?) {
@@ -370,15 +355,16 @@ class PolicyChanges private constructor(
             )
         }
 
+        private fun strategy(v: FolderPolicy) = when (v.selection.normalized()) {
+            FolderSelection.PREFERRED -> "предпочитаемый"
+            FolderSelection.LATENCY_AT_SELECTION -> "по отклику при выборе"
+            else -> "стабильный"
+        }
+
         private fun settings(id: String, a: FolderPolicy?, b: FolderPolicy?) {
             if (a == b) return
             val old = a ?: FolderPolicy(id)
             val now = b ?: FolderPolicy(id)
-            fun strategy(v: FolderPolicy) = when (v.selection.normalized()) {
-                FolderSelection.PREFERRED -> "предпочитаемый"
-                FolderSelection.LATENCY_AT_SELECTION -> "по отклику при выборе"
-                else -> "стабильный"
-            }
             add(
                 "Папка · ${directory(id)}",
                 buildList {

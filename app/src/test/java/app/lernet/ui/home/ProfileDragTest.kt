@@ -3,6 +3,7 @@ package app.lernet.ui.home
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import app.lernet.config.model.Group
+import app.lernet.config.model.LibraryLayout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -79,17 +80,19 @@ class ProfileDragTest {
 
     @Test
     fun ungroupedReorderKeepsGroupedPositions() {
-        assertEquals(
-            listOf("g", "b", "a", "c"),
-            orderAfterUngroupedMove(listOf("g", "a", "b", "c"), setOf("g"), "b", 0),
-        )
+        val grouped = Group("folder", "Папка", listOf("g"))
+        val shelf = LibraryLayout(listOf(grouped), listOf("g", "a", "b", "c"))
+        val plan = requireNotNull(shelf.plan("b", null, 0, subscription = false))
+        assertEquals(listOf("g", "b", "a", "c"), plan.order)
+        assertEquals(listOf(grouped), plan.groups)
     }
 
     @Test
     fun movingOutOfFolderInsertsAmongUngrouped() {
-        assertEquals(
-            listOf("a", "g", "b"),
-            orderAfterUngroupedMove(listOf("a", "g", "b"), emptySet(), "g", 1),
-        )
+        val grouped = Group("folder", "Папка", listOf("g"))
+        val shelf = LibraryLayout(listOf(grouped), listOf("g", "a", "b"))
+        val plan = requireNotNull(shelf.plan("g", null, 1, subscription = false))
+        assertEquals(listOf("a", "g", "b"), plan.order)
+        assertEquals(emptyList<String>(), plan.groups.single().profileIds)
     }
 }

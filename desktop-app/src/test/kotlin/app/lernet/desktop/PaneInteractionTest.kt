@@ -80,45 +80,55 @@ class PaneInteractionTest {
     }
 
     @Test fun selectFolderResizeAndRestoreWithoutOpeningAConnection() {
-        val store = DesktopStore(Files.createTempDirectory("lernet-adjustable-panes"))
-        store.save(
-            StoredState(
-                profiles = listOf(
-                    StoredProfile("de", "Germany", "VLESS", emptyList(), "", groupId = "work"),
-                    StoredProfile("nl", "Netherlands", "VLESS", emptyList(), "", groupId = "work")
-                ),
-                groups = listOf(StoredGroup("work", "Работа")), selectedProfileId = "de", mode = "PROXY", autostart = false
+        Workspace().use { frame -> frame.checkPanels() }
+    }
+
+    private class Workspace : AutoCloseable {
+        private val store = DesktopStore(Files.createTempDirectory("lernet-adjustable-panes"))
+
+        init {
+            store.save(
+                StoredState(
+                    profiles = listOf(
+                        StoredProfile("de", "Germany", "VLESS", emptyList(), "", groupId = "work"),
+                        StoredProfile("nl", "Netherlands", "VLESS", emptyList(), "", groupId = "work")
+                    ),
+                    groups = listOf(StoredGroup("work", "Работа")), selectedProfileId = "de", mode = "PROXY", autostart = false
+                )
             )
-        )
-        val controller = DesktopController(
+        }
+
+        private val controller = DesktopController(
             store,
             SimpleTunnelGuard(
                 { error("Unexpected firewall access") },
                 { error("Unexpected adapter access") }, { error("Unexpected DHCP access") }
             )
         )
-        val scene = ImageComposeScene(1440, 900, Density(1f)) {
+        private val scene = ImageComposeScene(1440, 900, Density(1f)) {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
                 Surface {
                     DesktopScreen(
-                        controller, {}, {}, preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)),
-                        reducedMotion = true, showSidebarBrand = false
+                        controller,
+                        DesktopNavigation({}, onOpenNetwork = {}),
+                        preview = DesktopScreenPreview(TunnelSnapshot(TunnelStatus.STOPPED)),
+                        appearance = DesktopAppearance(reducedMotion = true, showSidebarBrand = false),
                     )
                 }
             }
         }
-        var clock = 0L
-        fun settle() {
+        private var clock = 0L
+        private fun settle() {
             repeat(6) {
                 clock += 50
                 scene.render(clock * 1_000_000L).close()
             }
         }
-        fun hierarchy(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::hierarchy)
-        fun find(tag: String) = scene.semanticsOwners.flatMap { hierarchy(it.unmergedRootSemanticsNode) }
+        private fun hierarchy(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::hierarchy)
+        private fun find(tag: String) = scene.semanticsOwners.flatMap { hierarchy(it.unmergedRootSemanticsNode) }
             .firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
-        fun tagged(tag: String) = requireNotNull(find(tag)) { tag }
-        fun assertCountryPosition(id: String, code: String, name: String) {
+        private fun tagged(tag: String) = requireNotNull(find(tag)) { tag }
+        private fun assertCountryPosition(id: String, code: String, name: String) {
             val title = hierarchy(tagged("library_profile_" + id)).first { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == name }
             }.boundsInRoot
@@ -127,11 +137,11 @@ class PaneInteractionTest {
             assertTrue("flag sits below the name", flag.top >= title.bottom - 1f)
             assertEquals("4:3 flag", flag.width * 3f, flag.height * 4f, 3f)
         }
-        fun click(tag: String) {
+        private fun click(tag: String) {
             assertTrue(tagged(tag).config[SemanticsActions.OnClick].action!!.invoke())
             settle()
         }
-        fun resize(tag: String, delta: Float) {
+        private fun resize(tag: String, delta: Float) {
             val point = tagged(tag).boundsInRoot.center
             fun pointer(type: PointerEventType, at: Offset, down: Boolean = false) {
                 clock += 20
@@ -144,7 +154,7 @@ class PaneInteractionTest {
             pointer(PointerEventType.Move, point + Offset(delta, 0f), true)
             pointer(PointerEventType.Release, point + Offset(delta, 0f))
         }
-        try {
+        fun checkPanels() {
             settle()
             assertCountryPosition("de", "DE", "Germany")
             assertCountryPosition("nl", "NL", "Netherlands")
@@ -182,7 +192,9 @@ class PaneInteractionTest {
                     recordFrame(file.name, scene)
                 }
             }
-        } finally {
+        }
+
+        override fun close() {
             scene.close()
             controller.close()
         }

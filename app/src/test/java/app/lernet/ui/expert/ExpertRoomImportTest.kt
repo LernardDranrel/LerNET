@@ -107,7 +107,7 @@ class ExpertRoomImportTest {
                 db.profileDao(), db.outboundDao(), db.ruleNodeDao(), db.groupDao(), db.groupMemberDao(), database = db,
             )
             val settings = SettingsStore(SelectionWrites(fail))
-            val review = repository.reviewTransfer(TransferCodec.encode(bundle("imported")))
+            val review = repository.archives.review(TransferCodec.encode(bundle("imported")))
             val receipt = runCatching { review.importInto(repository, settings, app.expertCoordinator, false) }
             assertThat(repository.readLibrary().profiles).hasSize(1)
             assertThat(receipt.exceptionOrNull()).isNull()
@@ -151,14 +151,16 @@ class ExpertRoomImportTest {
             val one = bundle("in")
             val other = bundle("outside")
             val link = "https://sub.example/secret"
-            repo.restoreTransferExact(
+            repo.archives.restoreExact(
                 one.copy(
                     groups = listOf(one.groups.single().copy(name = "Папка/один", subscriptionUrl = link)),
                     profiles = listOf(one.profiles.single().copy(subscriptionUrl = link)) + other.profiles
                 )
             )
             val library = repo.readLibrary()
-            val home = HomeUiState(loading = false, profiles = library.profiles, groups = library.groups)
+            val home = HomeUiState(
+                loading = false, profiles = library.profiles, groups = library.groups, routeInventory = library.rules,
+            )
             val offer = requireNotNull(LibraryExportOffer.capture("group-in", home, library, ExpertUiState()))
             assertThat(offer.contents.wholeLibrary).isFalse()
             assertThat(offer.contents.subscriptions).isEqualTo(1)
@@ -181,13 +183,16 @@ class ExpertRoomImportTest {
             assertThat(raw).doesNotContain(link)
             assertThat(raw).doesNotContain("outside")
             assertThat(TransferCodec.decode(raw).scope).isEqualTo("group")
+            val changedRules = library.copy(rules = library.rules.map { it.copy(action = "block") })
+            assertThat(changedRules).isNotEqualTo(library)
+            assertThat(LibraryExportOffer.capture("group-in", home, changedRules, ExpertUiState())).isNull()
             assertThat(LibraryExportOffer.capture("gone", home, library, ExpertUiState())).isNull()
             assertThat(LibraryExportOffer.capture(null, home.copy(profiles = emptyList()), library, ExpertUiState())).isNull()
             val stale = runCatching {
                 offer.encode(local, repo, home.settings.copy(activeProfileId = "outside")) { _, _ -> error("folder only") }
             }
             assertThat(stale.exceptionOrNull()?.message).isEqualTo(ArchiveOptions.CHANGED)
-            repo.restoreTransferExact(one.copy(rules = emptyList()))
+            repo.archives.restoreExact(one.copy(rules = emptyList()))
             val changed = runCatching { offer.encode(local, repo, home.settings) { _, _ -> error("folder only") } }
             assertThat(changed.exceptionOrNull()?.message).isEqualTo(ArchiveOptions.CHANGED)
         } finally {
@@ -217,11 +222,11 @@ class ExpertRoomImportTest {
                 profiles = listOf(data.profiles.single().copy(subscriptionUrl = link)),
                 selectedProfileId = "entry", selectedFolderId = "group-entry"
             )
-            val review = repository.reviewTransfer(TransferCodec.encode(incoming))
+            val review = repository.archives.review(TransferCodec.encode(incoming))
             assertThat(db.profileDao().listProfiles()).isEmpty()
-            repository.restoreTransferExact(incoming)
-            repository.importTransfer(review.accepted(true)) { _, _ -> error("The library is no longer empty") }
-            val copy = TransferCodec.decode(repository.exportTransfer())
+            repository.archives.restoreExact(incoming)
+            repository.archives.importCopy(review.accepted(true)) { _, _ -> error("The library is no longer empty") }
+            val copy = TransferCodec.decode(repository.archives.export())
             assertThat(copy.profiles).hasSize(2)
             assertThat(copy.groups).hasSize(2)
             val local = copy.profiles.single { it.subscriptionUrl == null }
@@ -229,7 +234,7 @@ class ExpertRoomImportTest {
             assertThat(folder.profileIds).containsExactly(local.id)
             assertThat(folder.connection.boost.enabled).isFalse()
             assertThat(folder.connection.countries).containsExactly(local.id, "NL")
-            assertThat(repository.routingOwnerForProfile(local.id).second!!.connection).isEqualTo(folder.connection)
+            assertThat(repository.routes.ownerForProfile(local.id).second!!.connection).isEqualTo(folder.connection)
             assertThat(copy.groups.single { it.subscriptionUrl == link }.profileIds).containsExactly("entry")
             assertThat(copy.rules.map { it.ownerId }).containsExactly("entry", local.id)
         } finally {
@@ -244,22 +249,22 @@ class ExpertRoomImportTest {
             val repository = ConfigRepository(
                 db.profileDao(), db.outboundDao(), db.ruleNodeDao(), db.groupDao(), db.groupMemberDao(), database = db,
             )
-            repository.restoreTransferExact(bundle("local").copy(groups = emptyList()))
+            repository.archives.restoreExact(bundle("local").copy(groups = emptyList()))
             val saved = db.profileDao().listProfiles().single().copy(
                 subscriptionUrl = "https://old.example/import", lastRefreshEpochMs = 88L, sortIndex = 42,
             )
             db.profileDao().updateProfile(saved)
             val source = bundle("other").copy(scope = "group", rules = emptyList())
-            repository.importTransfer(TransferCodec.encode(source)) { _, _ -> error("The library is no longer empty") }
+            repository.archives.importCopy(TransferCodec.encode(source)) { _, _ -> error("The library is no longer empty") }
 
-            val imported = repository.exportBundle()
+            val imported = repository.archives.exportBundle()
             assertThat(imported.rules.map { it.ownerId }).containsExactly("local")
             assertThat(imported.groups.single().profileIds).containsExactly(imported.profiles.last().id)
             assertThat(db.profileDao().listProfiles().first()).isEqualTo(saved)
             val owner = requireNotNull(repository.getProfile(imported.profiles.last().id))
-            val fallback = requireNotNull(repository.failoverTarget(owner.selectedOutboundId))
+            val fallback = requireNotNull(repository.routes.failoverTarget(owner.selectedOutboundId))
             assertThat(fallback.second.single().action).isEqualTo("proxy")
-            assertThat(repository.exportBundle()).isEqualTo(imported)
+            assertThat(repository.archives.exportBundle()).isEqualTo(imported)
         } finally {
             db.close()
         }
@@ -272,13 +277,13 @@ class ExpertRoomImportTest {
             val repository = ConfigRepository(
                 db.profileDao(), db.outboundDao(), db.ruleNodeDao(), db.groupDao(), db.groupMemberDao(), database = db,
             )
-            repository.restoreTransferExact(bundle("old"))
+            repository.archives.restoreExact(bundle("old"))
             val full = db.groupDao().listGroups().single().copy(sortIndex = Int.MAX_VALUE)
             db.groupDao().upsertGroup(full)
-            val before = repository.exportBundle()
-            val failure = runCatching { repository.importTransfer(bundle("copy")) }.exceptionOrNull()
+            val before = repository.archives.exportBundle()
+            val failure = runCatching { repository.archives.importCopy(bundle("copy")) }.exceptionOrNull()
             assertThat(failure).isInstanceOf(IllegalStateException::class.java)
-            assertThat(repository.exportBundle()).isEqualTo(before)
+            assertThat(repository.archives.exportBundle()).isEqualTo(before)
             assertThat(db.groupDao().listGroups()).containsExactly(full)
         } finally {
             db.close()
@@ -298,39 +303,39 @@ class ExpertRoomImportTest {
                 database = db
             )
             val packageData = bundle("editor")
-            repository.restoreTransferExact(packageData)
+            repository.archives.restoreExact(packageData)
             val item = packageData.profiles.single()
             val oldJson = item.outbounds.single().singBoxJson
             val policy = DnsPolicy.PROFILE
-            val before = requireNotNull(repository.profileRoutes(item.id))
+            val before = requireNotNull(repository.routes.profileRoutes(item.id))
             val nextJson = oldJson.replace("1080", "1081")
             val extensions = """{"experiment":{"one":true}}"""
             fun update(name: String = item.name) = EditorUpdate.Local(
                 item.selectedOutboundId, name, item.modeOverride, item.dnsJson, policy, extensions,
                 listOf(before.profile.outbounds.single().copy(singBoxJson = nextJson))
             )
-            val invalidEdit = runCatching { repository.saveEditor(before, update(" ")) }
+            val invalidEdit = runCatching { repository.routes.saveEditor(before, update(" ")) }
             assertThat(invalidEdit.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
             assertThat(repository.getProfile(item.id)).isEqualTo(before.profile)
-            repository.renameProfile(item.id, "Другое имя")
-            val staleName = runCatching { repository.saveEditor(before, update()) }
+            repository.cassettes.rename(item.id, "Другое имя")
+            val staleName = runCatching { repository.routes.saveEditor(before, update()) }
             assertThat(staleName.exceptionOrNull()).isInstanceOf(EditorConflictException::class.java)
             assertThat(repository.getProfile(item.id)?.name).isEqualTo("Другое имя")
-            val current = requireNotNull(repository.profileRoutes(item.id))
-            val scheme = repository.openEditedRoutes(current.owner)
-            repository.saveEditedRoutes(scheme, current.effective.map { it.copy(action = "direct") }, "{}")
+            val current = requireNotNull(repository.routes.profileRoutes(item.id))
+            val scheme = repository.routes.open(current.owner)
+            repository.routes.save(scheme, current.effective.map { it.copy(action = "direct") }, "{}")
             assertThat(repository.getProfile(item.id)).isEqualTo(current.profile)
-            assertThat(repository.routingOwnerForProfile(item.id).second?.hasRoutes).isTrue()
-            val stalePath = runCatching { repository.saveEditor(current, update()) }
+            assertThat(repository.routes.ownerForProfile(item.id).second?.hasRoutes).isTrue()
+            val stalePath = runCatching { repository.routes.saveEditor(current, update()) }
             assertThat(stalePath.exceptionOrNull()).isInstanceOf(EditorConflictException::class.java)
             assertThat(repository.getProfile(item.id)).isEqualTo(current.profile)
-            val reviewed = requireNotNull(repository.profileRoutes(item.id))
-            val result = repository.saveEditor(reviewed, update())
+            val reviewed = requireNotNull(repository.routes.profileRoutes(item.id))
+            val result = repository.routes.saveEditor(reviewed, update())
             assertThat(result.profile).isEqualTo(repository.getProfile(item.id))
             assertThat(result.sameRules(reviewed)).isTrue()
-            val stale = runCatching { repository.saveEditor(reviewed, update("Старое")) }
+            val stale = runCatching { repository.routes.saveEditor(reviewed, update("Старое")) }
             assertThat(stale.exceptionOrNull()).isInstanceOf(EditorConflictException::class.java)
-            val stored = TransferCodec.decode(repository.exportTransfer()).profiles.single()
+            val stored = TransferCodec.decode(repository.archives.export()).profiles.single()
             assertThat(stored.outbounds.single().singBoxJson).isEqualTo(nextJson)
             assertThat(stored.extensionsJson).isEqualTo(extensions)
             assertThat(stored.dnsJson).isEqualTo(item.dnsJson)
@@ -389,12 +394,12 @@ class ExpertRoomImportTest {
                     )
                 )
             )
-            repo.restoreTransferExact(incoming)
-            val out = TransferCodec.decode(repo.exportTransfer())
+            repo.archives.restoreExact(incoming)
+            val out = TransferCodec.decode(repo.archives.export())
             assertThat(out.rules.single().join).isEqualTo("OR")
             assertThat(out.rules.single().position).isEqualTo(point)
             assertThat(out.profiles.single().canvasLayout).contains("exit")
-            val actual = ConditionCodec.decodeStrict(repo.listRuleNodes("bridge").single().blocksJson)
+            val actual = ConditionCodec.decodeStrict(repo.routes.nodes("bridge").single().blocksJson)
             assertThat(actual.join).isEqualTo(MatchJoin.OR)
             assertThat(actual.blocks.size).isAtLeast(2)
         } finally {
@@ -455,14 +460,14 @@ class ExpertRoomImportTest {
             )
             val store = PolicyWorkspaceStore(app.cacheDir.resolve("fixture-${UUID.randomUUID()}.json").toPath())
             val workspace = PolicyWorkspaceRepository(store)
-            repository.restoreTransferExact(bundle("local"))
+            repository.archives.restoreExact(bundle("local"))
             val dao = db.profileDao()
             val old = requireNotNull(dao.getProfile("local")).copy(lastRefreshEpochMs = 123456L)
             dao.updateProfile(old)
-            workspace.open(repository.exportBundle())
+            workspace.open(repository.archives.exportBundle())
             val plan = workspace.previewImported(TransferCodec.encode(bundle("imported")), replace)
             if (race) {
-                repository.renameProfile("local", "Поздняя правка")
+                repository.cassettes.rename("local", "Поздняя правка")
             } else {
                 db.openHelper.writableDatabase.execSQL(
                     "CREATE TRIGGER keep_local BEFORE DELETE ON profiles WHEN OLD.id = 'local' " +
@@ -471,7 +476,7 @@ class ExpertRoomImportTest {
             }
             val applied = runCatching {
                 workspace.commitImported(plan) { incoming ->
-                    runBlocking { repository.restoreTransferExact(incoming, plan.before.legacy, replace) }
+                    runBlocking { repository.archives.restoreExact(incoming, plan.before.legacy, replace) }
                 }
             }
             if (race) {
@@ -483,8 +488,8 @@ class ExpertRoomImportTest {
                 assertThat(dao.getProfile("local")).isEqualTo(old)
             }
             assertThat(store.loadPendingImport()).isNull()
-            val reopened = PolicyWorkspaceRepository(store).open(repository.exportBundle())
-            assertThat(reopened.legacy).isEqualTo(repository.exportBundle())
+            val reopened = PolicyWorkspaceRepository(store).open(repository.archives.exportBundle())
+            assertThat(reopened.legacy).isEqualTo(repository.archives.exportBundle())
         } finally {
             db.close()
         }
@@ -499,20 +504,20 @@ class ExpertRoomImportTest {
                 db.profileDao(), db.outboundDao(), db.ruleNodeDao(), db.groupDao(), db.groupMemberDao(), database = db,
             )
             val source = bundle("local").copy(rules = emptyList())
-            repository.restoreTransferExact(source)
-            val snapshot = repository.exportBundle()
-            val opened = repository.openEditedRoutes("grp_group-local")
-            assertThat(repository.exportBundle()).isEqualTo(snapshot)
-            val (profile, effective) = requireNotNull(repository.failoverTarget("out-local"))
+            repository.archives.restoreExact(source)
+            val snapshot = repository.archives.exportBundle()
+            val opened = repository.routes.open("grp_group-local")
+            assertThat(repository.archives.exportBundle()).isEqualTo(snapshot)
+            val (profile, effective) = requireNotNull(repository.routes.failoverTarget("out-local"))
             assertThat(profile.id).isEqualTo("local")
             assertThat(effective.single().action).isEqualTo("proxy")
             assertThat(effective.single().profileId).isEqualTo(opened.owner)
-            assertThat(repository.exportBundle()).isEqualTo(snapshot)
+            assertThat(repository.archives.exportBundle()).isEqualTo(snapshot)
             assertThat(repository.readLibrary().groups.single().hasRoutes).isFalse()
-            val saved = repository.saveEditedRoutes(opened, effective, "{}")
+            val saved = repository.routes.save(opened, effective, "{}")
             assertThat(saved.nodes).isEqualTo(effective)
             assertThat(repository.readLibrary().groups.single().hasRoutes).isTrue()
-            assertThat(repository.openEditedRoutes(opened.owner)).isEqualTo(saved)
+            assertThat(repository.routes.open(opened.owner)).isEqualTo(saved)
         } finally {
             db.close()
         }
@@ -526,8 +531,8 @@ class ExpertRoomImportTest {
                 db.profileDao(), db.outboundDao(), db.ruleNodeDao(), db.groupDao(), db.groupMemberDao(), database = db,
             )
             val expected = bundle("shared-id")
-            repository.restoreTransferExact(expected)
-            val actual = TransferCodec.decode(repository.exportTransfer())
+            repository.archives.restoreExact(expected)
+            val actual = TransferCodec.decode(repository.archives.export())
             assertThat(actual.profiles).isEqualTo(expected.profiles)
             assertThat(actual.groups).isEqualTo(expected.groups)
             assertThat(actual.rules).isEqualTo(expected.rules)
@@ -544,14 +549,14 @@ class ExpertRoomImportTest {
                 db.profileDao(), db.outboundDao(), db.ruleNodeDao(), db.groupDao(), db.groupMemberDao(), database = db,
             )
             val original = bundle("original")
-            repository.restoreTransferExact(original)
+            repository.archives.restoreExact(original)
             db.openHelper.writableDatabase.execSQL(
                 "CREATE TRIGGER fail_new_outbound BEFORE INSERT ON outbounds WHEN NEW.id = 'out-replacement' " +
                     "BEGIN SELECT RAISE(ABORT, 'fixture insertion failure'); END",
             )
-            val result = runCatching { repository.restoreTransferExact(bundle("replacement")) }
+            val result = runCatching { repository.archives.restoreExact(bundle("replacement")) }
             assertThat(result.isFailure).isTrue()
-            assertThat(TransferCodec.decode(repository.exportTransfer())).isEqualTo(original)
+            assertThat(TransferCodec.decode(repository.archives.export())).isEqualTo(original)
         } finally {
             db.close()
         }
@@ -566,13 +571,13 @@ class ExpertRoomImportTest {
                 db.groupMemberDao(), nowMs = { 1000L }, database = db
             )
             val original = bundle("external")
-            repository.restoreTransferExact(original)
-            val expected = TransferCodec.decode(repository.exportTransfer()).profiles.single()
+            repository.archives.restoreExact(original)
+            val expected = TransferCodec.decode(repository.archives.export()).profiles.single()
             val originalEntity = requireNotNull(db.profileDao().getProfile(expected.id))
-            val updated = repository.saveExternalExit(
+            val updated = repository.cassettes.saveExternalExit(
                 ExternalExitRequest(ExternalExitKind.SOCKS5, "Changed name", "proxy.example.invalid", 2080), expected,
             )
-            val after = TransferCodec.decode(repository.exportTransfer())
+            val after = TransferCodec.decode(repository.archives.export())
             assertThat(updated.id).isEqualTo(expected.id)
             assertThat(updated.selectedOutboundId).isEqualTo(expected.selectedOutboundId)
             assertThat(after.rules).isEqualTo(original.rules)
@@ -584,12 +589,12 @@ class ExpertRoomImportTest {
             assertThat(entity.sortIndex).isEqualTo(originalEntity.sortIndex)
             assertThat(ExternalExitProfiles.describe(updated)?.port).isEqualTo(2080)
             val stale = runCatching {
-                repository.saveExternalExit(
+                repository.cassettes.saveExternalExit(
                     ExternalExitRequest(ExternalExitKind.HTTP, "Stale name", "proxy.example.invalid", 8080), expected,
                 )
             }
             assertThat(stale.isFailure).isTrue()
-            assertThat(TransferCodec.decode(repository.exportTransfer())).isEqualTo(after)
+            assertThat(TransferCodec.decode(repository.archives.export())).isEqualTo(after)
         } finally {
             db.close()
         }
@@ -604,21 +609,23 @@ class ExpertRoomImportTest {
                 db.groupMemberDao(), database = db
             )
             val original = bundle("external")
-            repository.restoreTransferExact(original)
+            repository.archives.restoreExact(original)
             db.openHelper.writableDatabase.execSQL(
                 "CREATE TRIGGER fail_external_outbound BEFORE INSERT ON outbounds WHEN NEW.id = 'out-external' " +
                     "BEGIN SELECT RAISE(ABORT, 'fixture insertion failure'); END",
             )
             val failed = runCatching {
-                repository.saveExternalExit(
+                repository.cassettes.saveExternalExit(
                     ExternalExitRequest(ExternalExitKind.SOCKS5, "Unsaved name", "proxy.example.invalid", 2080),
                     original.profiles.single()
                 )
             }
             assertThat(failed.isFailure).isTrue()
-            assertThat(TransferCodec.decode(repository.exportTransfer())).isEqualTo(original)
-            val created = repository.saveExternalExit(ExternalExitRequest(ExternalExitKind.SOCKS5, "New external", "127.0.0.1", 1080))
-            val after = TransferCodec.decode(repository.exportTransfer())
+            assertThat(TransferCodec.decode(repository.archives.export())).isEqualTo(original)
+            val created = repository.cassettes.saveExternalExit(
+                ExternalExitRequest(ExternalExitKind.SOCKS5, "New external", "127.0.0.1", 1080)
+            )
+            val after = TransferCodec.decode(repository.archives.export())
             assertThat(after.profiles.map { it.id }).containsExactly("external", created.id).inOrder()
             assertThat(after.rules).isEqualTo(original.rules)
             assertThat(after.groups).isEqualTo(original.groups)

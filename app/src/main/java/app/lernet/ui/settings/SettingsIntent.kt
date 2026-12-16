@@ -4,7 +4,9 @@ import androidx.annotation.StringRes
 import app.lernet.R
 import app.lernet.config.model.DnsPolicy
 import app.lernet.engine.RunMode
+import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.compile.RealityKeyShare
+import app.lernet.engine.compile.XhttpMode
 import app.lernet.ui.controls.SettingPanel
 
 enum class SettingField(val panel: SettingPanel, @param:StringRes val title: Int) {
@@ -50,18 +52,35 @@ sealed class SettingsIntent {
 
     data class SetLogLevel(val level: String) : Edit(SettingField.LOG_LEVEL)
 
-    data class SetTunMtu(val value: Int) : Edit(SettingField.MTU)
-    data class SetTlsRecordFragment(val enabled: Boolean) : Edit(SettingField.TLS_FRAGMENT)
-    data class SetRealityKeyShare(val value: RealityKeyShare) : Edit(SettingField.KEY_SHARE)
+    /** Apply each control to the latest committed record, including edits from other surfaces. */
+    sealed class EngineEdit(field: SettingField) : Edit(field) {
+        internal fun applyTo(current: EngineDefaults): EngineDefaults = when (this) {
+            is SetTunMtu -> current.copy(tunMtu = value.coerceIn(1280, 9000))
+            is SetTlsRecordFragment -> current.copy(tlsRecordFragment = enabled)
+            is SetRealityKeyShare -> current.copy(realityKeyShare = value.storage)
+            is SetXmuxSingleChannel -> current.copy(
+                xmuxChannels = if (enabled) XhttpMode.SINGLE_CHANNEL else XhttpMode.DEFAULT_CHANNELS,
+            )
+            is SetBypassApps -> current.copy(bypassApps = merge(current.bypassApps))
+            is SetDirectDnsServer -> {
+                require(EngineDefaults.validIpv4(value))
+                current.copy(directDnsServer = value)
+            }
+        }
+    }
 
-    data class SetXmuxSingleChannel(val enabled: Boolean) : Edit(SettingField.XMUX)
+    data class SetTunMtu(val value: Int) : EngineEdit(SettingField.MTU)
+    data class SetTlsRecordFragment(val enabled: Boolean) : EngineEdit(SettingField.TLS_FRAGMENT)
+    data class SetRealityKeyShare(val value: RealityKeyShare) : EngineEdit(SettingField.KEY_SHARE)
+
+    data class SetXmuxSingleChannel(val enabled: Boolean) : EngineEdit(SettingField.XMUX)
 
     data class SetDefaultDnsPolicy(val value: DnsPolicy) : Edit(SettingField.DNS_POLICY)
 
-    data class SetDirectDnsServer(val value: String) : Edit(SettingField.DNS_SERVER)
+    data class SetDirectDnsServer(val value: String) : EngineEdit(SettingField.DNS_SERVER)
 
     /** Apply only the checkboxes that changed, even when two clicks saw the same frame. */
-    data class SetBypassApps(val previous: Set<String>, val packages: Set<String>) : Edit(SettingField.APPS) {
+    data class SetBypassApps(val previous: Set<String>, val packages: Set<String>) : EngineEdit(SettingField.APPS) {
         /** Keep only explicit choices. A later click overrides the earlier one even if the first edit fails. */
         internal fun after(pending: SetBypassApps?): SetBypassApps {
             val add = packages - previous

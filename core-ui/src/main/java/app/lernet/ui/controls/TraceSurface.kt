@@ -74,8 +74,12 @@ fun TraceSurface(
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val selector: @Composable (Modifier) -> Unit = { modifier ->
                 InstrumentTabs(
-                    TraceOrigin.entries, workspace.origin, { it.label }, { workspace.origin = it }, modifier,
-                    tag = { "trace_origin_${it.name.lowercase()}" }
+                    TraceOrigin.entries,
+                    workspace.origin,
+                    { it.label },
+                    { workspace.origin = it },
+                    modifier,
+                    options = TabOptions(tag = { "trace_origin_${it.name.lowercase()}" }),
                 )
             }
             val beside = maxWidth >= 64.dp + 343.dp * fontScale
@@ -127,32 +131,7 @@ private fun ServerTrace(trace: ImportedTrace, revision: Int, onJournal: () -> Un
                 "Как читать трассу", "Номер перехода, адрес и время ответа", if (guide) "Свернуть" else "Пример",
                 { guide = !guide }, Modifier.testTag("trace_guide")
             )
-            if (guide) {
-                Column(
-                    Modifier.fillMaxWidth().phosphorDisplay().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("ПРИМЕР", color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
-                    for ((number, address, delay) in listOf(
-                        Triple("1", "192.0.2.1", "2 мс"),
-                        Triple("2", "∗   ∗   ∗", "—"), Triple("3", "192.0.2.42", "18 мс")
-                    )) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(number, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
-                            Text(
-                                address, Modifier.weight(1f), color = LightGuide.phosphor,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(delay, style = MaterialTheme.typography.bodySmall, color = LightGuide.ink)
-                        }
-                    }
-                }
-                Text(
-                    TRACE_SAMPLE_HINT,
-                    style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted
-                )
-            }
+            if (guide) TraceExample()
         }
     } else {
         val addresses = hops.count { it.ip != null }
@@ -179,6 +158,34 @@ private fun ServerTrace(trace: ImportedTrace, revision: Int, onJournal: () -> Un
             importing = false
         }
     }
+}
+
+@Composable
+private fun TraceExample() {
+    Column(
+        Modifier.fillMaxWidth().phosphorDisplay().padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text("ПРИМЕР", color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
+        for ((number, address, delay) in listOf(
+            Triple("1", "192.0.2.1", "2 мс"),
+            Triple("2", "∗   ∗   ∗", "—"), Triple("3", "192.0.2.42", "18 мс")
+        )) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(number, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
+                Text(
+                    address, Modifier.weight(1f), color = LightGuide.phosphor,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(delay, style = MaterialTheme.typography.bodySmall, color = LightGuide.ink)
+            }
+        }
+    }
+    Text(
+        TRACE_SAMPLE_HINT,
+        style = MaterialTheme.typography.bodyMedium, color = LightGuide.muted
+    )
 }
 
 @Composable
@@ -221,7 +228,8 @@ private fun TraceImport(close: () -> Unit, loaded: (ImportedTrace) -> Unit) {
                 )
             }
             InstrumentField(
-                text, { input ->
+                text,
+                { input ->
                     if (input.length > TraceReplyParser.MAX_CAPTURE) {
                         problem = TraceReplyParser.Problem.TOO_LARGE.message()
                         rejected = true
@@ -230,8 +238,10 @@ private fun TraceImport(close: () -> Unit, loaded: (ImportedTrace) -> Unit) {
                         text = input
                         problem = null
                     }
-                }, Modifier.fillMaxWidth().testTag("trace_import_text"), readOnly = submitted != null,
-                label = { Text("Вывод traceroute или tracert") }, minLines = 4, maxLines = 9
+                },
+                Modifier.fillMaxWidth().testTag("trace_import_text"),
+                input = FieldInput(readOnly = submitted != null, maxLines = 9, minLines = 4),
+                content = FieldContent(label = { Text("Вывод traceroute или tracert") }),
             )
         }
     }, confirmButton = {

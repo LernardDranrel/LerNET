@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +28,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import app.lernet.engine.boost.BoostExitLabels
 import app.lernet.engine.boost.BoostHistory
 import app.lernet.engine.boost.BoostMark
 import app.lernet.engine.boost.BoostNetwork
@@ -38,14 +38,6 @@ import app.lernet.engine.boost.BoostTrafficHistory
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-internal class ChartReading(
-    val chart: BoostTrafficChart,
-    val index: Int,
-    val labels: BoostExitLabels,
-    val network: BoostNetwork?,
-    val source: String,
-)
 
 private fun Set<BoostMark>.incomplete() = any { it != BoostMark.OBSERVED }
 
@@ -137,15 +129,13 @@ private fun TrafficCaption(timeline: BoostTimeline, range: BoostRange, source: S
 
 @Composable
 internal fun BoostTrafficDialog(
-    folder: String,
-    labels: BoostExitLabels,
-    history: BoostHistory,
-    now: Long,
-    networks: List<BoostNetwork>,
+    input: TrafficSource,
     initialRange: BoostRange,
     initialNetwork: BoostNetwork? = null,
     onBack: () -> Unit,
 ) {
+    val folder = input.folder
+    val networks = input.networks
     var range by remember(folder) { mutableStateOf(initialRange) }
     var chosenNetwork by remember(folder) { mutableStateOf(initialNetwork) }
     var chooseNetwork by remember(folder) { mutableStateOf(false) }
@@ -159,35 +149,17 @@ internal fun BoostTrafficDialog(
         return
     }
     val network = snapshot?.network ?: liveNetwork
-    val titles = snapshot?.labels ?: labels
     if (chooseNetwork) {
-        ChoiceSheet(
-            "Исходная сеть", listOf("" to "Все сети") + networks.map { it.id to it.label },
-            { chooseNetwork = false }, chosen = network?.id.orEmpty()
-        ) { key ->
-            chosenNetwork = networks.firstOrNull { it.id == key }
+        BoostNetworkPicker(networks, network, { chooseNetwork = false }) {
+            chosenNetwork = it
             chooseNetwork = false
         }
         return
     }
-    val chart = snapshot?.chart ?: remember(history, folder, network?.id, range, now) {
-        BoostTrafficChart(history, folder, network?.id, range, now)
+    val chart = snapshot?.chart ?: remember(input.history, folder, network?.id, range, input.now) {
+        BoostTrafficChart(input.history, folder, network?.id, range, input.now)
     }
-    val at = chart.at
-    val timeline = chart.timeline
-    val source = snapshot?.source ?: network?.label ?: networks.singleOrNull()?.label ?: "Все сети"
-    val selected = snapshot?.index
-    val capturedAt = remember { SimpleDateFormat("dd.MM HH:mm:ss", Locale.ROOT) }
-    val format = remember(range) { SimpleDateFormat(if (range == BoostRange.DAY) "dd.MM HH:mm" else "HH:mm", Locale.ROOT) }
-    fun label(time: Long): String = format.format(Date(time))
-    val interval = selected?.let { index ->
-        val start = label(chart.startOf(index))
-        val end = label(chart.endOf(index))
-        if (start == end) start else "$start – $end"
-    }
-    val total = selected?.let(timeline.bars::get) ?: timeline.total
-    val details = selected?.let(timeline.exitsByBar::get) ?: timeline.totals
-    val note = timeline.noteFor(selected)
+    val plot = TrafficPlot(chart, snapshot, network, input)
     InstrumentDialog(onDismissRequest = onBack, title = { Text("Соединения Boost") }, text = {
         DialogList(Modifier.fillMaxWidth().testTag("boost_volume_list"), list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -209,103 +181,149 @@ internal fun BoostTrafficDialog(
                 }
             }
             item {
-                InstrumentPlate(Modifier.fillMaxWidth(), fasteners = true) {
-                    Text(
-                        interval ?: source,
-                        style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("boost-volume-interval")
-                    )
-                    Text(
-                        "С ответом · ${total.replied}", color = LightGuide.accent,
-                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("boost-volume-replied")
-                    )
-                    Text(
-                        "Без ответа · ${total.unanswered}", color = if (total.unanswered > 0) LightGuide.warning else LightGuide.muted,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    if (timeline.marks.isEmpty()) {
-                        Text(
-                            if (network != null && networks.none { it.id == network.id }) {
-                                "За сутки в этой сети нет наблюдений. Можно выбрать другую сеть."
-                            } else {
-                                "В этом интервале нет наблюдений."
-                            },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    } else {
-                        // A local function reference can compare equal after the live window advances.
-                        // Capture this reading so a second inspection starts from the new window.
-                        VolumeBars(timeline, selected, interval) { index ->
-                            frozen = ChartReading(chart, index, titles, network, source)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(label(timeline.startMs), style = MaterialTheme.typography.labelSmall)
-                            Text(label(at), style = MaterialTheme.typography.labelSmall)
-                        }
-                        timeline.minuteLabel(selected)?.let { measured ->
-                            Text(
-                                measured,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = LightGuide.muted,
-                                modifier = Modifier.testTag("boost-volume-minutes"),
-                            )
-                        }
-                        if (note != null) {
-                            val incomplete = (selected?.let(timeline.coverage::get) ?: timeline.marks).incomplete()
-                            Text(
-                                note, style = MaterialTheme.typography.bodySmall,
-                                color = if (incomplete) LightGuide.warning else LightGuide.muted,
-                                modifier = Modifier.testTag("boost-volume-note")
-                            )
-                        }
-                        if (selected != null) {
-                            Text(
-                                "Снимок на " + capturedAt.format(Date(at)),
-                                color = LightGuide.muted,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            val keys = buildList {
-                                if (timeline.stepMs > BoostTrafficHistory.PERIOD_MS && timeline.coverage[selected].isNotEmpty()) {
-                                    add(InstrumentAction("По минутам", { inMinutes = true }, tag = "boost_minute_open"))
-                                }
-                                add(InstrumentAction("Весь период", { frozen = null }, tag = "boost_volume_live"))
-                            }
-                            InstrumentActions(keys)
-                        } else {
-                            Text(
-                                "Выберите столбец, чтобы увидеть данные за этот интервал.",
-                                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                            )
-                        }
-                    }
-                }
+                plot.Display(range, freeze = { frozen = it }, minutes = { inMinutes = true })
             }
-            items(
-                details.entries.sortedByDescending { it.value.evaluated },
-                key = { "profile-${titles.position(it.key)}" },
-            ) { (exit, count) ->
-                Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-                    Text(titles.title(exit), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "С ответом · ${count.replied}   Без ответа · ${count.unanswered}",
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                }
-            }
-            item {
-                if (titles.hasRevisions) {
-                    Text(
-                        "Версии одной кассеты показаны отдельно.",
-                        style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                    )
-                }
-                Text(
-                    "Метка внизу — есть данные, двойная — были пропуски. " +
-                        "В памяти до суток, без адресов и доменов. Проверки HTTPS считаются отдельно.",
-                    style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-                )
-            }
+            plot.exits(this)
         }
     }, confirmButton = { LightGuideKey("Назад", onBack, Modifier.fillMaxWidth().testTag("boost_volume_back")) })
+}
+
+private class TrafficPlot(
+    val chart: BoostTrafficChart,
+    snapshot: ChartReading?,
+    val network: BoostNetwork?,
+    input: TrafficSource,
+) {
+    val networks = input.networks
+    val titles = snapshot?.labels ?: input.labels
+    val timeline = chart.timeline
+    val at = chart.at
+    val selected = snapshot?.index
+    val source = snapshot?.source ?: network?.label ?: networks.singleOrNull()?.label ?: "Все сети"
+    val total = selected?.let(timeline.bars::get) ?: timeline.total
+    val details = selected?.let(timeline.exitsByBar::get) ?: timeline.totals
+
+    fun interval(label: (Long) -> String): String? = selected?.let { index ->
+        val start = label(chart.startOf(index))
+        val end = label(chart.endOf(index))
+        if (start == end) start else "$start – $end"
+    }
+}
+
+@Composable
+private fun TrafficPlot.Display(range: BoostRange, freeze: (ChartReading?) -> Unit, minutes: () -> Unit) {
+    val format = remember(range) { SimpleDateFormat(if (range == BoostRange.DAY) "dd.MM HH:mm" else "HH:mm", Locale.ROOT) }
+    fun label(time: Long): String = format.format(Date(time))
+    val interval = interval(::label)
+    InstrumentPlate(Modifier.fillMaxWidth(), fasteners = true) {
+        Text(
+            interval ?: source,
+            style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("boost-volume-interval")
+        )
+        Text(
+            "С ответом · ${total.replied}", color = LightGuide.accent,
+            style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("boost-volume-replied")
+        )
+        Text(
+            "Без ответа · ${total.unanswered}", color = if (total.unanswered > 0) LightGuide.warning else LightGuide.muted,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (timeline.marks.isEmpty()) {
+            Text(
+                if (network != null && networks.none { it.id == network.id }) {
+                    "За сутки в этой сети нет наблюдений. Можно выбрать другую сеть."
+                } else {
+                    "В этом интервале нет наблюдений."
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else {
+            // A local function reference can compare equal after the live window advances.
+            // Capture this reading so a second inspection starts from the new window.
+            VolumeBars(timeline, selected, interval) { index ->
+                freeze(ChartReading(chart, index, titles, network, source))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(label(timeline.startMs), style = MaterialTheme.typography.labelSmall)
+                Text(label(at), style = MaterialTheme.typography.labelSmall)
+            }
+            Coverage()
+            SnapshotActions(minutes, live = { freeze(null) })
+        }
+    }
+}
+
+@Composable
+private fun TrafficPlot.Coverage() {
+    val note = timeline.noteFor(selected)
+    timeline.minuteLabel(selected)?.let { measured ->
+        Text(
+            measured,
+            style = MaterialTheme.typography.bodySmall,
+            color = LightGuide.muted,
+            modifier = Modifier.testTag("boost-volume-minutes"),
+        )
+    }
+    if (note != null) {
+        val incomplete = (selected?.let(timeline.coverage::get) ?: timeline.marks).incomplete()
+        Text(
+            note, style = MaterialTheme.typography.bodySmall,
+            color = if (incomplete) LightGuide.warning else LightGuide.muted,
+            modifier = Modifier.testTag("boost-volume-note")
+        )
+    }
+}
+
+@Composable
+private fun TrafficPlot.SnapshotActions(minutes: () -> Unit, live: () -> Unit) {
+    val capturedAt = remember { SimpleDateFormat("dd.MM HH:mm:ss", Locale.ROOT) }
+    if (selected != null) {
+        Text(
+            "Снимок на " + capturedAt.format(Date(at)),
+            color = LightGuide.muted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        val keys = buildList {
+            if (timeline.stepMs > BoostTrafficHistory.PERIOD_MS && timeline.coverage[selected].isNotEmpty()) {
+                add(InstrumentAction("По минутам", minutes, tag = "boost_minute_open"))
+            }
+            add(InstrumentAction("Весь период", live, tag = "boost_volume_live"))
+        }
+        InstrumentActions(keys)
+    } else {
+        Text(
+            "Выберите столбец, чтобы увидеть данные за этот интервал.",
+            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+        )
+    }
+}
+
+private fun TrafficPlot.exits(list: LazyListScope) = with(list) {
+    items(
+        details.entries.sortedByDescending { it.value.evaluated },
+        key = { "profile-${titles.position(it.key)}" },
+    ) { (exit, count) ->
+        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+            Text(titles.title(exit), style = MaterialTheme.typography.titleSmall)
+            Text(
+                "С ответом · ${count.replied}   Без ответа · ${count.unanswered}",
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+            )
+        }
+    }
+    item {
+        if (titles.hasRevisions) {
+            Text(
+                "Версии одной кассеты показаны отдельно.",
+                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+            )
+        }
+        Text(
+            "Метка внизу — есть данные, двойная — были пропуски. " +
+                "В памяти до суток, без адресов и доменов. Проверки HTTPS считаются отдельно.",
+            style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
+        )
+    }
 }
 
 @Composable

@@ -55,15 +55,24 @@ fun ProfileExitChooser(
         }
     }
     if (!open || !enabled) return
-    val close = { open = false }
-    var query by remember { mutableStateOf("") }
-    val choices by produceState<List<ProfileExitChoice>?>(null, exits, current) {
-        value = if (exits.originals.size < 36) {
-            exits.list(current)
-        } else {
-            withContext(Dispatchers.Default) { exits.list(current) }
+    ExitSelection(exits, current, changed, close = { open = false }) { row ->
+        if (open) {
+            open = false
+            if (row.id != current.id) choose(row.id)
         }
     }
+}
+
+@Composable
+private fun ExitSelection(
+    exits: ProfileOutbounds,
+    current: ProfileExitChoice,
+    changed: Boolean,
+    close: () -> Unit,
+    select: (ProfileExitChoice) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val choices = exitChoices(exits, current)
     val visible = remember(choices, query) {
         val normalized = query.trim()
         choices.orEmpty().let { rows -> if (normalized.isEmpty()) rows else rows.filter { it.matches(normalized) } }
@@ -101,25 +110,37 @@ fun ProfileExitChooser(
                 }
                 items(visible, key = { it.id }) { row ->
                     val selected = row.id == current.id
-                    InstrumentChoice(selected, {
-                        if (open) {
-                            close()
-                            if (!selected) choose(row.id)
-                        }
-                    }, {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(row.title, style = MaterialTheme.typography.titleSmall)
-                            Text(row.address, style = MaterialTheme.typography.bodyMedium)
-                            val marks = listOfNotNull(
-                                "Выбран".takeIf { selected },
-                                "В библиотеке".takeIf { changed && row.id == exits.initial.outboundId },
-                                "Есть правки".takeIf { row.id in exits.changedIds },
-                            )
-                            if (marks.isNotEmpty()) Text(marks.joinToString(" · "), style = MaterialTheme.typography.labelMedium)
-                        }
-                    }, Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("profile_exit_${row.number}"))
+                    ExitKey(row, selected, changed && row.id == exits.initial.outboundId, row.id in exits.changedIds) { select(row) }
                 }
             }
         }
     }, confirmButton = { InstrumentAuxKey(close, Modifier.testTag("profile_exit_close")) { Text("Назад") } })
+}
+
+@Composable
+private fun exitChoices(exits: ProfileOutbounds, current: ProfileExitChoice): List<ProfileExitChoice>? {
+    val choices by produceState<List<ProfileExitChoice>?>(null, exits, current) {
+        value = if (exits.originals.size < 36) {
+            exits.list(current)
+        } else {
+            withContext(Dispatchers.Default) { exits.list(current) }
+        }
+    }
+    return choices
+}
+
+@Composable
+private fun ExitKey(row: ProfileExitChoice, selected: Boolean, initial: Boolean, edited: Boolean, pick: () -> Unit) {
+    InstrumentChoice(selected, pick, {
+        Column(Modifier.fillMaxWidth()) {
+            Text(row.title, style = MaterialTheme.typography.titleSmall)
+            Text(row.address, style = MaterialTheme.typography.bodyMedium)
+            val marks = listOfNotNull(
+                "Выбран".takeIf { selected },
+                "В библиотеке".takeIf { initial },
+                "Есть правки".takeIf { edited },
+            )
+            if (marks.isNotEmpty()) Text(marks.joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("profile_exit_${row.number}"))
 }

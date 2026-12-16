@@ -52,6 +52,22 @@ class SelectedPathEvidenceTest {
         assertEquals(newer, newer.withLiveReading(observed))
     }
 
+    @Test fun onlyFinishedChecksOnTheLivePathCanSupplyAnHttpStatus() {
+        val current = state.copy(activeProfile = b, snapshot = live.copy(tunnelLatencyMs = 100L))
+        fun checked(probe: ProfileProbe) = current.copy(probes = mapOf("B" to probe)).selectedPathEvidence()
+        val reply = ProfileProbe(tunnelMs = 27L, tunnelChecked = true, httpStatus = 404)
+        assertEquals(404, checked(reply).liveCheck?.httpStatus)
+        assertEquals(27L, checked(reply).tunnelMs)
+        val diagnostic = reply.copy(diagnostic = true)
+        assertEquals(diagnostic, checked(diagnostic).diagnostic)
+        listOf(diagnostic, reply.copy(running = true), reply.copy(interrupted = true)).forEach {
+            assertNull(checked(it).liveCheck)
+            assertEquals(100L, checked(it).tunnelMs)
+        }
+        assertNull(checked(diagnostic.copy(interrupted = true)).diagnostic)
+        assertNull(checked(diagnostic.copy(running = true)).diagnostic)
+    }
+
     @Test fun aRecentTimestampAloneCannotAttachACheckToANewSessionOnTheSameCassette() {
         val restarted = live.copy(counterGeneration = 85, runningSinceEpochMs = 100L)
         val late = mapOf("B" to ProfileProbe(tunnelMs = 1486L, tunnelChecked = true, measuredAt = 101L))

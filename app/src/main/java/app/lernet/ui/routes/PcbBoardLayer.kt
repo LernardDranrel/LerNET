@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.routing.BoardPart
 import app.lernet.routing.RouteBoardLane
@@ -22,6 +21,7 @@ import app.lernet.routing.RouteBoardLayout
 import app.lernet.ui.controls.PcbAddress
 import app.lernet.ui.controls.PcbBranchKey
 import app.lernet.ui.controls.PcbCamera
+import app.lernet.ui.controls.PcbTrackEnd
 import app.lernet.ui.controls.RoutePcbBranchHeader
 import app.lernet.ui.controls.branchFrame
 import app.lernet.ui.controls.constrainPcbCamera
@@ -71,28 +71,31 @@ internal fun rememberBoardCopper(
         val from = cards[edge.from] ?: return@mapNotNull null
         val to = cards[edge.to] ?: return@mapNotNull null
         edge to pcbBoardTrack(
-            layout, from, to, lanes[edge.from], lanes[edge.to],
-            edge.from == input, edge.to in sockets, walls
+            layout,
+            PcbTrackEnd(from, lane = lanes[edge.from]),
+            PcbTrackEnd(to, lane = lanes[edge.to]),
+            edge.from == input,
+            edge.to in sockets,
+            walls,
         )
     }.toMap()
 }
 
 @Composable
 internal fun PcbBoardLayer(
-    canvas: InfiniteCanvasState,
-    density: Float,
-    bounds: Rect,
-    layout: RouteBoardLayout,
+    view: PcbViewport,
     activeLane: String?,
-    copper: Map<PcbBoardEdge, List<Offset>>,
-    lit: Set<PcbBoardEdge>,
-    playback: List<PcbBoardEdge> = emptyList(),
-    progress: () -> Float = { 1f },
+    signals: PcbSignals,
+    progress: () -> Float,
 ) {
     Canvas(Modifier.fillMaxSize()) {
-        val factor = canvas.viewport.scale * density
-        val origin = canvas.viewport.offset
-        drawRoutePcb(bounds.project(factor, origin), factor)
+        val factor = view.factor
+        val origin = view.origin
+        val layout = view.board.layout
+        val copper = signals.copper
+        val lit = signals.lit
+        val playback = signals.playback
+        drawRoutePcb(view.board.bounds.project(factor, origin), factor)
         drawPcbLanes(layout, activeLane, factor, origin)
         copper.entries.sortedBy { it.key in lit }.forEach { (edge, points) ->
             drawPcbCopper(points.map { it * factor + origin }, factor, edge in lit)
@@ -157,19 +160,17 @@ internal class AndroidPcbNavigation(
 internal fun rememberAndroidPcbNavigation(
     owner: Any,
     initialRule: String?,
-    layout: RouteBoardLayout,
-    bounds: Rect,
-    viewport: IntSize,
-    density: Float,
-    canvas: InfiniteCanvasState,
+    view: PcbViewport,
     ready: Boolean = true,
     onBranch: (String) -> Unit = {},
 ): AndroidPcbNavigation {
+    val layout = view.board.layout
+    val viewport = view.size
     var active by rememberSaveable(owner, initialRule) { mutableStateOf<String?>(null) }
     var framed by rememberSaveable(owner, initialRule) { mutableStateOf(false) }
     val navigation = AndroidPcbNavigation(
-        active, layout, bounds, Size(viewport.width.toFloat(), viewport.height.toFloat()),
-        density, canvas, { active = it }, onBranch
+        active, layout, view.board.bounds, Size(viewport.width.toFloat(), viewport.height.toFloat()),
+        view.density, view.canvas, { active = it }, onBranch
     )
     LaunchedEffect(ready, viewport, layout, initialRule, active, framed) {
         if (!ready || viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect

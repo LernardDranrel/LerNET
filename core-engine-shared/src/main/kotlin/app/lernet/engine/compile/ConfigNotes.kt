@@ -27,6 +27,10 @@ object ConfigNotes {
             val tags = m.groupValues[1].split(',').filter { it.isNotBlank() }.joinToString(", ")
             return "DNS-серверы $tags не используются: выбран DNS напрямую, мимо VPN. Чтобы их включить, выберите DNS конфига"
         }
+        return resolverNotice(note)
+    }
+
+    private fun resolverNotice(note: String): String? {
         resolverRemapped.find(note)?.let { m ->
             val (from, to, tag) = m.destructured
             return "у DNS-сервера «$tag» резолвер «$from» не найден — используется «$to»"

@@ -73,12 +73,14 @@ data class ServerCertificate private constructor(
             val tls = root["tls"] as? JsonObject
             if (FIELD !in root) return trust(tls)
             if (!supportsPin(root) || tls?.get("insecure") == yes) return invalid
-            val pin = root[FIELD] as? JsonObject ?: return invalid
+            return readPin(root[FIELD] as? JsonObject ?: return invalid)
+        }
+
+        private fun readPin(pin: JsonObject): ServerCertificate? {
             val digest = (pin["sha256"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             val only = pin["pin_only"] ?: no
-            if (pin.keys.any { it !in fields } || digest == null || !hex.matches(digest) || only != yes && only != no) {
-                return invalid
-            }
+            if (pin.keys.any { it !in fields } || only != yes && only != no) return invalid
+            if (digest == null || !hex.matches(digest)) return invalid
             return fromLink(digest, only == yes)
         }
 
@@ -100,23 +102,29 @@ data class ServerCertificate private constructor(
             return ServerCertificate(Check.PUBLIC_KEYS, publicKeys = keys.toList())
         }
 
-        private fun keyDigest(hash: JsonElement): String? {
-            if (hash is JsonArray) {
-                if (hash.size != 32) return null
-                val bytes = ByteArray(32)
-                for ((index, item) in hash.withIndex()) {
-                    val byte = when {
-                        item === JsonNull -> 0
-                        item is JsonPrimitive && !item.isString -> item.content.toIntOrNull()
-                        else -> null
-                    }
-                    if (byte == null || byte !in 0..255) return null
-                    bytes[index] = byte.toByte()
+        private fun keyDigest(hash: JsonElement): String? = when {
+            hash is JsonArray -> byteDigest(hash)
+            hash is JsonPrimitive && hash.isString -> base64Digest(hash.content)
+            else -> null
+        }
+
+        private fun byteDigest(hash: JsonArray): String? {
+            if (hash.size != 32) return null
+            val bytes = ByteArray(32)
+            for ((index, item) in hash.withIndex()) {
+                val byte = when {
+                    item === JsonNull -> 0
+                    item is JsonPrimitive && !item.isString -> item.content.toIntOrNull()
+                    else -> null
                 }
-                return bytes.toHexString()
+                if (byte == null || byte !in 0..255) return null
+                bytes[index] = byte.toByte()
             }
-            if (hash !is JsonPrimitive || !hash.isString) return null
-            val value = hash.content.replace("\r", "").replace("\n", "")
+            return bytes.toHexString()
+        }
+
+        private fun base64Digest(encoded: String): String? {
+            val value = encoded.replace("\r", "").replace("\n", "")
             if (value.length != 44) return null
             val bytes = try {
                 Base64.getDecoder().decode(value)

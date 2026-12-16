@@ -27,8 +27,8 @@ class BypassAppsTest {
 
     private fun assemble(platform: EnginePlatform, mode: RunMode = RunMode.FULL_VPN, apps: List<String>) =
         ConfigAssembler.assemble(
-            outbound, route, mode, "info", platform = platform,
-            defaults = EngineDefaults(bypassApps = apps)
+            outbound, route, mode, "info",
+            options = AssemblyOptions(platform = platform, defaults = EngineDefaults(bypassApps = apps)),
         )
 
     @Test fun androidTakesTheAppsOutOfTheTun() {

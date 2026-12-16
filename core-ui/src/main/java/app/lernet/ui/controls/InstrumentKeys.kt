@@ -60,18 +60,57 @@ import app.lernet.engine.text.HomeWords
 private enum class Cap { COMMAND, AUXILIARY, CHOICE, ICON }
 private val capShape = RoundedCornerShape(5.dp)
 
+private class CapStyle(
+    val kind: Cap,
+    val padding: PaddingValues,
+    val colors: ButtonColors? = null,
+    val selected: Boolean? = null,
+) {
+    private val primary = kind == Cap.COMMAND
+    private val supplied = colors?.containerColor?.takeIf { it.alpha > 0f }
+
+    fun top(enabled: Boolean, hover: Boolean) = when {
+        !enabled -> LightGuide.panel
+        supplied != null -> supplied
+        primary -> LightGuide.paper
+        selected == true -> Color(0xff496a69)
+        hover -> Color(0xff4a5a55)
+        else -> Color(0xff3d4c47)
+    }
+
+    fun face(enabled: Boolean) = when {
+        !enabled -> LightGuide.surface
+        supplied != null -> lerp(supplied, LightGuide.well, .16f)
+        primary -> LightGuide.paperShade
+        selected == true -> Color(0xff29494c)
+        else -> Color(0xff293835)
+    }
+
+    fun rim(enabled: Boolean, focus: Boolean) = when {
+        focus -> LightGuide.accent
+        selected == true -> Color(0xff78918e)
+        primary && enabled -> Color(0xffa99e81)
+        else -> LightGuide.rim
+    }
+
+    fun ink(enabled: Boolean) = when {
+        !enabled -> LightGuide.muted
+        colors != null -> colors.contentColor
+        primary -> LightGuide.paperInk
+        else -> LightGuide.ink
+    }
+}
+
 /** One fixed socket and one travelling cap. Selection and press are independent. */
 @Composable
 private fun InstrumentCap(
     onClick: () -> Unit,
     modifier: Modifier,
     enabled: Boolean,
-    kind: Cap,
-    colors: ButtonColors? = null,
-    selected: Boolean? = null,
-    padding: PaddingValues,
+    style: CapStyle,
     content: @Composable RowScope.() -> Unit
 ) {
+    val selected = style.selected
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
@@ -82,41 +121,16 @@ private fun InstrumentCap(
         if (down && enabled || selected == true) 1f else 0f,
         tween(if (LocalInstrumentMotionReduced.current) 0 else 90), label = "key-travel"
     )
-    val primary = kind == Cap.COMMAND
-    val supplied = colors?.containerColor?.takeIf { it.alpha > 0f }
-    val capTop = when {
-        !enabled -> LightGuide.panel
-        supplied != null -> supplied
-        primary -> LightGuide.paper
-        selected == true -> Color(0xff496a69)
-        hover && enabled -> Color(0xff4a5a55)
-        else -> Color(0xff3d4c47)
-    }
-    val capFace = when {
-        !enabled -> LightGuide.surface
-        supplied != null -> lerp(supplied, LightGuide.well, .16f)
-        primary -> LightGuide.paperShade
-        selected == true -> Color(0xff29494c)
-        else -> Color(0xff293835)
-    }
-    val rim = when {
-        focus -> LightGuide.accent
-        selected == true -> Color(0xff78918e)
-        primary && enabled -> Color(0xffa99e81)
-        else -> LightGuide.rim
-    }
-    val ink = when {
-        !enabled -> LightGuide.muted
-        colors != null -> colors.contentColor
-        primary -> LightGuide.paperInk
-        else -> LightGuide.ink
-    }
+    val capTop = style.top(enabled, hover)
+    val capFace = style.face(enabled)
+    val rim = style.rim(enabled, focus)
+    val ink = style.ink(enabled)
     val press = if (selected == null) {
         Modifier.clickable(source, null, enabled, role = Role.Button, onClick = onClick)
     } else {
         Modifier.selectable(selected, source, null, enabled, Role.Tab, onClick)
     }
-    val size = when (kind) {
+    val size = when (style.kind) {
         Cap.ICON -> Modifier.defaultMinSize(minWidth = 39.dp, minHeight = 40.dp)
         Cap.AUXILIARY -> Modifier.heightIn(min = 33.dp)
         else -> Modifier.heightIn(min = 39.dp)
@@ -132,7 +146,7 @@ private fun InstrumentCap(
                     Brush.verticalGradient(listOf(lerp(capTop, LightGuide.metal, .10f), capTop, capFace)),
                     capShape
                 )
-                .border(if (focus) 2.dp else 1.dp, rim, capShape).padding(padding),
+                .border(if (focus) 2.dp else 1.dp, rim, capShape).padding(style.padding),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
         ) {
             CompositionLocalProvider(LocalContentColor provides ink) {
@@ -154,10 +168,12 @@ fun InstrumentCommand(
         onClick,
         modifier,
         enabled,
-        Cap.COMMAND,
-        colors,
-        padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-        content = content
+        CapStyle(
+            Cap.COMMAND,
+            padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+            colors = colors,
+        ),
+        content = content,
     )
 
 @Composable
@@ -168,7 +184,13 @@ fun InstrumentKey(
     contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
     content: @Composable RowScope.() -> Unit
 ) =
-    InstrumentCap(onClick, modifier, enabled, Cap.CHOICE, padding = contentPadding, content = content)
+    InstrumentCap(
+        onClick,
+        modifier,
+        enabled,
+        CapStyle(Cap.CHOICE, padding = contentPadding),
+        content = content,
+    )
 
 @Composable
 fun InstrumentAuxKey(
@@ -179,11 +201,17 @@ fun InstrumentAuxKey(
     contentPadding: PaddingValues = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
     content: @Composable RowScope.() -> Unit
 ) =
-    InstrumentCap(onClick, modifier, enabled, Cap.AUXILIARY, colors, padding = contentPadding, content = content)
+    InstrumentCap(
+        onClick,
+        modifier,
+        enabled,
+        CapStyle(Cap.AUXILIARY, padding = contentPadding, colors = colors),
+        content = content,
+    )
 
 @Composable
 fun InstrumentIconKey(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable () -> Unit) =
-    InstrumentCap(onClick, modifier, enabled, Cap.ICON, padding = PaddingValues(4.dp)) { content() }
+    InstrumentCap(onClick, modifier, enabled, CapStyle(Cap.ICON, padding = PaddingValues(4.dp))) { content() }
 
 @Composable
 fun InstrumentChoice(
@@ -197,9 +225,11 @@ fun InstrumentChoice(
         onClick,
         modifier,
         enabled,
-        Cap.CHOICE,
-        selected = selected,
-        padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)
+        CapStyle(
+            Cap.CHOICE,
+            padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+            selected = selected,
+        ),
     ) { label() }
 
 /** Raised legend for a single larger clickable surface. The face shares its parent's stroke and focus. */

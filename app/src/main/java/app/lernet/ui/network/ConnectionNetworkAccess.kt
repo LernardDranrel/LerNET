@@ -1,6 +1,7 @@
 package app.lernet.ui.network
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -25,20 +26,10 @@ import app.lernet.ui.launchSystemActivity
 import app.lernet.vpn.DefaultNetworkMonitor
 import app.lernet.vpn.locationForWifi
 
-internal enum class NetworkAccessAction { PERMISSION, APP_SETTINGS, LOCATION_SETTINGS, REFRESH, UNAVAILABLE }
-
-internal fun networkAccessAction(
-    wifi: Boolean,
-    granted: Boolean,
-    location: Boolean?,
-    previouslyAsked: Boolean,
-    canAskAgain: Boolean,
-): NetworkAccessAction = when {
-    !granted && previouslyAsked && !canAskAgain -> NetworkAccessAction.APP_SETTINGS
-    !granted -> NetworkAccessAction.PERMISSION
-    !wifi || location == true -> NetworkAccessAction.REFRESH
-    location == false -> NetworkAccessAction.LOCATION_SETTINGS
-    else -> NetworkAccessAction.UNAVAILABLE
+private fun Activity.actionFor(wifi: Boolean, access: String, asked: Boolean): NetworkAccessAction {
+    val granted = checkSelfPermission(access) == PackageManager.PERMISSION_GRANTED
+    val location = if (wifi && granted) locationForWifi(this) else null
+    return networkAccessAction(wifi, granted, location, asked, !asked || granted || shouldShowRequestPermissionRationale(access))
 }
 
 /** Return exactly once through the launcher that opened Android, including after recreation.
@@ -68,36 +59,33 @@ internal fun rememberNetworkAccess(onResult: (String) -> Unit = {}): (String) ->
             return@request
         }
         val access = if (wifi) Manifest.permission.ACCESS_FINE_LOCATION else Manifest.permission.READ_PHONE_STATE
-        val granted = activity.checkSelfPermission(access) == PackageManager.PERMISSION_GRANTED
-        val asked = if (wifi) wifiRequested else phoneRequested
-        val action = networkAccessAction(
-            wifi, granted, if (wifi && granted) locationForWifi(activity) else null,
-            asked, !asked || granted || activity.shouldShowRequestPermissionRationale(access)
-        )
-        val launched = when (action) {
-            NetworkAccessAction.REFRESH -> {
-                complete()
-                true
-            }
-            NetworkAccessAction.UNAVAILABLE -> false
-            NetworkAccessAction.LOCATION_SETTINGS -> launchSystemActivity {
-                settings.launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-            }
-            NetworkAccessAction.APP_SETTINGS -> launchSystemActivity {
-                settings.launch(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", activity.packageName, null)
-                    )
-                )
-            }
-            NetworkAccessAction.PERMISSION -> launchSystemActivity {
-                permission.launch(if (wifi) arrayOf(access, Manifest.permission.ACCESS_COARSE_LOCATION) else arrayOf(access))
-                if (wifi) wifiRequested = true else phoneRequested = true
-            }
+        val action = activity.actionFor(wifi, access, if (wifi) wifiRequested else phoneRequested)
+        val launched = activity.launchAccess(
+            action, { complete() }, { settings.launch(it) },
+        ) {
+            permission.launch(if (wifi) arrayOf(access, Manifest.permission.ACCESS_COARSE_LOCATION) else arrayOf(access))
+            if (wifi) wifiRequested = true else phoneRequested = true
         }
         if (!launched) complete(failed = true)
     }
+}
+
+private fun Activity.launchAccess(
+    action: NetworkAccessAction,
+    refresh: () -> Unit,
+    open: (Intent) -> Unit,
+    request: () -> Unit,
+): Boolean = when (action) {
+    NetworkAccessAction.REFRESH -> {
+        refresh()
+        true
+    }
+    NetworkAccessAction.UNAVAILABLE -> false
+    NetworkAccessAction.LOCATION_SETTINGS -> launchSystemActivity { open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+    NetworkAccessAction.APP_SETTINGS -> launchSystemActivity {
+        open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+    NetworkAccessAction.PERMISSION -> launchSystemActivity { request() }
 }
 
 @Composable

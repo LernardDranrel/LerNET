@@ -58,6 +58,10 @@ class ImportPlan private constructor(
         val original = discardResponse()
         if (fetched !is ImportResult.Success) return ImportPlan(guess, inspection, fetched, source, mode, sourcePlan = original)
         val changes = SubscriptionRefresh.planIfPresent(existing, fetched.drafts, origins, fetched.skipped.isNotEmpty())
+        return ImportPlan(guess, inspectDownload(fetched, changes), fetched, source, mode, changes, original)
+    }
+
+    private fun inspectDownload(fetched: ImportResult.Success, changes: RefreshPlan?): ImportInspection {
         val display = summarize(fetched, inspection.kind, remote = true)
         val adding = changes?.adds ?: fetched.drafts
         val review = buildList {
@@ -72,19 +76,15 @@ class ImportPlan private constructor(
             }
             add(display.detail)
         }.joinToString("\n")
-        return ImportPlan(
-            guess,
-            display.copy(
-                detail = review,
-                warning = display.warning ||
-                    inspection.warning ||
-                    changes?.removalHeld == true ||
-                    !changes?.removes.isNullOrEmpty() ||
-                    !changes?.certificates.isNullOrEmpty(),
-                certificates = changes?.certificates.orEmpty(),
-                adding = adding.size, addingDns = adding.count { it.dnsJson != null },
-            ),
-            fetched, source, mode, changes, original
+        return display.copy(
+            detail = review,
+            warning = display.warning ||
+                inspection.warning ||
+                changes?.removalHeld == true ||
+                !changes?.removes.isNullOrEmpty() ||
+                !changes?.certificates.isNullOrEmpty(),
+            certificates = changes?.certificates.orEmpty(),
+            adding = adding.size, addingDns = adding.count { it.dnsJson != null },
         )
     }
 
@@ -94,49 +94,54 @@ class ImportPlan private constructor(
             if (text.isEmpty()) return null
             val guess = hint ?: ImportHint.detect(text)
             val mode = forced ?: guess.mode
-            if (text[0] == '{' && ArchiveReview.recognizes(text)) {
-                val bundle = runCatching { ArchiveReview.read(text, emptyList(), emptySet()) }.getOrNull()
-                return ImportPlan(
-                    guess,
-                    if (bundle == null) {
-                        ImportInspection(
-                            "Архив LerNET", "Не удалось проверить содержимое архива.", archive = true, warning = true
-                        )
-                    } else {
-                        ImportInspection(
-                            if (bundle.workspace) "Рабочая область LerNET" else "Архив LerNET",
-                            "Папок · ${bundle.folders}    Кассет · ${bundle.profiles}    Правил · ${bundle.rules}", archive = true
-                        )
-                    }
+            return when {
+                text[0] == '{' && ArchiveReview.recognizes(text) -> archive(text, guess)
+                requiresDownload(text, mode) -> remote(text, mode, guess)
+                else -> local(text, mode, guess)
+            }
+        }
+
+        private fun archive(text: String, guess: ImportGuess): ImportPlan {
+            val bundle = runCatching { ArchiveReview.read(text, emptyList(), emptySet()) }.getOrNull()
+            val inspection = if (bundle == null) {
+                ImportInspection("Архив LerNET", "Не удалось проверить содержимое архива.", archive = true, warning = true)
+            } else {
+                ImportInspection(
+                    if (bundle.workspace) "Рабочая область LerNET" else "Архив LerNET",
+                    "Папок · ${bundle.folders}    Кассет · ${bundle.profiles}    Правил · ${bundle.rules}", archive = true
                 )
             }
-            if (mode == GuessedMode.JSON_URL ||
-                (
-                    mode != GuessedMode.VLESS &&
-                        mode != GuessedMode.JSON_PASTE &&
-                        (text.startsWith("http://", true) || text.startsWith("https://", true)) &&
-                        '\n' !in text
-                    )
-            ) {
-                val url = text.takeIf(ImportHint::isHttpUrl)?.toHttpUrlOrNull()
-                    ?: return ImportPlan(
-                        guess,
-                        ImportInspection(
-                            "Проверьте ссылку",
-                            "Введите один полный адрес HTTP или HTTPS без пробелов.", warning = true
-                        )
-                    )
-                val detail = (if (!url.isHttps) "HTTP без шифрования. " else "") +
-                    "По кнопке «Загрузить» получим список для просмотра. Подписку сохраним только после подтверждения."
-                return ImportPlan(
+            return ImportPlan(guess, inspection)
+        }
+
+        private fun requiresDownload(text: String, mode: GuessedMode?): Boolean = when (mode) {
+            GuessedMode.JSON_URL -> true
+            GuessedMode.VLESS, GuessedMode.JSON_PASTE -> false
+            GuessedMode.SUBSCRIPTION, null -> '\n' !in text && (text.startsWith("http://", true) || text.startsWith("https://", true))
+        }
+
+        private fun remote(text: String, mode: GuessedMode?, guess: ImportGuess): ImportPlan {
+            val url = text.takeIf(ImportHint::isHttpUrl)?.toHttpUrlOrNull()
+                ?: return ImportPlan(
                     guess,
                     ImportInspection(
-                        "Источник · " + url.host, detail, warning = !url.isHttps,
-                        remote = true
-                    ),
-                    url = text, mode = mode
+                        "Проверьте ссылку",
+                        "Введите один полный адрес HTTP или HTTPS без пробелов.", warning = true
+                    )
                 )
-            }
+            val detail = (if (!url.isHttps) "HTTP без шифрования. " else "") +
+                "По кнопке «Загрузить» получим список для просмотра. Подписку сохраним только после подтверждения."
+            return ImportPlan(
+                guess,
+                ImportInspection(
+                    "Источник · " + url.host, detail, warning = !url.isHttps,
+                    remote = true
+                ),
+                url = text, mode = mode
+            )
+        }
+
+        private fun local(text: String, mode: GuessedMode?, guess: ImportGuess): ImportPlan {
             val json = mode == GuessedMode.JSON_PASTE || (mode == null && text[0] in "[{")
             if (mode == null && !json) {
                 return ImportPlan(

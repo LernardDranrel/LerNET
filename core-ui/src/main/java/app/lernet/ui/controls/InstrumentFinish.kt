@@ -201,7 +201,7 @@ fun InstrumentPlate(modifier: Modifier = Modifier, fasteners: Boolean = false, c
 }
 
 @Composable
-fun InstrumentHeading(title: String, parent: String? = null, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+fun InstrumentHeading(title: String, modifier: Modifier = Modifier, parent: String? = null, action: (@Composable () -> Unit)? = null) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val wide = maxWidth >= 460.dp
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 5.dp)) {

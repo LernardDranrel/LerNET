@@ -8,9 +8,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -81,53 +84,26 @@ fun <T : Any> PatchBayDialog(
     val visible = remember(choices, query) { choices.filter { it.second.contains(query.trim(), true) } }
     val positions = remember(choices) { choices.mapIndexed { index, choice -> choice.first to index }.toMap() }
     val chosen = remember(choices, selected) { choices.firstOrNull { it.first == selected } }
-    val ports = remember { mutableStateMapOf<T, Rect>() }
+    val geometry = remember { PatchGeometry<T>() }
     val list = rememberLazyListState()
     var reveal by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    var viewport by remember { mutableStateOf(Rect.Zero) }
-    var returnPort by remember { mutableStateOf(Offset.Zero) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    var cableOrigin by remember { mutableStateOf(Offset.Zero) }
-    var plug by remember { mutableStateOf(Offset.Zero) }
     var drag by remember(choices, query) { mutableStateOf<Offset?>(null) }
-    val accept by rememberUpdatedState(enabled)
-    val select by rememberUpdatedState(connect)
-    fun socketAt(point: Offset): T? {
-        if (!viewport.contains(point)) return null
-        return ports.entries.firstOrNull { it.value.contains(point) && accept(it.key) }?.key
-    }
     LaunchedEffect(visible, selected, reveal) {
         if (visible.isNotEmpty()) {
             val position = if (query.isBlank()) visible.indexOfFirst { it.first == selected } else 0
             list.scrollToItem(position.coerceAtLeast(0))
         }
     }
-    LaunchedEffect(drag != null, density) {
-        val margin = with(density) { 40.dp.toPx() }
-        val step = with(density) { 12.dp.toPx() }
-        while (drag != null) {
-            val point = drag ?: break
-            if (viewport.contains(point)) {
-                val edge = minOf(margin, viewport.height / 4f)
-                val distance = when {
-                    point.y < viewport.top + edge -> point.y - viewport.top - edge
-                    point.y > viewport.bottom - edge -> point.y - viewport.bottom + edge
-                    else -> 0f
-                }
-                if (distance != 0f && edge > 0) list.scrollBy((distance / edge).coerceIn(-1f, 1f) * step)
-            }
-            delay(16)
-        }
-    }
+    ScrollWithCable(list, geometry, drag)
     val showChosen = {
         query = ""
         reveal++
         Unit
     }
-    val markReturn: (Offset) -> Unit = { returnPort = it }
+    val markReturn: (Offset) -> Unit = { geometry.returnPort = it }
     InstrumentDialog(onDismissRequest = close, title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) }, text = {
-        BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { origin = it.positionInRoot() }) {
+        BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { geometry.origin = it.positionInRoot() }) {
             val short = maxHeight < 218.dp * density.fontScale.coerceAtLeast(1f)
             val searchable = choices.size > 6
             val paired = chosen != null && searchable && short && maxWidth >= 356.dp
@@ -154,86 +130,10 @@ fun <T : Any> PatchBayDialog(
                     // Reserve space for the current connection before measuring the scrollable sockets.
                     Box(Modifier.fillMaxWidth().weight(1f, fill = false).height(bayHeight)) {
                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(
-                                Modifier.width(if (short) 50.dp else 68.dp).heightIn(min = 48.dp)
-                                    .testTag("patch_cable")
-                                    .onGloballyPositioned { cableOrigin = it.positionInRoot() }
-                                    .semantics { contentDescription = "Кабель. Перетащи к выходу или нажми на гнездо." }
-                                    .pointerInput(choices, query) {
-                                        detectDragGestures(
-                                            onDragStart = { drag = cableOrigin + it },
-                                            onDragCancel = { drag = null },
-                                            onDragEnd = {
-                                                val point = drag
-                                                drag = null
-                                                if (point != null) socketAt(point)?.let(select)
-                                            },
-                                        ) { event, _ ->
-                                            event.consume()
-                                            drag = cableOrigin + event.position
-                                        }
-                                    },
-                                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(
-                                    Modifier.size(25.dp).onGloballyPositioned { plug = it.boundsInRoot().center }
-                                        .border(3.dp, LightGuide.metal, CircleShape).background(LightGuide.panel, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        Modifier.size(12.dp).border(2.dp, LightGuide.bevel, CircleShape).background(
-                                            LightGuide.well,
-                                            CircleShape
-                                        )
-                                    )
-                                }
-                                if (!short) {
-                                    Text(
-                                        "Кабель", Modifier.padding(top = 4.dp), color = LightGuide.muted,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
+                            CableHandle(short, choices, query, geometry, { drag = it }) {
+                                geometry.socketAt(it, enabled)?.let(connect)
                             }
-                            DialogList(
-                                Modifier.weight(1f).fillMaxHeight().padding(end = 4.dp).testTag("patch_list")
-                                    .onGloballyPositioned { viewport = it.boundsInRoot() },
-                                state = list
-                            ) {
-                                if (visible.isEmpty()) {
-                                    item {
-                                        Text("Ничего не найдено", Modifier.padding(8.dp), color = LightGuide.muted)
-                                    }
-                                }
-                                items(visible, key = { positions.getValue(it.first) }) { (id, name) ->
-                                    DisposableEffect(id) { onDispose { ports.remove(id) } }
-                                    val allowed = enabled(id)
-                                    val lit = allowed &&
-                                        (id == selected || drag?.let { viewport.contains(it) && ports[id]?.contains(it) == true } == true)
-                                    Row(
-                                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                            .testTag("patch_port:" + positions.getValue(id))
-                                            .onGloballyPositioned {
-                                                val bounds = it.boundsInRoot()
-                                                if (ports[id] != bounds) ports[id] = bounds
-                                            }
-                                            .selectable(id == selected, enabled = allowed, role = Role.RadioButton) {
-                                                if (allowed) connect(id)
-                                            }.padding(vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            Modifier.size(14.dp).background(LightGuide.well, CircleShape)
-                                                .border(3.dp, if (lit) LightGuide.phosphor else LightGuide.bevel, CircleShape)
-                                        )
-                                        Text(
-                                            name, Modifier.padding(start = 9.dp),
-                                            color = if (allowed) LightGuide.ink else LightGuide.muted,
-                                            maxLines = 2, overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    HorizontalDivider(color = LightGuide.rim)
-                                }
-                            }
+                            PortList(visible, positions, selected, geometry, drag, list, PortActions(enabled, connect))
                         }
                     }
                     if (chosen != null && !paired) {
@@ -242,27 +142,192 @@ fun <T : Any> PatchBayDialog(
                     }
                 }
             }
-            // The chosen socket can sit above the well in landscape. Draw across the
-            // whole panel and snap the lead to the same jack that will accept the drop.
-            Canvas(Modifier.matchParentSize().clipToBounds()) {
-                if (plug == Offset.Zero) return@Canvas
-                val point = drag
-                val socket = (if (point == null) selected else socketAt(point))?.let { ports[it] }
-                    ?.takeIf { it.height >= 8.dp.toPx() && viewport.contains(it.center) }
-                val end = socket?.let { Offset(it.left + 7.dp.toPx(), it.center.y) }
-                    ?: point ?: returnPort.takeIf { chosen != null && it != Offset.Zero } ?: return@Canvas
-                val a = plug - origin
-                val b = end - origin
-                val middle = if (socket == null && point == null) 4.dp.toPx() else (a.x + b.x) / 2
-                val path = Path().apply {
-                    moveTo(a.x, a.y)
-                    cubicTo(middle, a.y, middle, b.y, b.x, b.y)
-                }
-                drawPath(path, LightGuide.well, style = Stroke(5.dp.toPx()))
-                drawPath(path, LightGuide.accent, style = Stroke(2.4.dp.toPx()))
-            }
+            PatchCable(geometry, drag, selected, chosen != null, enabled)
         }
     }, confirmButton = { LightGuideKey("Закрыть", close, Modifier.fillMaxWidth().testTag("patch_close")) })
+}
+
+private class PatchGeometry<T : Any> {
+    val ports = mutableStateMapOf<T, Rect>()
+    var viewport by mutableStateOf(Rect.Zero)
+    var returnPort by mutableStateOf(Offset.Zero)
+    var origin by mutableStateOf(Offset.Zero)
+    var plug by mutableStateOf(Offset.Zero)
+
+    fun socketAt(point: Offset, enabled: (T) -> Boolean): T? {
+        if (!viewport.contains(point)) return null
+        return ports.entries.firstOrNull { it.value.contains(point) && enabled(it.key) }?.key
+    }
+
+    fun underPointer(id: T, point: Offset?) =
+        point != null && viewport.contains(point) && ports[id]?.contains(point) == true
+}
+
+@Composable
+private fun ScrollWithCable(list: LazyListState, geometry: PatchGeometry<*>, drag: Offset?) {
+    val density = LocalDensity.current
+    val latestDrag by rememberUpdatedState(drag)
+    LaunchedEffect(drag != null, density) {
+        val margin = with(density) { 40.dp.toPx() }
+        val step = with(density) { 12.dp.toPx() }
+        while (latestDrag != null) {
+            val point = latestDrag ?: break
+            val viewport = geometry.viewport
+            if (viewport.contains(point)) {
+                val edge = minOf(margin, viewport.height / 4f)
+                val distance = when {
+                    point.y < viewport.top + edge -> point.y - viewport.top - edge
+                    point.y > viewport.bottom - edge -> point.y - viewport.bottom + edge
+                    else -> 0f
+                }
+                if (distance != 0f && edge > 0) list.scrollBy((distance / edge).coerceIn(-1f, 1f) * step)
+            }
+            delay(16)
+        }
+    }
+}
+
+@Composable
+private fun <T : Any> CableHandle(
+    short: Boolean,
+    choices: List<Pair<T, String>>,
+    query: String,
+    geometry: PatchGeometry<T>,
+    update: (Offset?) -> Unit,
+    release: (Offset) -> Unit,
+) {
+    var cableOrigin by remember { mutableStateOf(Offset.Zero) }
+    val drop by rememberUpdatedState(release)
+    Column(
+        Modifier.width(if (short) 50.dp else 68.dp).heightIn(min = 48.dp)
+            .testTag("patch_cable")
+            .onGloballyPositioned { cableOrigin = it.positionInRoot() }
+            .semantics { contentDescription = "Кабель. Перетащи к выходу или нажми на гнездо." }
+            .pointerInput(choices, query) {
+                var end: Offset? = null
+                fun move(point: Offset?) {
+                    end = point
+                    update(point)
+                }
+                detectDragGestures(
+                    onDragStart = { move(cableOrigin + it) },
+                    onDragCancel = { move(null) },
+                    onDragEnd = {
+                        val point = end
+                        move(null)
+                        if (point != null) drop(point)
+                    },
+                ) { event, _ ->
+                    event.consume()
+                    move(cableOrigin + event.position)
+                }
+            },
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier.size(25.dp).onGloballyPositioned { geometry.plug = it.boundsInRoot().center }
+                .border(3.dp, LightGuide.metal, CircleShape).background(LightGuide.panel, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier.size(12.dp).border(2.dp, LightGuide.bevel, CircleShape).background(
+                    LightGuide.well,
+                    CircleShape
+                )
+            )
+        }
+        if (!short) {
+            Text(
+                "Кабель", Modifier.padding(top = 4.dp), color = LightGuide.muted,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T : Any> RowScope.PortList(
+    visible: List<Pair<T, String>>,
+    positions: Map<T, Int>,
+    selected: T?,
+    geometry: PatchGeometry<T>,
+    drag: Offset?,
+    list: LazyListState,
+    actions: PortActions<T>,
+) {
+    val ports = geometry.ports
+    DialogList(
+        Modifier.weight(1f).fillMaxHeight().padding(end = 4.dp).testTag("patch_list")
+            .onGloballyPositioned { geometry.viewport = it.boundsInRoot() },
+        state = list
+    ) {
+        if (visible.isEmpty()) {
+            item {
+                Text("Ничего не найдено", Modifier.padding(8.dp), color = LightGuide.muted)
+            }
+        }
+        items(visible, key = { positions.getValue(it.first) }) { (id, name) ->
+            DisposableEffect(id) { onDispose { ports.remove(id) } }
+            val allowed = actions.enabled(id)
+            val lit = allowed && (id == selected || geometry.underPointer(id, drag))
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .testTag("patch_port:" + positions.getValue(id))
+                    .onGloballyPositioned {
+                        val bounds = it.boundsInRoot()
+                        if (ports[id] != bounds) ports[id] = bounds
+                    }
+                    .selectable(id == selected, enabled = allowed, role = Role.RadioButton) {
+                        if (allowed) actions.connect(id)
+                    }.padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(14.dp).background(LightGuide.well, CircleShape)
+                        .border(3.dp, if (lit) LightGuide.phosphor else LightGuide.bevel, CircleShape)
+                )
+                Text(
+                    name, Modifier.padding(start = 9.dp),
+                    color = if (allowed) LightGuide.ink else LightGuide.muted,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+            }
+            HorizontalDivider(color = LightGuide.rim)
+        }
+    }
+}
+
+private class PortActions<T : Any>(val enabled: (T) -> Boolean, val connect: (T) -> Unit)
+
+// The chosen socket can sit above the well in landscape. Draw across the
+// whole panel and snap the lead to the same jack that will accept the drop.
+@Composable
+private fun <T : Any> BoxScope.PatchCable(
+    geometry: PatchGeometry<T>,
+    drag: Offset?,
+    selected: T?,
+    hasSelection: Boolean,
+    enabled: (T) -> Boolean,
+) {
+    val plug = geometry.plug
+    val origin = geometry.origin
+    Canvas(Modifier.matchParentSize().clipToBounds()) {
+        if (plug == Offset.Zero) return@Canvas
+        val point = drag
+        val socket = (if (point == null) selected else geometry.socketAt(point, enabled))?.let { geometry.ports[it] }
+            ?.takeIf { it.height >= 8.dp.toPx() && geometry.viewport.contains(it.center) }
+        val end = socket?.let { Offset(it.left + 7.dp.toPx(), it.center.y) }
+            ?: point ?: geometry.returnPort.takeIf { hasSelection && it != Offset.Zero } ?: return@Canvas
+        val a = plug - origin
+        val b = end - origin
+        val middle = if (socket == null && point == null) 4.dp.toPx() else (a.x + b.x) / 2
+        val path = Path().apply {
+            moveTo(a.x, a.y)
+            cubicTo(middle, a.y, middle, b.y, b.x, b.y)
+        }
+        drawPath(path, LightGuide.well, style = Stroke(5.dp.toPx()))
+        drawPath(path, LightGuide.accent, style = Stroke(2.4.dp.toPx()))
+    }
 }
 
 @Composable

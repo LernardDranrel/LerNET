@@ -34,8 +34,10 @@ import app.lernet.engine.policy.ExpertPolicyPersistence
 import app.lernet.engine.policy.ExpertProbeResult
 import app.lernet.engine.policy.ExpertRuntimeBackend
 import app.lernet.engine.policy.ExpertRuntimeController
+import app.lernet.engine.policy.ExpertRuntimeTiming
 import app.lernet.engine.policy.ExpertTunnelAck
 import app.lernet.engine.policy.PolicyAssembledConfig
+import app.lernet.engine.policy.PolicyAssemblyOptions
 import app.lernet.engine.policy.PolicyConfigAssembler
 import app.lernet.engine.policy.TunIdentity
 import app.lernet.engine.policy.directNetworkFacts
@@ -257,9 +259,13 @@ class ExpertLoopbackTest {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val runtime = ExpertRuntimeController(
-            applied, PolicyMigration.inventory(library),
-            RoutePlatform.ANDROID, backend, ExpertPolicyPersistence { _, _ -> error("No writes") }, scope,
-            maintenanceIntervalMs = null
+            applied,
+            PolicyMigration.inventory(library),
+            RoutePlatform.ANDROID,
+            backend,
+            ExpertPolicyPersistence { _, _ -> error("No writes") },
+            scope,
+            timing = ExpertRuntimeTiming(maintenanceIntervalMs = null),
         )
         fun checkPhase(phase: String) {
             await {
@@ -507,8 +513,9 @@ class ExpertLoopbackTest {
     private fun plan(library: TransferBundle, id: String, revision: Long, port: Int?): PolicyAssembledConfig {
         val policy = policy(library, id, revision, port)
         return PolicyConfigAssembler.assemble(
-            PolicyWorkspace(legacy = library, saved = policy), EnginePlatform.ANDROID,
-            probeUrl = healthUrl
+            PolicyWorkspace(legacy = library, saved = policy),
+            EnginePlatform.ANDROID,
+            PolicyAssemblyOptions(probeUrl = healthUrl),
         ).also {
             check(it.isValid) { it.errors.toString() }
             val route = Json.parseToJsonElement(it.policyJson).jsonObject.getValue("route").jsonObject

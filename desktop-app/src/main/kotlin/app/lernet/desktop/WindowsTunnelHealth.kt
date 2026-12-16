@@ -3,6 +3,7 @@ package app.lernet.desktop
 import app.lernet.config.net.AppTraffic
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.config.net.LocalProxyHttp
+import app.lernet.desktop.win32.IpHelper
 import app.lernet.engine.RunMode
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.policy.HealthEndpoint
@@ -11,12 +12,9 @@ import app.lernet.engine.policy.RecheckJitter
 import app.lernet.engine.policy.TunnelProbeSchedule
 import app.lernet.engine.text.UserText
 import com.sun.jna.Memory
-import com.sun.jna.Native
-import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.BaseTSD.SIZE_T
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.LongByReference
-import com.sun.jna.win32.StdCallLibrary
 import java.io.InterruptedIOException
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -47,13 +45,7 @@ internal data class TunnelHealthResult(
 }
 
 internal object WindowsRouteInspector {
-    private interface IpHelper : StdCallLibrary {
-        fun GetBestInterfaceEx(destination: Pointer, interfaceIndex: IntByReference): Int
-        fun ConvertInterfaceIndexToLuid(interfaceIndex: Int, luid: LongByReference): Int
-        fun ConvertInterfaceLuidToAlias(luid: LongByReference, alias: Pointer, length: SIZE_T): Int
-    }
-
-    private val api: IpHelper by lazy { Native.load("iphlpapi", IpHelper::class.java) }
+    private val api: IpHelper get() = IpHelper.INSTANCE
 
     /** Local route-table inspection only; it sends no packets and performs no DNS lookup. */
     fun checkExpert(interfaceIdentity: String): String? = runCatching {
@@ -258,44 +250,73 @@ internal object WindowsTunnelHealth {
         resolve: (String) -> List<InetAddress> = Dns.SYSTEM::lookup,
     ): TunnelHealthResult {
         val owner = generation
-        fun changed() = TunnelHealthResult(error = AppTraffic.PATH_CHANGED)
         val endpoint = HealthEndpoint.saved(url) ?: return TunnelHealthResult(error = "Проверьте адрес проверки связи")
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        var checked: CheckedDns? = null
-        if (mode == RunMode.FULL_VPN) {
-            val conflict = try {
-                val addresses = resolve(endpoint.host).toList()
-                if (addresses.isEmpty()) throw UnknownHostException(endpoint.host)
-                if (owner != generation) return changed()
-                checked = CheckedDns(endpoint.host, addresses)
-                routeCheck(addresses)
-            } catch (error: Exception) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                synchronized(this) {
-                    if (owner != generation) return changed()
-                    drop()
-                }
-                val stage = if (error is UnknownHostException) {
-                    "Сбой DNS при проверке VPN"
+        checkInterrupted()
+        return when (mode) {
+            RunMode.FULL_VPN -> checkVpn(endpoint, owner, timeoutMs, resolve, routeCheck, configure)
+            RunMode.PROXY -> {
+                // Refuse to fall back to a direct request when local credentials are missing.
+                if (proxyAccess == null) {
+                    TunnelHealthResult(error = "Нет данных для входа в локальный прокси")
                 } else {
-                    "Не удалось проверить маршрут Windows через LerNET"
+                    val client = clientFor(proxyAccess, timeoutMs, owner) ?: return changed()
+                    measure(endpoint, owner, client, configure, null)
                 }
-                return TunnelHealthResult(error = UserText.withReason(stage, error))
-            }
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            if (conflict != null) {
-                synchronized(this) {
-                    if (owner != generation) return changed()
-                    drop()
-                }
-                return TunnelHealthResult(error = conflict, routeConflict = true)
             }
         }
-        if (mode == RunMode.PROXY && proxyAccess == null) {
-            // The local proxy requires a login and password; never fall back to a direct request.
-            return TunnelHealthResult(error = "Нет данных для входа в локальный прокси")
+    }
+
+    private fun checkVpn(
+        endpoint: HealthEndpoint,
+        owner: Long,
+        timeoutMs: Int,
+        resolve: (String) -> List<InetAddress>,
+        routeCheck: (List<InetAddress>) -> String?,
+        configure: (OkHttpClient) -> OkHttpClient,
+    ): TunnelHealthResult {
+        val checked: CheckedDns
+        val conflict = try {
+            val addresses = resolve(endpoint.host).toList()
+            if (addresses.isEmpty()) throw UnknownHostException(endpoint.host)
+            if (owner != generation) return changed()
+            checked = CheckedDns(endpoint.host, addresses)
+            routeCheck(addresses)
+        } catch (error: UnknownHostException) {
+            return reject(owner, UserText.withReason("Сбой DNS при проверке VPN", error))
+        } catch (error: Exception) {
+            return reject(owner, UserText.withReason("Не удалось проверить маршрут Windows через LerNET", error))
         }
-        val client = clientFor(if (mode == RunMode.PROXY) proxyAccess else null, timeoutMs, owner) ?: return changed()
+        checkInterrupted()
+        return if (conflict != null) {
+            reject(owner, conflict, conflict = true)
+        } else {
+            clientFor(null, timeoutMs, owner)?.let { client ->
+                measure(endpoint, owner, client, configure, checked)
+            } ?: changed()
+        }
+    }
+
+    private fun checkInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+    }
+
+    private fun changed() = TunnelHealthResult(error = AppTraffic.PATH_CHANGED)
+
+    @Synchronized
+    private fun reject(owner: Long, reason: String, conflict: Boolean = false): TunnelHealthResult {
+        checkInterrupted()
+        if (owner != generation) return changed()
+        drop()
+        return TunnelHealthResult(error = reason, routeConflict = conflict)
+    }
+
+    private fun measure(
+        endpoint: HealthEndpoint,
+        owner: Long,
+        client: OkHttpClient,
+        configure: (OkHttpClient) -> OkHttpClient,
+        checked: CheckedDns?,
+    ): TunnelHealthResult {
         return try {
             val configured = configure(client)
             if (owner != generation || Thread.currentThread().isInterrupted) return changed()

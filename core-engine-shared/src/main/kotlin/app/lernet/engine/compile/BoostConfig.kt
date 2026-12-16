@@ -89,6 +89,15 @@ internal class BoostConfig private constructor(
             request.settings.validationError()?.let { return inactive(it) }
             val primaryOptions = BoostExitOptions.inspect(primary).options
                 ?: return inactive("Основному конфигу нужен самостоятельный прокси-выход.")
+            return assemble(request, primary, primaryOptions, defaults)
+        }
+
+        private fun assemble(
+            request: BoostRequest,
+            primary: NormalizedOutbound,
+            primaryOptions: JsonObject,
+            defaults: EngineDefaults,
+        ): BoostConfig {
             val prefix = "boost-${UUID.randomUUID()}"
             val primaryCandidate = measurement(request, request.primaryId, primary, "$prefix-primary", primaryOptions)
             val backups = request.members.filter { it.profileId != request.primaryId }

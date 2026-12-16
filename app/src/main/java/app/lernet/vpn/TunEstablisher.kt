@@ -5,6 +5,7 @@ import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.annotation.RequiresApi
 import app.lernet.engine.log.CrashTrail
 import app.lernet.engine.net.AllowedAppsGuard
 import app.lernet.engine.net.CidrPrefix
@@ -96,60 +97,13 @@ object TunEstablisher {
             LerNetLog.i(TAG, "Builder.addAddress ${prefix.label()}")
         }
         if (snapshot.autoRoute) {
-            planned.routes.forEach { prefix ->
-                builder.addRoute(prefix.address, prefix.prefix)
-                LerNetLog.i(TAG, "Builder.addRoute ${prefix.label()}")
-            }
-            // Below Android 13 there is no excludeRoute, but nothing is lost: libbox already
-            // subtracts the excluded ranges from inet4/6RouteRange, which TunRoutePlan uses there.
-            // LerNET itself never generates route_exclude_address, so there is no setting to mark.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                planned.excludes.forEach { prefix ->
-                    builder.excludeRoute(IpPrefix(InetAddress.getByName(prefix.address), prefix.prefix))
-                    LerNetLog.i(TAG, "Builder.excludeRoute ${prefix.label()}")
-                }
-            }
-            planned.dnsServers.forEach { server ->
-                builder.addDnsServer(server)
-                LerNetLog.i(TAG, "Builder.addDnsServer $server")
-            }
-            val allowed = mutableListOf<String>()
-            snapshot.includePackages.forEachIndexed { index, pkg ->
-                runCatching { builder.addAllowedApplication(pkg) }
-                    .onFailure { LerNetLog.w(TAG, "addAllowedApplication #$index failed (${it.javaClass.simpleName})") }
-                    .onSuccess {
-                        allowed += pkg
-                        LerNetLog.i(TAG, "Builder.addAllowedApplication #$index")
-                    }
-            }
-            // Without a single accepted package Android would capture every app: refuse instead.
-            AllowedAppsGuard.requireSomeAllowed(snapshot.includePackages, allowed)
-            val excluded = snapshot.excludePackages.toMutableSet()
-            excluded.forEachIndexed { index, pkg ->
-                runCatching { builder.addDisallowedApplication(pkg) }
-                    .onFailure { LerNetLog.w(TAG, "addDisallowedApplication #$index failed (${it.javaClass.simpleName})") }
-                    .onSuccess { LerNetLog.i(TAG, "Builder.addDisallowedApplication #$index") }
-            }
-            if (!captureAllApplications && snapshot.includePackages.isEmpty() && packageName !in excluded) {
-                runCatching { builder.addDisallowedApplication(packageName) }
-                    .onFailure { LerNetLog.w(TAG, "Excluding this app failed (${it.javaClass.simpleName})") }
-                    .onSuccess { LerNetLog.i(TAG, "Builder excluded this app") }
-            }
+            installRoutes(builder, planned)
+            filterApplications(builder, snapshot, packageName, captureAllApplications)
         } else {
             LerNetLog.w(TAG, "autoRoute=false — not installing default routes (SFA same)")
         }
-        if (snapshot.httpProxyEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val server = snapshot.httpProxyServer
-            if (!server.isNullOrBlank()) {
-                builder.setHttpProxy(
-                    ProxyInfo.buildDirectProxy(
-                        server,
-                        snapshot.httpProxyPort,
-                        snapshot.httpProxyBypass,
-                    ),
-                )
-                LerNetLog.i(TAG, "Builder.setHttpProxy $server:${snapshot.httpProxyPort}")
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && snapshot.httpProxyEnabled) {
+            setHttpProxy(builder, snapshot)
         }
         LerNetLog.i(
             TAG,
@@ -173,6 +127,64 @@ object TunEstablisher {
             VpnRuntime.signalRevoked(VpnGuard.ESTABLISH_FAILED_CRUMB)
         }
         return VpnGuard.requireEstablished(pfd)
+    }
+
+    private fun installRoutes(builder: VpnService.Builder, planned: PlannedTun) {
+        planned.routes.forEach { prefix ->
+            builder.addRoute(prefix.address, prefix.prefix)
+            LerNetLog.i(TAG, "Builder.addRoute ${prefix.label()}")
+        }
+        // Below Android 13 there is no excludeRoute, but nothing is lost: libbox already
+        // subtracts the excluded ranges from inet4/6RouteRange, which TunRoutePlan uses there.
+        // LerNET itself never generates route_exclude_address, so there is no setting to mark.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            planned.excludes.forEach { prefix ->
+                builder.excludeRoute(IpPrefix(InetAddress.getByName(prefix.address), prefix.prefix))
+                LerNetLog.i(TAG, "Builder.excludeRoute ${prefix.label()}")
+            }
+        }
+        planned.dnsServers.forEach { server ->
+            builder.addDnsServer(server)
+            LerNetLog.i(TAG, "Builder.addDnsServer $server")
+        }
+    }
+
+    private fun filterApplications(
+        builder: VpnService.Builder,
+        snapshot: TunSnapshot,
+        packageName: String,
+        captureAllApplications: Boolean,
+    ) {
+        val allowed = mutableListOf<String>()
+        snapshot.includePackages.forEachIndexed { index, pkg ->
+            runCatching { builder.addAllowedApplication(pkg) }
+                .onFailure { LerNetLog.w(TAG, "addAllowedApplication #$index failed (${it.javaClass.simpleName})") }
+                .onSuccess {
+                    allowed += pkg
+                    LerNetLog.i(TAG, "Builder.addAllowedApplication #$index")
+                }
+        }
+        // Without a single accepted package Android would capture every app: refuse instead.
+        AllowedAppsGuard.requireSomeAllowed(snapshot.includePackages, allowed)
+        val excluded = snapshot.excludePackages.toMutableSet()
+        excluded.forEachIndexed { index, pkg ->
+            runCatching { builder.addDisallowedApplication(pkg) }
+                .onFailure { LerNetLog.w(TAG, "addDisallowedApplication #$index failed (${it.javaClass.simpleName})") }
+                .onSuccess { LerNetLog.i(TAG, "Builder.addDisallowedApplication #$index") }
+        }
+        if (!captureAllApplications && snapshot.includePackages.isEmpty() && packageName !in excluded) {
+            runCatching { builder.addDisallowedApplication(packageName) }
+                .onFailure { LerNetLog.w(TAG, "Excluding this app failed (${it.javaClass.simpleName})") }
+                .onSuccess { LerNetLog.i(TAG, "Builder excluded this app") }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun setHttpProxy(builder: VpnService.Builder, snapshot: TunSnapshot) {
+        val server = snapshot.httpProxyServer
+        if (server.isNullOrBlank()) return
+        builder.setHttpProxy(ProxyInfo.buildDirectProxy(server, snapshot.httpProxyPort, snapshot.httpProxyBypass))
+        LerNetLog.i(TAG, "Builder.setHttpProxy $server:${snapshot.httpProxyPort}")
     }
 
     private data class TunSnapshot(

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,22 +24,15 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import app.lernet.config.model.OutboundTls
 import app.lernet.engine.compile.EditorPathReview
 import app.lernet.engine.compile.FieldView
-import app.lernet.engine.compile.OwnedOutbound
 import app.lernet.engine.compile.ProfileConflict
-import app.lernet.engine.compile.ProfileDraft
 import app.lernet.engine.compile.ProfileMergeSide
 import app.lernet.engine.compile.ProfileOutbounds
 import app.lernet.engine.compile.ProfilePart
 import app.lernet.engine.compile.ProfileProblem
-import app.lernet.engine.compile.TlsHandshake
-import app.lernet.engine.compile.TransportField
 import app.lernet.engine.compile.TruthFieldId
-import app.lernet.engine.compile.XhttpMode
 import app.lernet.engine.text.EditorWords
 import app.lernet.engine.text.SettingsWords
 
@@ -55,20 +47,29 @@ fun ProfileNameAndMode(
     val invalid = name.isBlank() || name.any(Char::isISOControl)
     val error = "Укажите название кассеты в одну строку"
     InstrumentField(
-        name, setName, modifier = Modifier.fillMaxWidth().testTag("profile_name"),
-        label = { Text("Название кассеты") }, singleLine = true, isError = invalid,
-        validationMessage = error,
-        supportingText = if (invalid) {
-            { Text(error) }
-        } else {
-            null
-        }
+        name,
+        setName,
+        modifier = Modifier.fillMaxWidth().testTag("profile_name"),
+        input = FieldInput(singleLine = true),
+        content = FieldContent(label = { Text("Название кассеты") }),
+        feedback = FieldFeedback(
+            isError = invalid,
+            validationMessage = error,
+            supportingText = if (invalid) {
+                { Text(error) }
+            } else {
+                null
+            },
+        ),
     )
     Text("Режим работы", style = MaterialTheme.typography.titleSmall)
     val modes = mapOf("SYSTEM" to "Как у всех", "FULL_VPN" to "VPN", "PROXY" to "Прокси")
     InstrumentTabs(
-        modes.keys.toList(), mode ?: "SYSTEM", { modes.getValue(it) },
-        { setMode(it.takeUnless { value -> value == "SYSTEM" }) }, tag = { "profile_mode_" + it }
+        modes.keys.toList(),
+        mode ?: "SYSTEM",
+        { modes.getValue(it) },
+        { setMode(it.takeUnless { value -> value == "SYSTEM" }) },
+        options = TabOptions(tag = { "profile_mode_" + it }),
     )
     Text(
         if (mode == null) {
@@ -81,111 +82,7 @@ fun ProfileNameAndMode(
 }
 
 @Composable
-fun ProfileTransport(
-    protocol: String,
-    hasTls: Boolean,
-    transport: String,
-    sni: String,
-    setSni: (String) -> Unit,
-    fingerprint: String,
-    setFingerprint: (String?) -> Unit,
-    path: String,
-    setPath: (String) -> Unit,
-    mode: String,
-    setMode: (String) -> Unit,
-    reality: Boolean = false,
-    imported: OwnedOutbound? = null,
-    utlsDisabled: Boolean = imported?.utlsDisabled == true,
-) {
-    val field = TransportField.forType(transport)
-    val title = listOfNotNull(
-        protocol.takeIf { it.isNotBlank() }?.uppercase(),
-        "TLS".takeIf { hasTls }, "Reality".takeIf { reality && hasTls },
-        transport.takeIf { it.isNotBlank() }?.uppercase()
-    ).joinToString(" · ")
-    if (title.isBlank()) return
-    InstrumentPlate {
-        GroupLegend(title)
-        if (hasTls) {
-            val invalid = !ProfileDraft.validTlsName(sni)
-            val error = "Укажите имя без протокола, пути и порта"
-            InstrumentField(
-                sni, setSni, Modifier.fillMaxWidth().testTag("profile_sni"),
-                label = { Text("Имя сервера TLS (SNI)") }, singleLine = true, isError = invalid,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), validationMessage = error,
-                supportingText = { Text(if (invalid) error else "Имя для рукопожатия TLS. Уточните его у владельца сервера.") }
-            )
-            if (imported?.supportsFingerprint ?: OutboundTls.supportsFingerprint(protocol)) {
-                val required = reality || imported?.reality == OwnedOutbound.REALITY_PRESENT
-                ProfileChoice(
-                    "profile_fingerprint", EditorWords.FINGERPRINT,
-                    when {
-                        !utlsDisabled -> fingerprint
-                        required -> ""
-                        else -> null
-                    },
-                    (TlsHandshake.CHOICES + imported?.fingerprint.orEmpty() + fingerprint).distinct(), setFingerprint,
-                    EditorWords.fingerprintDefault(TlsHandshake.DEFAULT_FINGERPRINT),
-                    turnOff = if (required) null else ({ setFingerprint(null) })
-                )
-                if (utlsDisabled) {
-                    Text(
-                        if (required) {
-                            "В кассете uTLS выключен. Для Reality он необходим, поэтому LerNET включит его при подключении."
-                        } else {
-                            "TLS остаётся включён. Подключение не имитирует браузер. Настройки проверки сертификата сохраняются."
-                        },
-                        modifier = Modifier.testTag("profile_utls_status"), style = MaterialTheme.typography.bodySmall,
-                        color = if (required) LightGuide.warning else LightGuide.muted
-                    )
-                }
-            }
-        } else if (imported?.inactiveTls == true) {
-            Text(
-                "В кассете есть раздел TLS, но он не включён.",
-                Modifier.testTag("profile_tls_inactive"), style = MaterialTheme.typography.bodySmall, color = LightGuide.warning
-            )
-        }
-        if (field != TransportField.NONE) {
-            val service = field == TransportField.SERVICE
-            val invalid = if (service) path.any { it.isISOControl() || it.isWhitespace() } else !ProfileDraft.validPath(path)
-            val error = if (service) "Укажите сервис без пробелов" else "Введите путь без адреса, пробелов и знака #"
-            InstrumentField(
-                path, setPath, Modifier.fillMaxWidth().testTag(if (service) "profile_service" else "profile_path"),
-                label = { Text(if (service) "Имя сервиса gRPC" else EditorWords.PATH) },
-                placeholder = { Text(if (service) "ServiceName" else "/") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                singleLine = true, isError = invalid, validationMessage = error, supportingText = {
-                    Text(
-                        if (invalid) {
-                            error
-                        } else if (service) {
-                            "Значение поля service_name на сервере."
-                        } else {
-                            "Например, /stream"
-                        }
-                    )
-                }
-            )
-        }
-        if (transport == "xhttp" || transport == "splithttp") {
-            ProfileChoice(
-                "profile_transport_mode", EditorWords.MODE, mode,
-                (XhttpMode.choices(imported?.mode ?: mode) + mode).distinct(), setMode, EditorWords.SYSTEM_DEFINED
-            )
-            Text(EditorWords.MODE_HELP, style = MaterialTheme.typography.bodySmall, color = LightGuide.muted)
-        }
-        if (!hasTls && imported?.inactiveTls != true && field == TransportField.NONE) {
-            Text(
-                "Дополнительных параметров транспорта для этого выхода нет.",
-                style = MaterialTheme.typography.bodySmall, color = LightGuide.muted
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProfileChoice(
+internal fun ProfileChoice(
     tag: String,
     label: String,
     value: String?,
@@ -298,7 +195,7 @@ fun ProfileInactiveIssue(
     if (problem.part != row.issue) return
     InstrumentDialog(
         close, title = { Text("Выход №" + row.number) },
-        scroll = rememberScrollState(), viewport = Modifier.testTag("profile_inactive_issue"),
+        scroll = rememberScrollState(), layout = DialogLayout(viewport = Modifier.testTag("profile_inactive_issue")),
         text = {
             Column(
                 Modifier.fillMaxWidth(),
@@ -417,7 +314,7 @@ fun ProfileConflictDialog(
     val reset = { finish(reload) }
     InstrumentDialog(
         cancel, title = { Text("Кассета изменилась") },
-        scroll = rememberScrollState(), viewport = Modifier.testTag("profile_conflict"),
+        scroll = rememberScrollState(), layout = DialogLayout(viewport = Modifier.testTag("profile_conflict")),
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("В библиотеке · " + review.external.joinToString { it.title }, color = LightGuide.accent)

@@ -1,22 +1,25 @@
 package app.lernet.engine.text
 
-/**
- * The plain title of a core error line, the same as the phone's cause titles (core-engine EngineErrorMapper +
- * ConnectionCause.titleRu, checked by a test against that mapper). Windows used to show the raw core line.
- */
+/** Match transport failures in priority order on both platforms. A TLS handshake is a TLS failure. */
 object CoreFailureWords {
     const val START_FAILED = "VPN не запустился"
 
-    fun title(raw: String): String {
-        val lower = raw.lowercase()
-        return when {
-            "tls" in lower || "certificate" in lower || "x509" in lower || "ssl" in lower -> "Защищённое соединение не установилось"
-            "handshake" in lower -> "Сервер не принял подключение"
-            "connection reset" in lower || "broken pipe" in lower || "eof" in lower -> "Соединение прервалось"
-            "timeout" in lower || "i/o deadline" in lower || "deadline exceeded" in lower -> "Сервер не ответил вовремя"
-            "dial" in lower || "connect:" in lower || "network is unreachable" in lower || "no route" in lower ->
-                "Сервер не принимает подключение"
-            else -> START_FAILED
-        }
+    enum class Kind(val title: String, private vararg val markers: String) {
+        TLS("Защищённое соединение не установилось", "tls", "certificate", "x509", "ssl"),
+        HANDSHAKE("Сервер не принял подключение", "handshake"),
+        RESET("Соединение прервалось", "connection reset", "broken pipe", "eof"),
+        TIMEOUT("Сервер не ответил вовремя", "timeout", "i/o deadline", "deadline exceeded"),
+        DIAL("Сервер не принимает подключение", "dial", "connect:", "network is unreachable", "no route"),
+        OTHER(START_FAILED),
+        ;
+
+        internal fun matches(lower: String): Boolean = markers.any { it in lower }
     }
+
+    fun classify(raw: String): Kind {
+        val lower = raw.lowercase()
+        return Kind.entries.firstOrNull { it.matches(lower) } ?: Kind.OTHER
+    }
+
+    fun title(raw: String): String = classify(raw).title
 }

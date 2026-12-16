@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.TabOptions
 import app.lernet.ui.controls.WorkspaceSectionKeys
 import app.lernet.ui.home.HomeUiState
 import app.lernet.ui.home.homeRouteOwnerId
@@ -44,16 +45,22 @@ internal fun VpnSectionBar(selected: Dest?, canOpenRules: Boolean, reactivate: B
         }
     }
     WorkspaceSectionKeys<Dest?>(
-        visible, selected, title, { it?.let(onSelect) },
-        glyph = {
-            when (it) {
-                Dest.Home -> KeyGlyph.Deck
-                Dest.Routes -> KeyGlyph.Branch
-                else -> KeyGlyph.Pulse
-            }
-        },
-        modifier = Modifier.navigationBarsPadding(), compact = true,
-        tag = { "vpn_section_${it?.route?.substringBefore('/')}" },
-        reactivateSelected = reactivate
+        visible,
+        selected,
+        title,
+        { it?.let(onSelect) },
+        modifier = Modifier.navigationBarsPadding(),
+        compact = true,
+        options = TabOptions(
+            glyph = {
+                when (it) {
+                    Dest.Home -> KeyGlyph.Deck
+                    Dest.Routes -> KeyGlyph.Branch
+                    else -> KeyGlyph.Pulse
+                }
+            },
+            tag = { "vpn_section_${it?.route?.substringBefore('/')}" },
+            reactivateSelected = reactivate,
+        ),
     )
 }

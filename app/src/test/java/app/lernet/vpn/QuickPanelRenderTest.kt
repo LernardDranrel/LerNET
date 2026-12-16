@@ -65,6 +65,7 @@ import app.lernet.review.recordFrame
 import app.lernet.ui.controls.InstrumentAppearance
 import app.lernet.ui.controls.LightGuide
 import app.lernet.ui.controls.QuickConnectionPanel
+import app.lernet.ui.controls.QuickPanelActions
 import app.lernet.ui.controls.QuickPanelReading
 import app.lernet.ui.controls.QuickSource
 import app.lernet.ui.controls.instrumentDesk
@@ -107,7 +108,11 @@ class QuickPanelRenderTest {
             MaterialTheme(colorScheme = LightGuide.scheme) {
                 val shown = session
                 val reading = QuickPanelReading("Подключено", "Сеанс $shown", null, EdgeLink.HEALTHY)
-                QuickConnectionPanel(reading, rows, { picked += shown }, {})
+                QuickConnectionPanel(
+                    reading,
+                    rows,
+                    QuickPanelActions(pick = { picked += shown }, close = {}),
+                )
             }
         }
         rule.onNodeWithText("Сеанс 1").assertIsDisplayed()
@@ -135,10 +140,14 @@ class QuickPanelRenderTest {
                     Box(Modifier.fillMaxSize().instrumentDesk()) {
                         QuickConnectionPanel(
                             QuickPanelReading("Подключено", null, "Резерв", EdgeLink.HEALTHY, feedback),
-                            listOf(first, second), {
-                                picks += it.id
-                                feedback = QuickFeedback(it.name, QuickResult.Refused("Выход не отвечает"))
-                            }, {}
+                            listOf(first, second),
+                            QuickPanelActions(
+                                pick = {
+                                    picks += it.id
+                                    feedback = QuickFeedback(it.name, QuickResult.Refused("Выход не отвечает"))
+                                },
+                                close = {},
+                            ),
                         )
                     }
                 }
@@ -186,7 +195,11 @@ class QuickPanelRenderTest {
             MaterialTheme(colorScheme = LightGuide.scheme) {
                 InstrumentAppearance(150, true) {
                     Box(Modifier.fillMaxSize().instrumentDesk()) {
-                        QuickConnectionPanel(QuickPanelReading("Отключено", null, null, EdgeLink.INACTIVE), sources, { picks += it.id }, {})
+                        QuickConnectionPanel(
+                            QuickPanelReading("Отключено", null, null, EdgeLink.INACTIVE),
+                            sources,
+                            QuickPanelActions(pick = { picks += it.id }, close = {}),
+                        )
                     }
                 }
             }
@@ -228,8 +241,12 @@ class QuickPanelRenderTest {
         rule.setContent {
             MaterialTheme(colorScheme = LightGuide.scheme) {
                 QuickConnectionPanel(
-                    QuickPanelReading("Подключено", null, "Нидерланды", EdgeLink.HEALTHY, feedback), sources,
-                    { feedback = QuickFeedback(it.name, QuickResult.Refused(reason)) }, {}
+                    QuickPanelReading("Подключено", null, "Нидерланды", EdgeLink.HEALTHY, feedback),
+                    sources,
+                    QuickPanelActions(
+                        pick = { feedback = QuickFeedback(it.name, QuickResult.Refused(reason)) },
+                        close = {},
+                    ),
                 )
             }
         }
@@ -251,7 +268,11 @@ class QuickPanelRenderTest {
                     QuickSource("b", "Резерв", selected = !switched),
                 )
                 val name = if (switched) "Основной" else "Резерв"
-                QuickConnectionPanel(QuickPanelReading("Подключено", null, name, EdgeLink.HEALTHY, feedback), sources, {}, {})
+                QuickConnectionPanel(
+                    QuickPanelReading("Подключено", null, name, EdgeLink.HEALTHY, feedback),
+                    sources,
+                    QuickPanelActions(pick = {}, close = {}),
+                )
             }
         }
         rule.onNodeWithText("Трафик проходит · Резерв").assertIsDisplayed()
@@ -276,8 +297,10 @@ class QuickPanelRenderTest {
                     QuickConnectionPanel(
                         QuickPanelReading("Подключено", null, "Основной", EdgeLink.HEALTHY, feedback),
                         rows,
-                        { row -> picker.pick(row.name, row.id) { QuickResult.Refused("Сервер не отвечает") } },
-                        {},
+                        QuickPanelActions(
+                            pick = { row -> picker.pick(row.name, row.id) { QuickResult.Refused("Сервер не отвечает") } },
+                            close = {},
+                        ),
                     )
                 }
             }
@@ -301,7 +324,11 @@ class QuickPanelRenderTest {
         var chosen: QuickSource? = null
         rule.setContent {
             MaterialTheme(colorScheme = LightGuide.scheme) {
-                QuickConnectionPanel(QuickPanelReading("Отключено", null, null, EdgeLink.INACTIVE), sources, { chosen = it }, {})
+                QuickConnectionPanel(
+                    QuickPanelReading("Отключено", null, null, EdgeLink.INACTIVE),
+                    sources,
+                    QuickPanelActions(pick = { chosen = it }, close = {}),
+                )
             }
         }
         rule.onNodeWithTag("quick_search_open").performClick()
@@ -317,7 +344,11 @@ class QuickPanelRenderTest {
         var sources by mutableStateOf(listOf(QuickSource("a", "Весна")))
         rule.setContent {
             MaterialTheme(colorScheme = LightGuide.scheme) {
-                QuickConnectionPanel(QuickPanelReading("Ждём сеть", null, null, EdgeLink.LOST), sources, { error("Unavailable") }, {})
+                QuickConnectionPanel(
+                    QuickPanelReading("Ждём сеть", null, null, EdgeLink.LOST),
+                    sources,
+                    QuickPanelActions(pick = { error("Unavailable") }, close = {}),
+                )
             }
         }
         rule.onNodeWithTag("quick_search_open").performClick()
@@ -360,11 +391,14 @@ class QuickPanelRenderTest {
                             path = path, boostSummary = "Boost · с ответом 41 из 42"
                         ),
                         listOf(QuickSource("a", "Берлин", selected = true), QuickSource("b", "Роттердам")),
-                        { error("Unrequested switch") }, {},
-                        checkPath = {
-                            count++
-                            path = PathReading.Checking
-                        },
+                        QuickPanelActions(
+                            pick = { error("Unrequested switch") },
+                            close = {},
+                            checkPath = {
+                                count++
+                                path = PathReading.Checking
+                            },
+                        ),
                     )
                 }
             }
@@ -398,7 +432,7 @@ class QuickPanelRenderTest {
                 QuickConnectionPanel(
                     QuickPanelReading("Нет ответа через VPN", "До сервера · 24 мс", selected?.name ?: "Основной", EdgeLink.LOST),
                     sources.map { row -> selected?.let { row.copy(selected = row.id == it.id) } ?: row },
-                    { selected = it }, {},
+                    QuickPanelActions(pick = { selected = it }, close = {}),
                 )
             }
         }

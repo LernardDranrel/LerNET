@@ -61,14 +61,16 @@ class ConfigListDragTest {
             Surface(color = desktopColors.background) {
                 val ui = controller.state.value
                 ConfigList(
-                    ui.saved, TunnelSnapshot(), emptyMap(), controller, compact = compact,
-                    onImport = {}, onGroupRoutes = {}, onExportGroup = {}, onSelect = {}
+                    DesktopShelfSource(ui.saved, tunnel = TunnelSnapshot(), probes = emptyMap()),
+                    controller,
+                    commands = ShelfCommands(onImport = {}, onGroupRoutes = {}, onExportGroup = {}, onSelect = {}),
+                    interaction = ShelfInteraction(compact = compact),
                 ) {}
             }
         }
     })
 
-    private fun drag(scene: ImageComposeScene, from: Offset, to: Offset) {
+    private fun drag(scene: ImageComposeScene, from: Offset, to: Offset, beforeRelease: () -> Unit = {}) {
         var time = 0L
         fun frame() {
             time += 16
@@ -84,6 +86,9 @@ class ConfigListDragTest {
             scene.sendPointerEvent(PointerEventType.Move, point, timeMillis = time, buttons = PointerButtons(isPrimaryPressed = true))
             frame()
         }
+        beforeRelease()
+        frame()
+        frame()
         scene.sendPointerEvent(PointerEventType.Release, to, timeMillis = time)
         frame()
         frame()
@@ -112,6 +117,26 @@ class ConfigListDragTest {
     @Test fun `drag works in the narrow column too`() = dropIntoHome(compact = true)
 
     @Test
+    fun replacingTheLibraryMidDragCancelsTheDrop() {
+        val store = DesktopStore(Files.createTempDirectory("lernet-cancel-drag"))
+        store.save(sample())
+        val controller = DesktopController(store)
+        val scene = scene(controller, compact = false)
+        try {
+            scene.render(0).close()
+            drag(scene, bounds(scene, "Германия").center, bounds(scene, "Дом").center) {
+                controller.library.rename("de", "Берлин")
+            }
+            val profile = store.load().profiles.single { it.id == "de" }
+            assertThat(profile.name).isEqualTo("Берлин")
+            assertThat(profile.groupId).isEqualTo("work")
+        } finally {
+            scene.close()
+            controller.close()
+        }
+    }
+
+    @Test
     fun `measurement socket that appeared after opening the shelf receives the mouse drop`() {
         val directory = Files.createTempDirectory("lernet-measure-drag")
         val store = DesktopStore(directory).also { it.save(sample()) }
@@ -125,9 +150,19 @@ class ConfigListDragTest {
                     Row {
                         Box(Modifier.width(310.dp).fillMaxHeight()) {
                             ConfigList(
-                                controller.state.value.saved, TunnelSnapshot(), emptyMap(), controller,
-                                onImport = {}, onGroupRoutes = {}, onExportGroup = {}, onSelect = {},
-                                siteDrop = activeSocket.value
+                                DesktopShelfSource(
+                                    controller.state.value.saved,
+                                    tunnel = TunnelSnapshot(),
+                                    probes = emptyMap(),
+                                ),
+                                controller,
+                                commands = ShelfCommands(
+                                    onImport = {},
+                                    onGroupRoutes = {},
+                                    onExportGroup = {},
+                                    onSelect = {},
+                                ),
+                                drop = ShelfDrop(siteDrop = activeSocket.value),
                             ) {}
                         }
                         if (activeSocket.value != null) {

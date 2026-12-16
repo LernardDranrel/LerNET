@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -60,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -69,123 +71,130 @@ import app.lernet.routing.policy.PolicyDnsSettings
 /** A form for editing a draft only. The caller owns persistence and its acknowledgement. */
 @Composable
 fun ExpertDnsDialog(
-    draft: PolicyDnsSettings,
+    state: ExpertDnsState,
     onChange: (PolicyDnsSettings) -> Unit,
     onSave: (PolicyDnsSettings) -> Unit,
     onDismiss: () -> Unit,
-    networkNote: String,
-    platformNote: String? = null,
-    saving: Boolean = false,
-    editable: Boolean = true,
-    failure: String? = null,
-    reducedMotion: Boolean = false,
 ) {
-    val candidate = draft.copy(server = draft.server.trim())
-    val enabled = editable && !saving
-    val canSave = enabled && candidate.isValid()
-    val cancel = { if (!saving) onDismiss() }
-    val save = { if (canSave) onSave(candidate) }
-    val content: @Composable () -> Unit = {
-        var details by rememberSaveable { mutableStateOf(false) }
-        val shape = RoundedCornerShape(22.dp)
-        val note: @Composable () -> Unit = {
-            Text(
-                "Правки попадут в черновик и вступят в силу после применения схемы.",
-                color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
-            )
-        }
-        val confirm: @Composable (Modifier) -> Unit = {
-            LightGuideKey(
-                if (saving) "Сохраняем…" else "Сохранить", save,
-                it.testTag("expert_dns_save"), enabled = canSave, primary = true,
-            )
-        }
-        BoxWithConstraints(Modifier.padding(12.dp).widthIn(max = 500.dp).heightIn(max = 670.dp)) {
-            val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val stack = maxWidth < 222.dp * scale
-            val compact = maxHeight < 445.dp * scale || stack
-            val scrollControls = maxHeight < (if (stack) 184.dp else 128.dp) * scale
-            val controls: @Composable () -> Unit = {
-                if (stack) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        confirm(Modifier.fillMaxWidth())
-                        LightGuideKey("Отмена", cancel, Modifier.fillMaxWidth(), enabled = !saving)
-                    }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        LightGuideKey("Отмена", cancel, Modifier.weight(.40f), enabled = !saving)
-                        confirm(Modifier.weight(.60f))
-                    }
-                }
-            }
-            val gap = if (compact) 9.dp else 14.dp
-            Column(
-                Modifier.fillMaxWidth().testTag("expert_dns_panel").clip(shape)
-                    .background(Brush.verticalGradient(listOf(LightGuide.elevated, LightGuide.surface, LightGuide.surface)))
-                    .border(1.dp, LightGuide.bevel, shape)
-                    .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && event.isCtrlPressed && canSave) {
-                            save()
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    .padding(if (compact) 12.dp else 18.dp),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                if (!compact) DnsHeader()
-                Column(
-                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(gap),
-                ) {
-                    if (compact) DnsHeader()
-                    DnsSourceSwitch(draft.mode, enabled, reducedMotion) { onChange(draft.copy(mode = it)) }
-                    DnsPath(candidate, reducedMotion)
-                    Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 0.dp else 100.dp + 90.dp * scale)) {
-                        if (draft.mode == PolicyDnsMode.CUSTOM) {
-                            DnsIpv4Field(candidate.server, { onChange(draft.copy(server = it)) }, enabled, unicastOnly = true)
-                        } else {
-                            SystemDnsSource()
-                        }
-                    }
-                    failure?.let { problem ->
-                        DnsDetail(problem, problem = true, reveal = true)
-                    }
-                    InstrumentDisclosure(details, "Какие запросы изменятся") { details = !details }
-                    if (details) {
-                        DnsDetail(
-                            if (draft.mode == PolicyDnsMode.SYSTEM) {
-                                networkNote
-                            } else {
-                                "Если выбранный сервер недоступен, LerNET покажет ошибку. Резервный сервер для этого режима не задан."
-                            },
-                            reveal = true
-                        )
-                        DnsDetail(
-                            "Адрес VPN-сервера разрешается через исходную сеть. Защищённые ветки используют DNS своего выхода. " +
-                                "Приложения со своим DoH могут выбирать DNS самостоятельно."
-                        )
-                        platformNote?.let { DnsDetail(it) }
-                    }
-                    if (compact) note()
-                    if (scrollControls) controls()
-                }
-                if (!scrollControls) {
-                    HorizontalDivider(color = LightGuide.rim)
-                    if (!compact) note()
-                    controls()
-                }
-            }
-        }
-    }
+    val cancel = { if (!state.saving) onDismiss() }
+    val save = { if (state.canSave) onSave(state.candidate) }
+    val content: @Composable () -> Unit = { state.DnsEditor(onChange, save, cancel) }
     if (LocalInspectionMode.current) {
         content()
     } else {
         InstrumentWindow(cancel, properties = DialogProperties(usePlatformDefaultWidth = false), content = content)
+    }
+}
+
+@Composable
+private fun ExpertDnsState.DnsEditor(onChange: (PolicyDnsSettings) -> Unit, save: () -> Unit, cancel: () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    val note: @Composable () -> Unit = {
+        Text(
+            "Правки попадут в черновик и вступят в силу после применения схемы.",
+            color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
+        )
+    }
+    BoxWithConstraints(Modifier.padding(12.dp).widthIn(max = 500.dp).heightIn(max = 670.dp)) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val stack = maxWidth < 222.dp * scale
+        val compact = maxHeight < 445.dp * scale || stack
+        val scrollControls = maxHeight < (if (stack) 184.dp else 128.dp) * scale
+        val controls: @Composable () -> Unit = { DnsActions(stack, save, cancel) }
+        val gap = if (compact) 9.dp else 14.dp
+        Column(
+            Modifier.fillMaxWidth().testTag("expert_dns_panel").clip(shape)
+                .background(Brush.verticalGradient(listOf(LightGuide.elevated, LightGuide.surface, LightGuide.surface)))
+                .border(1.dp, LightGuide.bevel, shape)
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && event.isCtrlPressed && canSave) {
+                        save()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .padding(if (compact) 12.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            if (!compact) DnsHeader()
+            Column(
+                Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                if (compact) DnsHeader()
+                DnsFields(compact, scale, onChange)
+                if (compact) note()
+                if (scrollControls) controls()
+            }
+            if (!scrollControls) {
+                HorizontalDivider(color = LightGuide.rim)
+                if (!compact) note()
+                controls()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpertDnsState.DnsActions(stack: Boolean, save: () -> Unit, cancel: () -> Unit) {
+    val confirm: @Composable (Modifier) -> Unit = {
+        LightGuideKey(
+            if (saving) "Сохраняем…" else "Сохранить", save,
+            it.testTag("expert_dns_save"), enabled = canSave, primary = true,
+        )
+    }
+    if (stack) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            confirm(Modifier.fillMaxWidth())
+            LightGuideKey("Отмена", cancel, Modifier.fillMaxWidth(), enabled = !saving)
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LightGuideKey("Отмена", cancel, Modifier.weight(.40f), enabled = !saving)
+            confirm(Modifier.weight(.60f))
+        }
+    }
+}
+
+@Composable
+private fun ExpertDnsState.DnsFields(compact: Boolean, scale: Float, onChange: (PolicyDnsSettings) -> Unit) {
+    var details by rememberSaveable { mutableStateOf(false) }
+    DnsSourceSwitch(draft.mode, enabled, reducedMotion) { onChange(draft.copy(mode = it)) }
+    DnsPath(candidate, reducedMotion)
+    Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 0.dp else 100.dp + 90.dp * scale)) {
+        if (draft.mode == PolicyDnsMode.CUSTOM) {
+            DnsIpv4Field(
+                candidate.server,
+                { onChange(draft.copy(server = it)) },
+                enabled,
+                options = Ipv4FieldOptions(unicastOnly = true),
+            )
+        } else {
+            SystemDnsSource()
+        }
+    }
+    failure?.let { problem ->
+        DnsDetail(problem, problem = true, reveal = true)
+    }
+    InstrumentDisclosure(details, "Какие запросы изменятся") { details = !details }
+    if (details) {
+        DnsDetail(
+            if (draft.mode == PolicyDnsMode.SYSTEM) {
+                networkNote
+            } else {
+                "Если выбранный сервер недоступен, LerNET покажет ошибку. Резервный сервер для этого режима не задан."
+            },
+            reveal = true
+        )
+        DnsDetail(
+            "Адрес VPN-сервера разрешается через исходную сеть. Защищённые ветки используют DNS своего выхода. " +
+                "Приложения со своим DoH могут выбирать DNS самостоятельно."
+        )
+        platformNote?.let { DnsDetail(it) }
     }
 }
 
@@ -297,23 +306,7 @@ private fun DnsPath(draft: PolicyDnsSettings, reducedMotion: Boolean) {
     }
     val shape = RoundedCornerShape(12.dp)
     val conductor: @Composable (Modifier) -> Unit = { modifier ->
-        Canvas(modifier.height(22.dp)) {
-            val y = size.height / 2
-            val radius = 3.dp.toPx()
-            val width = 1.25.dp.toPx()
-            val start = Offset(radius, y)
-            val end = Offset(size.width - radius, y)
-            drawLine(rail.copy(alpha = .54f), start, end, width, StrokeCap.Round)
-            if (addressReady) {
-                drawLine(rail, Offset(size.width * .42f, y), Offset(size.width * .59f, y), width * 1.5f, StrokeCap.Round)
-                if (pulse.value < 1f) {
-                    val x = start.x + (end.x - start.x) * pulse.value
-                    drawCircle(rail.copy(alpha = 1f - pulse.value), radius * .85f, Offset(x, y))
-                }
-            }
-            drawCircle(rail, radius, start)
-            drawCircle(rail, radius, end)
-        }
+        DnsConductor(modifier, rail, addressReady) { pulse.value }
     }
     BoxWithConstraints(
         Modifier.fillMaxWidth().background(LightGuide.well, shape)
@@ -321,22 +314,7 @@ private fun DnsPath(draft: PolicyDnsSettings, reducedMotion: Boolean) {
     ) {
         val density = LocalDensity.current
         val compact = maxWidth < 271.dp * density.fontScale.coerceAtLeast(1f)
-        val address: @Composable () -> Unit = {
-            val mono = addressReady && custom
-            val typeSize = if (mono && compact) {
-                with(density) {
-                    minOf(13.sp.toPx(), maxWidth.toPx() / 9.8f).toSp()
-                }
-            } else {
-                13.sp
-            }
-            Text(
-                name, Modifier.fillMaxWidth().testTag("expert_dns_path_target"),
-                color = if (addressReady) LightGuide.ink else LightGuide.muted,
-                style = MaterialTheme.typography.titleSmall, fontFamily = if (mono) FontFamily.Monospace else null,
-                fontSize = typeSize, textAlign = TextAlign.End
-            )
-        }
+        val address: @Composable () -> Unit = { DnsDestination(name, addressReady, custom, compact, maxWidth) }
         if (compact) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                 Row(
@@ -365,6 +343,46 @@ private fun DnsPath(draft: PolicyDnsSettings, reducedMotion: Boolean) {
             }
         }
     }
+}
+
+@Composable
+private fun DnsConductor(modifier: Modifier, rail: Color, addressReady: Boolean, pulse: () -> Float) {
+    Canvas(modifier.height(22.dp)) {
+        val y = size.height / 2
+        val radius = 3.dp.toPx()
+        val width = 1.25.dp.toPx()
+        val start = Offset(radius, y)
+        val end = Offset(size.width - radius, y)
+        drawLine(rail.copy(alpha = .54f), start, end, width, StrokeCap.Round)
+        if (addressReady) {
+            drawLine(rail, Offset(size.width * .42f, y), Offset(size.width * .59f, y), width * 1.5f, StrokeCap.Round)
+            if (pulse() < 1f) {
+                val x = start.x + (end.x - start.x) * pulse()
+                drawCircle(rail.copy(alpha = 1f - pulse()), radius * .85f, Offset(x, y))
+            }
+        }
+        drawCircle(rail, radius, start)
+        drawCircle(rail, radius, end)
+    }
+}
+
+@Composable
+private fun DnsDestination(name: String, addressReady: Boolean, custom: Boolean, compact: Boolean, maxWidth: Dp) {
+    val density = LocalDensity.current
+    val mono = addressReady && custom
+    val typeSize = if (mono && compact) {
+        with(density) {
+            minOf(13.sp.toPx(), maxWidth.toPx() / 9.8f).toSp()
+        }
+    } else {
+        13.sp
+    }
+    Text(
+        name, Modifier.fillMaxWidth().testTag("expert_dns_path_target"),
+        color = if (addressReady) LightGuide.ink else LightGuide.muted,
+        style = MaterialTheme.typography.titleSmall, fontFamily = if (mono) FontFamily.Monospace else null,
+        fontSize = typeSize, textAlign = TextAlign.End
+    )
 }
 
 @Composable

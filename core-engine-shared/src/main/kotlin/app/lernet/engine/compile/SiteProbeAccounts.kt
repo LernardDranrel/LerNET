@@ -78,6 +78,15 @@ internal class SiteProbeAccounts private constructor(
             } ?: return emptyMap()
             val port = (listener["listen_port"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 1..65535 } ?: return emptyMap()
             val accounts = (listener["users"] as? JsonArray).orEmpty().drop(1).filterIsInstance<JsonObject>()
+            return guardedAccounts(root, tags, port, accounts)
+        }
+
+        private fun guardedAccounts(
+            root: JsonObject,
+            tags: Set<String>,
+            port: Int,
+            accounts: List<JsonObject>,
+        ): Map<String, LocalProxyAccess> {
             val route = root["route"] as? JsonObject ?: return emptyMap()
             val rules = (route["rules"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
             val guard = rules.dropWhile { isSiteScoped(it) }.drop(ConfigAssembler.STANDARD_ACTION_COUNT).takeWhile(::isSiteScoped)

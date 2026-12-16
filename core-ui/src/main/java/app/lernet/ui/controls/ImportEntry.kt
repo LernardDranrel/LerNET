@@ -57,10 +57,17 @@ fun ImportDestination(
                 if (missing) LightGuide.problem else LightGuide.phosphor
             )
             if (open) {
-                MoveProfileDialog("", selected, folders, { open = false }, {
-                    open = false
-                    choose(it)
-                }, title = "Куда добавить", confirmLabel = "Выбрать")
+                MoveProfileDialog(
+                    "",
+                    selected,
+                    folders,
+                    { open = false },
+                    {
+                        open = false
+                        choose(it)
+                    },
+                    labels = DestinationLabels(title = "Куда добавить", confirmLabel = "Выбрать"),
+                )
             }
         }
     }
@@ -114,31 +121,20 @@ fun ImportInput(
     val hidden = value.isNotBlank() && (large || !reveal)
     if (!hidden) {
         InstrumentField(
-            value, change, Modifier.fillMaxWidth().testTag("import_input"),
-            enabled = enabled, minLines = if (first) 2 else 3, maxLines = if (first) 4 else 6,
-            label = {
-                Text(
-                    when (mode) {
-                        GuessedMode.VLESS -> "Ссылка на сервер"
-                        GuessedMode.JSON_URL -> "Адрес JSON"
-                        GuessedMode.JSON_PASTE -> "JSON"
-                        GuessedMode.SUBSCRIPTION -> "Адрес или список серверов"
-                        else -> "Ссылка или JSON"
-                    }
-                )
-            },
-            placeholder = {
-                Text(
-                    when (mode) {
-                        GuessedMode.JSON_URL -> "https://…/config.json"
-                        GuessedMode.JSON_PASTE -> "Конфиг или один выход"
-                        GuessedMode.SUBSCRIPTION -> "https://…/sub"
-                        else -> ImportWords.INPUT_EXAMPLE
-                    }
-                )
-            },
-            isError = error,
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
+            value,
+            change,
+            Modifier.fillMaxWidth().testTag("import_input"),
+            input = FieldInput(
+                enabled = enabled,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+                maxLines = if (first) 4 else 6,
+                minLines = if (first) 2 else 3,
+            ),
+            content = FieldContent(
+                label = { Text(mode.inputLabel()) },
+                placeholder = { Text(mode.inputExample()) },
+            ),
+            feedback = FieldFeedback(isError = error),
         )
     } else {
         Text(
@@ -162,6 +158,21 @@ fun ImportInput(
             InstrumentAuxKey({ change("") }, Modifier.weight(1f).testTag("import_clear"), enabled = enabled) { Text("Убрать") }
         }
     }
+}
+
+private fun GuessedMode?.inputLabel(): String = when (this) {
+    GuessedMode.VLESS -> "Ссылка на сервер"
+    GuessedMode.JSON_URL -> "Адрес JSON"
+    GuessedMode.JSON_PASTE -> "JSON"
+    GuessedMode.SUBSCRIPTION -> "Адрес или список серверов"
+    else -> "Ссылка или JSON"
+}
+
+private fun GuessedMode?.inputExample(): String = when (this) {
+    GuessedMode.JSON_URL -> "https://…/config.json"
+    GuessedMode.JSON_PASTE -> "Конфиг или один выход"
+    GuessedMode.SUBSCRIPTION -> "https://…/sub"
+    else -> ImportWords.INPUT_EXAMPLE
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -195,8 +206,12 @@ fun ImportName(plan: ImportPlan?, displayName: String, enabled: Boolean, setName
     }
     val error = displayName.any(Char::isISOControl)
     InstrumentField(
-        displayName, setName, Modifier.fillMaxWidth().testTag("import_name"),
-        label = { Text(ImportWords.NAME) }, singleLine = true, enabled = enabled, isError = error
+        displayName,
+        setName,
+        Modifier.fillMaxWidth().testTag("import_name"),
+        input = FieldInput(enabled = enabled, singleLine = true),
+        content = FieldContent(label = { Text(ImportWords.NAME) }),
+        feedback = FieldFeedback(isError = error),
     )
     Text(
         if (error) "Уберите переносы строк и управляющие символы." else ImportWords.NAME_HINT,

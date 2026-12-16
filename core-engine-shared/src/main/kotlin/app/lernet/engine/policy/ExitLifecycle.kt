@@ -55,6 +55,11 @@ class ExitLifecycle(private val policy: ExitLifecyclePolicy, startedAtMs: Long =
             lastUserActivityMs = nowMs
             return FlowAdmission.Ready
         }
+        return enqueue(claim, nowMs)
+    }
+
+    private fun enqueue(claim: FlowClaim, nowMs: Long): FlowAdmission {
+        val flowId = claim.id
         val queued = pending[flowId]
         if (queued != null) {
             pending[flowId] = Waiting(queued.since, claim)

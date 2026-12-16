@@ -33,6 +33,7 @@ import app.lernet.config.update.UpdateMonitor
 import app.lernet.engine.redact.LerNetLog
 import app.lernet.settings.commitSetting
 import app.lernet.ui.controls.DeferredAnnouncement
+import app.lernet.ui.controls.DialogLayout
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentDialog
@@ -78,7 +79,7 @@ fun AndroidUpdatePrompt(monitor: UpdateMonitor = rememberUpdates(), available: B
             InstrumentDialog(
                 onDismissRequest = { dismissed = release.version },
                 title = { Text("Доступен LerNET v${release.version}") },
-                scroll = rememberScrollState(), viewport = Modifier.testTag("update_prompt_body"),
+                scroll = rememberScrollState(), layout = DialogLayout(viewport = Modifier.testTag("update_prompt_body")),
                 text = {
                     Column(
                         Modifier.fillMaxWidth(),

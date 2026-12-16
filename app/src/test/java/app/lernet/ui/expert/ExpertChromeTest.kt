@@ -49,8 +49,12 @@ import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyDnsMode
 import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.ui.controls.ExpertDnsDialog
+import app.lernet.ui.controls.ExpertDnsState
 import app.lernet.ui.controls.InstrumentAppearance
 import app.lernet.ui.controls.instrumentDesk
+import app.lernet.ui.home.HomeLibraryNavigation
+import app.lernet.ui.home.HomeNavigation
+import app.lernet.ui.home.HomeReadings
 import app.lernet.ui.home.HomeScreen
 import app.lernet.ui.home.HomeUiState
 import app.lernet.ui.nav.LocalOpenInspector
@@ -106,8 +110,20 @@ class ExpertChromeTest {
             LerNetTheme {
                 InstrumentAppearance(150, true) {
                     ExpertScreen(
-                        template, remember { SnackbarHostState() }, {}, commands::add, {}, {}, {}, false,
-                        selectedSection = section, onSectionChange = { section = it },
+                        template,
+                        remember { SnackbarHostState() },
+                        navigation = ExpertNavigation(
+                            onVpn = {},
+                            selectedSection = section,
+                            onSectionChange = { section = it },
+                        ),
+                        session = ExpertSessionActions(
+                            onIntent = commands::add,
+                            onStart = {},
+                            onExport = {},
+                            onAndroidSettings = {},
+                            permissionDenied = false,
+                        ),
                     )
                 }
             }
@@ -153,31 +169,7 @@ class ExpertChromeTest {
     fun bottomMenuSwitchesSectionsAndFrameIsDrawn() {
         var section by mutableStateOf(ExpertSection.OVERVIEW)
         var settings = 0
-        val policy = NetworkPolicy()
-        val decisions = expertActionFixture()
-        rule.setContent {
-            LerNetTheme {
-                ExpertScreen(
-                    ExpertUiState(
-                        runtime = ExpertRuntimeState(
-                            saved = policy,
-                            appliedPolicy = policy,
-                            appliedRevision = policy.revision,
-                            phase = ExpertSessionPhase.RUNNING,
-                            desiredEnabled = true,
-                            runningSinceEpochMs = System.currentTimeMillis() - ((14 * 24 + 6) * 60 + 5) * 60_000L,
-                            tun = TunIdentity("tun"),
-                            reasons = decisions,
-                        ),
-                        inventory = bundle,
-                        appliedTemplateId = PolicyWorkspace.DEFAULT_TEMPLATE_ID,
-                    ),
-                    remember { SnackbarHostState() }, {}, {}, {}, {}, {}, false,
-                    selectedSection = section, onSectionChange = { section = it },
-                    onSettings = { settings++ },
-                )
-            }
-        }
+        showRunningPolicy({ section }, { section = it }) { settings++ }
         rule.onNodeWithTag("expert_frame").assertExists()
         rule.onNodeWithTag("expert_bottom_menu").assertIsDisplayed()
         rule.onNodeWithTag("expert_tab_overview").assertIsSelected()
@@ -199,27 +191,7 @@ class ExpertChromeTest {
         rule.onNodeWithTag("expert_tab_journal").performClick()
         rule.runOnIdle { assertThat(section).isEqualTo(ExpertSection.JOURNAL) }
         capture("android-expert-v2-events.png")
-        rule.onNodeWithTag("expert_events_actions").performClick()
-        rule.onNodeWithText("14.12.2026 · 14:08:03").assertIsDisplayed()
-        val latest = rule.onNodeWithTag("expert_action_19").fetchSemanticsNode().boundsInRoot
-        val older = rule.onNodeWithTag("expert_action_18").fetchSemanticsNode().boundsInRoot
-        assertThat(latest.top).isLessThan(older.top)
-        capture("android-expert-actions.png")
-        rule.onNodeWithTag("expert_actions_journal").performScrollToIndex(9)
-        rule.onNodeWithTag("expert_actions_top").assertIsDisplayed().performClick()
-        rule.onNodeWithTag("expert_actions_important").performClick()
-        rule.onNodeWithTag("expert_action_19").assertDoesNotExist()
-        rule.onNodeWithTag("expert_action_18").assertIsDisplayed()
-        rule.onNodeWithTag("expert_action_17").assertIsDisplayed()
-        rule.onNodeWithTag("expert_actions_search").performTextReplacement("РЕЗЕРВ")
-        rule.onNodeWithTag("expert_action_17").assertDoesNotExist()
-        rule.onNodeWithTag("expert_action_18").assertIsDisplayed()
-        capture("android-expert-actions-filter.png")
-        rule.onNodeWithTag("expert_actions_search").performTextReplacement("14:08:03")
-        rule.onNodeWithText("Совпадений нет").assertIsDisplayed()
-        rule.onNodeWithTag("empty_action").performScrollTo().performClick()
-        rule.onNodeWithTag("expert_action_19").assertIsDisplayed()
-        rule.onNodeWithTag("expert_events_connections").performClick()
+        checkJournalFilters()
         // Journal + ⚙ always in Expert top bar (same as VPN); settings are not ⋮-only.
         rule.onNodeWithTag("expert_settings").assertIsDisplayed()
         rule.onNodeWithTag("expert_settings").performClick()
@@ -252,8 +224,19 @@ class ExpertChromeTest {
                             ),
                             bundle
                         ),
-                        remember { SnackbarHostState() }, {}, {}, {}, {}, {}, false,
-                        onSettings = { settings++ }, onOpenDiag = { diag++ },
+                        remember { SnackbarHostState() },
+                        navigation = ExpertNavigation(
+                            onVpn = {},
+                            onSettings = { settings++ },
+                            onOpenDiag = { diag++ },
+                        ),
+                        session = ExpertSessionActions(
+                            onIntent = {},
+                            onStart = {},
+                            onExport = {},
+                            onAndroidSettings = {},
+                            permissionDenied = false,
+                        ),
                     )
                 }
             }
@@ -279,15 +262,26 @@ class ExpertChromeTest {
                     ExpertScreen(
                         state = ExpertUiState(runtime = null, inventory = null),
                         snackbar = remember { SnackbarHostState() },
-                        onVpn = { expert = false },
-                        onIntent = {}, onStart = {}, onExport = {}, onAndroidSettings = {},
-                        permissionDenied = false,
+                        navigation = ExpertNavigation(onVpn = { expert = false }),
+                        session = ExpertSessionActions(
+                            onIntent = {},
+                            onStart = {},
+                            onExport = {},
+                            onAndroidSettings = {},
+                            permissionDenied = false,
+                        ),
                     )
                 } else {
                     HomeScreen(
                         state = HomeUiState(loading = false, engineAvailable = true),
-                        onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                        onRefreshHop = {}, onOpenExpert = { expert = true },
+                        onIntent = {},
+                        navigation = HomeNavigation(
+                            HomeLibraryNavigation({}),
+                            onOpenSettings = {},
+                            onOpenDiag = {},
+                            onOpenExpert = { expert = true },
+                        ),
+                        readings = HomeReadings({}),
                     )
                 }
             }
@@ -367,12 +361,19 @@ class ExpertChromeTest {
             LerNetTheme {
                 InstrumentAppearance(150, true) {
                     ExpertDnsDialog(
-                        draft, {}, {
+                        ExpertDnsState(
+                            draft,
+                            networkNote = "Выбрана текущая сеть",
+                            platformNote = "Изменятся только прямые ветки.",
+                            failure = failure,
+                            reducedMotion = true,
+                        ),
+                        {},
+                        {
                             saved += it
                             failure = error
-                        }, {},
-                        networkNote = "Выбрана текущая сеть", platformNote = "Изменятся только прямые ветки.",
-                        reducedMotion = true, failure = failure
+                        },
+                        {},
                     )
                 }
             }
@@ -413,13 +414,21 @@ class ExpertChromeTest {
                 ExpertScreen(
                     state = ExpertUiState(runtime = ExpertRuntimeState(saved = policy), inventory = bundle),
                     snackbar = remember { SnackbarHostState() },
-                    onVpn = {}, onIntent = {}, onStart = {}, onExport = {}, onAndroidSettings = {},
-                    permissionDenied = false,
-                    onSaveDns = { before, next ->
-                        assertThat(before).isEqualTo(original)
-                        submissions += next
-                        "Не удалось сохранить черновик"
-                    },
+                    navigation = ExpertNavigation(onVpn = {}),
+                    session = ExpertSessionActions(
+                        onIntent = {},
+                        onStart = {},
+                        onExport = {},
+                        onAndroidSettings = {},
+                        permissionDenied = false,
+                    ),
+                    edits = ExpertWorkspaceEdits(
+                        onSaveDns = { before, next ->
+                            assertThat(before).isEqualTo(original)
+                            submissions += next
+                            "Не удалось сохранить черновик"
+                        },
+                    ),
                 )
             }
         }
@@ -457,8 +466,20 @@ class ExpertChromeTest {
                 InstrumentAppearance(100, reduced) {
                     ExpertScreen(
                         ExpertUiState(runtime = ExpertRuntimeState(saved = NetworkPolicy()), inventory = bundle),
-                        remember { SnackbarHostState() }, {}, {}, {}, {}, {}, false,
-                        selectedSection = section, onSectionChange = { section = it }, frameAnimateIn = true
+                        remember { SnackbarHostState() },
+                        navigation = ExpertNavigation(
+                            onVpn = {},
+                            selectedSection = section,
+                            onSectionChange = { section = it },
+                            frameAnimateIn = true,
+                        ),
+                        session = ExpertSessionActions(
+                            onIntent = {},
+                            onStart = {},
+                            onExport = {},
+                            onAndroidSettings = {},
+                            permissionDenied = false,
+                        ),
                     )
                 }
             }
@@ -526,7 +547,15 @@ class ExpertChromeTest {
                 InstrumentAppearance(100, true) {
                     ExpertScreen(
                         ExpertUiState(runtime = state, inventory = bundle),
-                        remember { SnackbarHostState() }, {}, {}, {}, {}, {}, false, selectedSection = ExpertSection.OVERVIEW
+                        remember { SnackbarHostState() },
+                        navigation = ExpertNavigation(onVpn = {}, selectedSection = ExpertSection.OVERVIEW),
+                        session = ExpertSessionActions(
+                            onIntent = {},
+                            onStart = {},
+                            onExport = {},
+                            onAndroidSettings = {},
+                            permissionDenied = false,
+                        ),
                     )
                 }
             }
@@ -561,6 +590,69 @@ class ExpertChromeTest {
             recordFrame(name, view)
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
+        }
+    }
+
+    private fun checkJournalFilters() {
+        rule.onNodeWithTag("expert_events_actions").performClick()
+        rule.onNodeWithText("14.12.2026 · 14:08:03").assertIsDisplayed()
+        val latest = rule.onNodeWithTag("expert_action_19").fetchSemanticsNode().boundsInRoot
+        val older = rule.onNodeWithTag("expert_action_18").fetchSemanticsNode().boundsInRoot
+        assertThat(latest.top).isLessThan(older.top)
+        capture("android-expert-actions.png")
+        rule.onNodeWithTag("expert_actions_journal").performScrollToIndex(9)
+        rule.onNodeWithTag("expert_actions_top").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("expert_actions_important").performClick()
+        rule.onNodeWithTag("expert_action_19").assertDoesNotExist()
+        rule.onNodeWithTag("expert_action_18").assertIsDisplayed()
+        rule.onNodeWithTag("expert_action_17").assertIsDisplayed()
+        rule.onNodeWithTag("expert_actions_search").performTextReplacement("РЕЗЕРВ")
+        rule.onNodeWithTag("expert_action_17").assertDoesNotExist()
+        rule.onNodeWithTag("expert_action_18").assertIsDisplayed()
+        capture("android-expert-actions-filter.png")
+        rule.onNodeWithTag("expert_actions_search").performTextReplacement("14:08:03")
+        rule.onNodeWithText("Совпадений нет").assertIsDisplayed()
+        rule.onNodeWithTag("empty_action").performScrollTo().performClick()
+        rule.onNodeWithTag("expert_action_19").assertIsDisplayed()
+        rule.onNodeWithTag("expert_events_connections").performClick()
+    }
+
+    private fun showRunningPolicy(current: () -> ExpertSection, select: (ExpertSection) -> Unit, settings: () -> Unit) {
+        val policy = NetworkPolicy()
+        val decisions = expertActionFixture()
+        rule.setContent {
+            LerNetTheme {
+                ExpertScreen(
+                    ExpertUiState(
+                        runtime = ExpertRuntimeState(
+                            saved = policy,
+                            appliedPolicy = policy,
+                            appliedRevision = policy.revision,
+                            phase = ExpertSessionPhase.RUNNING,
+                            desiredEnabled = true,
+                            runningSinceEpochMs = System.currentTimeMillis() - ((14 * 24 + 6) * 60 + 5) * 60_000L,
+                            tun = TunIdentity("tun"),
+                            reasons = decisions,
+                        ),
+                        inventory = bundle,
+                        appliedTemplateId = PolicyWorkspace.DEFAULT_TEMPLATE_ID,
+                    ),
+                    remember { SnackbarHostState() },
+                    navigation = ExpertNavigation(
+                        onVpn = {},
+                        selectedSection = current(),
+                        onSectionChange = select,
+                        onSettings = settings,
+                    ),
+                    session = ExpertSessionActions(
+                        onIntent = {},
+                        onStart = {},
+                        onExport = {},
+                        onAndroidSettings = {},
+                        permissionDenied = false,
+                    ),
+                )
+            }
         }
     }
 }

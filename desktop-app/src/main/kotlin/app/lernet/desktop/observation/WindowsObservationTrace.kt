@@ -73,39 +73,8 @@ internal class WindowsObservationTrace(
             "Готовим локальную запись", "Проверяем отдельную сессию LerNET; чужие записи продолжат работать.", name, file
         )
         return try {
-            check(outputDirectory.isDirectory || outputDirectory.mkdirs()) { "Не удалось создать папку для записи." }
-            // Probe this exact name, never enumerate or stop someone else's recording.
-            val existing = identity(name)
-            check(existing.status == "ABSENT") {
-                "Windows не подтвердила свободное имя и доступ к сведениям сессии. Чужая запись не изменена."
-            }
-            val provider = command("query", "providers", "Microsoft-Windows-TCPIP")
-            check(!provider.timedOut && provider.exitCode == 0) { "Источник TCP/IP недоступен на этой Windows." }
-            val seconds = durationMillis / 1_000
-            val runFor = "00:${(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}"
-            // Remember the attempt before spawning logman: cancellation can interrupt its waiter
-            // after Windows has already created the ETW session. Cleanup still requires CIM proof.
-            attempted = OwnedSession(name, file)
-            val created = command(
-                "create", "trace", name, "-p", "Microsoft-Windows-TCPIP", "0xffffffffffffffff", "5",
-                "-o", file.absolutePath, "-f", "bincirc", "-max", "32", "-rf", runFor, "-ets"
-            )
-            if (created.timedOut || created.exitCode != 0) {
-                // A timed-out controller command could have started the session. Reconcile only if
-                // Windows proves that this UUID session writes to our exact file.
-                val actual = ownedFile(identity(name), file)
-                if (actual != null) {
-                    owned = OwnedSession(name, actual)
-                    stop()
-                }
-                error(
-                    if (created.timedOut) {
-                        "Windows не подтвердила запуск записи вовремя."
-                    } else {
-                        "Windows отказала в запуске записи (код ${created.exitCode}). Проверьте права администратора."
-                    }
-                )
-            }
+            verifyTraceAvailable(name)
+            createTrace(name, file)
             owned = OwnedSession(name, file)
             attempted = null
             val actual = ownedFile(identity(name), file)
@@ -136,6 +105,45 @@ internal class WindowsObservationTrace(
                 }
             )
             Result.failure(error)
+        }
+    }
+
+    private fun verifyTraceAvailable(name: String) {
+        check(outputDirectory.isDirectory || outputDirectory.mkdirs()) { "Не удалось создать папку для записи." }
+        // Probe this exact name, never enumerate or stop someone else's recording.
+        val existing = identity(name)
+        check(existing.status == "ABSENT") {
+            "Windows не подтвердила свободное имя и доступ к сведениям сессии. Чужая запись не изменена."
+        }
+        val provider = command("query", "providers", "Microsoft-Windows-TCPIP")
+        check(!provider.timedOut && provider.exitCode == 0) { "Источник TCP/IP недоступен на этой Windows." }
+    }
+
+    private fun createTrace(name: String, file: File) {
+        val seconds = durationMillis / 1_000
+        val runFor = "00:${(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}"
+        // Remember the attempt before spawning logman: cancellation can interrupt its waiter
+        // after Windows has already created the ETW session. Cleanup still requires CIM proof.
+        attempted = OwnedSession(name, file)
+        val created = command(
+            "create", "trace", name, "-p", "Microsoft-Windows-TCPIP", "0xffffffffffffffff", "5",
+            "-o", file.absolutePath, "-f", "bincirc", "-max", "32", "-rf", runFor, "-ets"
+        )
+        if (created.timedOut || created.exitCode != 0) {
+            // A timed-out controller command could have started the session. Reconcile only if
+            // Windows proves that this UUID session writes to our exact file.
+            val actual = ownedFile(identity(name), file)
+            if (actual != null) {
+                owned = OwnedSession(name, actual)
+                stop()
+            }
+            error(
+                if (created.timedOut) {
+                    "Windows не подтвердила запуск записи вовремя."
+                } else {
+                    "Windows отказала в запуске записи (код ${created.exitCode}). Проверьте права администратора."
+                }
+            )
         }
     }
 
@@ -214,7 +222,8 @@ internal class WindowsObservationTrace(
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
             ${'$'}ErrorActionPreference = 'Stop'
             try {
-                ${'$'}session = Get-CimInstance -Namespace 'root/Microsoft/Windows/EventTracingManagement' -ClassName 'MSFT_EtwTraceSession' -Filter "Name='$name'"
+                ${'$'}namespace = 'root/Microsoft/Windows/EventTracingManagement'
+                ${'$'}session = Get-CimInstance -Namespace ${'$'}namespace -ClassName 'MSFT_EtwTraceSession' -Filter "Name='$name'"
                 if (${ '$' }null -eq ${ '$' }session) { @{state='ABSENT';path=''} | ConvertTo-Json -Compress }
                 else { @{state='AVAILABLE';path=[string]${ '$' }session.LocalFilePath} | ConvertTo-Json -Compress }
             } catch { @{state='ERROR';path=''} | ConvertTo-Json -Compress }

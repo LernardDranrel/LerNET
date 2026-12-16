@@ -79,15 +79,7 @@ internal fun ProfileDragPreview(
     val targetX = (snapX ?: freeX).coerceIn(0f, maxX)
     val x = if (LocalInstrumentMotionReduced.current) targetX else animateFloatAsState(targetX, label = "profile-drag-snap").value
     var height by remember { mutableIntStateOf(0) }
-    val adjacent = zone?.profileId?.let(names.profiles::get)
-    val hint = when {
-        docked -> "Отпустите для выбора"
-        !drag.canMove -> "Перетащите к пульту вверху"
-        drop == null -> stringResource(R.string.drawer_drag_target_hint)
-        adjacent != null -> (if (drop.after) "После " else "Перед ") + adjacent
-        drop.groupId == null -> stringResource(R.string.drawer_ungrouped)
-        else -> "В папку «${names.folders[drop.groupId].orEmpty()}»"
-    }
+    val hint = landingHint(drag, docked, drop, zone, names)
     Surface(
         modifier = Modifier
             .offset {
@@ -127,5 +119,24 @@ internal fun ProfileDragPreview(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun landingHint(
+    drag: ProfileDrag,
+    docked: Boolean,
+    drop: DrawerDrop?,
+    zone: DrawerDropZone?,
+    names: LibraryLabels,
+): String {
+    val adjacent = zone?.profileId?.let(names.profiles::get)
+    return when {
+        docked -> "Отпустите для выбора"
+        !drag.canMove -> "Перетащите к пульту вверху"
+        drop == null -> stringResource(R.string.drawer_drag_target_hint)
+        adjacent != null -> (if (drop.after) "После " else "Перед ") + adjacent
+        drop.groupId == null -> stringResource(R.string.drawer_ungrouped)
+        else -> "В папку «${names.folders[drop.groupId].orEmpty()}»"
     }
 }

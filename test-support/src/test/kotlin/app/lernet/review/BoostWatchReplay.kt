@@ -17,6 +17,8 @@ import app.lernet.engine.policy.VpnStatus
 import app.lernet.ui.controls.BoostSession
 import app.lernet.ui.controls.FolderConnectionDialog
 import app.lernet.ui.controls.FolderPage
+import app.lernet.ui.controls.FolderSession
+import app.lernet.ui.controls.FolderSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -114,9 +116,14 @@ class BoostWatchReplay : AutoCloseable {
 
     @Composable fun Dialog(settings: Boolean = false) {
         FolderConnectionDialog(
-            "Работа", members, policy, true, "base", runtime,
+            FolderSource("Работа", members = members, initial = policy, autoSwap = true),
+            session = FolderSession(
+                folderId = "base",
+                boostRuntime = runtime,
+                boostSession = BoostSession("base", VpnStatus.ONLINE),
+            ),
             initialPage = if (settings) FolderPage.BOOST else FolderPage.REPORT,
-            boostSession = BoostSession("base", VpnStatus.ONLINE), close = { error("Lost the sheet") }
+            close = { error("Lost the sheet") },
         ) { _, _ -> error("Report is read only") }
     }
 

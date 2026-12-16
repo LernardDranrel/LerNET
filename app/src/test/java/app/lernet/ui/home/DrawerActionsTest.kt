@@ -16,12 +16,7 @@ class DrawerActionsTest {
         assertEquals(listOf("select:profile-a"), events)
     }
 
-    private fun actions(events: MutableList<String>) = DrawerActions(
-        onSelect = { events += "select:$it" }, onConfig = { events += "edit:$it" },
-        onImport = {}, onImportIntoGroup = {}, onImportArchive = {}, onExportAll = {}, onExportGroup = {},
-        onCreateGroup = {}, onGroupRoutes = {}, onRoutes = {}, onDelete = {}, onDuplicate = {},
-        onRename = { _, _ -> }, onProbe = {}, onMoveProfile = { _, _, _ -> },
-        onRenameGroup = { _, _ -> }, onDeleteGroup = {}, onSetAutoFailover = { _, _ -> },
-        onMoveGroup = { _, _ -> }, onReorderUngrouped = { _, _ -> },
+    private fun actions(events: MutableList<String>) = idleDrawerActions.copy(
+        profiles = idleDrawerActions.profiles.copy(onSelect = { events += "select:$it" }, onConfig = { events += "edit:$it" }),
     )
 }

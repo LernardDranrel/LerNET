@@ -68,32 +68,51 @@ object DesktopRouteTree {
         }
         val profile = all.filter { it.profileId == rule.profileId }
         val old = profile.firstOrNull { it.id == rule.id }
-        if (rule.parentId == RouteTree.ORPHAN) {
-            if (old?.parentId != RouteTree.ORPHAN) return Edit(all, "Сначала отсоедините ветку от схемы")
-            if (rule.pipeName.isNotBlank() && profile.any { it.parentId == rule.id }) {
-                return Edit(
-                    all,
-                    "У развилки нет отдельного соединения"
-                )
-            }
-            return Edit(all.map { if (it.id == rule.id) rule.copy(sortIndex = old.sortIndex) else it })
-        }
+        if (rule.parentId == RouteTree.ORPHAN) return saveDetached(all, rule, old, profile)
+
         val parent = rule.parentId?.let { id -> profile.firstOrNull { it.id == id } }
-        if (rule.parentId != null && parent == null) return Edit(all, "Родительское правило не найдено")
-        if (RouteTree.wouldCycle(profile.associate { it.id to it.parentId }, rule.id, rule.parentId)) {
-            return Edit(all, "Нельзя перенести правило внутрь самого себя")
+        attachmentProblem(profile, rule, parent, old != null)?.let { return Edit(all, it) }
+        val formerLeaf = parent?.takeIf { candidate -> profile.none { it.parentId == candidate.id && it.id != rule.id } }
+        val updated = insert(all, rule, formerLeaf)
+        val proposed = updated.filter { it.profileId == rule.profileId }
+        val issue = RouteTree.hierarchyError(proposed, StoredRule::id, StoredRule::parentId)
+        return if (issue == null) Edit(normalize(updated)) else Edit(all, issue.message)
+    }
+
+    private fun saveDetached(
+        all: List<StoredRule>,
+        rule: StoredRule,
+        old: StoredRule?,
+        profile: List<StoredRule>,
+    ): Edit {
+        if (old?.parentId != RouteTree.ORPHAN) return Edit(all, "Сначала отсоедините ветку от схемы")
+        if (rule.pipeName.isNotBlank() && profile.any { it.parentId == rule.id }) {
+            return Edit(all, "У развилки нет отдельного соединения")
         }
-        if (isElse(rule) && siblings(profile, rule.profileId, rule.parentId).any { it.id != rule.id && isElse(it) }) {
-            return Edit(all, "На одном уровне может быть только одно правило «Иначе»")
-        }
-        if (old != null && profile.any { it.parentId == rule.id } && rule.pipeName.isNotBlank()) {
-            return Edit(all, "У развилки нельзя указать отдельное соединение")
-        }
-        val firstChild = parent != null && profile.none { it.parentId == parent.id && it.id != rule.id }
+        return Edit(all.map { if (it.id == rule.id) rule.copy(sortIndex = old.sortIndex) else it })
+    }
+
+    private fun attachmentProblem(
+        profile: List<StoredRule>,
+        rule: StoredRule,
+        parent: StoredRule?,
+        existing: Boolean,
+    ): String? = when {
+        rule.parentId != null && parent == null -> "Родительское правило не найдено"
+        RouteTree.wouldCycle(profile.associate { it.id to it.parentId }, rule.id, rule.parentId) ->
+            "Нельзя перенести правило внутрь самого себя"
+        isElse(rule) && siblings(profile, rule.profileId, rule.parentId).any { it.id != rule.id && isElse(it) } ->
+            "На одном уровне может быть только одно правило «Иначе»"
+        existing && rule.pipeName.isNotBlank() && profile.any { it.parentId == rule.id } ->
+            "У развилки нельзя указать отдельное соединение"
+        else -> null
+    }
+
+    private fun insert(all: List<StoredRule>, rule: StoredRule, formerLeaf: StoredRule?): List<StoredRule> {
         // Converting a terminal rule into a fork preserves its former outcome in
         // the mandatory child-level Else. The parent itself no longer emits an action.
-        val base = if (firstChild && parent.pipeName.isNotBlank()) {
-            all.map { if (it.id == parent.id) it.copy(pipeName = "") else it }
+        val base = if (formerLeaf != null && formerLeaf.pipeName.isNotBlank()) {
+            all.map { if (it.id == formerLeaf.id) it.copy(pipeName = "") else it }
         } else {
             all
         }
@@ -104,19 +123,15 @@ object DesktopRouteTree {
         val updated = (withoutRule + rule).map { item ->
             siblingOrder[item.id]?.let { item.copy(sortIndex = it) } ?: item
         }
-        val withElse = if (!isElse(rule) && siblings(updated, rule.profileId, rule.parentId).none(::isElse)) {
+        return if (!isElse(rule) && siblings(updated, rule.profileId, rule.parentId).none(::isElse)) {
             updated + StoredRule(
                 UUID.randomUUID().toString(), rule.profileId, rule.parentId, Int.MAX_VALUE,
-                title = "Иначе", action = if (firstChild) parent.action else "PROXY",
-                pipeName = if (firstChild) parent.pipeName else ""
+                title = "Иначе", action = formerLeaf?.action ?: "PROXY",
+                pipeName = formerLeaf?.pipeName.orEmpty()
             )
         } else {
             updated
         }
-        val proposed = withElse.filter { it.profileId == rule.profileId }
-        val issue = RouteTree.hierarchyError(proposed, StoredRule::id, StoredRule::parentId)
-        if (issue != null) return Edit(all, issue.message)
-        return Edit(normalize(withElse))
     }
 
     /** Convert a fork in one edit. A parked copy remains a complete subtree, including Else. */
@@ -127,9 +142,8 @@ object DesktopRouteTree {
             return Edit(all, "Ветка изменилась. Откройте правило заново.")
         }
         val nested = RouteTree.descendants(all, reviewed.id, StoredRule::id, StoredRule::parentId)
-        if (nested.isEmpty() || terminal.parentId == reviewed.id || terminal.parentId in nested ||
-            all.any { it.id in nested && it.profileId != reviewed.profileId }
-        ) {
+        val invalidParent = terminal.parentId == reviewed.id || terminal.parentId in nested
+        if (nested.isEmpty() || invalidParent || all.any { it.id in nested && it.profileId != reviewed.profileId }) {
             return Edit(all, "Проверьте место ветки и вложенные правила.")
         }
         val base = if (keepBranch) {
@@ -166,8 +180,7 @@ object DesktopRouteTree {
     }
 
     fun detach(all: List<StoredRule>, id: String, replaceOtherwise: Boolean = false): Edit {
-        val node = all.firstOrNull { it.id == id } ?: return Edit(all)
-        if (node.parentId == RouteTree.ORPHAN) return Edit(all)
+        val node = all.firstOrNull { it.id == id }?.takeUnless { it.parentId == RouteTree.ORPHAN } ?: return Edit(all)
         val rank = all.count { it.profileId == node.profileId && it.parentId == RouteTree.ORPHAN }
         val removed = all.map { if (it.id == id) it.copy(parentId = RouteTree.ORPHAN, sortIndex = rank) else it }
         if (!isElse(node)) return Edit(normalize(removed))
@@ -248,11 +261,8 @@ object DesktopRouteTree {
     fun reorder(all: List<StoredRule>, ruleId: String, targetId: String, after: Boolean): Edit {
         val source = all.firstOrNull { it.id == ruleId } ?: return Edit(all)
         val target = all.firstOrNull { it.id == targetId } ?: return Edit(all)
-        if (source.id == target.id || source.profileId != target.profileId || source.parentId != target.parentId ||
-            isElse(source) || isElse(target)
-        ) {
-            return Edit(all)
-        }
+        val sameLevel = source.profileId == target.profileId && source.parentId == target.parentId
+        if (!sameLevel || source.id == target.id || isElse(source) || isElse(target)) return Edit(all)
         val siblings = siblings(all, source.profileId, source.parentId).filterNot(::isElse).toMutableList()
         siblings.removeAll { it.id == ruleId }
         val index = siblings.indexOfFirst { it.id == targetId }

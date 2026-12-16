@@ -316,9 +316,21 @@ class ConnectionNetworkEditorTest {
         ui.setContent {
             LerNetTheme {
                 ExpertScreen(
-                    ExpertUiState(ExpertRuntimeState(saved = policy), bundle), remember { SnackbarHostState() },
-                    {}, {}, {}, {}, {}, false, formMemory = memory, selectedSection = ExpertSection.SIMULATION,
-                    onSectionChange = {}
+                    ExpertUiState(ExpertRuntimeState(saved = policy), bundle),
+                    remember { SnackbarHostState() },
+                    navigation = ExpertNavigation(
+                        onVpn = {},
+                        selectedSection = ExpertSection.SIMULATION,
+                        onSectionChange = {},
+                    ),
+                    session = ExpertSessionActions(
+                        onIntent = {},
+                        onStart = {},
+                        onExport = {},
+                        onAndroidSettings = {},
+                        permissionDenied = false,
+                    ),
+                    formMemory = memory,
                 )
             }
         }
@@ -337,9 +349,21 @@ class ConnectionNetworkEditorTest {
         ui.setContent {
             LerNetTheme {
                 ExpertScreen(
-                    ExpertUiState(ExpertRuntimeState(saved = policy), bundle), remember { SnackbarHostState() },
-                    {}, {}, {}, {}, {}, false, formMemory = memory, selectedSection = ExpertSection.SIMULATION,
-                    onSectionChange = {}
+                    ExpertUiState(ExpertRuntimeState(saved = policy), bundle),
+                    remember { SnackbarHostState() },
+                    navigation = ExpertNavigation(
+                        onVpn = {},
+                        selectedSection = ExpertSection.SIMULATION,
+                        onSectionChange = {},
+                    ),
+                    session = ExpertSessionActions(
+                        onIntent = {},
+                        onStart = {},
+                        onExport = {},
+                        onAndroidSettings = {},
+                        permissionDenied = false,
+                    ),
+                    formMemory = memory,
                 )
             }
         }
@@ -377,9 +401,21 @@ class ConnectionNetworkEditorTest {
             LerNetTheme {
                 CompositionLocalProvider(LocalConnectionNetworkInventory provides inventory) {
                     ExpertScreen(
-                        ExpertUiState(ExpertRuntimeState(saved = policy), bundle), remember { SnackbarHostState() },
-                        {}, {}, {}, {}, {}, false, formMemory = memory, selectedSection = ExpertSection.SIMULATION,
-                        onSectionChange = {}
+                        ExpertUiState(ExpertRuntimeState(saved = policy), bundle),
+                        remember { SnackbarHostState() },
+                        navigation = ExpertNavigation(
+                            onVpn = {},
+                            selectedSection = ExpertSection.SIMULATION,
+                            onSectionChange = {},
+                        ),
+                        session = ExpertSessionActions(
+                            onIntent = {},
+                            onStart = {},
+                            onExport = {},
+                            onAndroidSettings = {},
+                            permissionDenied = false,
+                        ),
+                        formMemory = memory,
                     )
                 }
             }
@@ -414,9 +450,21 @@ class ConnectionNetworkEditorTest {
         ui.setContent {
             LerNetTheme {
                 ExpertScreen(
-                    ExpertUiState(runtime.value, bundle), remember { SnackbarHostState() },
-                    {}, {}, {}, {}, {}, false, formMemory = memory, selectedSection = ExpertSection.SIMULATION,
-                    onSectionChange = {}
+                    ExpertUiState(runtime.value, bundle),
+                    remember { SnackbarHostState() },
+                    navigation = ExpertNavigation(
+                        onVpn = {},
+                        selectedSection = ExpertSection.SIMULATION,
+                        onSectionChange = {},
+                    ),
+                    session = ExpertSessionActions(
+                        onIntent = {},
+                        onStart = {},
+                        onExport = {},
+                        onAndroidSettings = {},
+                        permissionDenied = false,
+                    ),
+                    formMemory = memory,
                 )
             }
         }
@@ -450,9 +498,21 @@ class ConnectionNetworkEditorTest {
         ui.setContent {
             LerNetTheme {
                 ExpertScreen(
-                    ExpertUiState(runtime.value, bundle), remember { SnackbarHostState() },
-                    {}, {}, {}, {}, {}, false, formMemory = memory, selectedSection = ExpertSection.SIMULATION,
-                    onSectionChange = {}
+                    ExpertUiState(runtime.value, bundle),
+                    remember { SnackbarHostState() },
+                    navigation = ExpertNavigation(
+                        onVpn = {},
+                        selectedSection = ExpertSection.SIMULATION,
+                        onSectionChange = {},
+                    ),
+                    session = ExpertSessionActions(
+                        onIntent = {},
+                        onStart = {},
+                        onExport = {},
+                        onAndroidSettings = {},
+                        permissionDenied = false,
+                    ),
+                    formMemory = memory,
                 )
             }
         }

@@ -20,66 +20,49 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import java.math.BigDecimal
-import java.math.RoundingMode
 
 @Composable
 fun HealthValueField(label: String, value: String, maximum: Int, seconds: Boolean, enabled: Boolean, change: (String) -> Unit) {
-    val limit = maximum.toBigDecimal()
-    val mask = remember(seconds) { if (seconds) Regex("[0-9]{0,6}([.,][0-9]{0,6})?") else Regex("[0-9]{0,6}") }
-    val number = value.takeIf(mask::matches)?.replace(',', '.')?.toBigDecimalOrNull()
-    val issue = when {
-        number == null || number < BigDecimal.ONE || number > limit -> "Введите число от 1 до $maximum"
-        seconds && ExpertLifecycleValues.milliseconds(value, maximum * 1_000L) == null ->
-            "После запятой укажите от одной до трёх цифр"
-        else -> null
-    }
-    val progress = ((number?.toFloat() ?: 1f) - 1f).coerceIn(0f, maximum - 1f) / (maximum - 1).coerceAtLeast(1)
+    val draft = remember(value, maximum, seconds) { HealthValueDraft(value, maximum, seconds) }
+    val issue = draft.issue
     fun step(direction: Int) {
-        if (!enabled) return
-        val next = when {
-            number == null || number < BigDecimal.ONE -> BigDecimal.ONE
-            number > limit -> limit
-            issue != null -> number.setScale(3, RoundingMode.HALF_UP).coerceIn(BigDecimal.ONE, limit)
-            else -> (number + direction.toBigDecimal()).coerceIn(BigDecimal.ONE, limit)
-        }
-        change(next.stripTrailingZeros().toPlainString())
+        if (enabled) change(draft.step(direction))
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = LightGuide.muted)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             InstrumentIconKey(
                 { step(-1) }, Modifier.semantics { contentDescription = "Уменьшить — $label" },
-                enabled = enabled && (number == null || number > BigDecimal.ONE)
+                enabled = enabled && draft.canDecrease
             ) { KeyIcon(KeyGlyph.Remove) }
             InstrumentField(
-                value, { if (mask.matches(it.trim())) change(it.trim()) },
+                value,
+                { draft.accept(it)?.let(change) },
                 Modifier.weight(1f)
-                    .semantics { contentDescription = label }.onPreviewKeyEvent { event ->
-                        if (!enabled || event.type != KeyEventType.KeyDown) {
-                            false
-                        } else {
-                            when (event.key) {
-                                Key.DirectionUp -> {
-                                    step(1)
-                                    true
-                                }
-                                Key.DirectionDown -> {
-                                    step(-1)
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                    },
-                singleLine = true, enabled = enabled, isError = issue != null, fraction = progress, validationMessage = issue,
-                keyboardOptions = KeyboardOptions(keyboardType = if (seconds) KeyboardType.Decimal else KeyboardType.Number)
+                    .semantics { contentDescription = label }.stepOnArrow(enabled, ::step),
+                input = FieldInput(
+                    enabled = enabled,
+                    keyboardOptions = KeyboardOptions(keyboardType = if (seconds) KeyboardType.Decimal else KeyboardType.Number),
+                    singleLine = true,
+                ),
+                feedback = FieldFeedback(isError = issue != null, validationMessage = issue),
+                well = FieldWell(fraction = draft.progress),
             )
             InstrumentIconKey(
                 { step(1) }, Modifier.semantics { contentDescription = "Увеличить — $label" },
-                enabled = enabled && (number == null || number < limit)
+                enabled = enabled && draft.canIncrease
             ) { KeyIcon(KeyGlyph.Add) }
         }
         if (issue != null) Text(issue, color = LightGuide.problem, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+private fun Modifier.stepOnArrow(enabled: Boolean, step: (Int) -> Unit): Modifier = onPreviewKeyEvent { event ->
+    if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+    when (event.key) {
+        Key.DirectionUp -> step(1)
+        Key.DirectionDown -> step(-1)
+        else -> return@onPreviewKeyEvent false
+    }
+    true
 }

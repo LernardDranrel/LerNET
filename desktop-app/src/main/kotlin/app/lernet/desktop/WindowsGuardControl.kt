@@ -97,22 +97,10 @@ internal data class GuardReading(val requested: Boolean, val report: ProtectionR
 
 /** A changing clock or a byte counter does not invalidate consent. A different TUN does. */
 internal fun guardConsentCurrent(visible: ExpertUiState, latest: ExpertUiState, runtime: ExpertRuntimeState?): Boolean {
-    if (!visible.administrator ||
-        !latest.administrator ||
-        visible.busy ||
-        latest.busy ||
-        visible.protection.changing ||
-        visible.protection.evidence != latest.protection.evidence ||
-        visible.phase != latest.phase ||
-        visible.desiredEnabled != latest.desiredEnabled ||
-        visible.nativeTunnel != latest.nativeTunnel ||
-        visible.tunnelIdentity != latest.tunnelIdentity ||
-        visible.applied != latest.applied ||
-        visible.selectedTemplateId != latest.selectedTemplateId ||
-        visible.workspaceReady != latest.workspaceReady
-    ) {
-        return false
-    }
+    if (!visible.administrator || !latest.administrator || visible.busy || latest.busy) return false
+    // The operation sets changing after the click. Only the displayed state had to be idle.
+    if (visible.protection.changing || visible.protection.evidence != latest.protection.evidence) return false
+    if (!visible.sameTunnel(latest) || !visible.sameWorkspace(latest)) return false
     return if (runtime == null) {
         visible.nativeTunnel == null && !visible.expertInUse
     } else {
@@ -123,3 +111,10 @@ internal fun guardConsentCurrent(visible: ExpertUiState, latest: ExpertUiState, 
             runtime.appliedPolicy == visible.applied
     }
 }
+
+private fun ExpertUiState.sameTunnel(latest: ExpertUiState) =
+    phase == latest.phase && desiredEnabled == latest.desiredEnabled &&
+        nativeTunnel == latest.nativeTunnel && tunnelIdentity == latest.tunnelIdentity
+
+private fun ExpertUiState.sameWorkspace(latest: ExpertUiState) =
+    applied == latest.applied && selectedTemplateId == latest.selectedTemplateId && workspaceReady == latest.workspaceReady

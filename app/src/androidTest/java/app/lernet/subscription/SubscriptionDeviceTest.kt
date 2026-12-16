@@ -71,7 +71,7 @@ class SubscriptionDeviceTest {
             assertTrue(plan.inspection.remote && plan.ready != null)
             val installed = first.install(plan, DnsPolicy.TUNNEL)
             val id = installed.ids.single()
-            assertTrue(repo.subscribedConfigs(url).single().outbounds.single().singBoxJson.contains("3101"))
+            assertTrue(repo.subscriptions.configs(url).single().outbounds.single().singBoxJson.contains("3101"))
             // Exercise the file access directly so a swallowed LinkageError cannot pass this test.
             first.schedule(url, 0)
             assertNull(installed.notice)
@@ -84,7 +84,7 @@ class SubscriptionDeviceTest {
             second.refreshDue()
             assertEquals(1, calls.get())
             assertTrue(second.refresh(url).contains("обновлена"))
-            val updated = repo.subscribedConfigs(url).single()
+            val updated = repo.subscriptions.configs(url).single()
             assertEquals(id, updated.id)
             assertTrue(updated.outbounds.single().singBoxJson.contains("3102"))
             val newReader = SubscriptionBook(file.toPath())
@@ -95,7 +95,7 @@ class SubscriptionDeviceTest {
             writes.withLock { assertTrue(second.removeLocked(FolderRemoval(group)).removed) }
             assertNull(settings.settings.first().selectedFolderId)
             assertNull(settings.settings.first().activeProfileId)
-            assertTrue(repo.subscriptionUrls().isEmpty())
+            assertTrue(repo.subscriptions.urls().isEmpty())
             assertNull(newReader.entry(url))
             assertFalse(file.readText().contains("PRIVATE"))
             assertTrue(directory.listFiles().orEmpty().none { it.name.endsWith(".tmp") })

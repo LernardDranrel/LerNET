@@ -62,86 +62,107 @@ internal class WindowsExpertPreflight(
             require(response.output.length <= 131_072)
             val root = Json.parseToJsonElement(response.output.trim().removePrefix("\uFEFF")) as? JsonObject
                 ?: error("Invalid preflight envelope")
-            fun array(key: String, limit: Int): List<JsonObject> {
+            return PreflightSnapshot(root).report()
+        }
+
+        private class PreflightSnapshot(private val root: JsonObject) {
+            private val facts = mutableListOf<String>()
+            private val warnings = mutableListOf<String>()
+            private val adapters = array("adapters", 256)
+            private var complete = true
+
+            fun report(): ExpertPreflightResult {
+                recordErrors()
+                val routes = array("routes", DESTINATIONS.size)
+                require(routes.map { it.text("destination") }.distinct().size == routes.size)
+                routes.forEach(::recordRoute)
+                if (routes.size != DESTINATIONS.size) {
+                    incomplete("Снимок не охватывает все контрольные IPv4 и IPv6 назначения.")
+                }
+                recordVpnConnections(array("vpns", 128))
+                return ExpertPreflightResult(
+                    System.currentTimeMillis(),
+                    if (complete) "Текущие пути Windows прочитаны" else "Предварительный анализ неполный",
+                    facts.take(8), warnings.distinct().take(7) + LIMITATION, complete
+                )
+            }
+
+            private fun incomplete(reason: String) {
+                complete = false
+                warnings += reason
+            }
+
+            private fun recordErrors() {
+                val errors = root["errors"] as? JsonArray ?: error("Missing preflight errors")
+                require(errors.size <= 8)
+                var complete = errors.isEmpty()
+                errors.forEach { error ->
+                    warnings += when ((error as? JsonPrimitive)?.contentOrNull) {
+                        "adapters" -> "Не удалось прочитать свойства сетевых адаптеров."
+                        "vpn-user", "vpn-global" -> "Не удалось прочитать один из перечней встроенного VPN Windows."
+                        "routes" -> "Не удалось определить один из выбранных маршрутов Windows."
+                        "limited" -> "Windows вернула слишком много записей; показана ограниченная часть снимка."
+                        else -> "Один из источников Windows недоступен."
+                    }
+                }
+            }
+
+            private fun recordRoute(route: JsonObject) {
+                val destination = route.text("destination")
+                require(destination in DESTINATIONS)
+                val index = route.index("index")
+                if (index == null) {
+                    facts += "$destination: Windows не нашла выбранный маршрут."
+                    return
+                }
+                val adapter = adapters.firstOrNull { it.index("index") == index }
+                val name = adapter?.text("name")?.ifBlank { null } ?: route.text("name").ifBlank { "неизвестный интерфейс" }
+                facts += "$destination → «$name» (интерфейс $index)."
+                when {
+                    adapter == null ->
+                        incomplete("Для выбранного интерфейса $index нет сведений об адаптере; его тип неизвестен.")
+                    adapter.boolean("hardware") == false || adapter.boolean("virtual") == true ->
+                        warnings += "Windows выбирает виртуальный интерфейс «$name». Это может быть текущий LerNET, " +
+                            "другой VPN или виртуальная сеть; владелец по имени не определяется."
+                    adapter.boolean("hardware") == null ->
+                        incomplete("Windows не сообщила, является ли выбранный интерфейс «$name» физическим.")
+                }
+            }
+
+            private fun recordVpnConnections(vpns: List<JsonObject>) {
+                val connected = vpns.filter { it.text("status").equals("Connected", true) }
+                connected.take(4).forEach { vpn ->
+                    val name = vpn.text("name").ifBlank { "без названия" }
+                    val protocol = vpn.text("protocol").ifBlank { "протокол не сообщён" }
+                    val split = when (vpn.boolean("split")) {
+                        true -> "разделение трафика включено"
+                        false -> "разделение трафика выключено"
+                        null -> "режим разделения не сообщён"
+                    }
+                    facts += "Встроенный VPN Windows «$name»: подключён, $protocol, $split."
+                }
+                if (connected.isNotEmpty()) {
+                    warnings +=
+                        "Windows сообщает о подключённом встроенном VPN. Его маршруты или фильтры могут конкурировать с общим TUN; " +
+                        "LerNET не отключает и не перенастраивает это подключение."
+                }
+                if (connected.size > 4) facts += "Других подключённых профилей встроенного VPN: ${connected.size - 4}."
+            }
+
+            private fun array(key: String, limit: Int): List<JsonObject> {
                 val array = root[key] as? JsonArray ?: error("Missing preflight section")
                 require(array.size <= limit)
                 return array.map { it as? JsonObject ?: error("Invalid preflight entry") }
             }
-            fun JsonObject.text(key: String): String = (this[key] as? JsonPrimitive)
+
+            private fun JsonObject.text(key: String): String = (this[key] as? JsonPrimitive)
                 ?.takeIf { it.isString }?.contentOrNull.orEmpty().filterNot(Char::isISOControl).take(100)
-            fun JsonObject.boolean(key: String): Boolean? = (this[key] as? JsonPrimitive)
+
+            private fun JsonObject.boolean(key: String): Boolean? = (this[key] as? JsonPrimitive)
                 ?.takeUnless { it.isString }?.booleanOrNull
-            fun JsonObject.index(key: String): Int? = (this[key] as? JsonPrimitive)
+
+            private fun JsonObject.index(key: String): Int? = (this[key] as? JsonPrimitive)
                 ?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
-            val adapters = array("adapters", 256)
-            val routes = array("routes", DESTINATIONS.size)
-            val vpns = array("vpns", 128)
-            val errors = root["errors"] as? JsonArray ?: error("Missing preflight errors")
-            require(errors.size <= 8)
-            val facts = mutableListOf<String>()
-            val warnings = mutableListOf<String>()
-            var complete = errors.isEmpty()
-            errors.forEach { error ->
-                warnings += when ((error as? JsonPrimitive)?.contentOrNull) {
-                    "adapters" -> "Не удалось прочитать свойства сетевых адаптеров."
-                    "vpn-user", "vpn-global" -> "Не удалось прочитать один из перечней встроенного VPN Windows."
-                    "routes" -> "Не удалось определить один из выбранных маршрутов Windows."
-                    "limited" -> "Windows вернула слишком много записей; показана ограниченная часть снимка."
-                    else -> "Один из источников Windows недоступен."
-                }
-            }
-            require(routes.map { it.text("destination") }.distinct().size == routes.size)
-            routes.forEach { route ->
-                val destination = route.text("destination")
-                require(destination in DESTINATIONS)
-                val index = route.index("index")
-                val adapter = adapters.firstOrNull { it.index("index") == index }
-                val name = adapter?.text("name")?.ifBlank { null } ?: route.text("name").ifBlank { "неизвестный интерфейс" }
-                if (index == null) {
-                    facts += "$destination: Windows не нашла выбранный маршрут."
-                } else {
-                    facts += "$destination → «$name» (интерфейс $index)."
-                    when {
-                        adapter == null -> {
-                            complete = false
-                            warnings += "Для выбранного интерфейса $index нет сведений об адаптере; его тип неизвестен."
-                        }
-                        adapter.boolean("hardware") == false || adapter.boolean("virtual") == true ->
-                            warnings += "Windows выбирает виртуальный интерфейс «$name». Это может быть текущий LerNET, " +
-                                "другой VPN или виртуальная сеть; владелец по имени не определяется."
-                        adapter.boolean("hardware") == null -> {
-                            complete = false
-                            warnings += "Windows не сообщила, является ли выбранный интерфейс «$name» физическим."
-                        }
-                    }
-                }
-            }
-            if (routes.size != DESTINATIONS.size) {
-                complete = false
-                warnings += "Снимок не охватывает все контрольные IPv4 и IPv6 назначения."
-            }
-            val connected = vpns.filter { it.text("status").equals("Connected", true) }
-            connected.take(4).forEach { vpn ->
-                val name = vpn.text("name").ifBlank { "без названия" }
-                val protocol = vpn.text("protocol").ifBlank { "протокол не сообщён" }
-                val split = when (vpn.boolean("split")) {
-                    true -> "разделение трафика включено"
-                    false -> "разделение трафика выключено"
-                    null -> "режим разделения не сообщён"
-                }
-                facts += "Встроенный VPN Windows «$name»: подключён, $protocol, $split."
-            }
-            if (connected.isNotEmpty()) {
-                warnings +=
-                    "Windows сообщает о подключённом встроенном VPN. Его маршруты или фильтры могут конкурировать с общим TUN; " +
-                    "LerNET не отключает и не перенастраивает это подключение."
-            }
-            if (connected.size > 4) facts += "Других подключённых профилей встроенного VPN: ${connected.size - 4}."
-            return ExpertPreflightResult(
-                System.currentTimeMillis(),
-                if (complete) "Текущие пути Windows прочитаны" else "Предварительный анализ неполный",
-                facts.take(8), warnings.distinct().take(7) + LIMITATION, complete
-            )
         }
 
         private val SCRIPT = """

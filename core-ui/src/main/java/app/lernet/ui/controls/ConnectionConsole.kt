@@ -104,141 +104,173 @@ sealed class ConsoleLink(internal val tag: String, internal val action: String) 
     class Delayed : ConsoleLink("home_delayed", "Показать подробности задержки")
 }
 
+class ConsoleReading(
+    val status: String,
+    val hint: String?,
+    val signal: Color,
+    val elapsed: String? = null,
+    val statusTag: String = "home_state",
+    val link: ConsoleLink? = null,
+)
+
+class ConsolePower(
+    val power: @Composable (Dp) -> Unit,
+    val controlLabel: String = "ПИТАНИЕ",
+    val actionLabel: String? = null,
+    val meter: (@Composable () -> Unit)? = null,
+)
+
+class ConsoleSource(
+    val source: (@Composable () -> Unit)?,
+    val sourceControl: (@Composable (Modifier) -> Unit)? = null,
+    val sourceLabel: String = "ИСТОЧНИК",
+    val sourceCaption: String = "УСТАНОВЛЕН",
+    val compactSource: Boolean = false,
+)
+
 /** The readout spans both bays. Source selection and power keep separate targets. */
 @Composable
 fun ConnectionConsole(
-    status: String,
-    hint: String?,
-    signal: Color,
+    reading: ConsoleReading,
+    controls: ConsolePower,
+    slot: ConsoleSource,
     modifier: Modifier = Modifier,
-    power: @Composable (Dp) -> Unit,
-    source: (@Composable () -> Unit)? = null,
-    actionLabel: String? = null,
-    elapsed: String? = null,
-    controlLabel: String = "ПИТАНИЕ",
-    statusTag: String = "home_state",
-    sourceLabel: String = "ИСТОЧНИК",
-    sourceCaption: String = "УСТАНОВЛЕН",
-    link: ConsoleLink? = null,
-    meter: (@Composable () -> Unit)? = null,
-    /** A simple default-route key can share even a phone row with the physical lever. */
-    compactSource: Boolean = false,
-    sourceControl: (@Composable (Modifier) -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().testTag("home_center").instrumentPlate(fasteners = true)) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val source = slot.source
+        val windowHeight = shortConsoleHeight(maxWidth)
+        if (windowHeight != null && source != null) {
+            val sideBySide = maxWidth >= 486.dp + 130.dp * fontScale
+            ShortConsole(reading, controls, slot, windowHeight < 435.dp, sideBySide, fontScale)
+            return@BoxWithConstraints
+        }
         val twoBays = source != null && maxWidth >= 566.dp * fontScale
-        val shortPair = compactSource && source != null && !twoBays && maxWidth >= 160.dp + 148.dp * fontScale
+        val shortPair = slot.compactSource && source != null && !twoBays && maxWidth >= 160.dp + 148.dp * fontScale
         val horizontalPower = !twoBays && maxWidth >= 288.dp * fontScale
         val diameter = if (twoBays) {
             (maxWidth * .25f).coerceIn(145.dp, 190.dp)
         } else {
             (maxWidth * .31f).coerceIn(91.dp, 128.dp)
         }
-        val windowHeight = shortConsoleHeight(maxWidth)
-        if (windowHeight != null && source != null) {
-            val sideBySide = maxWidth >= 486.dp + 130.dp * fontScale
-            val landscapePhone = windowHeight < 435.dp
-            val keySize = if (landscapePhone) 96.dp else 128.dp
-            val controls: @Composable (Modifier) -> Unit = { space ->
-                Column(space, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = if (landscapePhone) Alignment.Top else Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(
-                            Modifier.width(maxOf(keySize + 12.dp, 75.dp * fontScale)).testTag("console_action"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(Modifier.testTag("console_socket")) { power(keySize) }
-                            if (actionLabel != null) PowerCaption(actionLabel)
-                        }
-                        Box(Modifier.weight(1f)) {
-                            SessionDisplay(status, hint, signal, elapsed, statusTag, wide = false, link, compact = true)
-                        }
-                    }
-                    meter?.invoke()
-                }
-            }
-            if (sideBySide) {
-                Row(Modifier.fillMaxWidth().padding(15.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    controls(Modifier.weight(1.48f))
-                    CassetteSourceBay(Modifier.weight(1f), sourceLabel, sourceCaption, sourceControl, source)
-                }
-            } else {
-                Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    controls(Modifier.fillMaxWidth())
-                    CassetteSourceBay(Modifier.fillMaxWidth(), sourceLabel, sourceCaption, sourceControl, source)
-                }
-            }
-            return@BoxWithConstraints
-        }
         Column(
             Modifier.fillMaxWidth().padding(if (twoBays) 24.dp else 13.dp),
             verticalArrangement = Arrangement.spacedBy(if (twoBays) 21.dp else 9.dp)
         ) {
-            SessionDisplay(status, hint, signal, elapsed, statusTag, twoBays, link)
-            if (twoBays) {
-                val powerWidth = diameter + 20.dp
-                Row(
-                    Modifier.fillMaxWidth().drawBehind {
-                        val x = (powerWidth + 12.dp).toPx() + .5.dp.toPx()
-                        drawLine(
-                            LightGuide.outlineMuted, Offset(x, 17.dp.toPx()),
-                            Offset(x, size.height - 4.dp.toPx()), 1.dp.toPx()
-                        )
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PowerBay(diameter, controlLabel, actionLabel, Modifier.width(powerWidth), wide = true, power = power, meter = meter)
-                    Spacer(Modifier.width(1.dp))
-                    CassetteSourceBay(Modifier.weight(1f), sourceLabel, sourceCaption, sourceControl, source)
-                }
-            } else if (shortPair) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PowerBay(diameter, controlLabel, actionLabel, Modifier.width(120.dp), wide = false, power = power)
-                    Column(
-                        Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Engraving(sourceCaption)
-                        source()
-                    }
-                }
-                meter?.invoke()
-            } else {
-                if (horizontalPower) {
-                    Row(
-                        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Engraving(controlLabel, Modifier.weight(1f))
-                        Box(Modifier.testTag("console_socket")) { power(diameter) }
-                        PowerCaption(actionLabel, Modifier.weight(1f))
-                    }
-                } else {
-                    PowerBay(diameter, controlLabel, actionLabel, Modifier.fillMaxWidth(), wide = false, power = power)
-                }
-                meter?.invoke()
-                if (source != null) CassetteSourceBay(Modifier.fillMaxWidth(), sourceLabel, sourceCaption, sourceControl, source)
+            reading.SessionDisplay(wide = twoBays)
+            when {
+                twoBays -> controls.WideConsole(diameter, slot)
+                shortPair -> controls.PairedConsole(diameter, slot)
+                else -> controls.StackedConsole(diameter, slot, horizontalPower)
             }
         }
     }
 }
 
 @Composable
-private fun SessionDisplay(
-    status: String,
-    hint: String?,
-    signal: Color,
-    elapsed: String?,
-    statusTag: String,
-    wide: Boolean,
-    link: ConsoleLink?,
-    compact: Boolean = false,
+private fun ConsoleSource.SourceBay(modifier: Modifier) {
+    source?.let { CassetteSourceBay(modifier, sourceLabel, sourceCaption, sourceControl, it) }
+}
+
+@Composable
+private fun ShortConsole(
+    reading: ConsoleReading,
+    controls: ConsolePower,
+    slot: ConsoleSource,
+    landscapePhone: Boolean,
+    sideBySide: Boolean,
+    fontScale: Float,
 ) {
+    val keySize = if (landscapePhone) 96.dp else 128.dp
+    val powerRow: @Composable (Modifier) -> Unit = { space ->
+        Column(space, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = if (landscapePhone) Alignment.Top else Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    Modifier.width(maxOf(keySize + 12.dp, 75.dp * fontScale)).testTag("console_action"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(Modifier.testTag("console_socket")) { controls.power(keySize) }
+                    if (controls.actionLabel != null) PowerCaption(controls.actionLabel)
+                }
+                Box(Modifier.weight(1f)) {
+                    reading.SessionDisplay(wide = false, compact = true)
+                }
+            }
+            controls.meter?.invoke()
+        }
+    }
+    if (sideBySide) {
+        Row(Modifier.fillMaxWidth().padding(15.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            powerRow(Modifier.weight(1.48f))
+            slot.SourceBay(Modifier.weight(1f))
+        }
+    } else {
+        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            powerRow(Modifier.fillMaxWidth())
+            slot.SourceBay(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun ConsolePower.WideConsole(diameter: Dp, slot: ConsoleSource) {
+    val powerWidth = diameter + 20.dp
+    Row(
+        Modifier.fillMaxWidth().drawBehind {
+            val x = (powerWidth + 12.dp).toPx() + .5.dp.toPx()
+            drawLine(
+                LightGuide.outlineMuted, Offset(x, 17.dp.toPx()),
+                Offset(x, size.height - 4.dp.toPx()), 1.dp.toPx()
+            )
+        },
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        PowerBay(diameter, controlLabel, actionLabel, Modifier.width(powerWidth), wide = true, power = power, meter = meter)
+        Spacer(Modifier.width(1.dp))
+        slot.SourceBay(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun ConsolePower.PairedConsole(diameter: Dp, slot: ConsoleSource) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        PowerBay(diameter, controlLabel, actionLabel, Modifier.width(120.dp), wide = false, power = power)
+        Column(
+            Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Engraving(slot.sourceCaption)
+            slot.source?.invoke()
+        }
+    }
+    meter?.invoke()
+}
+
+@Composable
+private fun ConsolePower.StackedConsole(diameter: Dp, slot: ConsoleSource, horizontalPower: Boolean) {
+    if (horizontalPower) {
+        Row(
+            Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Engraving(controlLabel, Modifier.weight(1f))
+            Box(Modifier.testTag("console_socket")) { power(diameter) }
+            PowerCaption(actionLabel, Modifier.weight(1f))
+        }
+    } else {
+        PowerBay(diameter, controlLabel, actionLabel, Modifier.fillMaxWidth(), wide = false, power = power)
+    }
+    meter?.invoke()
+    slot.SourceBay(Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun ConsoleReading.SessionDisplay(wide: Boolean, compact: Boolean = false) {
     val scope = rememberCoroutineScope()
     val problem = link is ConsoleLink.Problem
     val reveal = if (link == null) {
@@ -249,59 +281,9 @@ private fun SessionDisplay(
                 scope.launch { link.anchor.bringIntoView() }
             }
     }
-    val lamp: @Composable () -> Unit = {
-        Canvas(Modifier.size(if (wide) 12.dp else 9.dp)) {
-            drawCircle(signal.copy(alpha = .14f), size.minDimension / 2)
-            drawCircle(signal, size.minDimension * .34f)
-            drawCircle(Color.White.copy(alpha = .45f), size.minDimension * .13f, center + Offset(-.7.dp.toPx(), -.8.dp.toPx()))
-        }
-    }
-    val message: @Composable (Modifier) -> Unit = { space ->
-        val statusLines = if (wide) 1 else 2
-        val heading = when {
-            wide -> MaterialTheme.typography.headlineSmall
-            compact -> MaterialTheme.typography.titleMedium
-            else -> MaterialTheme.typography.titleLarge
-        }
-        val caption = MaterialTheme.typography.bodySmall
-        // Reserve room for the longest state, but centre short readings next to the lamp.
-        val minimum = with(LocalDensity.current) {
-            heading.lineHeight.toDp() * statusLines + 2.dp + caption.lineHeight.toDp()
-        }
-        Column(space.heightIn(min = minimum), verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-            Text(
-                status, Modifier.testTag(statusTag).semantics { liveRegion = LiveRegionMode.Polite },
-                color = signal, style = heading,
-                fontWeight = FontWeight.SemiBold, maxLines = if (compact) 4 else statusLines, overflow = TextOverflow.Ellipsis
-            )
-            if (!hint.isNullOrBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        hint, Modifier.weight(1f, fill = false), color = LightGuide.muted, style = caption,
-                        minLines = 1, maxLines = if (compact || link != null && !wide) 3 else 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (link != null && !problem) {
-                        KeyIcon(KeyGlyph.Next, Modifier.size(14.dp).rotate(90f), tint = signal)
-                    }
-                }
-            }
-        }
-    }
-    val timer: @Composable () -> Unit = {
-        if (problem) {
-            Text(
-                "Что делать ↓", color = LightGuide.hold, fontWeight = FontWeight.SemiBold,
-                style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall
-            )
-        } else {
-            Text(
-                elapsed ?: "—", color = LightGuide.phosphor,
-                style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-    }
+    val lamp: @Composable () -> Unit = { StatusLamp(signal, wide) }
+    val message: @Composable (Modifier) -> Unit = { space -> StatusMessage(space, wide, compact) }
+    val timer: @Composable () -> Unit = { SessionClock(wide, problem) }
     BoxWithConstraints(
         Modifier.fillMaxWidth().heightIn(min = if (wide) 81.dp else 68.dp).phosphorDisplay()
             .then(reveal)
@@ -344,6 +326,66 @@ private fun SessionDisplay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatusLamp(signal: Color, wide: Boolean) {
+    Canvas(Modifier.size(if (wide) 12.dp else 9.dp)) {
+        drawCircle(signal.copy(alpha = .14f), size.minDimension / 2)
+        drawCircle(signal, size.minDimension * .34f)
+        drawCircle(Color.White.copy(alpha = .45f), size.minDimension * .13f, center + Offset(-.7.dp.toPx(), -.8.dp.toPx()))
+    }
+}
+
+@Composable
+private fun ConsoleReading.StatusMessage(space: Modifier, wide: Boolean, compact: Boolean) {
+    val problem = link is ConsoleLink.Problem
+    val statusLines = if (wide) 1 else 2
+    val heading = when {
+        wide -> MaterialTheme.typography.headlineSmall
+        compact -> MaterialTheme.typography.titleMedium
+        else -> MaterialTheme.typography.titleLarge
+    }
+    val caption = MaterialTheme.typography.bodySmall
+    // Reserve room for the longest state, but centre short readings next to the lamp.
+    val minimum = with(LocalDensity.current) {
+        heading.lineHeight.toDp() * statusLines + 2.dp + caption.lineHeight.toDp()
+    }
+    Column(space.heightIn(min = minimum), verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+        Text(
+            status, Modifier.testTag(statusTag).semantics { liveRegion = LiveRegionMode.Polite },
+            color = signal, style = heading,
+            fontWeight = FontWeight.SemiBold, maxLines = if (compact) 4 else statusLines, overflow = TextOverflow.Ellipsis
+        )
+        if (!hint.isNullOrBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    hint, Modifier.weight(1f, fill = false), color = LightGuide.muted, style = caption,
+                    minLines = 1, maxLines = if (compact || link != null && !wide) 3 else 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (link != null && !problem) {
+                    KeyIcon(KeyGlyph.Next, Modifier.size(14.dp).rotate(90f), tint = signal)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleReading.SessionClock(wide: Boolean, problem: Boolean) {
+    if (problem) {
+        Text(
+            "Что делать ↓", color = LightGuide.hold, fontWeight = FontWeight.SemiBold,
+            style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall
+        )
+    } else {
+        Text(
+            elapsed ?: "—", color = LightGuide.phosphor,
+            style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
+            fontFamily = FontFamily.Monospace
+        )
     }
 }
 

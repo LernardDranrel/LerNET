@@ -13,6 +13,8 @@ data class PolicyControlCapabilities(
     val independentExits: Boolean,
     val nativeHealthRecovery: Boolean = false,
 ) {
+    val supportsAtomicApply: Boolean get() = preservesTun && atomicRules && independentExits
+
     companion object {
         /** Conservative contract of the bundled 1.14.1-lx.8 run/startOrReloadService paths. */
         val RESTART_ONLY = PolicyControlCapabilities(false, false, false)
@@ -78,11 +80,13 @@ class PolicyApplySession(initial: NetworkPolicy, private val platform: RoutePlat
 
     @Synchronized
     fun requestApply(inventory: PolicyInventory, capabilities: PolicyControlCapabilities, tun: TunIdentity): PolicyApplyRequest {
-        if (pending != null) return PolicyApplyRequest.Rejected(listOf("Предыдущее применение ещё не завершено"))
-        if (tun.instanceId.isBlank()) return PolicyApplyRequest.Rejected(listOf("TUN не подтверждён"))
-        if (!capabilities.preservesTun || !capabilities.atomicRules || !capabilities.independentExits) {
-            return PolicyApplyRequest.Rejected(listOf("Этот обработчик ещё не поддерживает атомарное применение без остановки TUN"))
+        val rejection = when {
+            pending != null -> "Предыдущее применение ещё не завершено"
+            tun.instanceId.isBlank() -> "TUN не подтверждён"
+            !capabilities.supportsAtomicApply -> "Этот обработчик ещё не поддерживает атомарное применение без остановки TUN"
+            else -> null
         }
+        if (rejection != null) return PolicyApplyRequest.Rejected(listOf(rejection))
         val program = PolicyProgramCompiler.compile(saved, inventory, platform)
         if (!program.isValid) return PolicyApplyRequest.Rejected(program.errors.map { it.message })
         if (activeTun != null && activeTun != tun) state = state.copy(appliedRevision = null)

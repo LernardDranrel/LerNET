@@ -25,16 +25,20 @@ class SiteProbeGateTest {
         val programs = listOf(ordinary, ordinary.reversed(), ordinary.drop(1), ordinary.take(1), emptyList())
         for (finalViaVpn in listOf(false, true)) {
             for (rules in programs) {
-                val guard = SiteProbeGate.rejectRule(rules, finalViaVpn)
-                if (guard != null) assertTrue(SiteProbeAccounts.isSiteScoped(guard))
-                for (host in listOf("allow.example", "blocked.example", "exception.org", "third.org")) {
-                    for (port in listOf(443, 8443, 80)) {
-                        val query = PolicySimulationInput(domain = host, destinationPort = port)
-                        val selected = rules.firstOrNull { matches(JsonObject(it - actionFields), query) }
-                        val expected = selected?.let { it["outbound"] == JsonPrimitive("vpn") } ?: finalViaVpn
-                        assertEquals("$host:$port $rules fallback=$finalViaVpn", !expected, denied(guard, query))
-                    }
-                }
+                assertSiteDecisions(rules, finalViaVpn)
+            }
+        }
+    }
+
+    private fun assertSiteDecisions(rules: List<JsonObject>, finalViaVpn: Boolean) {
+        val guard = SiteProbeGate.rejectRule(rules, finalViaVpn)
+        if (guard != null) assertTrue(SiteProbeAccounts.isSiteScoped(guard))
+        for (host in listOf("allow.example", "blocked.example", "exception.org", "third.org")) {
+            for (port in listOf(443, 8443, 80)) {
+                val query = PolicySimulationInput(domain = host, destinationPort = port)
+                val selected = rules.firstOrNull { matches(JsonObject(it - actionFields), query) }
+                val expected = selected?.let { it["outbound"] == JsonPrimitive("vpn") } ?: finalViaVpn
+                assertEquals("$host:$port $rules fallback=$finalViaVpn", !expected, denied(guard, query))
             }
         }
     }

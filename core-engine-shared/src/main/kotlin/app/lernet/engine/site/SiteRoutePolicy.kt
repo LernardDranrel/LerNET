@@ -50,17 +50,8 @@ internal class SiteRoutePolicy private constructor(
             val outbounds = (root["outbounds"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
             val types = outbounds.associate { it.value("tag") to it.value("type") }
             val route = root["route"] as? JsonObject ?: return null
-            val items = (route["rules"] as? JsonArray)?.map { it as? JsonObject ?: return null } ?: return null
-            val afterApp = items.dropWhile(SiteProbeAccounts::isSiteScoped)
-            if (afterApp.take(preamble.size) != preamble || types[primaryTag] !in vpnTypes) return null
-            val afterPreamble = afterApp.drop(preamble.size).dropWhile(SiteProbeAccounts::isSiteScoped)
-            // The product's LAN fallback is about a resolved address on the physical interface.
-            // The instrument accepts names for an explicit HTTPS check through a VPN exit only.
-            val rules = if (mode == RunMode.FULL_VPN && afterPreamble.firstOrNull() == lanFallback) {
-                afterPreamble.drop(1)
-            } else {
-                afterPreamble
-            }
+            val rules = userRules(route, mode)
+            if (rules == null || types[primaryTag] !in vpnTypes) return null
             fun target(tag: String?): SiteRoute = when (types[tag]) {
                 "direct" -> SiteRoute.DIRECT
                 "block" -> SiteRoute.BLOCK
@@ -77,6 +68,20 @@ internal class SiteRoutePolicy private constructor(
                 JsonObject(rule - actionFields) to destination
             }
             return SiteRoutePolicy(terminals, target(route.value("final")))
+        }
+
+        private fun userRules(route: JsonObject, mode: RunMode): List<JsonObject>? {
+            val items = (route["rules"] as? JsonArray)?.map { it as? JsonObject ?: return null } ?: return null
+            val afterApp = items.dropWhile(SiteProbeAccounts::isSiteScoped)
+            if (afterApp.take(preamble.size) != preamble) return null
+            val afterPreamble = afterApp.drop(preamble.size).dropWhile(SiteProbeAccounts::isSiteScoped)
+            // The product's LAN fallback is about a resolved address on the physical interface.
+            // The instrument accepts names for an explicit HTTPS check through a VPN exit only.
+            return if (mode == RunMode.FULL_VPN && afterPreamble.firstOrNull() == lanFallback) {
+                afterPreamble.drop(1)
+            } else {
+                afterPreamble
+            }
         }
 
         private val actionFields = setOf("outbound", "action")

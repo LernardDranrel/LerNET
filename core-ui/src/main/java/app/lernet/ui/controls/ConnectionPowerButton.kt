@@ -23,8 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -41,43 +42,21 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun ConnectionPowerButton(
-    action: String,
-    status: String,
-    signal: Color,
-    lit: Boolean,
-    pending: Boolean,
+    reading: PowerReading,
     enabled: Boolean,
     diameter: Dp,
     reducedMotion: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val pending = reading.pending
+    val status = reading.status
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val hovered by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
-    val depth by animateFloatAsState(
-        when {
-            !enabled -> 0f
-            pressed -> 1f
-            hovered -> .27f
-            else -> 0f
-        },
-        tween(
-            if (reducedMotion) {
-                0
-            } else if (pressed) {
-                75
-            } else {
-                155
-            },
-            easing = FastOutSlowInEasing
-        ),
-        label = "power-face-travel",
-    )
-    val color by animateColorAsState(signal, tween(if (reducedMotion) 0 else 210), label = "power-signal")
+    val depth = interaction.powerDepth(enabled, reducedMotion)
+    val color by animateColorAsState(reading.signal, tween(if (reducedMotion) 0 else 210), label = "power-signal")
     val illumination by animateFloatAsState(
-        if (lit) 1f else 0f,
+        if (reading.lit) 1f else 0f,
         tween(if (reducedMotion) 0 else 210),
         label = "power-guide",
     )
@@ -100,15 +79,11 @@ fun ConnectionPowerButton(
                 onClick = onClick,
             )
             .semantics {
-                contentDescription = action
+                contentDescription = reading.action
                 stateDescription = status
             },
     ) {
-        val pixels = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        drawImage(ring, dstSize = pixels)
-        val inset = (size.minDimension * .016f * depth).roundToInt()
-        val capSize = IntSize((pixels.width - 2 * inset).coerceAtLeast(1), (pixels.height - 2 * inset).coerceAtLeast(1))
-        drawImage(cap, dstOffset = IntOffset(inset, inset + depth.roundToInt()), dstSize = capSize)
+        drawPowerCap(ring, cap, depth)
         val radius = size.minDimension * .357f
         val line = size.minDimension * .016f
         drawCircle(color.copy(alpha = .14f * illumination), radius = radius, style = Stroke(line * 2.6f))
@@ -125,4 +100,38 @@ fun ConnectionPowerButton(
             drawCircle(focusColor, radius = size.minDimension * .462f, style = Stroke(size.minDimension * .012f))
         }
     }
+}
+
+@Composable
+private fun MutableInteractionSource.powerDepth(enabled: Boolean, reducedMotion: Boolean): Float {
+    val pressed by collectIsPressedAsState()
+    val hovered by collectIsHoveredAsState()
+    val depth by animateFloatAsState(
+        when {
+            !enabled -> 0f
+            pressed -> 1f
+            hovered -> .27f
+            else -> 0f
+        },
+        tween(
+            if (reducedMotion) {
+                0
+            } else if (pressed) {
+                75
+            } else {
+                155
+            },
+            easing = FastOutSlowInEasing
+        ),
+        label = "power-face-travel",
+    )
+    return depth
+}
+
+private fun DrawScope.drawPowerCap(ring: ImageBitmap, cap: ImageBitmap, depth: Float) {
+    val pixels = IntSize(size.width.roundToInt(), size.height.roundToInt())
+    drawImage(ring, dstSize = pixels)
+    val inset = (size.minDimension * .016f * depth).roundToInt()
+    val capSize = IntSize((pixels.width - 2 * inset).coerceAtLeast(1), (pixels.height - 2 * inset).coerceAtLeast(1))
+    drawImage(cap, dstOffset = IntOffset(inset, inset + depth.roundToInt()), dstSize = capSize)
 }

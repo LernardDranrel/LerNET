@@ -13,6 +13,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -55,18 +56,21 @@ fun Modifier.routeHistoryShortcuts(steps: RouteSteps, enabled: Boolean, change: 
     // without replacing a field's own focus while the user is typing.
     LaunchedEffect(Unit) { if (!inside.value) board.requestFocus() }
     return onKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown || !event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
-            return@onKeyEvent false
-        }
-        val direction = when {
-            event.key == Key.Z && !event.isShiftPressed && steps.undo > 0 -> RouteStep.UNDO
-            ((event.key == Key.Z && event.isShiftPressed) || (event.key == Key.Y && !event.isShiftPressed)) &&
-                steps.redo > 0 -> RouteStep.REDO
-            else -> return@onKeyEvent false
-        }
+        val direction = event.historyStep(steps) ?: return@onKeyEvent false
         // Undo or redo may disable the very button that owns focus.
         board.requestFocus()
         change(direction)
         true
     }.focusRequester(board).onFocusChanged { inside.value = it.hasFocus }.focusTarget()
+}
+
+private fun KeyEvent.historyStep(steps: RouteSteps): RouteStep? {
+    if (type != KeyEventType.KeyDown || !isCtrlPressed || isAltPressed || isMetaPressed) return null
+    val undo = key == Key.Z && !isShiftPressed
+    val redo = (key == Key.Z && isShiftPressed) || (key == Key.Y && !isShiftPressed)
+    return when {
+        undo && steps.undo > 0 -> RouteStep.UNDO
+        redo && steps.redo > 0 -> RouteStep.REDO
+        else -> null
+    }
 }

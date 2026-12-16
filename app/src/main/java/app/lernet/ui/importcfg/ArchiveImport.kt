@@ -19,13 +19,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 
-/** File handles and configuration secrets never go into the back stack or the saved instance state. */
-internal sealed interface ArchiveStage {
-    class Reading : ArchiveStage
-    class Reviewing(val review: ArchiveReview, val expert: Boolean, val approval: ExpertExportOffer?) : ArchiveStage
-    data object Saving : ArchiveStage
-}
-
 internal suspend fun Context.readLocalArchive(uri: Uri): String {
     require(uri.isPickedDocument()) { "Нет доступа к файлу" }
     val stream = contentResolver.openInputStream(uri) ?: error("Нет доступа к файлу")
@@ -53,7 +46,7 @@ internal suspend fun ArchiveReview.importInto(
             notice = settings.selectImported(before, selected, library.selectedFolderId)
         }
     } else {
-        val bundle = repository.importTransfer(accepted(subscriptions), before.defaultDnsPolicy) { id, folder ->
+        val bundle = repository.archives.importCopy(accepted(subscriptions), before.defaultDnsPolicy) { id, folder ->
             notice = settings.selectImported(before, id, folder)
         }
         LerNetLog.i(

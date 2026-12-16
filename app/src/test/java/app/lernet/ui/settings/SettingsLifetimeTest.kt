@@ -86,7 +86,7 @@ class SettingsLifetimeTest {
         )
         val delayed = DelayedPreferences()
         val store = SettingsStore(delayed)
-        val controller = ConnectionController(UnavailableBoxEngine(), backgroundScope, l7UrlTestEnabled = false)
+        val controller = ConnectionController(UnavailableBoxEngine(), backgroundScope)
         val monitor = LibraryMonitor(repo, store, backgroundScope)
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val cap = CompletableDeferred<Int>()

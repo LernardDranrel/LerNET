@@ -32,6 +32,7 @@ import app.lernet.R
 import app.lernet.ui.controls.InstrumentAuxKey
 import app.lernet.ui.controls.InstrumentToggleRow
 import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.ToggleLayout
 
 private fun overlayAccess(context: Context) =
     runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
@@ -75,7 +76,8 @@ internal fun EdgeAlertSetting(enabled: Boolean, granted: Boolean, change: (Boole
         else -> R.string.settings_alert_help
     }
     InstrumentToggleRow(
-        active, { next ->
+        active,
+        { next ->
             message = 0
             if (!next || overlayAccess(context)) {
                 currentChange(next)
@@ -87,8 +89,10 @@ internal fun EdgeAlertSetting(enabled: Boolean, granted: Boolean, change: (Boole
                     message = R.string.settings_alert_missing
                 }
             }
-        }, Modifier.fillMaxWidth().testTag("settings_edge_alert"), enabled = !awaiting,
-        padding = PaddingValues(vertical = 10.dp)
+        },
+        Modifier.fillMaxWidth().testTag("settings_edge_alert"),
+        enabled = !awaiting,
+        layout = ToggleLayout(padding = PaddingValues(vertical = 10.dp)),
     ) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.settings_alert_title), style = MaterialTheme.typography.titleSmall)

@@ -4,13 +4,11 @@ import app.lernet.config.net.AppTraffic
 import app.lernet.config.redact.DiagEvent
 import app.lernet.config.redact.DiagKind
 import app.lernet.config.redact.DiagnosticJournal
-import app.lernet.config.redact.JournalRedactor
 import app.lernet.desktop.protection.ProtectionLease
-import app.lernet.engine.policy.ExitPhase
 import app.lernet.engine.policy.ExpertBackendEvent
 import app.lernet.engine.policy.ExpertExitCommand
 import app.lernet.engine.policy.ExpertExitKey
-import app.lernet.engine.policy.ExpertExitState
+import app.lernet.engine.policy.ExpertExitSnapshot
 import app.lernet.engine.policy.ExpertFlowSnapshot
 import app.lernet.engine.policy.ExpertFolderIndex
 import app.lernet.engine.policy.ExpertNativeStatusEvidence
@@ -31,16 +29,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
-import java.util.Locale
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +51,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
@@ -75,18 +67,8 @@ internal class WindowsExpertBackend(
     private val scope: CoroutineScope,
     private val assemble: (PolicyProgram) -> PolicyAssembledConfig,
     private val log: (String) -> Unit,
-    private val controlReady: (Path, Int) -> Unit = { _, _ -> },
-    private val elevated: () -> Boolean = { WindowsElevation.isElevated },
-    private val prepareBinary: ((Path) -> Path)? = null,
-    private val verifyRoutes: (ExpertNativeAck) -> String? = { WindowsRouteInspector.checkExpert(it.interfaceId) },
-    private val physicalNetwork: () -> String = { WindowsPhysicalNetwork.select().name },
-    private val spawn: (List<String>, Path) -> Process = { arguments, directory ->
-        ProcessBuilder(arguments).directory(directory.toFile()).redirectErrorStream(true).start()
-    },
-    private val prepareIngress: (Path, String, () -> ProtectionLease) -> JsonObject? = { _, _, _ -> null },
-    private val beforeStop: () -> Unit = {},
-    private val prepareControlSecret: (Path, String) -> Path = ::createControlSecret,
-    private val permitIngress: (ExpertNativeAck, () -> ProtectionLease) -> Unit = { _, _ -> },
+    private val guard: WindowsIngressGuard,
+    private val platform: WindowsExpertPlatform = WindowsExpertPlatform(),
 ) : ExpertRuntimeBackend {
     private data class OwnedControl(val process: Process, val client: ExpertControlClient, val epoch: Long)
     private class ExitOrder {
@@ -151,7 +133,7 @@ internal class WindowsExpertBackend(
     override suspend fun start(program: PolicyProgram): ExpertTunnelAck = withContext(Dispatchers.IO) {
         val ticket = requireNotNull(negotiatedEpoch) { "Запуск управления отменён; повтори включение" }
         check(ticket == epoch.get()) { "Запуск был отменён" }
-        check(elevated()) { "Эксперту нужны права администратора для общего туннеля" }
+        check(platform.elevated()) { "Эксперту нужны права администратора для общего туннеля" }
         val owner = ensureControl(ticket)
         val local = owner.client
         check(capabilities.preservesTun && capabilities.atomicRules && capabilities.independentExits) {
@@ -179,7 +161,7 @@ internal class WindowsExpertBackend(
                 ?.firstOrNull { it.nativeString("type") == "tun" }
                 ?.nativeString("interface_name", 256)
                 ?: error("В конфигурации отсутствует имя общего туннеля")
-            val guardedAdapter = prepareIngress(requireNotNull(corePath), tunName) { leaseFor(owner.process) }
+            val guardedAdapter = guard.prepareIngress(requireNotNull(corePath), tunName) { leaseFor(owner.process) }
             synchronized(lifecycleLock) { check(isCurrent(owner)) { "Запуск был отменён" } }
             check(simple.admissionCurrent()) { WindowsExpertRequest.CHANGED }
             val response = local.request(
@@ -194,11 +176,11 @@ internal class WindowsExpertBackend(
             )
             val ack = local.acknowledgement(response)
             check(ack.revision == program.revision) { "Ядро подтвердило другую версию схемы" }
-            verifyRoutes(ack)?.let { error(it) }
+            platform.verifyRoutes(ack)?.let { error(it) }
             synchronized(lifecycleLock) {
                 check(isCurrent(owner)) { "Запуск был отменён" }
                 check(simple.admissionCurrent()) { WindowsExpertRequest.CHANGED }
-                permitIngress(ack) { leaseFor(owner.process) }
+                guard.permitIngress(ack) { leaseFor(owner.process) }
                 check(isCurrent(owner)) { "Запуск был отменён" }
                 check(simple.admissionCurrent()) { WindowsExpertRequest.CHANGED }
                 applied = Applied(ack, config, owner)
@@ -233,22 +215,7 @@ internal class WindowsExpertBackend(
                 )
             )
         } catch (failure: Exception) {
-            // A lost response can occur after native publication. Only status can prove which plan is active.
-            val actual = runCatching {
-                val body = local.request("status", timeoutMs = 4_000)
-                check(body.nativeBoolean("running") == true) { "Ядро не подтвердило работающий туннель" }
-                local.acknowledgement(body)
-            }.getOrNull()
-            when {
-                actual?.identity() == expected && actual.revision == program.revision -> actual
-                actual == before.ack && failure is ExpertControlRejectedException && failure.status in 400..499 -> throw failure
-                else -> {
-                    shutdownOwnedProcess(before.owner)
-                    throw ExpertStateUncertainException(
-                        "Ядро не подтвердило активную версию. Общий TUN остановлен; повтори запуск.", failure
-                    )
-                }
-            }
+            reconcileApply(before, expected, program.revision, failure)
         }
         if (ack.identity() != expected || ack.revision != program.revision) {
             shutdownOwnedProcess(before.owner)
@@ -262,6 +229,27 @@ internal class WindowsExpertBackend(
         }
         config.notes.forEach { log("Схема применена: $it") }
         ExpertTunnelAck(expected, ack.revision)
+    }
+
+    /** A lost response can occur after publication. Only status on the same live control channel is authoritative. */
+    private fun reconcileApply(
+        before: Applied,
+        expected: TunIdentity,
+        revision: Long,
+        failure: Exception,
+    ): ExpertNativeAck {
+        val local = before.owner.client
+        val actual = runCatching {
+            val body = local.request("status", timeoutMs = 4_000)
+            check(body.nativeBoolean("running") == true) { "Ядро не подтвердило работающий туннель" }
+            local.acknowledgement(body)
+        }.getOrNull()
+        if (actual?.identity() == expected && actual.revision == revision) return actual
+        if (actual == before.ack && failure is ExpertControlRejectedException && failure.status in 400..499) throw failure
+        shutdownOwnedProcess(before.owner)
+        throw ExpertStateUncertainException(
+            "Ядро не подтвердило активную версию. Общий TUN остановлен; повтори запуск.", failure
+        )
     }
 
     override suspend fun stop(expected: TunIdentity?) = withContext(Dispatchers.IO) {
@@ -330,7 +318,7 @@ internal class WindowsExpertBackend(
         }
         try {
             // Keep the TUN and wait for the next current poll to prove both native and Windows routes.
-            val underlay = runCatching { physicalNetwork() }.getOrNull() ?: return@withContext
+            val underlay = runCatching { platform.physicalNetwork() }.getOrNull() ?: return@withContext
             before.owner.client.request(
                 "network_changed", identityPayload(before.ack) { put("underlay_interface", underlay) }, 4_000
             )
@@ -371,7 +359,7 @@ internal class WindowsExpertBackend(
             check(ticket == epoch.get()) { "Запуск был отменён" }
             check(simple.admissionCurrent()) { WindowsExpertRequest.CHANGED }
             try {
-                return physicalNetwork().also {
+                return platform.physicalNetwork().also {
                     log(DiagnosticJournal.wire(DiagEvent.UNDERLAY_WAIT, DiagKind.EDGE, "outcome" to "found"))
                 }
             } catch (failure: Exception) {
@@ -395,18 +383,17 @@ internal class WindowsExpertBackend(
         client?.takeIf { existing?.isAlive == true }?.let {
             return@synchronized OwnedControl(requireNotNull(existing), it, ticket)
         }
-        check(elevated()) { "Запусти LerNET от имени администратора для Эксперта" }
+        check(platform.elevated()) { "Запусти LerNET от имени администратора для Эксперта" }
         val directory = simple.workspaceDirectory().resolve("expert-runtime")
         Files.createDirectories(directory)
-        val secured = prepareBinary?.invoke(directory) ?: WindowsExpertProtection.prepareProtectedCore(installCore(directory)).getOrThrow()
+        val secured = platform.prepareBinary(directory)
         check(ticket == epoch.get()) { "Запуск управления отменён" }
         corePath = secured
         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
-        val tokenFile = prepareControlSecret(secured, token)
+        val tokenFile = platform.prepareControlSecret(secured, token)
         val privateDirectory = tokenFile.parent
-        val ready = CompletableFuture<Int>()
         val child = try {
-            spawn(
+            platform.spawn(
                 listOf(
                     secured.toString(), "expert", "--listen", "127.0.0.1:0",
                     "--owner-pid", ProcessHandle.current().pid().toString(),
@@ -421,44 +408,14 @@ internal class WindowsExpertBackend(
             throw failure
         }
         process = child
-        thread(name = "lernet-expert-output", isDaemon = true) {
-            try {
-                child.inputStream.bufferedReader().useLines { lines ->
-                    val redactor = JournalRedactor()
-                    lines.forEach { line ->
-                        if (line.startsWith("LERNET_CONTROL_READY ")) {
-                            val value = Json.parseToJsonElement(line.substringAfter(' ')) as JsonObject
-                            val port = value.nativeInt("port")
-                            check(port != null && port in 1..65535)
-                            ready.complete(port)
-                        } else {
-                            try {
-                                log(redactor.record(line.replace(token, "***")).take(4_000))
-                            } catch (failure: Exception) {
-                                // The line is already off the pipe. File and redactor errors keep the drain going.
-                                if (!DiagnosticJournal.writerFailureKillsProcess(failure)) return@forEach
-                                child.destroy()
-                                ready.completeExceptionally(IllegalStateException("Не удалось сохранить журнал ядра", failure))
-                                return@useLines
-                            }
-                        }
-                    }
-                }
-                if (!ready.isDone) {
-                    ready.completeExceptionally(IllegalStateException("Ядро завершилось до открытия управления"))
-                }
-            } catch (failure: Exception) {
-                runCatching { log(DiagnosticJournal.wire(DiagEvent.STDOUT_BROKEN, DiagKind.EDGE, "code" to "reader")) }
-                ready.completeExceptionally(IllegalStateException("Не удалось прочитать состояние ядра", failure))
-            }
-        }
+        val ready = ExpertControlOutput(child, token, log).start()
         try {
             val port = ready.get(30, TimeUnit.SECONDS)
             check(ticket == epoch.get()) { "Запуск управления отменён" }
             controlPort = port
             val local = ExpertControlClient(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), token).also {
                 client = it
-                controlReady(secured, port)
+                guard.controlReady(secured, port)
             }
             OwnedControl(child, local, ticket)
         } catch (failure: Exception) {
@@ -544,12 +501,11 @@ internal class WindowsExpertBackend(
         val actual = snapshot.owner.client.acknowledgement(body)
         check(actual == snapshot.ack) { "Ядро сообщило о другом туннеле или другой версии схемы" }
         val report = ExpertServiceReport.read(body, nativeNetworkEpoch)
-        when (report.state) {
-            ExpertServiceReport.State.OUTDATED -> return true
+        return when (report.state) {
+            ExpertServiceReport.State.OUTDATED -> true
             ExpertServiceReport.State.UNKNOWN -> {
-                if (!route.resolve(false)) return true
-                reportUnconfirmed(snapshot)
-                return true
+                if (route.resolve(false)) reportUnconfirmed(snapshot)
+                true
             }
             ExpertServiceReport.State.STOPPED -> {
                 interruptAppRequests(snapshot)
@@ -557,20 +513,32 @@ internal class WindowsExpertBackend(
                 log(DiagnosticJournal.wire(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "code" to "status_stop", "state" to code))
                 val reason = code?.let(::nativeReason) ?: "Ядро сообщило об остановке туннеля"
                 mutableEvents.emit(ExpertBackendEvent.TunnelLost(actual.identity(), reason))
-                return false
+                false
             }
-            ExpertServiceReport.State.RUNNING -> Unit
+            ExpertServiceReport.State.RUNNING -> {
+                publishRunning(body, snapshot, route, report)
+                true
+            }
         }
+    }
+
+    private suspend fun publishRunning(
+        body: JsonObject,
+        snapshot: Applied,
+        route: AppTraffic.Handover.Check,
+        report: ExpertServiceReport,
+    ) {
+        val actual = snapshot.ack
         val networkCode = report.networkFailure
         val routeFailure = if (networkCode == null && (report.networkChanged || route.paused)) {
             route.hold()
-            verifyRoutes(actual)
+            platform.verifyRoutes(actual)
         } else {
             null
         }
-        if (applied !== snapshot || !isCurrent(snapshot.owner)) return true
+        if (applied !== snapshot || !isCurrent(snapshot.owner)) return
         val usable = networkCode == null && routeFailure == null
-        if (!route.resolve(usable, changed = report.networkChanged)) return true
+        if (!route.resolve(usable, changed = report.networkChanged)) return
         mutableEvents.emit(
             ExpertBackendEvent.NetworkStatus(
                 actual.identity(), actual.revision, routeFailure ?: networkCode?.let(::nativeReason),
@@ -591,35 +559,22 @@ internal class WindowsExpertBackend(
         if (underlay != null && underlay != underlayInterface) {
             log(DiagnosticJournal.wire(DiagEvent.UNDERLAY_BOUND, DiagKind.EDGE, "state" to underlay.replace(' ', '_')))
         }
+        publishTraffic(body, snapshot, report, underlay)
+    }
+
+    private suspend fun publishTraffic(body: JsonObject, snapshot: Applied, report: ExpertServiceReport, underlay: String?) {
+        val actual = snapshot.ack
         // Logging or emitting can yield to Stop/Apply. Commit both fields only for the surviving owner.
         val byTag = synchronized(lifecycleLock) {
-            if (applied !== snapshot || epoch.get() != snapshot.owner.epoch) return true
+            if (applied !== snapshot || epoch.get() != snapshot.owner.epoch) return
             nativeNetworkEpoch = report.networkEpoch
             underlayInterface = underlay ?: underlayInterface
             tagBindings
         }
-        val exits = (body["exits"] as? JsonArray).orEmpty().mapNotNull { entry ->
-            val value = entry as? JsonObject ?: return@mapNotNull null
-            val key = value.nativeString("tag")?.let(byTag::get) ?: return@mapNotNull null
-            val phase = nativeExitPhase(value)
-            val reason = value.nativeString("reason", 256)?.let(::nativeReason)
-                ?: if (phase == ExitPhase.READY && value.nativeString("health", 64) != "healthy") {
-                    "Работа выхода через HTTPS пока не подтверждена"
-                } else {
-                    null
-                }
-            val active = value.nativeInt("active_flows")?.coerceAtLeast(0) ?: 0
-            ExpertExitState(
-                key, phase, latencyMs = value.nativeLong("latency_ms")?.takeIf { it > 0 }, reason = reason,
-                activeFlows = active,
-                drainingFlows = ExpertNativeStatusEvidence.drainingFlows(value, active),
-                pendingFlows = value.nativeInt("pending_flows")?.coerceAtLeast(0) ?: 0,
-                lastCheckMs = value.nativeLong("last_check_ms")
-            )
-        }
+        val exits = ExpertExitSnapshot.read(body, byTag, snapshot.config.exitTags.values, ::nativeReason)
         mutableEvents.emit(
             ExpertBackendEvent.ExitsSnapshot(
-                exits, actual.identity(), revision = actual.revision,
+                exits.states, actual.identity(), revision = actual.revision,
                 selections = snapshot.folders.selected(body)
             )
         )
@@ -628,20 +583,9 @@ internal class WindowsExpertBackend(
             mutableEvents.emit(ExpertBackendEvent.DirectNetworkSnapshot(it, actual.identity(), actual.revision))
         }
         mutableEvents.emit(ExpertFlowSnapshot.read(body, byTag, actual.identity(), actual.revision, observedAtMs))
-        val observedTags = listOf("exits", "flows").flatMap { field ->
-            (body[field] as? JsonArray).orEmpty().mapNotNull { item ->
-                val value = item as? JsonObject ?: return@mapNotNull null
-                if (field == "exits") {
-                    value.nativeString("tag")
-                } else {
-                    value.nativeString("selected_outbound") ?: value.nativeString("outbound")
-                }
-            }
-        }.toSet() + snapshot.config.exitTags.values
         synchronized(lifecycleLock) {
-            if (applied === snapshot) tagBindings = tagBindings.filterKeys { it in observedTags }
+            if (applied === snapshot) tagBindings = tagBindings.filterKeys { it in exits.retainedTags }
         }
-        return true
     }
 
     private fun requireApplied(expected: TunIdentity? = null): Applied {
@@ -671,7 +615,7 @@ internal class WindowsExpertBackend(
             polling?.cancel()
             val owned = process
             // A failed revocation never prevents terminating our core, but must not restore an unprotected mode.
-            val revocationFailure = if (owned != null || revocationPending) runCatching(beforeStop).exceptionOrNull() else null
+            val revocationFailure = if (owned != null || revocationPending) runCatching(guard.beforeStop).exceptionOrNull() else null
             // Core exit is not proof of guardian revocation. Preserve a failed operation
             // independently of the process reference so an explicit Stop can retry it.
             revocationPending = revocationFailure != null
@@ -707,40 +651,6 @@ internal class WindowsExpertBackend(
         }
     }
 
-    private fun installCore(directory: Path): Path {
-        BundledCore.install(directory)
-        val expected = javaClass.getResourceAsStream("/runtime/lernet-core.exe.sha256")?.bufferedReader()?.use {
-            it.readText().trim().substringBefore(' ').uppercase(Locale.ROOT)
-        }
-            ?: error("В сборке отсутствует контрольная сумма экспертного ядра")
-        check(expected.matches(Regex("[0-9A-F]{64}"))) { "Некорректная контрольная сумма ядра" }
-        val target = directory.resolve("lernet-core.exe")
-        if (Files.isRegularFile(target) && checksum(target) == expected) return target
-        val temporary = Files.createTempFile(directory, "core-", ".part")
-        try {
-            val source = javaClass.getResourceAsStream("/runtime/lernet-core.exe") ?: error("В сборке отсутствует экспертное ядро")
-            source.use { Files.copy(it, temporary, StandardCopyOption.REPLACE_EXISTING) }
-            check(checksum(temporary) == expected) { "Контрольная сумма экспертного ядра не совпала" }
-            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            Files.deleteIfExists(temporary)
-        }
-        return target
-    }
-
-    private fun checksum(path: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(path).use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().joinToString("") { "%02X".format(it) }
-    }
-
     private fun identityPayload(
         ack: ExpertNativeAck,
         extra: JsonObjectBuilder.() -> Unit = {},
@@ -762,11 +672,6 @@ internal class WindowsExpertBackend(
     }
 }
 
-/** Protocol readiness alone does not prove that traffic still reaches the destination. */
-internal fun nativeExitPhase(value: JsonObject): ExitPhase = ExpertNativeStatusEvidence.exitPhase(
-    value.nativeString("phase", 64), value.nativeString("health", 64),
-)
-
 private fun JsonPrimitive.plainNativeString(maxLength: Int): String? =
     takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() && it.length <= maxLength && it.none(Char::isISOControl) }
 
@@ -775,9 +680,6 @@ private fun JsonObject.nativeString(field: String, maxLength: Int = 512): String
 
 private fun JsonObject.nativeLong(field: String): Long? =
     (get(field) as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it >= 0 }
-
-private fun JsonObject.nativeInt(field: String): Int? =
-    (get(field) as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 }
 
 private fun JsonObject.nativeBoolean(field: String): Boolean? =
     (get(field) as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull

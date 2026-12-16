@@ -65,8 +65,12 @@ fun RecordedRouteNote(revision: Long, historical: Boolean, modified: Boolean) {
 @Composable
 fun FlowDetailTabs(content: Boolean, select: (Boolean) -> Unit) {
     InstrumentTabs(
-        listOf(false, true), content, { if (it) "Данные и передачи" else "Сведения" }, select,
-        tag = { if (it) "flow_data" else "flow_facts" }, scrollWhenNarrow = false
+        listOf(false, true),
+        content,
+        { if (it) "Данные и передачи" else "Сведения" },
+        select,
+        options = TabOptions(tag = { if (it) "flow_data" else "flow_facts" }),
+        layout = TabLayout(overflow = TabOverflow.FIT),
     )
 }
 
@@ -105,46 +109,15 @@ fun FlowInspectionPanel(
     var selected by remember { mutableStateOf<Long?>(null) }
     val slice = frozen ?: inspection
     if (slice == null) {
-        Text(
-            when {
-                limited -> "Фрагменты и интервалы не переданы в этом снимке."
-                active != true -> "В журнале нет данных о передачах для этого соединения."
-                else -> "Пока нет данных о передачах. Ядро ещё не сообщило о них для этого соединения."
-            },
-            style = MaterialTheme.typography.bodyMedium
-        )
+        NoTransfers(limited, active)
         return
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         val transfers = slice.transfers
         if (active == true || frozen != null) {
-            Row(
-                Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                val newer = ((inspection?.transferCount ?: 0L) - slice.transferCount).coerceAtLeast(0)
-                Text(
-                    when {
-                        frozen == null -> if (fresh) "Сейчас" else "Последний снимок"
-                        newer > 0L -> "Снимок · ещё $newer"
-                        else -> "Снимок"
-                    },
-                    Modifier.weight(1f).testTag("flow_sample"), color = LightGuide.accent,
-                    style = MaterialTheme.typography.titleSmall
-                )
-                InstrumentAuxKey({
-                    frozen = if (frozen == null) slice else null
-                    selected = null
-                }, Modifier.testTag("flow_freeze")) {
-                    Text(
-                        when {
-                            frozen == null -> "Зафиксировать"
-                            active == false -> "К итогам"
-                            active == true && fresh -> "К текущим"
-                            else -> "К последнему снимку"
-                        }
-                    )
-                }
+            SampleHeader(inspection, slice, frozen != null, active, fresh) {
+                frozen = if (frozen == null) slice else null
+                selected = null
             }
         }
         Text(
@@ -152,61 +125,11 @@ fun FlowInspectionPanel(
             style = MaterialTheme.typography.titleSmall
         )
         if (transfers.isNotEmpty()) {
-            val peak = remember(transfers) { transfers.maxOf { it.bytes }.coerceAtLeast(1L) }
-            val clock = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT) }
-            Column(Modifier.fillMaxWidth().phosphorDisplay().padding(horizontal = 10.dp, vertical = 4.dp)) {
-                transfers.forEach { transfer ->
-                    val ink = if (transfer.upload) LightGuide.warning else LightGuide.accent
-                    val open = transfer.sequence == selected
-                    val label = if (transfer.upload) "От программы" else "К программе"
-                    val time = remember(transfer.atMs, clock) { clock.format(Date(transfer.atMs)) }
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .testTag("flow_transfer_${transfer.sequence}")
-                            .semantics { stateDescription = if (open) "Подробно" else "Кратко" }
-                            .clickable(role = Role.Button, onClickLabel = if (open) "Свернуть" else "Показать интервал") {
-                                if (!open && active == true && frozen == null) frozen = slice
-                                selected = if (open) null else transfer.sequence
-                            }.padding(vertical = 7.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
-                    ) {
-                        Text(
-                            "$time   ${if (transfer.upload) "↑" else "↓"}  ${TrafficUnits.bytes(transfer.bytes)}",
-                            color = ink, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall
-                        )
-                        Box(Modifier.fillMaxWidth().height(3.dp).background(LightGuide.background)) {
-                            Box(
-                                Modifier.fillMaxWidth((transfer.bytes.toFloat() / peak).coerceIn(.008f, 1f))
-                                    .fillMaxHeight().background(ink)
-                            )
-                        }
-                        if (open) {
-                            Text(
-                                "№${transfer.sequence} · $label · ${transfer.bytes} Б", color = LightGuide.ink,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            val delta = slice.intervalBefore(transfer)
-                            Text(
-                                if (delta == null) {
-                                    "Нет соседнего замера для интервала"
-                                } else {
-                                    "После предыдущей передачи прошло $delta мс"
-                                },
-                                color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                }
+            TransferTimeline(slice, selected) { sequence ->
+                if (sequence != null && active == true && frozen == null) frozen = slice
+                selected = sequence
             }
-            Text(
-                when {
-                    !slice.payloadAvailable -> "Ядро передало только счётчики. Границы пакетов неизвестны."
-                    network.equals("udp", true) -> "Каждая строка соответствует одной наблюдаемой датаграмме UDP."
-                    network.equals("tcp", true) -> "Строка показывает чтение или запись TCP. Границы пакетов и сообщений неизвестны."
-                    else -> "Ядро не указало транспорт. Границы пакетов неизвестны."
-                },
-                color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
-            )
+            TransferScope(slice, network)
         } else if (!slice.payloadAvailable) {
             Text("Ядро передало только счётчики. Содержимое этого потока недоступно.")
         }
@@ -233,8 +156,12 @@ private fun PrefixPanel(view: FlowInspection, protocol: String?) {
     }
     if (!revealed) return
     InstrumentTabs(
-        listOf(true, false), send, { if (it) "↑ От программы" else "↓ К программе" }, { send = it },
-        tag = { if (it) "flow_prefix_up" else "flow_prefix_down" }, scrollWhenNarrow = false
+        listOf(true, false),
+        send,
+        { if (it) "↑ От программы" else "↓ К программе" },
+        { send = it },
+        options = TabOptions(tag = { if (it) "flow_prefix_up" else "flow_prefix_down" }),
+        layout = TabLayout(overflow = TabOverflow.FIT),
     )
     if (encrypted) {
         Text(
@@ -243,8 +170,11 @@ private fun PrefixPanel(view: FlowInspection, protocol: String?) {
         )
     } else if (length > 0) {
         InstrumentTabs(
-            listOf(false, true), hex, { if (it) "HEX" else "Текст" }, { hex = it },
-            tag = { if (it) "flow_prefix_hex" else "flow_prefix_text" }
+            listOf(false, true),
+            hex,
+            { if (it) "HEX" else "Текст" },
+            { hex = it },
+            options = TabOptions(tag = { if (it) "flow_prefix_hex" else "flow_prefix_text" }),
         )
     }
     Text(
@@ -259,4 +189,115 @@ private fun PrefixPanel(view: FlowInspection, protocol: String?) {
             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = LightGuide.phosphor
         )
     }
+}
+
+@Composable
+private fun SampleHeader(
+    inspection: FlowInspection?,
+    slice: FlowInspection,
+    pinned: Boolean,
+    active: Boolean?,
+    fresh: Boolean,
+    toggle: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        val newer = ((inspection?.transferCount ?: 0L) - slice.transferCount).coerceAtLeast(0)
+        Text(
+            when {
+                !pinned -> if (fresh) "Сейчас" else "Последний снимок"
+                newer > 0L -> "Снимок · ещё $newer"
+                else -> "Снимок"
+            },
+            Modifier.weight(1f).testTag("flow_sample"), color = LightGuide.accent,
+            style = MaterialTheme.typography.titleSmall
+        )
+        InstrumentAuxKey(toggle, Modifier.testTag("flow_freeze")) {
+            Text(
+                when {
+                    !pinned -> "Зафиксировать"
+                    active == false -> "К итогам"
+                    active == true && fresh -> "К текущим"
+                    else -> "К последнему снимку"
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransferTimeline(slice: FlowInspection, selected: Long?, select: (Long?) -> Unit) {
+    val transfers = slice.transfers
+    val peak = remember(transfers) { transfers.maxOf { it.bytes }.coerceAtLeast(1L) }
+    val clock = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT) }
+    Column(Modifier.fillMaxWidth().phosphorDisplay().padding(horizontal = 10.dp, vertical = 4.dp)) {
+        transfers.forEach { transfer ->
+            val ink = if (transfer.upload) LightGuide.warning else LightGuide.accent
+            val open = transfer.sequence == selected
+            val label = if (transfer.upload) "От программы" else "К программе"
+            val time = remember(transfer.atMs, clock) { clock.format(Date(transfer.atMs)) }
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .testTag("flow_transfer_${transfer.sequence}")
+                    .semantics { stateDescription = if (open) "Подробно" else "Кратко" }
+                    .clickable(role = Role.Button, onClickLabel = if (open) "Свернуть" else "Показать интервал") {
+                        select(if (open) null else transfer.sequence)
+                    }.padding(vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+            ) {
+                Text(
+                    "$time   ${if (transfer.upload) "↑" else "↓"}  ${TrafficUnits.bytes(transfer.bytes)}",
+                    color = ink, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall
+                )
+                Box(Modifier.fillMaxWidth().height(3.dp).background(LightGuide.background)) {
+                    Box(
+                        Modifier.fillMaxWidth((transfer.bytes.toFloat() / peak).coerceIn(.008f, 1f))
+                            .fillMaxHeight().background(ink)
+                    )
+                }
+                if (open) {
+                    Text(
+                        "№${transfer.sequence} · $label · ${transfer.bytes} Б", color = LightGuide.ink,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    val delta = slice.intervalBefore(transfer)
+                    Text(
+                        if (delta == null) {
+                            "Нет соседнего замера для интервала"
+                        } else {
+                            "После предыдущей передачи прошло $delta мс"
+                        },
+                        color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoTransfers(limited: Boolean, active: Boolean?) {
+    Text(
+        when {
+            limited -> "Фрагменты и интервалы не переданы в этом снимке."
+            active != true -> "В журнале нет данных о передачах для этого соединения."
+            else -> "Пока нет данных о передачах. Ядро ещё не сообщило о них для этого соединения."
+        },
+        style = MaterialTheme.typography.bodyMedium
+    )
+}
+
+@Composable
+private fun TransferScope(slice: FlowInspection, network: String?) {
+    Text(
+        when {
+            !slice.payloadAvailable -> "Ядро передало только счётчики. Границы пакетов неизвестны."
+            network.equals("udp", true) -> "Каждая строка соответствует одной наблюдаемой датаграмме UDP."
+            network.equals("tcp", true) -> "Строка показывает чтение или запись TCP. Границы пакетов и сообщений неизвестны."
+            else -> "Ядро не указало транспорт. Границы пакетов неизвестны."
+        },
+        color = LightGuide.muted, style = MaterialTheme.typography.bodySmall
+    )
 }

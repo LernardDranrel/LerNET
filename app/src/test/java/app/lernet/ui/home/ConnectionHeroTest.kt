@@ -47,6 +47,7 @@ import app.lernet.engine.policy.TrafficBoundary
 import app.lernet.engine.policy.TunnelReachability
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.review.recordFrame
+import app.lernet.ui.controls.CassetteReading
 import app.lernet.ui.theme.LerNetTheme
 import app.lernet.vpn.expert.AndroidVpnLockdown
 import com.google.common.truth.Truth
@@ -82,9 +83,16 @@ class ConnectionHeroTest {
             LerNetTheme {
                 Box(Modifier.width(320.dp)) {
                     ProfileLine(
-                        if (folder) group?.name else name, group, empty = false, onChange = {},
-                        sourceId = if (folder) "folder/studio" else "profile/a", folderSource = folder,
-                        activeExit = "Основной выход", assignedCountry = if (folder) null else country
+                        MountedProfile(
+                            if (folder) group?.name else name,
+                            group = group,
+                            empty = false,
+                            sourceId = if (folder) "folder/studio" else "profile/a",
+                            folderSource = folder,
+                            assignedCountry = if (folder) null else country,
+                        ),
+                        onChange = {},
+                        reading = CassetteReading(activeExit = "Основной выход"),
                     )
                 }
             }
@@ -186,8 +194,7 @@ class ConnectionHeroTest {
             LerNetTheme {
                 Box(Modifier.width(320.dp)) {
                     ConnectionHero(
-                        vpn = VpnStatus.STARTING,
-                        status = "Подключение…",
+                        HeroReading(VpnStatus.STARTING, status = "Подключение…"),
                         enabled = true,
                         onToggle = { toggles++ },
                     )
@@ -204,8 +211,7 @@ class ConnectionHeroTest {
         rule.setContent {
             LerNetTheme {
                 ConnectionHero(
-                    vpn = VpnStatus.OFF,
-                    status = "Отключено",
+                    HeroReading(VpnStatus.OFF, status = "Отключено"),
                     enabled = false,
                     onToggle = { toggles++ },
                 )
@@ -220,7 +226,7 @@ class ConnectionHeroTest {
         val status = VpnStatus.STOPPING
         rule.setContent {
             LerNetTheme {
-                ConnectionHero(vpn = status, status = status.text, enabled = false, onToggle = {})
+                ConnectionHero(HeroReading(status, status = status.text), enabled = false, onToggle = {})
             }
         }
         rule.onNodeWithContentDescription(status.text).assertIsNotEnabled()
@@ -234,7 +240,11 @@ class ConnectionHeroTest {
         var stopped = false
         rule.setContent {
             LerNetTheme {
-                ConnectionHero(vpn = snapshot.vpnStatus, status = snapshot.vpnStatus.text, enabled = true, onToggle = { stopped = true })
+                ConnectionHero(
+                    HeroReading(snapshot.vpnStatus, status = snapshot.vpnStatus.text),
+                    enabled = true,
+                    onToggle = { stopped = true },
+                )
             }
         }
         rule.onNodeWithText("Нет ответа через VPN").assertIsDisplayed()
@@ -248,17 +258,7 @@ class ConnectionHeroTest {
         var openedLibrary = 0
         var reachability by mutableStateOf(TunnelReachability.VERIFIED)
         var probeLatency by mutableStateOf<Long?>(147L)
-        val profile = Profile(
-            id = "selected",
-            name = "Amsterdam · основной",
-            createdAtEpochMs = 0,
-            updatedAtEpochMs = 0,
-            source = ProfileSource.VLESS,
-            selectedOutboundId = "main",
-            outbounds = emptyList(),
-            subscriptionUrl = null,
-            lastRefreshEpochMs = null,
-        )
+        val profile = selectedProfile()
         rule.setContent {
             LerNetTheme {
                 HomeScreen(
@@ -277,48 +277,25 @@ class ConnectionHeroTest {
                         ),
                     ),
                     onIntent = {},
-                    onOpenDrawer = { openedLibrary++ },
-                    onOpenSettings = {},
-                    onOpenDiag = {},
-                    onRefreshHop = {},
-                    onOpenExpert = {},
+                    navigation = HomeNavigation(
+                        HomeLibraryNavigation({ openedLibrary++ }),
+                        onOpenSettings = {},
+                        onOpenDiag = {},
+                        onOpenExpert = {},
+                    ),
+                    readings = HomeReadings({}),
                 )
             }
         }
         rule.onNodeWithContentDescription("Отключить").assertIsDisplayed()
         rule.onNodeWithTag("home_profile_change").performScrollTo().performTouchInput { click(center) }
         rule.runOnIdle { assertThat(openedLibrary).isEqualTo(1) }
-        rule.onNodeWithTag("home_profile_name", useUnmergedTree = true).assertTextEquals(profile.name).assertIsDisplayed()
-        for (tag in listOf("home_profile_line", "source_telemetry")) {
-            val words = rule.onAllNodes(
-                hasText(profile.name) and hasAnyAncestor(hasTestTag(tag)),
-                useUnmergedTree = true
-            ).fetchSemanticsNodes()
-            assertThat(words).isNotEmpty()
-            for (word in words) {
-                val layout = mutableListOf<TextLayoutResult>()
-                rule.runOnIdle { word.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layout) }
-                val text = layout.single()
-                assertThat(text.getLineEnd(text.lineCount - 1)).isEqualTo(profile.name.length)
-                assertThat(text.isLineEllipsized(text.lineCount - 1)).isFalse()
-            }
-        }
+        assertProfileFits(profile)
         // m1: one «Связь» card below the button; on a 844 dp screen it is reached by scrolling.
         rule.onNodeWithText("отвечает · 46 мс").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("работает · 147 мс").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Интернет через VPN").performScrollTo().assertIsDisplayed()
-        val screenshot = File("build/reports/ui/mobile-home.png")
-        screenshot.parentFile?.mkdirs()
-        rule.runOnIdle {
-            val view = rule.activity.window.decorView
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(bitmap))
-            recordFrame(screenshot.name, view)
-            screenshot.outputStream().use {
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
-            bitmap.recycle()
-        }
+        captureMobileHome()
         rule.runOnIdle { reachability = TunnelReachability.UNCHECKED }
         rule.onNodeWithText("Проверяем соединение…").assertExists()
         rule.onNodeWithText("проверяем…").performScrollTo().assertIsDisplayed()
@@ -381,8 +358,9 @@ class ConnectionHeroTest {
                         activeProfile = profile, profiles = listOf(profile), engineAvailable = true,
                         skippedRules = listOf("Блокнот на работе"),
                     ),
-                    onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                    onRefreshHop = {},
+                    onIntent = {},
+                    navigation = HomeNavigation(HomeLibraryNavigation({}), onOpenSettings = {}, onOpenDiag = {}),
+                    readings = HomeReadings({}),
                 )
             }
         }
@@ -441,4 +419,49 @@ class ConnectionHeroTest {
         assertThat(homeRouteOwnerId(connected.copy(groups = emptyList()))).isEqualTo(running.id)
         assertThat(homeRouteOwnerId(connected.copy(snapshot = ConnectionSnapshot.idle()))).isEqualTo(selected.id)
     }
+
+    private fun assertProfileFits(profile: Profile) {
+        rule.onNodeWithTag("home_profile_name", useUnmergedTree = true).assertTextEquals(profile.name).assertIsDisplayed()
+        for (tag in listOf("home_profile_line", "source_telemetry")) {
+            val words = rule.onAllNodes(
+                hasText(profile.name) and hasAnyAncestor(hasTestTag(tag)),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes()
+            assertThat(words).isNotEmpty()
+            for (word in words) {
+                val layout = mutableListOf<TextLayoutResult>()
+                rule.runOnIdle { word.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layout) }
+                val text = layout.single()
+                assertThat(text.getLineEnd(text.lineCount - 1)).isEqualTo(profile.name.length)
+                assertThat(text.isLineEllipsized(text.lineCount - 1)).isFalse()
+            }
+        }
+    }
+
+    private fun captureMobileHome() {
+        val screenshot = File("build/reports/ui/mobile-home.png")
+        screenshot.parentFile?.mkdirs()
+        rule.runOnIdle {
+            val view = rule.activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            recordFrame(screenshot.name, view)
+            screenshot.outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            bitmap.recycle()
+        }
+    }
+
+    private fun selectedProfile(): Profile = Profile(
+        id = "selected",
+        name = "Amsterdam · основной",
+        createdAtEpochMs = 0,
+        updatedAtEpochMs = 0,
+        source = ProfileSource.VLESS,
+        selectedOutboundId = "main",
+        outbounds = emptyList(),
+        subscriptionUrl = null,
+        lastRefreshEpochMs = null,
+    )
 }

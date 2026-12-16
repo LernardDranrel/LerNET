@@ -216,6 +216,16 @@ object TransferCodec {
         require(bundle.groups.size <= 1_000 && bundle.profiles.size <= 10_000 && bundle.rules.size <= 100_000) {
             "Слишком много записей в архиве"
         }
+        validateLibrary(bundle)
+        bundle.profiles.forEachIndexed(::validateProfile)
+        validateProfileOptions(bundle)
+        val profileIds = bundle.profiles.mapTo(hashSetOf()) { it.id }
+        val owners = validateOwners(bundle, profileIds)
+        validateRules(bundle.rules, owners)
+        validateSelection(bundle, profileIds)
+    }
+
+    private fun validateLibrary(bundle: TransferBundle) {
         val groupIds = bundle.groups.map { it.id }
         val profileIds = bundle.profiles.map { it.id }
         val ruleIds = bundle.rules.map { it.id }
@@ -231,10 +241,6 @@ object TransferCodec {
             "Повторяющиеся идентификаторы в архиве"
         }
         require(bundle.groups.all { it.id.isNotBlank() && it.name.isNotBlank() }) { "Папка без названия" }
-        fun validSubscription(raw: String?) = raw.isNullOrBlank() ||
-            (raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true)) &&
-            raw.none(Char::isISOControl) &&
-            raw.toHttpUrlOrNull() != null
         require(
             bundle.groups.all { validSubscription(it.subscriptionUrl) } &&
                 bundle.profiles.all { validSubscription(it.subscriptionUrl) }
@@ -242,25 +248,34 @@ object TransferCodec {
         require(bundle.groups.all { it.connection.boost.validationError() == null }) {
             "В архиве повреждены настройки сервисов Boost"
         }
-        bundle.profiles.forEachIndexed { index, profile ->
-            require(
-                profile.extensionsJson == null ||
-                    runCatching {
-                        ProfileExtensions.parse(profile.extensionsJson)
-                    }.isSuccess
-            ) { "Проверьте дополнительные свойства конфига №${index + 1}" }
-            require(profile.dnsJson == null || runCatching { json.parseToJsonElement(profile.dnsJson) is JsonObject }.getOrDefault(false)) {
-                "Проверьте DNS конфига №${index + 1}"
-            }
-            require(
-                profile.outbounds.all { outbound ->
-                    outbound.id.isNotBlank() &&
-                        outbound.type.isNotBlank() &&
-                        outbound.tag.isNotBlank() &&
-                        runCatching { json.parseToJsonElement(outbound.singBoxJson) is JsonObject }.getOrDefault(false)
-                }
-            ) { "Проверьте параметры выхода в конфиге №${index + 1}" }
+    }
+
+    private fun validSubscription(raw: String?) = raw.isNullOrBlank() ||
+        (raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true)) &&
+        raw.none(Char::isISOControl) &&
+        raw.toHttpUrlOrNull() != null
+
+    private fun validateProfile(index: Int, profile: TransferProfile) {
+        require(
+            profile.extensionsJson == null ||
+                runCatching {
+                    ProfileExtensions.parse(profile.extensionsJson)
+                }.isSuccess
+        ) { "Проверьте дополнительные свойства конфига №${index + 1}" }
+        require(profile.dnsJson == null || runCatching { json.parseToJsonElement(profile.dnsJson) is JsonObject }.getOrDefault(false)) {
+            "Проверьте DNS конфига №${index + 1}"
         }
+        require(
+            profile.outbounds.all { outbound ->
+                outbound.id.isNotBlank() &&
+                    outbound.type.isNotBlank() &&
+                    outbound.tag.isNotBlank() &&
+                    runCatching { json.parseToJsonElement(outbound.singBoxJson) is JsonObject }.getOrDefault(false)
+            }
+        ) { "Проверьте параметры выхода в конфиге №${index + 1}" }
+    }
+
+    private fun validateProfileOptions(bundle: TransferBundle) {
         require(
             bundle.profiles.all { profile ->
                 profile.id.isNotBlank() &&
@@ -278,15 +293,21 @@ object TransferCodec {
         require(bundle.profiles.all { it.dnsPolicy in dnsPolicies }) {
             "Неизвестный источник DNS в архиве"
         }
-        val profileSet = profileIds.toSet()
-        require(bundle.groups.flatMap { it.profileIds }.let { it.size == it.toSet().size && it.all(profileSet::contains) }) {
+    }
+
+    private fun validateOwners(bundle: TransferBundle, profileIds: Set<String>): Set<String> {
+        require(bundle.groups.flatMap { it.profileIds }.let { it.size == it.toSet().size && it.all(profileIds::contains) }) {
             "Папка ссылается на отсутствующий или повторный конфиг"
         }
-        val ownerIds = profileIds.toSet() + groupIds.map { "grp_$it" }
-        require(ownerIds.size == profileIds.size + groupIds.size) { "Неоднозначные владельцы правил в архиве" }
-        val ruleById = bundle.rules.associateBy { it.id }
+        val ownerIds = profileIds + bundle.groups.map { "grp_${it.id}" }
+        require(ownerIds.size == profileIds.size + bundle.groups.size) { "Неоднозначные владельцы правил в архиве" }
+        return ownerIds
+    }
+
+    private fun validateRules(rules: List<TransferRule>, ownerIds: Set<String>) {
+        val ruleById = rules.associateBy { it.id }
         require(
-            bundle.rules.all { rule ->
+            rules.all { rule ->
                 rule.id.isNotBlank() &&
                     rule.id != ORPHAN_PARENT &&
                     rule.ownerId in ownerIds &&
@@ -296,14 +317,17 @@ object TransferCodec {
                     (rule.parentId == null || rule.parentId == ORPHAN_PARENT || ruleById[rule.parentId]?.ownerId == rule.ownerId)
             }
         ) { "Правило ссылается на отсутствующего владельца или родителя" }
-        bundle.rules.filter { it.blocksJson.isNotBlank() }.forEach { rule ->
+        rules.filter { it.blocksJson.isNotBlank() }.forEach { rule ->
             require(runCatching { ConditionCodec.decodeStrict(rule.blocksJson) }.isSuccess) {
                 "Повреждены блоки условий правила в архиве"
             }
         }
-        RouteTree.hierarchyError(bundle.rules, { it.id }, { it.parentId })?.let {
+        RouteTree.hierarchyError(rules, { it.id }, { it.parentId })?.let {
             throw IllegalArgumentException(it.message)
         }
+    }
+
+    private fun validateSelection(bundle: TransferBundle, profileIds: Set<String>) {
         require(bundle.selectedProfileId == null || bundle.selectedProfileId in profileIds) { "Выбранный конфиг отсутствует" }
         require(
             bundle.selectedFolderId == null ||

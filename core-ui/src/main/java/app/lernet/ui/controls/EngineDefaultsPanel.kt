@@ -45,16 +45,11 @@ import app.lernet.engine.text.SettingsWords
 fun EngineDefaultsPanel(
     defaults: EngineDefaults,
     dnsPolicy: DnsPolicy,
-    onDnsPolicy: (DnsPolicy) -> Unit,
-    onDnsServer: (String) -> Unit,
-    onMtu: (Int) -> Unit,
-    onSingleChannel: (Boolean) -> Unit,
-    onFragmentTls: (Boolean) -> Unit,
-    onKeyShare: (RealityKeyShare) -> Unit,
+    actions: EngineDefaultActions,
 ) {
     val mtuRange = 1280..9000
     val validMtu: (String) -> Boolean = { it.toIntOrNull()?.let(mtuRange::contains) == true }
-    var mtu by rememberSettingDraft(defaults.tunMtu.toString(), validMtu) { onMtu(it.toInt()) }
+    var mtu by rememberSettingDraft(defaults.tunMtu.toString(), validMtu) { actions.onMtu(it.toInt()) }
     val keyShare = RealityKeyShare.fromStorage(defaults.realityKeyShare)
     var details by rememberSaveable { mutableStateOf(false) }
     InstrumentPlate(Modifier.testTag("settings_experts")) {
@@ -68,22 +63,27 @@ fun EngineDefaultsPanel(
                     DnsPolicy.TUNNEL -> "Через туннель"
                     DnsPolicy.UNDERLAY -> "Напрямую"
                 }
-            }, onDnsPolicy, "settings_dns"
+            }, actions.onDnsPolicy, "settings_dns"
         )
-        DirectDnsEditor(defaults.directDnsServer, onDnsServer)
+        DirectDnsEditor(defaults.directDnsServer, actions.onDnsServer)
         InstrumentNumberField(
-            "MTU туннеля", mtu, { mtu = it }, mtuRange, unit = SettingsWords.BYTES,
-            error = if (validMtu(mtu)) null else SettingsWords.MTU_RANGE, initial = defaults.tunMtu,
-            trailingKeys = true
+            "MTU туннеля",
+            mtu,
+            { mtu = it },
+            NumberFormatSpec(mtuRange, initial = defaults.tunMtu, unit = SettingsWords.BYTES),
+            presentation = NumberPresentation(
+                trailingKeys = true,
+                error = if (validMtu(mtu)) null else SettingsWords.MTU_RANGE,
+            ),
         )
         Column {
             SettingsSwitchRow(
                 SettingsWords.XHTTP_SINGLE, defaults.xmuxChannels == XhttpMode.SINGLE_CHANNEL,
-                onSingleChannel, Modifier.testTag("settings_xmux_single")
+                actions.onSingleChannel, Modifier.testTag("settings_xmux_single")
             )
             SettingsSwitchRow(
                 SettingsWords.TLS_FRAGMENT, defaults.tlsRecordFragment,
-                onFragmentTls, Modifier.testTag("settings_tls_fragment")
+                actions.onFragmentTls, Modifier.testTag("settings_tls_fragment")
             )
         }
         InstrumentSelector(
@@ -99,25 +99,28 @@ fun EngineDefaultsPanel(
                     RealityKeyShare.HYBRID -> SettingsWords.KEY_SHARE_HYBRID
                     RealityKeyShare.CLASSICAL -> SettingsWords.KEY_SHARE_CLASSICAL
                 }
-            }, onKeyShare, "settings_reality_key_share"
+            }, actions.onKeyShare, "settings_reality_key_share"
         )
         InstrumentDisclosure(details, "Подробнее о параметрах") { details = !details }
-        if (details) {
-            val notes = listOf(
-                "Когда применяются изменения" to listOf(SettingsWords.EXPERTS_SCOPE, SettingsWords.AUTO_APPLY),
-                "DNS" to listOf(
-                    SettingsWords.DNS_DEFAULT_HELP, SettingsWords.DNS_EXPLAINED, SettingsWords.DIRECT_DNS_HELP,
-                    "Потяните барабан вверх или вниз. Нажмите на число для ввода или вставки.", SettingsWords.DNS_MULTIPLE_HELP
-                ),
-                "MTU" to listOf(SettingsWords.MTU_HELP, SettingsWords.MTU_RANGE, SettingsWords.MTU_TUNING),
-                "XHTTP" to listOf(SettingsWords.XHTTP_EXPLAINED, SettingsWords.XHTTP_TUNING, SettingsWords.XHTTP_DEFAULT_HELP),
-                "TLS и Reality" to listOf(SettingsWords.TLS_HELP, SettingsWords.TLS_FRAGMENT_HELP, SettingsWords.KEY_SHARE_HELP),
-            )
-            for ((title, lines) in notes) {
-                Text(title, style = MaterialTheme.typography.labelLarge, color = LightGuide.ink)
-                lines.forEach { Text(it, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall) }
-            }
-        }
+        if (details) EngineDefaultNotes()
+    }
+}
+
+@Composable
+private fun EngineDefaultNotes() {
+    val notes = listOf(
+        "Когда применяются изменения" to listOf(SettingsWords.EXPERTS_SCOPE, SettingsWords.AUTO_APPLY),
+        "DNS" to listOf(
+            SettingsWords.DNS_DEFAULT_HELP, SettingsWords.DNS_EXPLAINED, SettingsWords.DIRECT_DNS_HELP,
+            "Потяните барабан вверх или вниз. Нажмите на число для ввода или вставки.", SettingsWords.DNS_MULTIPLE_HELP
+        ),
+        "MTU" to listOf(SettingsWords.MTU_HELP, SettingsWords.MTU_RANGE, SettingsWords.MTU_TUNING),
+        "XHTTP" to listOf(SettingsWords.XHTTP_EXPLAINED, SettingsWords.XHTTP_TUNING, SettingsWords.XHTTP_DEFAULT_HELP),
+        "TLS и Reality" to listOf(SettingsWords.TLS_HELP, SettingsWords.TLS_FRAGMENT_HELP, SettingsWords.KEY_SHARE_HELP),
+    )
+    for ((title, lines) in notes) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = LightGuide.ink)
+        lines.forEach { Text(it, color = LightGuide.muted, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

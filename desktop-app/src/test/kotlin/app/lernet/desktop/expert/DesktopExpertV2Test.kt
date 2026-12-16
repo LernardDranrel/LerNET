@@ -133,109 +133,56 @@ class DesktopExpertV2Test {
     }
 
     @Test fun `confirmed member open review and compare paths from the inspector without any runtime intent`() {
-        val folder = PolicyTarget.Folder("work", null)
-        val device = PolicyTree(PolicyScope.Device)
-        val active = NetworkPolicy(revision = 8, device = device.copy(defaultTarget = folder))
-        val saved = NetworkPolicy(revision = 9, device = device.copy(defaultTarget = PolicyTarget.Block))
-        val initial = ExpertUiState(
-            saved, saved.copy(device = device),
-            profiles = listOf(
-                ExpertProfile("server", "Германия", "work"), ExpertProfile("reserve", "Нидерланды", "work")
-            ),
-            runningSinceEpochMs = System.currentTimeMillis() - 3_720_000,
-            appliedTemplateId = PolicyWorkspace.DEFAULT_TEMPLATE_ID,
-            exits = listOf(
-                ExpertExit(
-                    "primary", "Германия", "Работа", ExitPhase.READY,
-                    profileId = "server", folderId = "work", latencyMs = 57, activeFlows = 2
-                ),
-                ExpertExit(
-                    "backup", "Нидерланды", "Работа", ExitPhase.FAILED,
-                    profileId = "reserve", folderId = "work", reason = "Нет ответа"
-                )
-            ),
-            folders = listOf(ExpertFolder("work", "Работа")), phase = ExpertPhase.RUNNING, appliedRevision = 8, applied = active,
-            desiredEnabled = true, tunnelHealth = ExpertTunnelHealth.HEALTHY, reducedMotion = true,
-            outputReading = ExpertOutputReading(
-                folder,
-                ExpertExitKey("server", folderId = "work"), ExitPhase.READY, 57, 1
-            )
-        )
-        val state = initial.copy(
-            appliedProgram = PolicyProgramCompiler.compile(
-                active, initial.inventory, RoutePlatform.WINDOWS
-            )
-        )
+        val state = confirmedMember()
         val intents = mutableListOf<ExpertIntent>()
         val scene = ImageComposeScene(1440, 960, Density(1f, 1.15f)) {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) { DesktopExpert(state, intents::add) }
         }
-        fun frames() = repeat(4) {
-            Snapshot.sendApplyNotifications()
-            scene.render().close()
-        }
-        fun find(tag: String) = nodes(scene).firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
-        fun waitTag(tag: String): SemanticsNode {
-            val until = System.nanoTime() + 8_000_000_000L
-            do {
-                frames()
-                find(tag)?.let { return it }
-                Thread.sleep(8)
-            } while (System.nanoTime() < until)
-            screenshot(scene, "failed-path-versions")
-            error(
-                "Missing $tag. " + nodes(scene).mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
-                    .filter { it.startsWith("path_") || it.startsWith("simulation_") } + nodes(scene).flatMap(::texts).takeLast(14)
-            )
-        }
-        fun clickTag(tag: String) {
-            waitTag(tag).config[SemanticsActions.OnClick].action!!.invoke()
-            frames()
-        }
+        val ui = ReviewScene(scene)
         try {
-            waitTag("expert_backup_notice")
+            ui.waitTag("expert_backup_notice")
             assertThat(nodes(scene).flatMap(::texts)).contains("57 мс")
             screenshot(scene, "windows-expert-confirmed")
-            clickTag("expert_review_changes")
-            waitTag("review_change_0")
+            ui.clickTag("expert_review_changes")
+            ui.waitTag("review_change_0")
             screenshot(scene, "windows-expert-review")
-            clickTag("review_PENDING")
+            ui.clickTag("review_PENDING")
             assertThat(nodes(scene).flatMap(::texts)).contains("В работе · версия 8 → сохранено · версия 9")
-            clickTag("expert_review_close")
-            clickTag("inspect_Проверить путь")
-            clickTag("simulation_create")
-            waitTag("simulation_domain").config[SemanticsActions.SetText].action!!.invoke(
+            ui.clickTag("expert_review_close")
+            ui.clickTag("inspect_Проверить путь")
+            ui.clickTag("simulation_create")
+            ui.waitTag("simulation_domain").config[SemanticsActions.SetText].action!!.invoke(
                 AnnotatedString("guest:mock@service.example")
             )
-            frames()
-            assertThat(waitTag("simulation_domain").config[SemanticsProperties.EditableText].text).isEmpty()
-            waitTag("simulation_domain").config[SemanticsActions.SetText].action!!.invoke(
+            ui.frames()
+            assertThat(ui.waitTag("simulation_domain").config[SemanticsProperties.EditableText].text).isEmpty()
+            ui.waitTag("simulation_domain").config[SemanticsActions.SetText].action!!.invoke(
                 AnnotatedString("https://пример.рф:8443/path?token=test-token")
             )
-            frames()
-            assertThat(waitTag("simulation_domain").config[SemanticsProperties.EditableText].text).isEqualTo("xn--e1afmkfd.xn--p1ai")
+            ui.frames()
+            assertThat(ui.waitTag("simulation_domain").config[SemanticsProperties.EditableText].text).isEqualTo("xn--e1afmkfd.xn--p1ai")
             fun compare() {
-                clickTag("path_compare_open")
-                val list = waitTag("path_versions")
-                waitTag("path_version_RUNNING")
-                waitTag("path_version_SAVED")
-                if (find("path_version_DRAFT") == null) {
+                ui.clickTag("path_compare_open")
+                val list = ui.waitTag("path_versions")
+                ui.waitTag("path_version_RUNNING")
+                ui.waitTag("path_version_SAVED")
+                if (ui.find("path_version_DRAFT") == null) {
                     assertThat(list.config[SemanticsActions.ScrollToIndex].action!!.invoke(3)).isTrue()
                 }
-                waitTag("path_version_DRAFT")
+                ui.waitTag("path_version_DRAFT")
                 val words = nodes(scene).flatMap(::texts)
                 assertThat(words).contains("Блокировать трафик")
                 assertThat(words).contains("Напрямую")
-                clickTag("path_compare_close")
+                ui.clickTag("path_compare_close")
             }
             compare()
-            clickTag("simulation_SAVED")
-            assertThat(waitTag("simulation_SAVED").config[SemanticsProperties.Selected]).isTrue()
+            ui.clickTag("simulation_SAVED")
+            assertThat(ui.waitTag("simulation_SAVED").config[SemanticsProperties.Selected]).isTrue()
             compare()
-            clickTag("path_compare_open")
-            waitTag("path_version_DRAFT")
+            ui.clickTag("path_compare_open")
+            ui.waitTag("path_version_DRAFT")
             screenshot(scene, "windows-expert-path-versions")
-            clickTag("path_compare_close")
+            ui.clickTag("path_compare_close")
             assertThat(intents).isEmpty()
         } finally {
             scene.close()
@@ -388,8 +335,11 @@ class DesktopExpertV2Test {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
                 Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
                     DesktopExpert(
-                        state, intents::add,
-                        topChrome = { DesktopModeTabs(true, {}, reducedMotion = true) },
+                        state,
+                        intents::add,
+                        chrome = DesktopExpertChrome(
+                            topChrome = { DesktopModeTabs(true, {}, reducedMotion = true) },
+                        ),
                     )
                 }
             }
@@ -437,67 +387,17 @@ class DesktopExpertV2Test {
 
     @Test
     fun `configs page shows subscription folder with globe and copy action`() {
-        val subUrl = "https://example.com/sub"
-        val folders = listOf(
-            ExpertFolder("work", "Работа"),
-            ExpertFolder("sub", "Подписка · example.com", subUrl),
-        )
-        val profiles = listOf(
-            ExpertProfile("nl", "Нидерланды", folderId = "work", protocol = "VLESS"),
-            ExpertProfile("de", "Германия", folderId = "work", protocol = "VLESS"),
-            ExpertProfile("sg", "Сингапур", folderId = "sub", protocol = "VLESS", subscriptionUrl = subUrl),
-            ExpertProfile("jp", "Токио", folderId = "sub", protocol = "VLESS", subscriptionUrl = subUrl),
-            ExpertProfile("us", "США", folderId = "sub", protocol = "VLESS", subscriptionUrl = subUrl),
-        )
-        val policy = NetworkPolicy(
-            folderPolicies = listOf(
-                FolderPolicy(folderId = "work", selection = FolderSelection.PREFERRED, preferredProfileId = "nl", autoSwap = true),
-                FolderPolicy(folderId = "sub", selection = FolderSelection.STABLE, preferredProfileId = "sg", autoSwap = true),
-            ),
-        )
-        val exits = listOf(
-            ExpertExit(
-                "nl",
-                "Нидерланды",
-                "Работа",
-                ExitPhase.READY,
-                profileId = "nl",
-                folderId = "work",
-                latencyMs = 38,
-                activeFlows = 5
-            ),
-            ExpertExit(
-                "sg",
-                "Сингапур",
-                "Подписка",
-                ExitPhase.READY,
-                profileId = "sg",
-                folderId = "sub",
-                latencyMs = 64,
-                activeFlows = 2
-            ),
-            ExpertExit(
-                "jp",
-                "Токио",
-                "Подписка",
-                ExitPhase.READY,
-                profileId = "jp",
-                folderId = "sub",
-                latencyMs = 91
-            ),
-        )
-        val state = ExpertUiState(
-            policy, administrator = true, reducedMotion = true, phase = ExpertPhase.RUNNING, desiredEnabled = true,
-            tunnelHealth = ExpertTunnelHealth.HEALTHY, appliedRevision = 0,
-            profiles = profiles, folders = folders, exits = exits,
-        )
+        val state = subscriptionState()
         val scene = ImageComposeScene(1440, 1100, Density(1f)) {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
                 Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
                     DesktopExpert(
-                        state, {},
-                        onCopyProfile = { "copy-$it" },
-                        onRefreshSubscription = { "Список обновлён" },
+                        state,
+                        {},
+                        library = ExpertLibraryActions(
+                            onCopyProfile = { "copy-$it" },
+                            onRefreshSubscription = { "Список обновлён" },
+                        ),
                     )
                 }
             }
@@ -682,4 +582,122 @@ class DesktopExpertV2Test {
 
     private fun texts(node: SemanticsNode): List<String> =
         node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+
+    private fun confirmedMember(): ExpertUiState {
+        val folder = PolicyTarget.Folder("work", null)
+        val device = PolicyTree(PolicyScope.Device)
+        val active = NetworkPolicy(revision = 8, device = device.copy(defaultTarget = folder))
+        val saved = NetworkPolicy(revision = 9, device = device.copy(defaultTarget = PolicyTarget.Block))
+        val initial = ExpertUiState(
+            saved, saved.copy(device = device),
+            profiles = listOf(
+                ExpertProfile("server", "Германия", "work"), ExpertProfile("reserve", "Нидерланды", "work")
+            ),
+            runningSinceEpochMs = System.currentTimeMillis() - 3_720_000,
+            appliedTemplateId = PolicyWorkspace.DEFAULT_TEMPLATE_ID,
+            exits = listOf(
+                ExpertExit(
+                    "primary", "Германия", "Работа", ExitPhase.READY,
+                    profileId = "server", folderId = "work", latencyMs = 57, activeFlows = 2
+                ),
+                ExpertExit(
+                    "backup", "Нидерланды", "Работа", ExitPhase.FAILED,
+                    profileId = "reserve", folderId = "work", reason = "Нет ответа"
+                )
+            ),
+            folders = listOf(ExpertFolder("work", "Работа")), phase = ExpertPhase.RUNNING, appliedRevision = 8, applied = active,
+            desiredEnabled = true, tunnelHealth = ExpertTunnelHealth.HEALTHY, reducedMotion = true,
+            outputReading = ExpertOutputReading(
+                folder,
+                ExpertExitKey("server", folderId = "work"), ExitPhase.READY, 57, 1
+            )
+        )
+        return initial.copy(
+            appliedProgram = PolicyProgramCompiler.compile(
+                active, initial.inventory, RoutePlatform.WINDOWS
+            )
+        )
+    }
+
+    private fun subscriptionState(): ExpertUiState {
+        val subUrl = "https://example.com/sub"
+        val folders = listOf(
+            ExpertFolder("work", "Работа"),
+            ExpertFolder("sub", "Подписка · example.com", subUrl),
+        )
+        val profiles = listOf(
+            ExpertProfile("nl", "Нидерланды", folderId = "work", protocol = "VLESS"),
+            ExpertProfile("de", "Германия", folderId = "work", protocol = "VLESS"),
+            ExpertProfile("sg", "Сингапур", folderId = "sub", protocol = "VLESS", subscriptionUrl = subUrl),
+            ExpertProfile("jp", "Токио", folderId = "sub", protocol = "VLESS", subscriptionUrl = subUrl),
+            ExpertProfile("us", "США", folderId = "sub", protocol = "VLESS", subscriptionUrl = subUrl),
+        )
+        val policy = NetworkPolicy(
+            folderPolicies = listOf(
+                FolderPolicy(folderId = "work", selection = FolderSelection.PREFERRED, preferredProfileId = "nl", autoSwap = true),
+                FolderPolicy(folderId = "sub", selection = FolderSelection.STABLE, preferredProfileId = "sg", autoSwap = true),
+            ),
+        )
+        val exits = listOf(
+            ExpertExit(
+                "nl",
+                "Нидерланды",
+                "Работа",
+                ExitPhase.READY,
+                profileId = "nl",
+                folderId = "work",
+                latencyMs = 38,
+                activeFlows = 5
+            ),
+            ExpertExit(
+                "sg",
+                "Сингапур",
+                "Подписка",
+                ExitPhase.READY,
+                profileId = "sg",
+                folderId = "sub",
+                latencyMs = 64,
+                activeFlows = 2
+            ),
+            ExpertExit(
+                "jp",
+                "Токио",
+                "Подписка",
+                ExitPhase.READY,
+                profileId = "jp",
+                folderId = "sub",
+                latencyMs = 91
+            ),
+        )
+        return ExpertUiState(
+            policy, administrator = true, reducedMotion = true, phase = ExpertPhase.RUNNING, desiredEnabled = true,
+            tunnelHealth = ExpertTunnelHealth.HEALTHY, appliedRevision = 0,
+            profiles = profiles, folders = folders, exits = exits,
+        )
+    }
+
+    private inner class ReviewScene(private val scene: ImageComposeScene) {
+        fun frames() = repeat(4) {
+            Snapshot.sendApplyNotifications()
+            scene.render().close()
+        }
+        fun find(tag: String) = nodes(scene).firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+        fun waitTag(tag: String): SemanticsNode {
+            val until = System.nanoTime() + 8_000_000_000L
+            do {
+                frames()
+                find(tag)?.let { return it }
+                Thread.sleep(8)
+            } while (System.nanoTime() < until)
+            screenshot(scene, "failed-path-versions")
+            error(
+                "Missing $tag. " + nodes(scene).mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+                    .filter { it.startsWith("path_") || it.startsWith("simulation_") } + nodes(scene).flatMap(::texts).takeLast(14)
+            )
+        }
+        fun clickTag(tag: String) {
+            waitTag(tag).config[SemanticsActions.OnClick].action!!.invoke()
+            frames()
+        }
+    }
 }

@@ -75,14 +75,22 @@ object WindowsAutostart {
             else -> TASK_NAME
         }
         val query = schtasks("/Query", "/TN", taskName)
-        if (query < 0) return Outcome.Failed("Windows не ответила на запрос о запуске при входе. Повторите попытку.")
         val exists = query == 0
-        if (!enabled) {
-            if (!exists || schtasks("/Delete", "/TN", taskName, "/F") == 0) return Outcome.Done
-            return Outcome.Failed("Не удалось выключить запуск при входе в систему. Запустите LerNET от имени администратора и повторите.")
+        return when {
+            query < 0 -> Outcome.Failed("Windows не ответила на запрос о запуске при входе. Повторите попытку.")
+            !enabled -> remove(taskName, exists)
+            // A standard process must never replace a task created with administrator rights.
+            exists && !elevated -> Outcome.Done
+            else -> install(taskName, executable, elevated)
         }
-        // A standard LerNET cannot replace a task an elevated LerNET made; it only adds a missing one.
-        if (exists && !elevated) return Outcome.Done
+    }
+
+    private fun remove(taskName: String, exists: Boolean): Outcome {
+        if (!exists || schtasks("/Delete", "/TN", taskName, "/F") == 0) return Outcome.Done
+        return Outcome.Failed("Не удалось выключить запуск при входе в систему. Запустите LerNET от имени администратора и повторите.")
+    }
+
+    private fun install(taskName: String, executable: Path, elevated: Boolean): Outcome {
         val user = listOfNotNull(System.getenv("USERDOMAIN"), System.getenv("USERNAME")).joinToString("\\")
         val file = Files.createTempFile("lernet-autostart", ".xml")
         return try {

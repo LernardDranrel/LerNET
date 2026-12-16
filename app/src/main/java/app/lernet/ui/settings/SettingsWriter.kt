@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.annotation.MainThread
 import app.lernet.LerNetApp
 import app.lernet.config.net.LocalProxyAccess
-import app.lernet.engine.compile.EngineDefaults
-import app.lernet.engine.compile.XhttpMode
 import app.lernet.engine.log.JournalCeiling
 import app.lernet.settings.AppSettings
 import app.lernet.settings.SettingsStore
@@ -154,41 +152,24 @@ class SettingsWriter internal constructor(
             is SettingsIntent.SetInterfaceScale -> settingsStore.setInterfaceScale(intent.percent)
             is SettingsIntent.SetReduceMotion -> settingsStore.setReduceMotion(intent.reduced)
             is SettingsIntent.SetEdgeAlert -> settingsStore.setEdgeAlert(intent.enabled)
-            is SettingsIntent.SetTunMtu -> settingsStore.updateEngineDefaults {
-                it.copy(tunMtu = intent.value.coerceIn(1280, 9000))
-            }
-            is SettingsIntent.SetXmuxSingleChannel -> settingsStore.updateEngineDefaults {
-                it.copy(
-                    xmuxChannels = if (intent.enabled) {
-                        XhttpMode.SINGLE_CHANNEL
-                    } else {
-                        XhttpMode.DEFAULT_CHANNELS
-                    },
-                )
-            }
-            is SettingsIntent.SetTlsRecordFragment ->
-                settingsStore.updateEngineDefaults { it.copy(tlsRecordFragment = intent.enabled) }
-            is SettingsIntent.SetRealityKeyShare ->
-                settingsStore.updateEngineDefaults { it.copy(realityKeyShare = intent.value.storage) }
+            is SettingsIntent.EngineEdit -> settingsStore.updateEngineDefaults(intent::applyTo)
             is SettingsIntent.SetDefaultDnsPolicy -> settingsStore.setDefaultDnsPolicy(intent.value)
-            is SettingsIntent.SetBypassApps ->
-                settingsStore.updateEngineDefaults { it.copy(bypassApps = intent.merge(it.bypassApps)) }
-            is SettingsIntent.SetDirectDnsServer -> {
-                require(EngineDefaults.validIpv4(intent.value))
-                settingsStore.updateEngineDefaults { it.copy(directDnsServer = intent.value) }
-            }
-            is SettingsIntent.SetProxyCredentials -> {
-                val clear = intent.username.isBlank() && intent.password.isEmpty()
-                require(clear || (LocalProxyAccess.valid(intent.username.trim()) && LocalProxyAccess.valid(intent.password)))
-                settingsStore.setProxyCredentials(intent.username, intent.password)
-            }
-            is SettingsIntent.SetBootRestore -> {
-                val (saved, value) = withContext(Dispatchers.IO) {
-                    BootRestorePreference.set(context, intent.enabled) to BootRestorePreference.read(context)
-                }
-                writes.update { it.copy(boot = value) }
-                check(saved && value == intent.enabled)
-            }
+            is SettingsIntent.SetProxyCredentials -> saveCredentials(intent)
+            is SettingsIntent.SetBootRestore -> saveBootPreference(intent.enabled)
         }
+    }
+
+    private suspend fun saveCredentials(intent: SettingsIntent.SetProxyCredentials) {
+        val clear = intent.username.isBlank() && intent.password.isEmpty()
+        require(clear || (LocalProxyAccess.valid(intent.username.trim()) && LocalProxyAccess.valid(intent.password)))
+        settingsStore.setProxyCredentials(intent.username, intent.password)
+    }
+
+    private suspend fun saveBootPreference(enabled: Boolean) {
+        val (saved, value) = withContext(Dispatchers.IO) {
+            BootRestorePreference.set(context, enabled) to BootRestorePreference.read(context)
+        }
+        writes.update { it.copy(boot = value) }
+        check(saved && value == enabled)
     }
 }
