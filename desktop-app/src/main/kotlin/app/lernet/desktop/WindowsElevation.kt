@@ -13,8 +13,11 @@ import java.nio.file.Path
 /** A saved VPN choice remains intact; a standard Windows process uses the local proxy. */
 object DesktopRunMode {
     fun effective(requested: String, elevated: Boolean): RunMode =
-        if (!elevated) RunMode.PROXY
-        else runCatching { RunMode.valueOf(requested) }.getOrDefault(RunMode.PROXY)
+        if (!elevated) {
+            RunMode.PROXY
+        } else {
+            runCatching { RunMode.valueOf(requested) }.getOrDefault(RunMode.PROXY)
+        }
 }
 
 /** Startup preference follows the selected profile override, then the global default. */
@@ -46,11 +49,16 @@ object WindowsElevation {
             "Запрос прав доступен в собранном LerNET.exe"
         }
         val handoff = listOfNotNull(arguments, "--after-process=${ProcessHandle.current().pid()}").joinToString(" ")
-        val result = Shell32.INSTANCE.ShellExecute(null, "runas", executable.toString(), handoff,
-            executable.parent.toString(), 1).toLong()
+        val result = Shell32.INSTANCE.ShellExecute(
+            null, "runas", executable.toString(), handoff,
+            executable.parent.toString(), 1
+        ).toLong()
         check(result > 32) {
-            if (result == 5L) "Запрос прав администратора отклонён. Продолжаем в режиме локального прокси."
-            else "Не удалось запросить права администратора (код $result)"
+            if (result == 5L) {
+                "Запрос прав администратора отклонён. Продолжаем в режиме локального прокси."
+            } else {
+                "Не удалось запросить права администратора (код $result)"
+            }
         }
     }
 
@@ -67,8 +75,12 @@ object WindowsElevation {
         }
         try {
             val elevation = TokenElevation()
-            check(Advapi32.INSTANCE.GetTokenInformation(token.value, WinNT.TOKEN_INFORMATION_CLASS.TokenElevation,
-                elevation, elevation.size(), IntByReference())) {
+            check(
+                Advapi32.INSTANCE.GetTokenInformation(
+                    token.value, WinNT.TOKEN_INFORMATION_CLASS.TokenElevation,
+                    elevation, elevation.size(), IntByReference()
+                )
+            ) {
                 "Не удалось проверить права администратора"
             }
             return elevation.tokenIsElevated != 0

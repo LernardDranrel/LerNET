@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -32,7 +32,12 @@ import kotlin.math.roundToInt
 fun Modifier.pcbContextMenu(onOpen: (() -> Unit)?, label: String = "Команды платы"): Modifier {
     if (onOpen == null) return this
     val latest by rememberUpdatedState(onOpen)
-    return semantics { onLongClick(label) { latest(); true } }.pointerInput(Unit) {
+    return semantics {
+        onLongClick(label) {
+            latest()
+            true
+        }
+    }.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
                 val press = awaitPointerEvent(PointerEventPass.Initial)
@@ -46,7 +51,10 @@ fun Modifier.pcbContextMenu(onOpen: (() -> Unit)?, label: String = "Команд
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val point = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (event.changes.any { it.id != down.id && it.pressed } ||
-                        (point.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                        (point.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    ) {
+                        break
+                    }
                     if (event.type == PointerEventType.Release) {
                         val held = point.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
                         if (secondary && !event.buttons.isSecondaryPressed || !secondary && held && !point.pressed) {
@@ -63,9 +71,15 @@ fun Modifier.pcbContextMenu(onOpen: (() -> Unit)?, label: String = "Команд
 
 /** Place the keys next to the selected part at the application's touch target size. */
 @Composable
-fun PcbPartControls(bounds: Rect, viewport: IntSize, actions: Int, menuOpen: Boolean, modifier: Modifier = Modifier,
+fun PcbPartControls(
+    bounds: Rect,
+    viewport: IntSize,
+    actions: Int,
+    menuOpen: Boolean,
+    modifier: Modifier = Modifier,
     avoid: Collection<Rect> = emptyList(),
-    content: @Composable () -> Unit) {
+    content: @Composable () -> Unit
+) {
     val screen = Rect(Offset.Zero, Size(viewport.width.toFloat(), viewport.height.toFloat()))
     if (screen.isEmpty || (!menuOpen && !screen.overlaps(bounds))) return
     val length = (42 * actions + 4 * (actions - 1) + 6).dp
@@ -73,24 +87,35 @@ fun PcbPartControls(bounds: Rect, viewport: IntSize, actions: Int, menuOpen: Boo
     val across = pcbPartControlsPosition(bounds, screen, Size(longSide, shortSide), margin, avoid)
     val down = if (across.obstruction > 0) {
         pcbPartControlsPosition(bounds, screen, Size(shortSide, longSide), margin, avoid)
-    } else across
+    } else {
+        across
+    }
     val vertical = down.obstruction < across.obstruction
     val position = if (vertical) down.point else across.point
     val shape = InstrumentShapes.small
     val tray = modifier.offset {
         IntOffset(position.x.roundToInt(), position.y.roundToInt())
     }.background(LightGuide.well, shape).border(1.dp, LightGuide.rim, shape).padding(3.dp)
-    if (vertical) Column(tray, verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        content()
-    } else Row(tray, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        content()
+    if (vertical) {
+        Column(tray, verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            content()
+        }
+    } else {
+        Row(tray, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            content()
+        }
     }
 }
 
 private data class PcbControlsMount(val point: Offset, val obstruction: Float)
 
-private fun pcbPartControlsPosition(part: Rect, screen: Rect, size: Size, gap: Float,
-    avoid: Collection<Rect>): PcbControlsMount {
+private fun pcbPartControlsPosition(
+    part: Rect,
+    screen: Rect,
+    size: Size,
+    gap: Float,
+    avoid: Collection<Rect>
+): PcbControlsMount {
     val center = part.center.x - size.width / 2f
     val right = part.right + gap
     val left = part.left - size.width - gap

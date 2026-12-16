@@ -30,18 +30,47 @@ object StableRank {
     const val WINDOW_MS = 30 * 60_000L
 
     fun score(history: List<ExitHealthSample>, nowMs: Long): Double {
-        val recent = history.filter { nowMs - it.observedAtMs in 0..WINDOW_MS }
-        if (recent.isEmpty()) return 0.5
-        val ok = recent.count { it.httpsLatencyMs?.let { ms -> ms > 0 } == true }
-        // One success out of one is not better than nine out of ten: a weak prior of one each.
-        return (ok + 1.0) / (recent.size + 2.0)
+        var total = 0
+        var ok = 0
+        for (sample in history) {
+            if (nowMs - sample.observedAtMs !in 0..WINDOW_MS) continue
+            total++
+            if ((sample.httpsLatencyMs ?: 0) > 0) ok++
+        }
+        // Unknown exits start at 0.5. One success weighs less than a long, clean record.
+        return (ok + 1.0) / (total + 2.0)
     }
 
     fun order(members: List<String>, samples: List<ExitHealthSample>, nowMs: Long): List<String> {
         val byId = samples.groupBy { it.profileId }
-        return members.distinct().withIndex()
-            .sortedWith(compareByDescending<IndexedValue<String>> { score(byId[it.value].orEmpty(), nowMs) }.thenBy { it.index })
-            .map { it.value }
+        return order(members, nowMs) { byId[it].orEmpty() }
+    }
+
+    internal fun order(
+        members: List<String>,
+        nowMs: Long,
+        history: (String) -> List<ExitHealthSample>,
+    ): List<String> {
+        val scores = members.distinct().associateWith { score(history(it), nowMs) }
+        return scores.keys.sortedByDescending { scores.getValue(it) }
+    }
+}
+
+/** Separate from admission proof. A failed check can affect ranking without forcing a switch. */
+internal class ExitStability {
+    private val samples = ArrayDeque<ExitHealthSample>()
+    val history: List<ExitHealthSample> get() = samples
+
+    fun record(sample: ExitHealthSample) {
+        while (samples.isNotEmpty() && sample.observedAtMs - samples.first().observedAtMs > StableRank.WINDOW_MS) {
+            samples.removeFirst()
+        }
+        if (samples.size >= MAX_SAMPLES) samples.removeFirst()
+        samples.addLast(sample)
+    }
+
+    private companion object {
+        const val MAX_SAMPLES = 4096
     }
 }
 

@@ -12,6 +12,8 @@ package app.lernet.ui.diag
 internal sealed class AppFace {
     data class Installed(val label: String, val packageName: String) : AppFace()
 
+    data class Shared(val uid: Int, val candidates: List<Installed>) : AppFace()
+    data object Unknown : AppFace()
     data object System : AppFace()
 
     data class Uid(val uid: Int) : AppFace()
@@ -30,12 +32,25 @@ internal object AppIdentity {
         hasLauncher: (String) -> Boolean,
         labelForPackage: (String) -> String?,
     ): AppFace {
-        val owned = (packagesForUid + processPackages.flatMap(::packageTokens)).distinct()
-        val labeled = labeledPackages(owned, labelForPackage)
+        // A process name can narrow a shared UID. It cannot grant an unrelated package
+        // ownership of a request when Android has identified the owner.
+        val owned = packagesForUid.filter(String::isNotBlank).distinct()
+        val process = processPackages.flatMap(::packageTokens)
+        val labeled = labeledPackages(owned.ifEmpty { process }, labelForPackage)
         if (labeled.isEmpty()) return unresolved(uid, pid)
         if (uid != null && uid < APP_UID_START && labeled.size > 1) return AppFace.System
-        val chosen = labeled.firstOrNull { hasLauncher(it.first) } ?: labeled.first()
-        return AppFace.Installed(chosen.second, chosen.first)
+        val exact = labeled.filter { (name, _) ->
+            name in process || processPackages.any { raw -> raw.substringBefore(':').trim() == name }
+        }.singleOrNull()
+        if (exact != null) return AppFace.Installed(exact.second, exact.first)
+        if (uid != null && uid >= APP_UID_START && maxOf(owned.size, labeled.size) > 1) {
+            // A launcher helps the reader recognise the group, but it does not identify a socket.
+            val candidates = labeled.map { AppFace.Installed(it.second, it.first) }
+                .sortedByDescending { hasLauncher(it.packageName) }
+            return AppFace.Shared(uid, candidates)
+        }
+        val only = labeled.singleOrNull() ?: return unresolved(uid, pid)
+        return AppFace.Installed(only.second, only.first)
     }
 
     /** Process paths and raw package names from libbox — never hostnames. */
@@ -68,10 +83,10 @@ internal object AppIdentity {
         pkg to label
     }
 
-    private fun unresolved(uid: Int?, pid: Long?): AppFace = when {
-        uid != null && uid < APP_UID_START -> AppFace.System
-        uid != null -> AppFace.Uid(uid)
+    fun unresolved(uid: Int?, pid: Long?): AppFace = when {
+        uid != null && uid in 0 until APP_UID_START -> AppFace.System
+        uid != null && uid >= APP_UID_START -> AppFace.Uid(uid)
         pid != null && pid > 0L -> AppFace.Pid(pid)
-        else -> AppFace.System
+        else -> AppFace.Unknown
     }
 }

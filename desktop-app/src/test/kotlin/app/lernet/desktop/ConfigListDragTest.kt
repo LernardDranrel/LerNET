@@ -1,12 +1,12 @@
 package app.lernet.desktop
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -31,10 +31,17 @@ import org.junit.Test
 @OptIn(ExperimentalComposeUiApi::class)
 class ConfigListDragTest {
     private fun sample(): StoredState {
-        fun profile(id: String, name: String, group: String?) = StoredProfile(id, name, "VLESS",
-            listOf(StoredOutbound("o-$id", "proxy", "vless",
-                """{"type":"vless","tag":"proxy","server":"$id.example.net","server_port":443,"uuid":"00000000-0000-4000-8000-000000000000"}""")),
-            "o-$id", groupId = group)
+        fun profile(id: String, name: String, group: String?) = StoredProfile(
+            id, name, "VLESS",
+            listOf(
+                StoredOutbound(
+                    "o-$id", "proxy", "vless",
+                    """{"type":"vless","tag":"proxy","server":"$id.example.net","server_port":443,""" +
+                        """"uuid":"00000000-0000-4000-8000-000000000000"}"""
+                )
+            ),
+            "o-$id", groupId = group
+        )
         return StoredState(
             groups = listOf(StoredGroup("work", "Работа"), StoredGroup("home", "Дом")),
             profiles = listOf(profile("nl", "Нидерланды", "work"), profile("de", "Германия", "work"), profile("fi", "Финляндия", "home")),
@@ -53,15 +60,20 @@ class ConfigListDragTest {
         MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
             Surface(color = desktopColors.background) {
                 val ui = controller.state.value
-                ConfigList(ui.saved, TunnelSnapshot(), false, emptyMap(), controller, compact = compact,
-                    onImport = {}, onGroupRoutes = {}, onExportGroup = {}, onSelect = {}) {}
+                ConfigList(
+                    ui.saved, TunnelSnapshot(), emptyMap(), controller, compact = compact,
+                    onImport = {}, onGroupRoutes = {}, onExportGroup = {}, onSelect = {}
+                ) {}
             }
         }
     })
 
     private fun drag(scene: ImageComposeScene, from: Offset, to: Offset) {
         var time = 0L
-        fun frame() { time += 16; scene.render(time * 1_000_000L).close() }
+        fun frame() {
+            time += 16
+            scene.render(time * 1_000_000L).close()
+        }
         frame()
         scene.sendPointerEvent(PointerEventType.Move, from, timeMillis = time)
         scene.sendPointerEvent(PointerEventType.Press, from, timeMillis = time, buttons = PointerButtons(isPrimaryPressed = true))
@@ -73,7 +85,8 @@ class ConfigListDragTest {
             frame()
         }
         scene.sendPointerEvent(PointerEventType.Release, to, timeMillis = time)
-        frame(); frame()
+        frame()
+        frame()
     }
 
     private fun dropIntoHome(compact: Boolean) {
@@ -88,7 +101,10 @@ class ConfigListDragTest {
             drag(scene, source, target)
             val moved = controller.state.value.saved.profiles.first { it.id == "de" }
             assertThat(moved.groupId).isEqualTo("home")
-        } finally { scene.close(); controller.close() }
+        } finally {
+            scene.close()
+            controller.close()
+        }
     }
 
     @Test fun `mouse drag moves a config into another folder`() = dropIntoHome(compact = false)
@@ -108,9 +124,11 @@ class ConfigListDragTest {
                 Surface(color = desktopColors.background) {
                     Row {
                         Box(Modifier.width(310.dp).fillMaxHeight()) {
-                            ConfigList(controller.state.value.saved, TunnelSnapshot(), false, emptyMap(), controller,
+                            ConfigList(
+                                controller.state.value.saved, TunnelSnapshot(), emptyMap(), controller,
                                 onImport = {}, onGroupRoutes = {}, onExportGroup = {}, onSelect = {},
-                                siteDrop = activeSocket.value) {}
+                                siteDrop = activeSocket.value
+                            ) {}
                         }
                         if (activeSocket.value != null) {
                             Box(Modifier.size(200.dp).onGloballyPositioned { socket.bounds = it.boundsInWindow() })
@@ -144,6 +162,9 @@ class ConfigListDragTest {
             val point = bounds(scene, "Германия").center
             drag(scene, point, point)
             assertThat(controller.state.value.saved.profiles.first { it.id == "de" }.groupId).isEqualTo("work")
-        } finally { scene.close(); controller.close() }
+        } finally {
+            scene.close()
+            controller.close()
+        }
     }
 }

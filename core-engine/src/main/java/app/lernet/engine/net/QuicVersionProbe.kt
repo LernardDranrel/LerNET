@@ -25,6 +25,10 @@ object QuicVersionProbe {
 
     /** True when [reply] is a Version Negotiation packet (long header, version 0). */
     fun isVersionNegotiation(reply: ByteArray, length: Int = reply.size): Boolean =
-        length >= 7 && (reply[0].toInt() and 0x80) != 0 &&
-            reply[1] == 0.toByte() && reply[2] == 0.toByte() && reply[3] == 0.toByte() && reply[4] == 0.toByte()
+        length >= 7 &&
+            (reply[0].toInt() and 0x80) != 0 &&
+            reply[1] == 0.toByte() &&
+            reply[2] == 0.toByte() &&
+            reply[3] == 0.toByte() &&
+            reply[4] == 0.toByte()
 }

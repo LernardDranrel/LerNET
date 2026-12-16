@@ -2,7 +2,6 @@ package app.lernet.ui.icons
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
@@ -28,12 +27,6 @@ object LerNetSymbols {
     fun expandMore(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_expand_more_outlined)
 
     @Composable
-    fun paste(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_content_paste_outlined)
-
-    @Composable
-    fun power(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_power_settings_new_outlined)
-
-    @Composable
     fun close(): Painter = rememberVectorPainter(Icons.Filled.Close)
 
     @Composable
@@ -41,9 +34,6 @@ object LerNetSymbols {
 
     @Composable
     fun delete(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_delete_outlined)
-
-    @Composable
-    fun download(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_download_outlined)
 
     @Composable
     fun drag(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_drag_indicator_outlined)
@@ -64,41 +54,14 @@ object LerNetSymbols {
     fun info(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_info_outlined)
 
     @Composable
-    fun analytics(): Painter = painterResource(app.lernet.R.drawable.ic_analytics)
-
-    @Composable
-    fun route(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_route_outlined)
-
-    @Composable
-    fun pan(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_pan_tool_outlined)
-
-    @Composable
-    fun swapVert(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_swap_vert_outlined)
-
-    @Composable
     fun probe(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_ecg_outlined)
-
-    @Composable
-    fun autoSwap(): Painter = rememberVectorPainter(Icons.Default.Autorenew)
-
-    @Composable
-    fun apps(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_apps_outlined)
 
     @Composable
     fun settings(): Painter = rememberVectorPainter(Icons.Outlined.Settings)
 
-    @Composable
-    fun share(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_share_outlined)
-
     /** Audit N8: the request journal is a list, not a chart. */
     @Composable
     fun journal(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_list_alt_outlined)
-
-    @Composable
-    fun qrCode(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_qr_code_scanner_outlined)
-
-    @Composable
-    fun file(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_upload_file_outlined)
 
     @Composable
     fun pause(): Painter = painterResource(SymbolR.drawable.materialsymbols_ic_pause_circle_outlined)

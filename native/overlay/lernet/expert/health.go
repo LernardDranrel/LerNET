@@ -50,6 +50,19 @@ func probeNeedsRecovery(result ProbeResult) bool {
 	}
 }
 
+// Only consecutive transport failures count toward destructive recovery. A
+// completed HTTPS response breaks the streak even if the site refuses the GET.
+// Local and certificate errors remain visible, but do not penalise the pool.
+func nextHealthFailures(previous int, result ProbeResult) int {
+	if result.HTTPSLatencyMs != nil || strings.HasPrefix(result.Reason, "https_status_") {
+		return 0
+	}
+	if probeNeedsRecovery(result) {
+		return previous + 1
+	}
+	return previous
+}
+
 type probeDialConn struct {
 	net.Conn
 	cancel    context.CancelFunc

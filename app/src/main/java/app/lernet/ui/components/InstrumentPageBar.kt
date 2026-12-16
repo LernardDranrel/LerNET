@@ -1,6 +1,17 @@
 package app.lernet.ui.components
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
@@ -16,11 +27,18 @@ import app.lernet.ui.controls.instrumentRail
 
 /** Navigation stays on the title row. A crowded command bank gets its own row. */
 @Composable
-internal fun InstrumentPageBar(title: @Composable () -> Unit, navigationIcon: @Composable () -> Unit,
-    minimumTitleWidth: Dp = 132.dp, actions: @Composable RowScope.() -> Unit = {}) {
+internal fun InstrumentPageBar(
+    title: @Composable () -> Unit,
+    navigationIcon: @Composable () -> Unit,
+    minimumTitleWidth: Dp = 132.dp,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    Column(Modifier.fillMaxWidth().instrumentRail().windowInsetsPadding(
-        WindowInsets.statusBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
+    Column(
+        Modifier.fillMaxWidth().instrumentRail().windowInsetsPadding(
+            WindowInsets.statusBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+        )
+    ) {
         Layout(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), content = {
             Box { navigationIcon() }
             Box { ProvideTextStyle(MaterialTheme.typography.titleLarge) { title() } }

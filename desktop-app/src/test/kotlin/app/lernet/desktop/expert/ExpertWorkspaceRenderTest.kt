@@ -1,6 +1,8 @@
 package app.lernet.desktop.expert
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.semantics.SemanticsActions
@@ -8,13 +10,19 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import app.lernet.desktop.DesktopController
 import app.lernet.desktop.DesktopModeTabs
+import app.lernet.desktop.DesktopStore
+import app.lernet.desktop.Settings
 import app.lernet.desktop.desktopColors
 import app.lernet.desktop.desktopTypography
+import app.lernet.engine.policy.ExpertPult
 import app.lernet.engine.policy.ExpertTunnelHealth
+import app.lernet.review.recordFrame
 import app.lernet.routing.policy.NetworkPolicy
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import java.nio.file.Files
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Test
 
@@ -23,19 +31,19 @@ import org.junit.Test
 class ExpertWorkspaceRenderTest {
     @Test
     fun expertOpensApplicationSettingsAndReturnsToThePult() {
-        val directory = java.nio.file.Files.createTempDirectory("lernet-expert-settings")
-        val controller = app.lernet.desktop.DesktopController(app.lernet.desktop.DesktopStore(directory))
+        val directory = Files.createTempDirectory("lernet-expert-settings")
+        val controller = DesktopController(DesktopStore(directory))
         val intents = mutableListOf<ExpertIntent>()
         val scene = ImageComposeScene(1040, 760, Density(1f, 1.15f)) {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
-                androidx.compose.material3.Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
+                Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
                     DesktopExpert(
                         ExpertUiState(NetworkPolicy(), administrator = true, reducedMotion = true),
                         intents::add,
                         topChrome = { DesktopModeTabs(true, {}, reducedMotion = true) },
                         appSettings = { area ->
-                            androidx.compose.foundation.layout.Box(area) {
-                                app.lernet.desktop.Settings(controller.state.value.saved, controller, { error("elevation") })
+                            Box(area) {
+                                Settings(controller.state.value.saved, controller, { error("elevation") })
                             }
                         },
                     )
@@ -43,7 +51,9 @@ class ExpertWorkspaceRenderTest {
             }
         }
         fun tagged(id: String) = nodes(scene).first { it.config.getOrNull(SemanticsProperties.TestTag) == id }
-        fun render() { repeat(6) { scene.render(0).close() } }
+        fun render() {
+            repeat(6) { scene.render(0).close() }
+        }
         try {
             render()
             tagged("top_settings").config[SemanticsActions.OnClick].action!!.invoke()
@@ -70,17 +80,22 @@ class ExpertWorkspaceRenderTest {
     @Test
     fun atlasSessionStates() {
         val saved = NetworkPolicy()
-        val on = ExpertUiState(saved, administrator = true, desiredEnabled = true, reducedMotion = true,
-            phase = ExpertPhase.RUNNING, tunnelHealth = ExpertTunnelHealth.HEALTHY, appliedRevision = saved.revision)
+        val on = ExpertUiState(
+            saved, administrator = true, desiredEnabled = true, reducedMotion = true,
+            phase = ExpertPhase.RUNNING, tunnelHealth = ExpertTunnelHealth.HEALTHY, appliedRevision = saved.revision
+        )
         val cases = mapOf(
             "ready" to on,
             "starting" to on.copy(phase = ExpertPhase.STARTING),
             "checking" to on.copy(tunnelHealth = ExpertTunnelHealth.PENDING),
             "timeout" to on.copy(tunnelHealth = ExpertTunnelHealth.ERROR, networkReason = "Проверка пути не получила ответа"),
-            "offline" to on.copy(tunnelHealth = ExpertTunnelHealth.ERROR, networkReason = "Исходная сеть недоступна"),
+            "applying" to on.copy(phase = ExpertPhase.APPLYING, tunnelHealth = ExpertTunnelHealth.PENDING),
+            "offline" to on.copy(tunnelHealth = ExpertTunnelHealth.PENDING, networkReason = "Исходная сеть недоступна"),
             "stopping" to on.copy(phase = ExpertPhase.STOPPING, desiredEnabled = false),
-            "stopFailed" to on.copy(phase = ExpertPhase.FAILED, desiredEnabled = false,
-                networkReason = "Остановка туннеля не подтверждена"),
+            "stopFailed" to on.copy(
+                phase = ExpertPhase.FAILED, desiredEnabled = false,
+                networkReason = "Остановка туннеля не подтверждена"
+            ),
         )
         for ((key, state) in cases) {
             val scene = ImageComposeScene(1440, 900, Density(1f)) {
@@ -90,8 +105,13 @@ class ExpertWorkspaceRenderTest {
             }
             try {
                 screenshot(scene, "atlas-expert-$key")
-                val headline = if (key == "stopFailed") "Остановка туннеля не подтверждена"
-                    else app.lernet.engine.policy.ExpertPult.headline(state.pultStatus)
+                val headline = if (key == "stopFailed") {
+                    "Остановка туннеля не подтверждена"
+                } else if (key == "offline") {
+                    "Туннель включён · ждём сеть"
+                } else {
+                    ExpertPult.headline(state.pultStatus)
+                }
                 assertThat(nodes(scene).flatMap(::texts)).contains(headline)
             } finally {
                 scene.close()
@@ -106,7 +126,7 @@ class ExpertWorkspaceRenderTest {
             val modes = mutableListOf<Boolean>()
             val scene = ImageComposeScene(width, height, Density(1f)) {
                 MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
-                    androidx.compose.material3.Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
+                    Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
                         DesktopExpert(
                             ExpertUiState(NetworkPolicy(), administrator = true, reducedMotion = true),
                             intents::add,
@@ -128,7 +148,11 @@ class ExpertWorkspaceRenderTest {
                 listOf("Схема", "Проверка пути", "Пульт", "Выходы", "Диагностика", "Защита и DNS").forEach { title ->
                     val inMenu = title == "Защита и DNS" && openExpertNavigation(scene)
                     val navigation = nodes(scene).first {
-                        (title in texts(it) || title == "Выходы" && it.config.getOrNull(SemanticsProperties.TestTag) == "expert_exits_open") &&
+                        (
+                            title in texts(it) ||
+                                title == "Выходы" &&
+                                it.config.getOrNull(SemanticsProperties.TestTag) == "expert_exits_open"
+                            ) &&
                             it.config.getOrNull(SemanticsActions.OnClick) != null
                     }
                     assertThat(navigation.boundsInRoot.left).isAtLeast(if (inMenu) 0f else 196f)
@@ -149,7 +173,7 @@ class ExpertWorkspaceRenderTest {
     fun `stopped intermediary does not claim ordinary internet when persistent guard is enabled`() {
         val scene = ImageComposeScene(1180, 760, Density(1f, 1.25f)) {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
-                androidx.compose.material3.Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
+                Surface(color = desktopColors.background, contentColor = desktopColors.onBackground) {
                     DesktopExpert(
                         ExpertUiState(
                             NetworkPolicy(), reducedMotion = true,
@@ -169,7 +193,6 @@ class ExpertWorkspaceRenderTest {
             scene.close()
         }
     }
-
 
     @Test
     fun workspaceLoadingHidesSchemaUntilReady() {
@@ -253,6 +276,7 @@ class ExpertWorkspaceRenderTest {
         scene.render(0).use { image ->
             val bytes = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes }
             File("build/expert-ui-review").apply { mkdirs() }.resolve("$name.png").writeBytes(bytes)
+            recordFrame("$name.png", scene)
         }
     }
 

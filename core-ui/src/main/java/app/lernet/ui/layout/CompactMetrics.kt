@@ -2,8 +2,10 @@ package app.lernet.ui.layout
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.lernet.ui.theme.LerNetDimens
 
 data class CompactMetrics(
@@ -13,9 +15,10 @@ data class CompactMetrics(
 
 @Composable
 fun rememberCompactMetrics(): CompactMetrics {
-    val configuration = LocalConfiguration.current
-    return remember(configuration.screenWidthDp, configuration.screenHeightDp) {
-        val compact = configuration.screenWidthDp < 400 || configuration.screenHeightDp < 680
+    val size = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    return remember(size, density) {
+        val compact = with(density) { size.width.toDp() < 400.dp || size.height.toDp() < 680.dp }
         CompactMetrics(gutter = LerNetDimens.screenPadding, compact = compact)
     }
 }

@@ -9,8 +9,10 @@ import org.junit.Test
 
 class TransferRuleConditionsTest {
     @Test fun desktopFlatRuleKeepsOrBetweenDifferentFieldsOnAndroid() {
-        val rule = TransferRule("rule", "profile", sortIndex = 0, action = "DIRECT",
-            domains = listOf("example.com"), ipCidrs = listOf("203.0.113.0/24"), join = "OR")
+        val rule = TransferRule(
+            "rule", "profile", sortIndex = 0, action = "DIRECT",
+            domains = listOf("example.com"), ipCidrs = listOf("203.0.113.0/24"), join = "OR"
+        )
         val stored = rule.androidConditionsJson()
         val restored = ConditionCodec.decode(stored, RuleMatch())
         assertThat(restored.join).isEqualTo(MatchJoin.OR)

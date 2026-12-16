@@ -7,6 +7,12 @@ object GroupLayout {
         targetGroupId: String,
         targetIndex: Int,
     ): List<Group> {
+        val target = groups.singleOrNull { it.id == targetGroupId } ?: return groups
+        if (!target.subscriptionUrl.isNullOrBlank() ||
+            groups.any { profileId in it.profileIds && !it.subscriptionUrl.isNullOrBlank() }
+        ) {
+            return groups
+        }
         val stripped = groups.map { group ->
             group.copy(profileIds = group.profileIds.filterNot { it == profileId })
         }

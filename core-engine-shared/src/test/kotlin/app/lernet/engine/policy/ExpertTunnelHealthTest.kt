@@ -1,6 +1,7 @@
 package app.lernet.engine.policy
 
 import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.routing.policy.PolicyTarget
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -23,7 +24,7 @@ class ExpertTunnelHealthTest {
             state.copy(directNetwork = facts.copy(ipv4 = DirectFamilyAvailability.UNKNOWN)).tunnelHealth,
         )
         val proxy = NetworkPolicy().let {
-            it.copy(device = it.device.copy(defaultTarget = app.lernet.routing.policy.PolicyTarget.Profile("a")))
+            it.copy(device = it.device.copy(defaultTarget = PolicyTarget.Profile("a")))
         }
         assertEquals(ExpertTunnelHealth.HEALTHY, state.copy(appliedPolicy = proxy).tunnelHealth)
     }
@@ -81,8 +82,13 @@ class ExpertTunnelHealthTest {
 
     @Test fun `unconfirmed native status and real tunnel failure remain errors while offline`() {
         assertEquals(ExpertTunnelHealth.ERROR, running.copy(networkReason = "status unavailable").tunnelHealth)
-        assertEquals(ExpertTunnelHealth.ERROR, running.copy(phase = ExpertSessionPhase.FAILED,
-            networkReason = "underlay missing", networkRecovering = true).tunnelHealth)
+        assertEquals(
+            ExpertTunnelHealth.ERROR,
+            running.copy(
+                phase = ExpertSessionPhase.FAILED,
+                networkReason = "underlay missing", networkRecovering = true
+            ).tunnelHealth
+        )
     }
 
     private fun ExpertRuntimeState.withExit(phase: ExitPhase) = copy(exits = listOf(ExpertExitState(ExpertExitKey("profile"), phase)))

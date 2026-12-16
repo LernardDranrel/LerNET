@@ -49,7 +49,9 @@ object RouteFolders {
     }
 
     private fun isSoleElseChild(nodes: List<RuleNodeRecord>, node: RuleNodeRecord): Boolean =
-        node.isElseRule() && node.parentId != null && node.parentId != ORPHAN &&
+        node.isElseRule() &&
+            node.parentId != null &&
+            node.parentId != ORPHAN &&
             nodes.any { it.id == node.parentId } &&
             nodes.none { it.parentId == node.parentId && it.id != node.id } &&
             nodes.none { it.parentId == node.id }
@@ -107,11 +109,12 @@ object RouteFolders {
         newId: () -> String,
         extraParents: Set<String?> = emptySet(),
     ): List<RuleNodeRecord> {
+        val byId = nodes.associateBy { it.id }
+        val children = nodes.groupBy { it.parentId }
         val additions = levels(nodes, extraParents).mapNotNull { parentId ->
-            missingElse(nodes, ownerId, parentId, newId)
+            missingElse(children[parentId].orEmpty(), byId[parentId]?.action, ownerId, parentId, newId)
         }
-        val base = if (additions.isEmpty()) nodes else nodes + additions
-        return pinElseLast(base)
+        return pinElseLast(if (additions.isEmpty()) nodes else nodes + additions)
     }
 
     /** Drag and −/+ must not place «Иначе» above a sibling. */
@@ -123,7 +126,7 @@ object RouteFolders {
 
     /** Save can offer a one-tap repair only for a missing or out-of-order «Иначе». */
     fun elseNeedsRepair(errors: List<String>): Boolean = errors.any { line ->
-        val message = line.substringAfter(": ", "")
+        val message = line.substringAfter(": ", line)
         message == RouteElse.MISSING || message == RouteElse.NOT_LAST
     }
 
@@ -195,12 +198,12 @@ object RouteFolders {
     }
 
     private fun missingElse(
-        nodes: List<RuleNodeRecord>,
+        siblings: List<RuleNodeRecord>,
+        previousAction: String?,
         ownerId: String,
         parentId: String?,
         newId: () -> String,
     ): RuleNodeRecord? {
-        val siblings = nodes.filter { it.parentId == parentId }
         if (siblings.any { it.isElseRule() }) return null
         return RuleNodeRecord(
             id = newId(),
@@ -208,7 +211,7 @@ object RouteFolders {
             parentId = parentId,
             enabled = true,
             sortIndex = siblings.size,
-            action = nodes.firstOrNull { it.id == parentId }?.action ?: "proxy",
+            action = previousAction ?: "proxy",
             apps = emptyList(),
             domains = emptyList(),
             domainSuffixes = emptyList(),

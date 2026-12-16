@@ -1,9 +1,27 @@
 package app.lernet.engine.log
 
 import com.google.common.truth.Truth.assertThat
+import org.junit.Assert
 import org.junit.Test
 
 class SessionHealthTest {
+    @Test fun routineProcessDeathIsNotAnInterruptedTunnel() {
+        fun offer(kind: PreviousExit, marker: String = SessionHealth.MARKER_IDLE, ack: Boolean = false) =
+            SessionHealth.shouldOffer(marker, false, 150, acknowledged = ack, exit = kind)
+        Assert.assertFalse(offer(PreviousExit.UNKNOWN))
+        Assert.assertFalse(offer(PreviousExit.ROUTINE, SessionHealth.MARKER_RUNNING))
+        Assert.assertTrue(offer(PreviousExit.FAILURE))
+        Assert.assertTrue(offer(PreviousExit.FAILURE, ack = true))
+        Assert.assertTrue(offer(PreviousExit.UNKNOWN, SessionHealth.MARKER_RUNNING))
+        Assert.assertTrue(SessionHealth.shouldOffer(SessionHealth.MARKER_IDLE, true, 0, exit = PreviousExit.ROUTINE))
+        Assert.assertTrue(
+            SessionHealth.shouldOffer(
+                SessionHealth.MARKER_IDLE, false, 0,
+                crashLastModifiedMs = 42, seenCrashModifiedMs = 12, exit = PreviousExit.ROUTINE
+            )
+        )
+    }
+
     @Test
     fun runningMarkerIsUnclean() {
         assertThat(SessionHealth.previousUnclean(SessionHealth.MARKER_RUNNING)).isTrue()

@@ -26,12 +26,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.engine.ConnectionSnapshot
+import app.lernet.engine.policy.ExpertPult
 import app.lernet.engine.policy.ExpertRuntimeState
-import app.lernet.engine.policy.ExpertSessionPhase
-import app.lernet.engine.policy.ExpertTunnelHealth
-import app.lernet.engine.policy.tunnelHealth
+import app.lernet.engine.policy.PultStatus
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.VpnTone
+import app.lernet.engine.text.StatusWords
 
 internal enum class StripTone { OK, WAIT, BAD, OFF }
 
@@ -42,28 +42,49 @@ internal data class StripStatus(val text: String, val tone: StripTone)
  * so the user always sees whether the VPN is on. Expert, when its own scheme is running, wins.
  */
 @Composable
-internal fun stripStatus(snapshot: ConnectionSnapshot, profileName: String?, expert: ExpertRuntimeState?): StripStatus {
-    when (expert?.phase) {
-        ExpertSessionPhase.RUNNING -> {
-            if (expert.tunnelHealth == ExpertTunnelHealth.ERROR) return StripStatus("Своя схема · сбой выхода", StripTone.BAD)
-            if (expert.tunnelHealth == ExpertTunnelHealth.PENDING) return StripStatus("Своя схема · проверяем выход", StripTone.WAIT)
-            val count = expert.connections.count { it.active == true }
-            return StripStatus(stringResource(R.string.status_expert_running,
-                pluralStringResource(R.plurals.connections_count, count, count)), StripTone.OK)
+internal fun stripStatus(
+    snapshot: ConnectionSnapshot,
+    profileName: String?,
+    expert: ExpertRuntimeState?,
+    reserved: Boolean = false,
+): StripStatus {
+    when (ExpertPult.controlStatus(expert, reserved)) {
+        PultStatus.WORKING -> {
+            val count = expert?.connections.orEmpty().count { it.active == true }
+            return StripStatus(
+                stringResource(
+                    R.string.status_expert_running,
+                    pluralStringResource(R.plurals.connections_count, count, count)
+                ),
+                StripTone.OK
+            )
         }
-        ExpertSessionPhase.STARTING -> return StripStatus(stringResource(R.string.status_expert_starting), StripTone.WAIT)
-        ExpertSessionPhase.STOPPING -> return StripStatus(stringResource(R.string.status_expert_stopping), StripTone.WAIT)
-        ExpertSessionPhase.FAILED -> return StripStatus(stringResource(R.string.status_expert_failed), StripTone.BAD)
-        else -> Unit
+        PultStatus.HOLDING -> return StripStatus(StatusWords.EXPERT_FAULT, StripTone.BAD)
+        PultStatus.CHECKING -> return StripStatus(
+            if (expert?.networkRecovering == true && expert.networkReason != null) {
+                StatusWords.EXPERT_WAIT
+            } else {
+                StatusWords.EXPERT_CHECK
+            },
+            StripTone.WAIT
+        )
+        PultStatus.APPLYING -> return StripStatus(StatusWords.EXPERT_APPLY, StripTone.WAIT)
+        PultStatus.STARTING -> return StripStatus(stringResource(R.string.status_expert_starting), StripTone.WAIT)
+        PultStatus.STOPPING -> return StripStatus(stringResource(R.string.status_expert_stopping), StripTone.WAIT)
+        PultStatus.PROBLEM -> return StripStatus(stringResource(R.string.status_expert_failed), StripTone.BAD)
+        PultStatus.OFF, null -> Unit
     }
     val vpn = snapshot.vpnStatus
-    val text = if (vpn == VpnStatus.ONLINE) app.lernet.engine.text.StatusWords.connected(profileName, snapshot.dnsOk) else vpn.text
-    return StripStatus(text, when (vpn.tone) {
-        VpnTone.WARNING, VpnTone.PROGRESS -> StripTone.WAIT
-        VpnTone.GOOD -> StripTone.OK
-        VpnTone.BAD -> StripTone.BAD
-        VpnTone.OFF -> StripTone.OFF
-    })
+    val text = if (vpn == VpnStatus.ONLINE) StatusWords.connected(profileName, snapshot.dnsOk) else vpn.text
+    return StripStatus(
+        text,
+        when (vpn.tone) {
+            VpnTone.WARNING, VpnTone.PROGRESS -> StripTone.WAIT
+            VpnTone.GOOD -> StripTone.OK
+            VpnTone.BAD -> StripTone.BAD
+            VpnTone.OFF -> StripTone.OFF
+        }
+    )
 }
 
 /** Draws under the system status bar; the screen below must not pad for the status bar again. */
@@ -78,7 +99,7 @@ internal fun StatusStrip(status: StripStatus, onClick: () -> Unit, modifier: Mod
     }
     Box(modifier.fillMaxWidth().background(background).statusBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 28.dp)
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClickLabel = stringResource(R.string.status_open), onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 4.dp)
                 .testTag("status_strip"),
@@ -86,8 +107,10 @@ internal fun StatusStrip(status: StripStatus, onClick: () -> Unit, modifier: Mod
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-            Text(status.text, style = MaterialTheme.typography.labelMedium, color = scheme.onSurface,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                status.text, style = MaterialTheme.typography.labelMedium, color = scheme.onSurface,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

@@ -1,6 +1,8 @@
 package app.lernet.settings
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -10,18 +12,28 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.lernet.config.model.DnsPolicy
+import app.lernet.config.redact.DiagEvent
+import app.lernet.config.redact.DiagKind
+import app.lernet.config.redact.DiagnosticJournal
 import app.lernet.config.redact.DiagnosticLevels
+import app.lernet.engine.FailoverSelection
 import app.lernet.engine.RunMode
 import app.lernet.engine.compile.EngineDefaults
+import app.lernet.engine.compile.RealityKeyShare
+import app.lernet.engine.compile.XhttpMode
 import app.lernet.engine.log.JournalCeiling
+import app.lernet.engine.policy.HealthEndpoint
 import app.lernet.engine.policy.ReconnectSettings
+import app.lernet.engine.redact.LerNetLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "lernet_settings")
 
-class SettingsStore(private val context: Context) {
-    val settings: Flow<AppSettings> = context.dataStore.data.map { it.toSettings() }
+class SettingsStore internal constructor(private val preferences: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.dataStore)
+
+    val settings: Flow<AppSettings> = preferences.data.map { it.toSettings() }
 
     suspend fun setMode(mode: RunMode) = edit { it[MODE] = mode.name }
     suspend fun setEdgeAlert(enabled: Boolean) = edit { it[EDGE_ALERT] = enabled }
@@ -34,13 +46,82 @@ class SettingsStore(private val context: Context) {
         if (folderId == null) it.remove(SELECTED_FOLDER) else it[SELECTED_FOLDER] = folderId
     }
 
-    suspend fun setResolvedProfile(id: String) = edit { it[ACTIVE_PROFILE] = id }
+    /** A late edit or undo must not overwrite a different choice made in the quick panel. */
+    suspend fun reconcileSelection(expectedProfile: String?, expectedFolder: String?, id: String?, folderId: String?): Boolean {
+        var changed = false
+        edit { values ->
+            if (values[ACTIVE_PROFILE] == expectedProfile && values[SELECTED_FOLDER] == expectedFolder) {
+                if (id == null) values.remove(ACTIVE_PROFILE) else values[ACTIVE_PROFILE] = id
+                if (folderId == null) values.remove(SELECTED_FOLDER) else values[SELECTED_FOLDER] = folderId
+                changed = true
+            }
+        }
+        return changed
+    }
 
-    suspend fun setReconnect(settings: ReconnectSettings) = edit {
-        it[MAX_ATTEMPTS] = settings.maxAttempts
+    /** Consent granted to one source must not undo a later selection or a change of mode. */
+    suspend fun selectIfCurrent(expected: AppSettings, id: String, folderId: String?, stillCurrent: () -> Boolean): Boolean {
+        var selected = false
+        edit { values ->
+            if (values.matchesSelection(expected.activeProfileId, expected.selectedFolderId, expected.mode) &&
+                expected.sameLaunch(values.toSettings()) &&
+                stillCurrent()
+            ) {
+                values[ACTIVE_PROFILE] = id
+                if (folderId == null) values.remove(SELECTED_FOLDER) else values[SELECTED_FOLDER] = folderId
+                selected = true
+            }
+        }
+        return selected
+    }
+
+    private fun Preferences.matchesSelection(profile: String?, folder: String?, mode: RunMode): Boolean {
+        val selected = RunMode.entries.firstOrNull { it.name == this[MODE] } ?: RunMode.FULL_VPN
+        return this[ACTIVE_PROFILE] == profile && this[SELECTED_FOLDER] == folder && selected == mode
+    }
+
+    /** Automatic recovery owns this write only until the user changes source, mode or session. */
+    internal suspend fun setResolvedProfile(change: FailoverSelection) = edit { values ->
+        if (values.matchesSelection(change.previousId, change.folderId, change.mode) && change.stillCurrent()) {
+            values[ACTIVE_PROFILE] = change.profileId
+        }
+    }
+
+    /** A refresh may finish after the user deliberately changed the mounted cassette. */
+    suspend fun resolveRemovedProfiles(removed: Set<String>, next: String?) {
+        if (removed.isEmpty()) return
+        edit {
+            if (it[ACTIVE_PROFILE] in removed) {
+                if (next != null) {
+                    it[ACTIVE_PROFILE] = next
+                } else {
+                    it.remove(ACTIVE_PROFILE)
+                    it.remove(SELECTED_FOLDER)
+                }
+            }
+        }
+    }
+
+    suspend fun setHealthUrl(value: String): Boolean {
+        val endpoint = HealthEndpoint.saved(value) ?: return false
+        edit { it[HEALTH_URL] = endpoint.url }
+        return true
+    }
+
+    private fun Preferences.reconnect() = ReconnectSettings(
+        maxAttempts = (this[MAX_ATTEMPTS] ?: 5).coerceIn(1, 20),
+        initialBackoffMs = (this[BACKOFF_INITIAL] ?: 1_000L).coerceIn(1_000L, 120_000L),
+        backoffCapMs = (this[BACKOFF_CAP] ?: 30_000L).coerceIn(5_000L, 120_000L),
+        watchdogTimeoutMs = (this[WATCHDOG] ?: 20_000L).coerceIn(5_000L, 120_000L),
+    )
+
+    /** Use the latest committed siblings, even when two controls are operated in the same frame. */
+    suspend fun updateReconnect(change: (ReconnectSettings) -> ReconnectSettings) = edit {
+        val settings = change(it.reconnect())
+        it[MAX_ATTEMPTS] = settings.maxAttempts.coerceIn(1, 20)
         it[BACKOFF_INITIAL] = settings.initialBackoffMs
-        it[BACKOFF_CAP] = settings.backoffCapMs
-        it[WATCHDOG] = settings.watchdogTimeoutMs
+        it[BACKOFF_CAP] = settings.backoffCapMs.coerceIn(5_000L, 120_000L)
+        it[WATCHDOG] = settings.watchdogTimeoutMs.coerceIn(5_000L, 120_000L)
     }
 
     suspend fun setFailover(enabled: Boolean, groupId: String?) = edit {
@@ -58,15 +139,13 @@ class SettingsStore(private val context: Context) {
         it[XMUX_CHANNELS] = defaults.xmuxChannels.coerceIn(1, 2)
         it[DIRECT_DNS_SERVER] = defaults.directDnsServer
         it[TLS_RECORD_FRAGMENT] = defaults.tlsRecordFragment
-        it[REALITY_KEY_SHARE] = app.lernet.engine.compile.RealityKeyShare.fromStorage(defaults.realityKeyShare).storage
+        it[REALITY_KEY_SHARE] = RealityKeyShare.fromStorage(defaults.realityKeyShare).storage
         it[BYPASS_APPS] = defaults.bypassApps.map(String::trim).filter(String::isNotEmpty).toSet()
     }
 
     suspend fun setDefaultDnsPolicy(policy: DnsPolicy) = edit { it[DEFAULT_DNS_POLICY] = policy.name }
 
     suspend fun setJournalMaxMb(mb: Int) = edit { it[JOURNAL_MB] = JournalCeiling.mb(mb) }
-
-    suspend fun dismissBanner(key: String) = edit { it[BANNER] = key }
 
     suspend fun dismissLockdownHint() = edit { it[LOCKDOWN_HINT_DISMISSED] = true }
 
@@ -84,18 +163,22 @@ class SettingsStore(private val context: Context) {
         }
     }.also {
         val cleared = username.isBlank() || password.isEmpty()
-        app.lernet.engine.redact.LerNetLog.i(
+        LerNetLog.i(
             "proxy",
-            app.lernet.config.redact.DiagnosticJournal.wire(
-                app.lernet.config.redact.DiagEvent.PROXY_CRED,
-                app.lernet.config.redact.DiagKind.EDGE,
+            DiagnosticJournal.wire(
+                DiagEvent.PROXY_CRED,
+                DiagKind.EDGE,
                 "outcome" to if (cleared) "cleared" else "set",
             ),
         )
     }
 
-    private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        context.dataStore.edit(block)
+    private suspend fun edit(block: (MutablePreferences) -> Unit) {
+        preferences.edit {
+            // Previous versions remembered a pair of display names across all future switches.
+            it.remove(LEGACY_BANNER)
+            block(it)
+        }
     }
 
     private fun Preferences.toSettings(): AppSettings {
@@ -105,25 +188,20 @@ class SettingsStore(private val context: Context) {
             mode = mode,
             activeProfileId = this[ACTIVE_PROFILE],
             selectedFolderId = this[SELECTED_FOLDER],
-            reconnect = ReconnectSettings(
-                maxAttempts = this[MAX_ATTEMPTS] ?: 5,
-                initialBackoffMs = this[BACKOFF_INITIAL] ?: 1_000L,
-                backoffCapMs = this[BACKOFF_CAP] ?: 30_000L,
-                watchdogTimeoutMs = this[WATCHDOG] ?: 20_000L,
-            ),
+            reconnect = reconnect(),
+            healthUrl = this[HEALTH_URL]?.let(HealthEndpoint::saved)?.url ?: HealthEndpoint.DEFAULT,
             failoverEnabled = this[FAILOVER] ?: false,
             failoverGroupId = this[FAILOVER_GROUP],
             logLevel = DiagnosticLevels.apply(this[LOG_LEVEL] ?: "warn").let { this[LOG_LEVEL] ?: "warn" },
-            dismissedBannerKey = this[BANNER],
             journalMaxMb = JournalCeiling.mb(this[JOURNAL_MB] ?: JournalCeiling.DEFAULT_MB),
             engineDefaults = EngineDefaults(
                 tunMtu = (this[TUN_MTU] ?: 1500).coerceIn(1280, 9000),
                 // The old «потоков на соединение» value (xmux_concurrency) is not carried over: the pool is now
                 // bounded by connections, 2 by default, 1 with «Один канал».
-                xmuxChannels = (this[XMUX_CHANNELS] ?: app.lernet.engine.compile.XhttpMode.DEFAULT_CHANNELS).coerceIn(1, 2),
+                xmuxChannels = (this[XMUX_CHANNELS] ?: XhttpMode.DEFAULT_CHANNELS).coerceIn(1, 2),
                 directDnsServer = this[DIRECT_DNS_SERVER]?.takeIf { EngineDefaults.validIpv4(it) } ?: "1.1.1.1",
                 tlsRecordFragment = this[TLS_RECORD_FRAGMENT] ?: false,
-                realityKeyShare = app.lernet.engine.compile.RealityKeyShare.fromStorage(this[REALITY_KEY_SHARE]).storage,
+                realityKeyShare = RealityKeyShare.fromStorage(this[REALITY_KEY_SHARE]).storage,
                 bypassApps = this[BYPASS_APPS].orEmpty().sorted(),
             ),
             defaultDnsPolicy = DnsPolicy.fromStorage(this[DEFAULT_DNS_POLICY] ?: DnsPolicy.DEFAULT.name),
@@ -142,6 +220,7 @@ class SettingsStore(private val context: Context) {
         val MODE = stringPreferencesKey("mode")
         val ACTIVE_PROFILE = stringPreferencesKey("active_profile")
         val SELECTED_FOLDER = stringPreferencesKey("selected_folder")
+        val HEALTH_URL = stringPreferencesKey("health_url")
         val MAX_ATTEMPTS = intPreferencesKey("max_attempts")
         val BACKOFF_INITIAL = longPreferencesKey("backoff_initial")
         val BACKOFF_CAP = longPreferencesKey("backoff_cap")
@@ -149,7 +228,7 @@ class SettingsStore(private val context: Context) {
         val FAILOVER = booleanPreferencesKey("failover")
         val FAILOVER_GROUP = stringPreferencesKey("failover_group")
         val LOG_LEVEL = stringPreferencesKey("log_level")
-        val BANNER = stringPreferencesKey("banner")
+        val LEGACY_BANNER = stringPreferencesKey("banner")
         val JOURNAL_MB = intPreferencesKey("journal_mb")
         val TUN_MTU = intPreferencesKey("tun_mtu")
         val XMUX_CHANNELS = intPreferencesKey("xmux_channels")

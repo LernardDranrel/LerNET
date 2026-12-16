@@ -45,6 +45,23 @@ object TunRoutePlan {
     val IPV6_DEFAULT = CidrPrefix("::", 0)
     const val DNS_MODE_DISABLED = "disabled"
 
+    /**
+     * Keep the generated DNS subnet connected without changing the address mask after Android
+     * creates the point-to-point interface. A transient DELADDR can close an already bound first
+     * socket. Only the platform builder needs a host address and an explicit subnet route.
+     * Leave the engine's /30 peer, partial routes, bypasses and custom addressing untouched.
+     */
+    fun forVpnService(input: OpenTunInput): PlannedTun {
+        val planned = plan(input)
+        val generated = input.inet4Address.singleOrNull() == IPV4_LOCAL
+        val fullTunnel = planned.routes.filter { it.isIpv4() } == listOf(IPV4_DEFAULT)
+        if (!generated || !fullTunnel || input.inet4RouteExclude.isNotEmpty()) return planned
+        return planned.copy(
+            addresses = planned.addresses.map { if (it == IPV4_LOCAL) it.copy(prefix = 32) else it },
+            routes = planned.routes + CidrPrefix("172.19.0.0", IPV4_LOCAL.prefix),
+        )
+    }
+
     fun plan(input: OpenTunInput): PlannedTun {
         val notes = mutableListOf<String>()
         val addresses = input.inet4Address + input.inet6Address

@@ -29,6 +29,35 @@ def replace(relative: str, old: str, new: str) -> None:
     path.write_text(PATCH_BUFFERS[relative], encoding="utf-8", newline="\n")
 
 
+# Only Hysteria 2 accepts this extension. Its URI pins the complete leaf
+# certificate, not the SubjectPublicKeyInfo stored by sing-box's TLS option.
+replace("option/hysteria2.go",
+        "type Hysteria2OutboundOptions struct {",
+        'type Hysteria2OutboundOptions struct {\n\tLerNETCertificate *LerNETCertificate `json:"lernet_certificate,omitempty"`')
+replace("protocol/hysteria2/outbound.go",
+        "\tvar salamanderPassword string",
+        "\tif err = bindLerNETCertificate(tlsConfig, options.LerNETCertificate); err != nil {\n"
+        "\t\treturn nil, err\n\t}\n\tvar salamanderPassword string")
+
+
+# Delay checks run as independent RPC/HTTP calls. Keep the request's own deadline
+# and cancellation, and verify HTTPS against the same certificate store as this instance.
+replace("daemon/started_service_command_lx.go",
+        "urltest.URLTest(testCtx, request.Link, detour)",
+        "urltest.URLTestForInstance(testCtx, boxService.ctx, request.Link, detour)")
+replace("daemon/started_service_command_lx.go",
+        "URLTestOutboundResponse{Error: err.Error()}",
+        "URLTestOutboundResponse{Error: urltest.DelayFailure(err)}")
+replace("experimental/clashapi/proxies.go",
+        "context.WithTimeout(context.Background(), time.Millisecond*time.Duration(timeout))",
+        "context.WithTimeout(r.Context(), time.Millisecond*time.Duration(timeout))")
+replace("experimental/clashapi/proxies.go",
+        "urltest.URLTest(ctx, url, proxy)",
+        "urltest.URLTestForInstance(ctx, server.ctx, url, proxy)")
+replace("experimental/clashapi/proxies.go",
+        'newError("An error occurred in the delay test")',
+        "newError(urltest.DelayFailure(err))")
+
 replace("box.go", "network             *route.NetworkManager", "network             adapter.NetworkManager")
 replace("box.go", '"sync/atomic"', '"sync"\n\t"sync/atomic"')
 replace("box.go", '\t"os"\n', '')

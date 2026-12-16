@@ -1,28 +1,39 @@
 package app.lernet
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.SystemBarStyle
+import androidx.activity.viewModels
+import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.lifecycleScope
 import app.lernet.engine.log.CrashTrail
+import app.lernet.ui.home.HomeViewModel
 import app.lernet.ui.nav.LerNetAppRoot
 import app.lernet.ui.network.ConnectionNetworkAccess
 import app.lernet.ui.theme.LerNetTheme
 import app.lernet.vpn.AlwaysOnOffer
+import app.lernet.vpn.DefaultNetworkMonitor
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
-    private val openExits = androidx.compose.runtime.mutableStateOf(false)
+    private val home by viewModels<HomeViewModel>()
+    private val openExits = mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashTrail.mark("MainActivity.onCreate")
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+        // Start observing before Compose measures the first frame. The root then owns the live subscription.
+        lifecycleScope.launch { home.state.first { !it.loading || it.libraryIssue != null } }
         CrashTrail.mark("MainActivity.setContent")
         setContent {
             LerNetTheme {
@@ -37,7 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        app.lernet.vpn.DefaultNetworkMonitor.refreshIdentityAccess()
+        DefaultNetworkMonitor.refreshIdentityAccess()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -51,11 +62,10 @@ class MainActivity : ComponentActivity() {
             intent.action = Intent.ACTION_MAIN
             openExits.value = true
         }
-        if (intent?.action == AlwaysOnOffer.ACTION_CONNECT_LAST) {
-            intent.action = Intent.ACTION_MAIN
-            AlwaysOnOffer.onTapped(this)
-        }
+        AlwaysOnOffer.takeTap(this, intent)
     }
 
-    companion object { const val OPEN_EXPERT_EXITS = "app.lernet.action.VIEW_EXPERT_EXITS" }
+    companion object {
+        const val OPEN_EXPERT_EXITS = "app.lernet.action.VIEW_EXPERT_EXITS"
+    }
 }

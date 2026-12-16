@@ -4,7 +4,9 @@
     <string name="expert_platform_notification_starting">Включаем Эксперт…</string>
     <string name="expert_platform_simple_conflict">Сетью управляет Эксперт. Сначала останови этот режим.</string>
     <string name="expert_platform_missing_permission">Android не разрешил создать VPN. Подтверди системный запрос.</string>
-    <string name="expert_platform_other_vpn">Другой VPN уже управляет сетью. Отключи его перед запуском Эксперта.</string>
+    <string name="expert_platform_other_vpn">Android видит другой VPN. Проверьте подключения в настройках перед запуском Эксперта.</string>
+    <string name="expert_vpn_unavailable">Пока не удалось проверить, свободен ли VPN. Подключение не изменилось.</string>
+    <string name="expert_vpn_retry">Проверить ещё раз</string>
     <string name="expert_platform_native_missing">Встроенное ядро не поддерживает постоянный туннель Эксперта. Нужна сборка LerNET с поддержкой Эксперта.</string>
     <string name="expert_platform_tunnel_lost">Android остановил VPN Эксперта. Активные правила больше не применяются.</string>
     <string name="expert_platform_package_protection_unavailable">Для защиты и блокировки по приложениям нужен Android 10 или новее. На старой системе приложение нельзя определить достаточно надёжно.</string>

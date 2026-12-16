@@ -6,9 +6,8 @@ data class SampledRate(
 )
 
 /**
- * CommandStatus uplink/downlink stay 0 while the totals move (phone
- * `2e1e0df6073d`: upTotal 3537→8050, printed rate 0 B/s). Derive a rate from
- * the total delta. A frozen total stays 0 — do not invent download progress.
+ * When the native rate is unavailable, derive it from two adjacent counter readings.
+ * A frozen counter contributes no progress.
  */
 class RateSampler {
     private var previousUp: Long = 0L
@@ -30,6 +29,10 @@ class RateSampler {
         downlinkTotal: Long,
         nowMs: Long,
     ): SampledRate {
+        if (uplinkTotal < 0 || downlinkTotal < 0) {
+            reset()
+            return SampledRate(0, 0)
+        }
         val up = direction(reportedUpBps, uplinkTotal, previousUp, nowMs)
         val down = direction(reportedDownBps, downlinkTotal, previousDown, nowMs)
         previousUp = uplinkTotal
@@ -41,13 +44,10 @@ class RateSampler {
 
     private fun direction(reported: Long, total: Long, previous: Long, nowMs: Long): Long {
         if (reported > 0L) return reported
-        if (!primed) return 0L
         val elapsed = nowMs - previousAtMs
-        if (elapsed <= 0L) return 0L
         val delta = total - previous
-        if (delta <= 0L) return 0L
-        val perSecond = delta * MILLIS_PER_SECOND / elapsed
-        return if (perSecond < 1L) 1L else perSecond
+        if (!primed || delta <= 0L || elapsed !in 1L..app.lernet.engine.policy.SessionTrail.MAX_MS) return 0L
+        return (delta.toDouble() * MILLIS_PER_SECOND / elapsed).toLong().coerceAtLeast(1L)
     }
 
     private companion object {

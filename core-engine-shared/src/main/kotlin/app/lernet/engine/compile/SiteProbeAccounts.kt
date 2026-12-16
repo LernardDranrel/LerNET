@@ -36,16 +36,22 @@ internal class SiteProbeAccounts private constructor(
                 (it["tag"] as? JsonPrimitive)?.content
             }
             val selectors = SiteProbeTraffic.tags(occupied).take(targets.size).toList().zip(targets)
-            val logins = selectors.associate { (alias, _) -> alias to
-                generateSequence { LocalProxyAccess.random(access.port) }.first { login -> used.add(login.username) }
+            val logins = selectors.associate { (alias, _) ->
+                alias to
+                    generateSequence { LocalProxyAccess.random(access.port) }.first { login -> used.add(login.username) }
             }
             // A single-target selector keeps the exit's existing transport and labels its connection
             // errors so a manual check cannot be mistaken for an ordinary failed flow.
-            return SiteProbeAccounts(logins, selectors.map { (alias, tag) -> buildJsonObject {
-                put("type", "selector")
-                put("tag", alias)
-                put("outbounds", listOfValue(tag))
-            } })
+            return SiteProbeAccounts(
+                logins,
+                selectors.map { (alias, tag) ->
+                    buildJsonObject {
+                        put("type", "selector")
+                        put("tag", alias)
+                        put("outbounds", listOfValue(tag))
+                    }
+                }
+            )
         }
 
         fun route(tag: String, username: String? = null) = buildJsonObject {
@@ -57,7 +63,8 @@ internal class SiteProbeAccounts private constructor(
         fun isSiteScoped(rule: JsonObject): Boolean {
             if (rule["invert"] != null) return false
             if (rule["inbound"] == appInbound) return true
-            return rule["type"] == JsonPrimitive("logical") && rule["mode"] == JsonPrimitive("and") &&
+            return rule["type"] == JsonPrimitive("logical") &&
+                rule["mode"] == JsonPrimitive("and") &&
                 (rule["rules"] as? JsonArray)?.firstOrNull() == inboundCondition
         }
 
@@ -65,7 +72,8 @@ internal class SiteProbeAccounts private constructor(
         fun fromInstalled(config: String, tags: Set<String>): Map<String, LocalProxyAccess> {
             val root = runCatching { Json.parseToJsonElement(config) as? JsonObject }.getOrNull() ?: return emptyMap()
             val listener = (root["inbounds"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().singleOrNull {
-                it["tag"] == JsonPrimitive(LocalListeners.APP_PROXY_TAG) && it["type"] == JsonPrimitive("mixed") &&
+                it["tag"] == JsonPrimitive(LocalListeners.APP_PROXY_TAG) &&
+                    it["type"] == JsonPrimitive("mixed") &&
                     it["listen"] == JsonPrimitive(LocalProxyAccess.HOST)
             } ?: return emptyMap()
             val port = (listener["listen_port"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 1..65535 } ?: return emptyMap()

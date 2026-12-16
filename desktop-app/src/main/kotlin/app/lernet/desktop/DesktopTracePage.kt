@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.lernet.engine.compile.OutboundPatch
 import app.lernet.ui.controls.TraceSurface
+import app.lernet.ui.controls.TraceWorkspace
 
 internal fun StoredState.traceHost(runningId: String?): String =
     (profiles.firstOrNull { it.id == runningId } ?: profiles.firstOrNull { it.id == selectedProfileId })
@@ -22,12 +23,18 @@ internal fun TraceSnapshot.forHost(host: String): TraceSnapshot =
 
 @Composable
 internal fun DesktopTracePage(
-    target: String, trace: TraceSnapshot, controller: DesktopController, onBack: () -> Unit, onJournal: () -> Unit,
+    target: String,
+    trace: TraceSnapshot,
+    workspace: TraceWorkspace,
+    onTrace: (String) -> Unit,
+    onCancel: () -> Unit,
+    onBack: () -> Unit,
+    onJournal: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.widthIn(max = 826.dp).fillMaxWidth()) {
-            TraceSurface(onBack, onJournal) {
-                HopJourney(trace.forHost(target), target, controller.tracer::cancel) { controller.traceServer(target) }
+            TraceSurface(onBack, onJournal, workspace) {
+                HopJourney(trace.forHost(target), target, onCancel) { onTrace(target) }
             }
         }
     }

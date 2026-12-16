@@ -1,17 +1,30 @@
 package app.lernet.subscription
 
 import android.content.Context
-import app.lernet.config.parse.ImportCoordinator
-import app.lernet.config.parse.ImportResult
-import app.lernet.config.repo.ConfigRepository
-import app.lernet.config.subscription.SubscriptionBook
-import app.lernet.config.subscription.SubscriptionRefresh
-import app.lernet.config.subscription.SubscriptionEntry
-import app.lernet.config.subscription.SubscriptionSchedule
+import app.lernet.LerNetApp
 import app.lernet.config.model.DnsPolicy
+import app.lernet.config.model.FolderRemoval
+import app.lernet.config.net.AppTraffic
+import app.lernet.config.parse.ImportCoordinator
+import app.lernet.config.parse.ImportPlan
+import app.lernet.config.redact.DiagEvent
+import app.lernet.config.redact.DiagKind
+import app.lernet.config.redact.DiagnosticJournal
+import app.lernet.config.repo.ConfigRepository
+import app.lernet.config.subscription.RefreshInProgress
+import app.lernet.config.subscription.SubscribedConfig
+import app.lernet.config.subscription.SubscriptionBook
+import app.lernet.config.subscription.SubscriptionChanged
+import app.lernet.config.subscription.SubscriptionEntry
+import app.lernet.config.subscription.SubscriptionInUse
 import app.lernet.config.subscription.SubscriptionUpdater
+import app.lernet.config.subscription.SubscriptionWatch
+import app.lernet.engine.ConnectionController
+import app.lernet.engine.EngineCleanup
 import app.lernet.engine.redact.LerNetLog
 import app.lernet.settings.SettingsStore
+import app.lernet.ui.home.LibrarySource
+import app.lernet.ui.home.isSessionActive
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -20,13 +33,23 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+internal fun ConnectionController.mountedProfiles(selected: String?): Set<String> {
+    val live = snapshot.value
+    if (!isSessionActive(live.state) && live.cleanup == EngineCleanup.NONE) return emptySet()
+    return buildSet {
+        (live.activeProfileId ?: selected)?.let(::add)
+        boostRuntime?.activity?.value?.services?.values?.mapNotNullTo(this) { it.profileId }
+    }
+}
 
 /**
  * Refreshes subscriptions by button and on their schedule (header Profile-Update-Interval or 12 h, with a random shift).
@@ -39,116 +62,224 @@ class SubscriptionAutoRefresh internal constructor(
     private val repository: ConfigRepository,
     private val settings: SettingsStore,
     bookFile: File,
+    private val writes: Mutex = Mutex(),
+    private val mounted: suspend () -> Set<String> = { emptySet() },
 ) {
     @Inject constructor(
         @ApplicationContext context: Context,
         coordinator: ImportCoordinator,
         repository: ConfigRepository,
         settings: SettingsStore,
-    ) : this(coordinator, repository, settings, File(context.noBackupFilesDir, "subscriptions.json"))
+        controller: ConnectionController,
+    ) : this(
+        coordinator, repository, settings, File(context.noBackupFilesDir, "subscriptions.json"),
+        (context as LerNetApp).libraryWrites, {
+            controller.mountedProfiles(settings.settings.first().activeProfileId) +
+                context.expertCoordinator.activeLibrary?.mountedProfiles.orEmpty()
+        }
+    )
 
     // The address of a subscription is a secret: the book lives outside backups.
     private val book = SubscriptionBook(bookFile.toPath())
     private val updater = SubscriptionUpdater(coordinator, book)
-    private val lock = Mutex()
+    val approval get() = updater.approval
+    val notices get() = book.notices
     private var loop: Job? = null
 
-    fun start(scope: CoroutineScope) {
+    @Synchronized fun start(scope: CoroutineScope, restoringAtLaunch: () -> Boolean = { false }) {
         if (loop != null) return
         loop = scope.launch(Dispatchers.IO) {
-            runCatching { repository.adoptAllSubscriptions() }.onFailure {
+            runCatching { writes.withLock { repository.adoptAllSubscriptions() } }.onFailure {
                 if (it is CancellationException) throw it
-                LerNetLog.w(TAG, "subscription folder adoption failed: ${it.message}")
+                LerNetLog.w(TAG, "subscription folder adoption failed: ${it.javaClass.simpleName}")
             }
-            while (isActive) {
-                runCatching { refreshDue() }.onFailure {
-                    if (it is CancellationException) throw it
-                    LerNetLog.w(TAG, "scheduled refresh failed: ${it.message}")
+            val restoring = runCatching { restoringAtLaunch() }.getOrDefault(true)
+            SubscriptionWatch.run(restoring, {
+                LerNetLog.w(TAG, "scheduled refresh failed: ${it.javaClass.simpleName}")
+            }, ::refreshDue)
+        }
+    }
+
+    suspend fun refreshDue(path: AppTraffic.Binding = AppTraffic.bind()) {
+        val pending = writes.withLock {
+            val urls = repository.subscriptionUrls()
+            book.retain(urls)
+            updater.due(urls)
+        }
+        for (url in pending) {
+            if (!path.current) return
+            refresh(url, scheduled = true, path = path)
+        }
+    }
+
+    /** Fetch outside the shelf lock; compare membership and schedule inside it before any write. */
+    suspend fun refresh(
+        url: String,
+        scheduled: Boolean = false,
+        path: AppTraffic.Binding = AppTraffic.bind(),
+    ): String = withContext(Dispatchers.IO) {
+        try {
+            val attempt = writes.withLock {
+                val existing = repository.subscribedConfigs(url)
+                if (existing.isEmpty()) return@withContext if (scheduled) "" else "Подписка уже удалена."
+                updater.begin(url, existing, scheduled, path)
+            } ?: return@withContext ""
+            attempt.use {
+                if (attempt.blocked.isNotEmpty() && mounted().any { it in attempt.blocked }) return@withContext ""
+                val response = attempt.prepare {
+                    writes.withLock { attempt.canCommit(repository.subscribedConfigs(url)) }
                 }
-                delay(SubscriptionSchedule.TICK_MS)
+                currentCoroutineContext().ensureActive()
+                writes.withLock {
+                    if (!attempt.canCommit(repository.subscribedConfigs(url))) return@withLock ""
+                    when (response) {
+                        is SubscriptionUpdater.Prepared.NeedsReview -> {
+                            runCatching { updater.waitForReview(url, response) }
+                            response.message
+                        }
+                        is SubscriptionUpdater.Prepared.Failed -> {
+                            runCatching { updater.failedToRead(url) }
+                            report(false)
+                            response.message
+                        }
+                        is SubscriptionUpdater.Prepared.Ready -> {
+                            val blocked = response.plan.removes.intersect(mounted())
+                            if (blocked.isNotEmpty()) {
+                                runCatching { updater.deferred(url, blocked) }
+                                return@withLock SubscriptionInUse.DESCRIPTION
+                            }
+                            try {
+                                val installation = applyRefresh(response, attempt.existing, settings.settings.first().defaultDnsPolicy)
+                                report(true, response.plan.adds.size)
+                                installation.notice ?: response.message
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (changed: SubscriptionChanged) {
+                                throw changed
+                            } catch (_: Exception) {
+                                val message = "Не удалось сохранить обновление подписки."
+                                runCatching { updater.failedToSave(url, message) }
+                                report(false)
+                                message
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (changed: SubscriptionChanged) {
+            if (scheduled) "" else changed.message.orEmpty()
+        } catch (again: RefreshInProgress) {
+            again.message.orEmpty()
+        } catch (_: Exception) {
+            "Не удалось проверить подписку. Проверьте расписание и повторите попытку."
+        }
+    }
+
+    private fun report(success: Boolean, count: Int = 0) {
+        val event = DiagnosticJournal.wire(
+            DiagEvent.SUB_REFRESH,
+            DiagKind.EDGE,
+            "outcome" to if (success) "ok" else "fail", "code" to count.toString(),
+        )
+        if (success) LerNetLog.i(TAG, event) else LerNetLog.w(TAG, event)
+    }
+
+    suspend fun download(plan: ImportPlan): ImportPlan = withContext(Dispatchers.IO) {
+        val url = plan.pendingAddress ?: return@withContext plan
+        val (existing, origins) = writes.withLock {
+            repository.subscribedConfigs(url) to book.entry(url)?.origins.orEmpty()
+        }
+        plan.download(coordinator, existing, origins)
+    }
+
+    class Installed(val ids: List<String>, val notice: String? = null)
+
+    /** No second request or re-planning at confirmation. A changed baseline needs another preview. */
+    suspend fun install(review: ImportPlan, policy: DnsPolicy): Installed = withContext(Dispatchers.IO) {
+        val result = requireNotNull(review.ready)
+        val url = requireNotNull(result.drafts.firstOrNull()?.subscriptionUrl?.takeIf(String::isNotBlank))
+        writes.withLock {
+            val existing = repository.subscribedConfigs(url)
+            review.requireCurrent(existing)
+            val plan = review.reviewedChanges
+            if (plan == null) {
+                val ids = repository.importDrafts(result.drafts, policy, adoptUrl = url)
+                val tracked = runCatching { updater.imported(url, result, ids) }.isSuccess
+                Installed(ids, if (tracked) null else TRACKING_FAILED)
+            } else {
+                if (plan.removes.intersect(mounted()).isNotEmpty()) throw SubscriptionInUse()
+                applyRefresh(SubscriptionUpdater.Prepared.Ready(url, plan, result), existing, policy)
             }
         }
     }
 
-    suspend fun refreshDue() {
-        val urls = repository.subscriptionUrls()
-        book.retain(urls)
-        updater.due(urls).forEach { refresh(it) }
-    }
-
-    /** Refresh one subscription now; returns the line to show to the user. */
-    suspend fun refresh(url: String): String = withContext(Dispatchers.IO) {
-        lock.withLock {
-            val active = settings.settings.first().activeProfileId
-            when (val prepared = updater.prepare(url, repository.subscribedConfigs(url))) {
-                is SubscriptionUpdater.Prepared.Failed -> {
-                    LerNetLog.w(TAG, app.lernet.config.redact.DiagnosticJournal.wire(
-                        app.lernet.config.redact.DiagEvent.SUB_REFRESH,
-                        app.lernet.config.redact.DiagKind.EDGE,
-                        "outcome" to "fail",
-                    ))
-                    prepared.message
-                }
-                is SubscriptionUpdater.Prepared.Ready -> try {
-                    val policy = settings.settings.first().defaultDnsPolicy
-                    val added = repository.applySubscriptionPlan(url, prepared.plan, policy)
-                    updater.applied(prepared, added)
-                    if (active != null && repository.getProfile(active) == null) settings.setActiveProfile(null)
-                    LerNetLog.i(TAG, app.lernet.config.redact.DiagnosticJournal.wire(
-                        app.lernet.config.redact.DiagEvent.SUB_REFRESH,
-                        app.lernet.config.redact.DiagKind.EDGE,
-                        "outcome" to "ok",
-                        "code" to added.size.toString(),
-                    ))
-                    prepared.message
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    val message = "Подписку не удалось сохранить: ${error.message ?: error.javaClass.simpleName}"
-                    updater.failedToSave(url, message)
-                    LerNetLog.w(TAG, app.lernet.config.redact.DiagnosticJournal.wire(
-                        app.lernet.config.redact.DiagEvent.SUB_REFRESH,
-                        app.lernet.config.redact.DiagKind.EDGE,
-                        "outcome" to "fail",
-                    ))
-                    message
-                }
-            }
+    /** A settings write cannot turn a committed Room transaction into a failed import. */
+    private suspend fun applyRefresh(
+        ready: SubscriptionUpdater.Prepared.Ready,
+        existing: List<SubscribedConfig>,
+        policy: DnsPolicy,
+    ): Installed {
+        val added = repository.applySubscriptionPlan(ready.url, ready.plan, policy)
+        val tracked = runCatching { updater.applied(ready, added) }.isSuccess
+        val removed = ready.plan.removes.toSet()
+        val ids = existing.map { it.id }.filterNot(removed::contains) + added
+        val selected = withContext(NonCancellable) {
+            runCatching { settings.resolveRemovedProfiles(removed, ids.firstOrNull()) }.isSuccess
         }
+        return Installed(
+            ids,
+            listOfNotNull(
+                TRACKING_FAILED.takeUnless { tracked },
+                "Кассеты сохранены. Выберите источник на пульте.".takeUnless { selected },
+            ).joinToString(" ").ifBlank { null }
+        )
     }
 
     /**
-     * First import creates the subscription folder. Importing the same address again refreshes that folder
-     * instead of dumping another copy into the user's configs.
+     * Both the console and Expert call this with the app's library mutex held. A dated confirmation
+     * is rejected inside the same Room transaction that would erase the folder.
      */
-    suspend fun install(result: ImportResult.Success, policy: DnsPolicy): List<String> = withContext(Dispatchers.IO) {
-        val url = result.drafts.firstOrNull()?.subscriptionUrl?.takeIf(String::isNotBlank) ?: return@withContext emptyList()
-        lock.withLock {
-            val existing = repository.subscribedConfigs(url)
-            val plan = SubscriptionRefresh.planIfPresent(existing, result.drafts, book.entry(url)?.origins.orEmpty())
-            if (plan == null) {
-                val ids = repository.importDrafts(result.drafts, policy)
-                repository.adoptSubscription(url)
-                runCatching { updater.imported(url, result, ids) }
-                    .onFailure { LerNetLog.w(TAG, "subscription book write failed: ${it.message}") }
-                ids
-            } else {
-                val added = repository.applySubscriptionPlan(url, plan, policy)
-                updater.applied(SubscriptionUpdater.Prepared.Ready(url, plan, result), added)
-                val removed = plan.removes.toSet()
-                existing.map { it.id }.filter { it !in removed } + added
-            }
+    internal suspend fun removeLocked(target: FolderRemoval): Removal {
+        if (!target.subscription) return Removal(false, CHANGED)
+        val before = LibrarySource(settings.settings.first())
+        val source = repository.readLibrary().groups.singleOrNull { it.id == target.id }?.subscriptionUrl
+            ?: return Removal(false, CHANGED)
+        if (target.profileIds.intersect(mounted()).isNotEmpty()) return Removal(false, ACTIVE)
+        if (repository.removeFolder(target) == null) return Removal(false, CHANGED)
+        val cleared = runCatching { book.forget(source) }.isSuccess
+        val selected = withContext(NonCancellable) {
+            runCatching {
+                val after = repository.readLibrary().let { before.resolve(it.profiles, it.groups) }
+                if (before != after) settings.reconcileSelection(before.profile, before.folder, after.profile, after.folder)
+            }.isSuccess
         }
+        val notice = when {
+            !cleared -> "Подписка удалена. Очистить её расписание не удалось."
+            !selected -> "Подписка удалена. Выберите источник на пульте."
+            else -> null
+        }
+        return Removal(true, notice)
     }
 
-    /** Drop the book entry after the subscription folder itself was deleted. */
-    fun forget(url: String) {
-        book.forget(url)
-    }
+    class Removal(val removed: Boolean, val message: String?)
 
     fun entry(url: String): SubscriptionEntry? = book.entry(url)
+    suspend fun schedule(url: String, hours: Int?): SubscriptionEntry = writes.withLock {
+        if (url !in repository.subscriptionUrls()) throw SubscriptionChanged()
+        book.schedule(url, hours)
+    }
+
+    suspend fun waitForConnection(url: String, enabled: Boolean): SubscriptionEntry = writes.withLock {
+        if (url !in repository.subscriptionUrls()) throw SubscriptionChanged()
+        book.waitForConnection(url, enabled)
+    }
 
     private companion object {
         const val TAG = "LerNet.Subscription"
+        const val CHANGED = "Состав папки изменился. Откройте её заново и проверьте список."
+        const val ACTIVE = "Подписка используется. Сначала выберите другую кассету или отключите соединение."
+        const val TRACKING_FAILED = "Кассеты сохранены. Расписание сохранить не удалось."
     }
 }

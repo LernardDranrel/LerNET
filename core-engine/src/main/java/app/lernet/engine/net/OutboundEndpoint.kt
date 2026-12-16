@@ -1,6 +1,7 @@
 package app.lernet.engine.net
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -11,8 +12,10 @@ import kotlinx.serialization.json.jsonPrimitive
 enum class ProbeTransport {
     /** TCP connect (vless, vmess, trojan, shadowsocks, …). */
     TCP,
+
     /** QUIC servers (hysteria, hysteria2, tuic): a version-negotiation request must be answered. */
     QUIC,
+
     /** UDP server that stays silent to strangers (obfuscated hysteria2, wireguard): cannot be checked in advance. */
     UNVERIFIABLE,
 }
@@ -34,7 +37,7 @@ data class OutboundEndpoint(
 
         fun fromAssembled(compiledJson: String, proxyTag: String?): OutboundEndpoint? {
             val root = runCatching { json.parseToJsonElement(compiledJson).jsonObject }.getOrNull() ?: return null
-            val outbounds = root["outbounds"] as? kotlinx.serialization.json.JsonArray ?: return null
+            val outbounds = root["outbounds"] as? JsonArray ?: return null
             val objects = outbounds.mapNotNull { it as? JsonObject }
             val tagged = if (!proxyTag.isNullOrBlank()) {
                 objects.firstOrNull { it["tag"]?.jsonPrimitive?.contentOrNull == proxyTag }

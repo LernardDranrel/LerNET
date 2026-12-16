@@ -5,8 +5,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 
 /** Design coordinates are shared with Android's native WindowManager drawable. The edge has no vertical seam. */
@@ -20,7 +24,12 @@ object EdgeGlass {
 @Composable
 fun GlassLens(modifier: Modifier) {
     val rim = remember { PathParser().parsePathString(EdgeGlass.body).toPath() }
-    val body = remember { Path().apply { addPath(rim); close() } }
+    val body = remember {
+        Path().apply {
+            addPath(rim)
+            close()
+        }
+    }
     val glint = remember { PathParser().parsePathString(EdgeGlass.highlight).toPath() }
     val lower = remember { PathParser().parsePathString(EdgeGlass.inner).toPath() }
     Canvas(modifier) {

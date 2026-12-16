@@ -30,8 +30,10 @@ class FolderExitSelectionTest {
         // «Самый быстрый» removed: LOWEST_LATENCY never leaves a healthy exit for speed (same as STABLE).
         val legacyFast = policy.copy(selection = FolderSelection.LOWEST_LATENCY)
         assertEquals(FolderExitDecision.Selected("de"), FolderExitSelection.select(legacyFast, members, samples, 1, "de"))
-        assertEquals(FolderExitDecision.Selected("de"),
-            FolderExitSelection.select(policy.copy(selection = FolderSelection.STABLE), members, samples, 1, "de"))
+        assertEquals(
+            FolderExitDecision.Selected("de"),
+            FolderExitSelection.select(policy.copy(selection = FolderSelection.STABLE), members, samples, 1, "de")
+        )
         assertEquals(FolderExitDecision.Selected("de"), FolderExitSelection.select(policy, members, samples, 1, "de"))
         val failed = samples.map { if (it.profileId == "de") it.copy(httpsLatencyMs = null, failedUntilMs = 100) else it }
         assertEquals(FolderExitDecision.Selected("nl"), FolderExitSelection.select(policy, members, failed, 1, "de", true))
@@ -42,6 +44,30 @@ class FolderExitSelectionTest {
         val samples = listOf(ExitHealthSample("de", 0, 100), ExitHealthSample("nl", 0, 20))
         assertEquals(FolderExitDecision.Selected("nl"), FolderExitSelection.select(order, members, samples, 1))
         assertEquals(FolderExitDecision.Selected("de"), FolderExitSelection.select(order, members, samples, 1, "de"))
+    }
+
+    @Test fun expiredProofOfCurrentExitIsRecheckedBeforeHealthyBackupInEveryMode() {
+        val samples = listOf(ExitHealthSample("de", 1_001, 12), ExitHealthSample("nl", 0, 60))
+        FolderSelection.entries.forEach { strategy ->
+            listOf(true, false).forEach { allow ->
+                val options = policy.copy(selection = strategy, autoSwap = allow, preferredProfileId = "de")
+                assertEquals(
+                    "$strategy • automatic = $allow", FolderExitDecision.CheckRequired(listOf("nl")),
+                    FolderExitSelection.select(options, members, samples, 1_002, "nl"),
+                )
+            }
+        }
+    }
+
+    @Test fun absentCurrentProofAfterHandoverIsNotAFailure() {
+        val samples = listOf(ExitHealthSample("de", 1, 25))
+        FolderSelection.entries.forEach { strategy ->
+            val options = policy.copy(selection = strategy)
+            assertEquals(
+                strategy.name, FolderExitDecision.CheckRequired(listOf("nl")),
+                FolderExitSelection.select(options, members, samples, 1, "nl"),
+            )
+        }
     }
 
     @Test fun `disabled auto swap retries current without using neighbor`() {

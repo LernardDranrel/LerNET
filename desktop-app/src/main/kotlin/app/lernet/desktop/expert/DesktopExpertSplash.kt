@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import app.lernet.desktop.DesktopStore
 import app.lernet.ui.controls.ExpertFrameSpec
 import app.lernet.ui.controls.ExpertFramedBox
+import app.lernet.ui.controls.PauseAnnouncements
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.delay
@@ -46,7 +47,9 @@ internal class DesktopExpertSplashState(val firstEntry: Boolean) {
 internal const val DESKTOP_EXPERT_SPLASH_MS = 1_500L
 
 @Composable
-internal fun rememberDesktopExpertSplash(memory: DesktopExpertSplashMemory = remember { DesktopExpertSplashMemory() }): DesktopExpertSplashState {
+internal fun rememberDesktopExpertSplash(
+    memory: DesktopExpertSplashMemory = remember { DesktopExpertSplashMemory() }
+): DesktopExpertSplashState {
     val state = remember { DesktopExpertSplashState(firstEntry = !memory.seen()) }
     LaunchedEffect(state) {
         if (state.visible) {
@@ -60,6 +63,7 @@ internal fun rememberDesktopExpertSplash(memory: DesktopExpertSplashMemory = rem
 
 @Composable
 internal fun DesktopExpertSplash() {
+    PauseAnnouncements()
     ExpertFramedBox(
         ExpertFrameSpec.Windows,
         Modifier.fillMaxSize().background(ExpertColors.background).semantics { contentDescription = "Заставка Эксперта" },

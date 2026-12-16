@@ -1,15 +1,16 @@
 package app.lernet.vpn
 
-import app.lernet.engine.compile.LocalListeners
 import android.content.Context
 import android.net.VpnService
 import app.lernet.engine.ConnectionController
+import app.lernet.engine.compile.LocalListeners
 import app.lernet.engine.redact.LerNetLog
 import app.lernet.vpn.expert.ExpertServiceRestorer
 import app.lernet.vpn.expert.ExpertVpnSession
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,20 +18,31 @@ import kotlinx.coroutines.launch
 
 object SimpleServiceRestorer {
     @Volatile private var restore: ((Boolean) -> Unit)? = null
+
     @Volatile private var clear: (() -> Unit)? = null
+
     @Volatile private var clearForExpert: (() -> Unit)? = null
     fun register(restore: (Boolean) -> Unit, clear: () -> Unit, clearForExpert: () -> Unit) {
-        this.restore = restore; this.clear = clear; this.clearForExpert = clearForExpert
+        this.restore = restore
+        this.clear = clear
+        this.clearForExpert = clearForExpert
     }
+
     /** [offerIfEmpty]: Android started LerNET as always-on VPN; with nothing saved, offer to connect. */
-    fun restore(offerIfEmpty: Boolean = true) { restore?.invoke(offerIfEmpty) }
-    fun clear() { clear?.invoke() }
-    fun clearForExpert() { clearForExpert?.invoke() }
+    fun restore(offerIfEmpty: Boolean = true) {
+        restore?.invoke(offerIfEmpty)
+    }
+    fun clear() {
+        clear?.invoke()
+    }
+    fun clearForExpert() {
+        clearForExpert?.invoke()
+    }
 }
 
 @Singleton
 class SimpleSessionCoordinator @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val store: SimpleSessionStore,
     private val controller: ConnectionController,
     private val scope: CoroutineScope,
@@ -39,6 +51,9 @@ class SimpleSessionCoordinator @Inject constructor(
     init {
         SimpleServiceRestorer.register(restore = ::restore, clear = { store.write(null) }, clearForExpert = store::clearForExpert)
     }
+
+    /** Application.onCreate precedes the boot receiver and the system VPN service. */
+    internal fun pendingAtLaunch(): Boolean = ExpertServiceRestorer.shouldRestore() || store.hasReceipt()
 
     @Synchronized private fun restore(offerIfEmpty: Boolean) {
         if (restoreJob?.isActive == true) return
@@ -61,7 +76,7 @@ class SimpleSessionCoordinator @Inject constructor(
                     store.read()?.generation == saved.generation && !ExpertServiceRestorer.shouldRestore() && !ExpertVpnSession.isOwned
                 }
             } catch (error: Exception) {
-                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (error is CancellationException) throw error
                 LerNetLog.e("LerNET.Restore", "Simple system restore failed (${error.javaClass.simpleName})")
             }
         }

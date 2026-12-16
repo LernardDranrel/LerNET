@@ -29,11 +29,14 @@ fun RuleNodeRecord.toTransferRule(position: TransferPoint? = null) = TransferRul
     id = this.id, ownerId = this.profileId, parentId = this.parentId,
     enabled = this.enabled, sortIndex = this.sortIndex, action = this.action,
     pipeName = this.pipeName, title = this.title, apps = this.apps,
+    join = if (blocksJson.isBlank()) "AND" else ConditionCodec.decodeStrict(blocksJson).join.name,
     processes = this.processes,
     domains = this.domains, domainSuffixes = this.domainSuffixes,
     ipCidrs = this.ipCidrs, geoip = this.geoip, blocksJson = this.blocksJson,
     position = position,
 )
 
-fun TransferRule.toRuleRecord() = RuleNodeRecord(id, ownerId, parentId, enabled, sortIndex, action.uppercase(),
-    apps, domains, domainSuffixes, ipCidrs, geoip, pipeName, androidConditionsJson(), title, processes)
+fun TransferRule.toRuleRecord() = RuleNodeRecord(
+    id, ownerId, parentId, enabled, sortIndex, action.uppercase(),
+    apps, domains, domainSuffixes, ipCidrs, geoip, pipeName, androidConditionsJson(), title, processes
+)

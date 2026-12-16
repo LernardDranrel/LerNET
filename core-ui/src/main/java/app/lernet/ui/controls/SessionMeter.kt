@@ -5,10 +5,24 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,69 +34,94 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.lernet.engine.policy.SessionTrail
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.text.TrafficUnits
-import kotlinx.coroutines.delay
 import kotlin.math.ln
+import kotlinx.coroutines.delay
 
 internal val sendingInk = Color(0xffffc285)
 internal val receivingInk = Color(0xff90ebce)
 internal fun speed(bps: Long?) = bps?.let(TrafficUnits::rate) ?: "—"
 
 @Composable
-fun sessionMeterSlot(trail: SessionTrail?, exitName: (String) -> String?, openJournal: (() -> Unit)?): (@Composable () -> Unit)? {
+fun sessionMeterSlot(
+    trail: SessionTrail?,
+    openJournal: (() -> Unit)?,
+    openNear: ((Long) -> Unit)? = null
+): (@Composable () -> Unit)? {
     if (trail == null) return null
     // Keep sample changes inside the meter. Only a new or cleared history changes the power bay.
     val sample = trail.latest.collectAsState()
     val present by remember(sample) { derivedStateOf { sample.value != null } }
     if (!present) return null
-    return { SessionMeter(trail, sample.value, exitName, openJournal) }
+    // The meter moves from one bay to another as the available width changes.
+    var open by remember(trail) { mutableStateOf(false) }
+    if (open) SessionHistoryDialog(trail, openJournal, openNear, close = { open = false })
+    return { SessionMeter(trail, sample.value) { open = true } }
 }
 
+/** A missing tick must expire even when all other inputs to the display stay unchanged. */
 @Composable
-private fun SessionMeter(trail: SessionTrail, latest: SessionTrail.Point?, exitName: (String) -> String?, openJournal: (() -> Unit)?) {
-    var open by remember(trail) { mutableStateOf(false) }
-    val point = latest ?: return
+internal fun freshReading(trail: SessionTrail, point: SessionTrail.Point): Boolean {
     var fresh by remember(trail, point) { mutableStateOf(trail.ageMs(point) in 0..SessionTrail.MAX_MS) }
     LaunchedEffect(trail, point) {
         val elapsed = trail.ageMs(point)
-        if (elapsed in 0..SessionTrail.MAX_MS) delay(SessionTrail.MAX_MS - elapsed)
+        if (elapsed in 0..SessionTrail.MAX_MS) delay(SessionTrail.MAX_MS + 1 - elapsed)
         fresh = false
-        if (point.status == VpnStatus.OFF) {
+    }
+    return fresh
+}
+
+@Composable
+private fun SessionMeter(trail: SessionTrail, latest: SessionTrail.Point?, open: () -> Unit) {
+    val point = latest ?: return
+    val fresh = freshReading(trail, point)
+    if (point.status == VpnStatus.OFF) {
+        LaunchedEffect(trail, point) {
             delay((SessionTrail.HISTORY_MS + 1 - trail.ageMs(point)).coerceAtLeast(0))
             trail.snapshot()
         }
     }
     val up = point.upBps.takeIf { fresh }
     val down = point.downBps.takeIf { fresh }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 3.dp).clip(InstrumentShapes.small).phosphorDisplay()
-        .clickable(role = Role.Button, onClickLabel = "Открыть историю связи") { open = true }
-        .testTag("session_meter").heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 5.dp)) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().padding(top = 3.dp).clip(InstrumentShapes.small).phosphorDisplay()
+            .clickable(role = Role.Button, onClickLabel = "Открыть историю связи") { open() }
+            .testTag("session_meter").heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 5.dp)
+    ) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val split = maxWidth < 285.dp * scale
         val narrow = maxWidth < 404.dp * scale
         val rateStyle = if (split) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge
         val history: @Composable () -> Unit = {
-            Text(if (narrow && !split) "История  ›" else "История связи  ›", color = LightGuide.phosphor,
-                fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+            Text(
+                if (narrow && !split) "История  ›" else "История связи  ›", color = LightGuide.phosphor,
+                fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium
+            )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (split) 4.dp else 10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (split) 4.dp else 10.dp)
+            ) {
                 if (point.status != VpnStatus.OFF) {
                     Text("↑ " + speed(up), Modifier.weight(1f), color = sendingInk, style = rateStyle)
-                    Text("↓ " + speed(down), Modifier.weight(1f), color = receivingInk, style = rateStyle,
-                        textAlign = if (split) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start)
-                } else Text("Последний сеанс", Modifier.weight(1f), color = LightGuide.muted, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "↓ " + speed(down), Modifier.weight(1f), color = receivingInk, style = rateStyle,
+                        textAlign = if (split) TextAlign.End else TextAlign.Start
+                    )
+                } else {
+                    Text("Последний сеанс", Modifier.weight(1f), color = LightGuide.muted, style = MaterialTheme.typography.labelMedium)
+                }
                 if (!split) history()
             }
             TrafficConductors(up, down, trail, point)
             if (split) history()
         }
     }
-    if (open) SessionHistoryDialog(trail, exitName, openJournal, close = { open = false })
 }
 
 /** Each positive delta launches one pulse. An idle, reset, expired or unmeasured counter cannot animate. */
@@ -95,7 +134,9 @@ private fun TrafficConductors(up: Long?, down: Long?, trail: SessionTrail, point
         if (!reduced && active > 0L && trail.ageMs(point) in 0L..1_500L) {
             phase.snapTo(0f)
             phase.animateTo(1f, tween((940 - ln(active.toDouble() + 1.0) * 29).toInt().coerceIn(380, 930), easing = LinearEasing))
-        } else phase.snapTo(1f)
+        } else {
+            phase.snapTo(1f)
+        }
     }
     Canvas(Modifier.fillMaxWidth().height(17.dp).testTag("traffic_conductors")) {
         val px = 1.dp.toPx()

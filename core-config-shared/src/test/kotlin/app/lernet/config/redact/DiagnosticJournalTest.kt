@@ -103,7 +103,10 @@ class DiagnosticJournalTest {
         assertThat(empty).contains("outcome=clear")
         assertThat(empty).contains("code=pause_cleared")
         assertThat(empty).doesNotContain("state=")
-        val health = journal.incoming("LERNET_DIAG ev=health_gate kind=edge outcome=attempt code=https_probe_timeout stage=https state=f2", 42)!!
+        val health = journal.incoming(
+            "LERNET_DIAG ev=health_gate kind=edge outcome=attempt code=https_probe_timeout stage=https state=f2",
+            42
+        )!!
         assertThat(health).contains("event=health_gate")
         assertThat(health).contains("outcome=attempt")
         assertThat(health).doesNotContain("outcome=ok")
@@ -190,7 +193,8 @@ class DiagnosticJournalTest {
         repeat(300) { index ->
             journal.admit(DiagLevel.WARN, DiagFact(DiagEvent.NET_WATCH, DiagKind.EDGE, state = "n$index"), index.toLong())
         }
-        assertThat(journal.admit(DiagLevel.WARN, DiagFact(DiagEvent.NET_REASON, DiagKind.EDGE, state = "up"), 400)).contains("event=net_reason")
+        assertThat(journal.admit(DiagLevel.WARN, DiagFact(DiagEvent.NET_REASON, DiagKind.EDGE, state = "up"), 400))
+            .contains("event=net_reason")
     }
 
     @Test fun pauseClearIsReadableAndIdenticalAutomaticLinesCollapse() {
@@ -217,7 +221,8 @@ class DiagnosticJournalTest {
             "LERNET_NETWORK reason=pause_cleared retained_tun=true",
             "LERNET_DIAG ev=net_watch kind=state outcome=hold code=unchanged state=ethernet:14:up",
             "LERNET_DIAG ev=health_gate kind=state outcome=ok stage=https mono=40 domain=probe.example",
-            "LERNET_DIAG ev=health_gate kind=edge outcome=attempt code=https_probe_timeout stage=https state=f2 mono=9000 domain=probe.example",
+            "LERNET_DIAG ev=health_gate kind=edge outcome=attempt code=https_probe_timeout stage=https state=f2 mono=9000 " +
+                "domain=probe.example",
             "LERNET_DIAG ev=health_gate kind=edge outcome=fail code=operation_timeout stage=recover state=f2",
             "LERNET_DIAG ev=process_exit kind=edge outcome=user_stop stage=ui",
             "LERNET_DIAG ev=process_exit kind=edge outcome=cleanup code=ok stage=ui",

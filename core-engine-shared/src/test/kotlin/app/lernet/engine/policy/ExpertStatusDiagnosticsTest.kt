@@ -2,16 +2,21 @@ package app.lernet.engine.policy
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import org.junit.Assert.*
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExpertStatusDiagnosticsTest {
     private fun status(reason: String = "https_probe_certificate_failed", latency: Int = 0) =
-        Json.parseToJsonElement("""{"running":true,"revision":1,"network_epoch":2,
+        Json.parseToJsonElement(
+            """{"running":true,"revision":1,"network_epoch":2,
             "exits":[{"tag":"private-profile","phase":"ready","health":"degraded",
             "reason":"$reason","latency_ms":$latency,"last_check_ms":$latency}],
             "folders":[{"tag":"private-folder","selected_tag":"private-profile"}],
-            "flows":[{"destination":"private.example","password":"secret"}]}""") as JsonObject
+            "flows":[{"destination":"private.example","password":"secret"}]}"""
+        ) as JsonObject
 
     @Test fun `diagnostics include health cause but exclude profile and traffic data`() {
         val result = ExpertStatusDiagnostics().update(status(), true, 0)!!

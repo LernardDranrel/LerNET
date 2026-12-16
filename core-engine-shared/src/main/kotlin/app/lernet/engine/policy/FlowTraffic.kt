@@ -8,7 +8,18 @@ data class FlowCounters(
     val downloadedBytes: Long,
 )
 
-data class FlowTrafficRate(val upload: Long, val download: Long)
+data class FlowTrafficRate(val upload: Long, val download: Long) {
+    companion object {
+        fun total(values: List<FlowTrafficRate>): FlowTrafficRate? {
+            if (values.isEmpty()) return null
+            fun add(before: Long, delta: Long) = before + delta.coerceIn(0L, Long.MAX_VALUE - before)
+            return FlowTrafficRate(
+                values.fold(0L) { total, rate -> add(total, rate.upload) },
+                values.fold(0L) { total, rate -> add(total, rate.download) },
+            )
+        }
+    }
+}
 
 /** UI clocks do not create bandwidth evidence: rates require two confirmed counter snapshots. */
 class FlowTrafficSampler {
@@ -16,21 +27,32 @@ class FlowTrafficSampler {
     private val rates = mutableMapOf<String, FlowTrafficRate>()
 
     fun update(flows: List<FlowCounters>): Map<String, FlowTrafficRate> {
-        val ids = flows.map { it.id }.toSet()
-        previous.keys.retainAll(ids)
-        rates.keys.retainAll(ids)
+        val ids = flows.groupingBy { it.id }.eachCount()
+        previous.keys.retainAll(ids.keys)
+        rates.keys.retainAll(ids.keys)
         flows.forEach { point ->
-            val stamp = point.observedAtMs ?: return@forEach
-            val before = previous[point.id]
-            if (before != null && before.observedAtMs == stamp) return@forEach
-            previous[point.id] = point
-            val elapsed = before?.observedAtMs?.let { stamp - it } ?: 0
-            if (before == null || elapsed <= 0 || before.startedAtMs != point.startedAtMs ||
+            val start = point.startedAtMs
+            val stamp = point.observedAtMs
+            val id = point.id
+            if (stamp == null || start == null || start <= 0 || stamp < start || id.isBlank() || ids[id] != 1 ||
+                point.uploadedBytes < 0 || point.downloadedBytes < 0
+            ) {
+                previous.remove(id)
+                rates.remove(id)
+                return@forEach
+            }
+            val before = previous[id]
+            // A recomposition can reuse an identical snapshot. Equal timestamps with
+            // different counters have no measurable duration and must lose the old rate.
+            if (point == before) return@forEach
+            val elapsed = before?.observedAtMs?.let { stamp - it } ?: 0L
+            if (elapsed < 0) previous.remove(id) else previous[id] = point
+            if (before == null || elapsed !in 1L..SessionTrail.MAX_MS || before.startedAtMs != start ||
                 point.uploadedBytes < before.uploadedBytes || point.downloadedBytes < before.downloadedBytes
             ) {
-                rates.remove(point.id)
+                rates.remove(id)
             } else {
-                rates[point.id] = FlowTrafficRate(
+                rates[id] = FlowTrafficRate(
                     ((point.uploadedBytes - before.uploadedBytes).toDouble() * 1000 / elapsed).toLong(),
                     ((point.downloadedBytes - before.downloadedBytes).toDouble() * 1000 / elapsed).toLong(),
                 )

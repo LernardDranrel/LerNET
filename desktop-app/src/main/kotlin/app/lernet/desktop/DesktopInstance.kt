@@ -1,7 +1,5 @@
 package app.lernet.desktop
 
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
@@ -12,7 +10,10 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 
 /** The OS releases the lock even after a crash. A second launcher only posts a request to show the window. */
 internal class DesktopInstance private constructor(
@@ -63,18 +64,27 @@ internal class DesktopInstance private constructor(
 
     companion object {
         /** Null means the existing owner accepted activation, or an autostart found a running owner. */
-        fun open(root: Path, version: String, background: Boolean = false, previousPid: Long? = null,
-                 allowForeground: (Long) -> Unit = {}): DesktopInstance? {
+        fun open(
+            root: Path,
+            version: String,
+            background: Boolean = false,
+            previousPid: Long? = null,
+            allowForeground: (Long) -> Unit = {}
+        ): DesktopInstance? {
             val key = MessageDigest.getInstance("SHA-256").digest(version.toByteArray(Charsets.UTF_8))
                 .take(16).joinToString("") { "%02x".format(it) }
             val directory = Files.createDirectories(root.resolve(key))
             val channel = FileChannel.open(directory.resolve("instance.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
             var request: Path? = null
             var transferred = false
-            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
             try {
                 while (true) {
-                    val lock = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null }
+                    val lock = try {
+                        channel.tryLock()
+                    } catch (_: OverlappingFileLockException) {
+                        null
+                    }
                     if (lock != null) {
                         val instance = DesktopInstance(directory, channel, lock)
                         transferred = true
@@ -86,7 +96,9 @@ internal class DesktopInstance private constructor(
                         if (request == null && owner != null) {
                             allowForeground(owner)
                             request = Files.createFile(directory.resolve("${UUID.randomUUID()}.open"))
-                        } else if (request != null && !Files.exists(request)) return null
+                        } else if (request != null && !Files.exists(request)) {
+                            return null
+                        }
                     }
                     check(System.nanoTime() < deadline) { "Окно LerNET этой версии не ответило за 30 секунд." }
                     Thread.sleep(35)

@@ -13,7 +13,9 @@ data class ImportedProfileDraft(
     /** Parts of the imported config LerNET does not use, in plain Russian, for the import screen. */
     val unusedParts: List<String> = emptyList(),
     val extensionsJson: String? = null,
-)
+) {
+    override fun toString(): String = "ImportedProfileDraft(source=$source, exits=${outbounds.size})"
+}
 
 /** A line of a subscription or a pasted list that could not be added, with the reason in plain words. */
 data class SkippedLine(val number: Int, val reason: String)

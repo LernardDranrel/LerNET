@@ -48,8 +48,10 @@ class SiteProbeGateTest {
         val guard = requireNotNull(SiteProbeGate.rejectRule(ordinary, finalViaVpn = true))
         val parsed = Json.parseToJsonElement(guard.toString()).jsonObject
         listOf(0, 1, 1024, 1025, 2047, 4094, 4095, 4096).forEach { index ->
-            assertEquals("Rule $index", index < ordinary.size && index % 2 == 1,
-                denied(parsed, PolicySimulationInput(domain = "node-$index.fixture.example")))
+            assertEquals(
+                "Rule $index", index < ordinary.size && index % 2 == 1,
+                denied(parsed, PolicySimulationInput(domain = "node-$index.fixture.example"))
+            )
         }
     }
 
@@ -61,8 +63,10 @@ class SiteProbeGateTest {
             rule("""{"domain":["otherwise.example"],"outbound":"vpn"}"""),
         )
         val guard = requireNotNull(SiteProbeGate.rejectRule(ordinary, finalViaVpn = true))
-        val expected = mapOf("same.example" to false, "allowed.example" to false, "blocked.example" to true,
-            "otherwise.example" to true, "outside.org" to false)
+        val expected = mapOf(
+            "same.example" to false, "allowed.example" to false, "blocked.example" to true,
+            "otherwise.example" to true, "outside.org" to false
+        )
         expected.forEach { (domain, reject) -> assertEquals(domain, reject, denied(guard, PolicySimulationInput(domain = domain))) }
     }
 

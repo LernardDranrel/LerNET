@@ -1,6 +1,7 @@
 package app.lernet.engine.boost
 
 import app.lernet.config.model.BoostService
+import app.lernet.config.model.DisplayNames
 import app.lernet.config.model.FolderBoost
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.engine.policy.HandshakeKey
@@ -14,6 +15,52 @@ import kotlinx.serialization.json.jsonPrimitive
 
 data class BoostMember(val profileId: String, val outbound: NormalizedOutbound)
 
+/** Snapshot of one selected folder. Never persist this check or poll a database on the scheduler. */
+class BoostSource(
+    val folderId: String,
+    private val settings: FolderBoost,
+    members: List<BoostMember>,
+    names: Map<String, String> = emptyMap(),
+) {
+    private val names = DisplayNames.indexed(names.filterValues { it.isNotBlank() })
+    private val exits = members.associate { it.profileId to it.outbound }
+
+    @Volatile private var last: Pair<BoostPlan, String?>? = null
+
+    /** Names are UI-only and bound to the exact outbounds that own these per-launch tags. */
+    fun labelsFor(plan: BoostPlan): Map<String, String> {
+        if (plan.folderId != folderId || names.isEmpty()) return emptyMap()
+        return plan.candidates.mapNotNull { candidate ->
+            names[candidate.profileId]?.takeIf { it.isNotBlank() && candidate.matches(exits[candidate.profileId]) }
+                ?.let { candidate.tag to it }
+        }.toMap()
+    }
+
+    fun pauseReason(plan: BoostPlan): String? {
+        last?.let { if (it.first === plan) return it.second }
+        val reason = when {
+            folderId != plan.folderId || !settings.enabled -> OFF
+            plan.automatic != null && !settings.discoversDomains ->
+                "Автоопределение выключено. Переподключитесь для проверки заданных сервисов."
+            plan.routes.any { installed ->
+                settings.services.none { saved ->
+                    val old = installed.service
+                    saved.id == old.id && saved.probeUrl == old.probeUrl && saved.domains == old.domains
+                }
+            } -> "Список сервисов изменился. Переподключитесь, чтобы применить его."
+            plan.candidates.any { !it.matches(exits[it.profileId]) } -> EXITS_CHANGED
+            else -> null
+        }
+        last = plan to reason
+        return reason
+    }
+
+    companion object {
+        const val OFF = "Папка не выбрана источником или Boost выключен в её настройках."
+        const val EXITS_CHANGED = "Выход изменён или удалён из папки. Проверки остановлены до переподключения с актуальными кассетами."
+    }
+}
+
 /** A folder explicitly selected for this connection, with its currently saved settings. */
 data class BoostRequest(
     val folderId: String,
@@ -22,6 +69,8 @@ data class BoostRequest(
     val primaryId: String,
     val members: List<BoostMember>,
     val automaticRuleDirectory: String? = null,
+    /** Include cassettes with no selected outbound, even though the compiler cannot use those as exits. */
+    val folderMemberIds: Set<String> = emptySet(),
 )
 
 @Serializable
@@ -57,6 +106,7 @@ data class BoostPlan(
     val blockedTag: String,
     val preferSameCountry: Boolean,
     val automatic: BoostAutoPlan? = null,
+    val memberIds: Set<String> = emptySet(),
 ) {
     val primary: BoostCandidate get() = candidates.first()
 
@@ -78,13 +128,32 @@ fun prepareRestoredBoost(compiled: String, plan: BoostPlan?, pause: BoostPause?)
     fun without(key: String, field: String, values: Set<String>) = JsonArray(
         (route[key] as? JsonArray).orEmpty().filterNot { it.jsonObject[field]?.jsonPrimitive?.content in values },
     )
-    val ordinary = JsonObject(root + ("route" to JsonObject(route + mapOf(
-        "rules" to without("rules", "outbound", targets),
-        "rule_set" to without("rule_set", "tag", declarations),
-    ))))
-    return RestoredBoost(ordinary.toString(), null, BoostPause(plan.folderId,
-        "Не удалось открыть хранилище автоматических маршрутов. Используется основной конфиг."))
+    val ordinary = JsonObject(
+        root + (
+            "route" to JsonObject(
+                route + mapOf(
+                    "rules" to without("rules", "outbound", targets),
+                    "rule_set" to without("rule_set", "tag", declarations),
+                )
+            )
+            )
+    )
+    return RestoredBoost(
+        ordinary.toString(), null,
+        BoostPause(
+            plan.folderId,
+            "Не удалось открыть хранилище автоматических маршрутов. Используется основной конфиг."
+        )
+    )
 }
 
-internal fun boostFingerprint(value: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+internal fun boostFingerprint(value: String): String {
+    val hex = "0123456789abcdef"
+    val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    return buildString(bytes.size * 2) {
+        for (byte in bytes) {
+            append(hex[(byte.toInt() ushr 4) and 15])
+            append(hex[byte.toInt() and 15])
+        }
+    }
+}

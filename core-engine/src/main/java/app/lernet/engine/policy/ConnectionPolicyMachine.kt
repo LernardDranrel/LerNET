@@ -22,6 +22,7 @@ data class MachineContext(
     /** How long the handshake budget of this config's server still forbids a new connection ([HandshakeBudget]). */
     val budgetWaitMs: (outboundId: String) -> Long = { 0L },
     val random: Random = Random.Default,
+    val hasTunnelProbe: Boolean = false,
 )
 
 data class MachineState(
@@ -51,7 +52,7 @@ data class MachineState(
  * Connection rules (the same on Windows, see the desktop controller):
  *
  * - Silence, missed DNS and the block detector never restart the core: they only ask the tunnel check
- *   for a look and show «связь глушат» ([LinkHold.JAMMED]). Live connections and the xhttp pool stay.
+ *   for a look. A provisional hold does not override verified replies while a probe is available.
  * - Two failed tunnel checks mean the config is dead. Folder configs that do not rest are checked by a
  *   real request through each of them; only one that answered replaces the running config. Without one
  *   the connection is held and looked at again after a growing pause.
@@ -89,14 +90,16 @@ class ConnectionPolicyMachine {
         PolicyEvent.TunnelVerified -> verified(state, context)
         PolicyEvent.TunnelCheckMissed -> if (state.snapshot.state == ConnectionState.CONNECTED) {
             state.copy(snapshot = state.snapshot.copy(reachability = TunnelReachability.RETRYING)) to emptyList()
-        } else state to emptyList()
+        } else {
+            state to emptyList()
+        }
         is PolicyEvent.EngineFailed -> when (event.cause) {
             is ConnectionCause.TunnelHealthFailed -> onTunnelDead(state, context)
-            is ConnectionCause.BlockingSuspected -> onHint(state)
+            is ConnectionCause.BlockingSuspected -> onHint(state, context)
             else -> onFailure(state, context, event.cause)
         }
         PolicyEvent.WatchdogMiss -> onWatchdog(state, context)
-        PolicyEvent.DnsHealthTimeout -> onHint(state)
+        PolicyEvent.DnsHealthTimeout -> onHint(state, context)
         PolicyEvent.DnsPathOk -> onDnsPathOk(state)
         PolicyEvent.ConnectTimeout -> onConnectTimeout(state, context)
         else -> state to emptyList()
@@ -108,8 +111,11 @@ class ConnectionPolicyMachine {
      */
     private fun onNetworkChanged(state: MachineState): Pair<MachineState, List<PolicyCommand>> {
         if (isTerminal(state)) return state to emptyList()
-        val snapshot = state.snapshot.copy(hold = null, nextCheckAtMs = null, reachability = TunnelReachability.UNCHECKED)
-        return state.copy(snapshot = snapshot, silentRounds = 0, consecutiveFailures = 0) to emptyList()
+        val snapshot = state.snapshot.copy(
+            hold = null, nextCheckAtMs = null, reachability = TunnelReachability.UNCHECKED,
+            dnsOk = false, uplinkBps = 0, downlinkBps = 0
+        )
+        return state.copy(snapshot = snapshot, silentRounds = 0, consecutiveFailures = 0, checking = false) to emptyList()
     }
 
     /** The checked replacement cannot be started: it rests, the session goes back to its config and waits. */
@@ -120,11 +126,12 @@ class ConnectionPolicyMachine {
     ): Pair<MachineState, List<PolicyCommand>> {
         // Only the switch the machine ordered; a start the user asked for meanwhile is not undone.
         if (state.snapshot.state != ConnectionState.CONNECTING) return state to emptyList()
-        state.snapshot.activeOutboundId?.takeIf { it != event.backToOutboundId }?.let { context.penalties.fail(it, context.nowMs()) }
         val back = state.copy(
             snapshot = state.snapshot.copy(activeOutboundId = event.backToOutboundId, banner = null),
             checking = false,
         )
+        if (event.withdrawn) return revisitCurrent(back, context, event.backToOutboundId)
+        state.snapshot.activeOutboundId?.takeIf { it != event.backToOutboundId }?.let { context.penalties.fail(it, context.nowMs()) }
         return recheckLater(
             back,
             context,
@@ -222,15 +229,24 @@ class ConnectionPolicyMachine {
         if (state.snapshot.state != ConnectionState.CONNECTED) state to emptyList() else worked(state, context)
 
     /** Replies came back through the config: it works, whatever was suspected before. */
-    private fun worked(state: MachineState, context: MachineContext, verifiedPath: Boolean = true): Pair<MachineState, List<PolicyCommand>> {
+    private fun worked(
+        state: MachineState,
+        context: MachineContext,
+        verifiedPath: Boolean = true
+    ): Pair<MachineState, List<PolicyCommand>> {
         state.snapshot.activeOutboundId?.let(context.penalties::clear)
         val snapshot = if (state.snapshot.state == ConnectionState.CONNECTED) {
-            state.snapshot.copy(hold = null, nextCheckAtMs = null,
-                reachability = if (verifiedPath) TunnelReachability.VERIFIED else state.snapshot.reachability)
+            state.snapshot.copy(
+                hold = null, nextCheckAtMs = null,
+                reachability = if (verifiedPath) TunnelReachability.VERIFIED else state.snapshot.reachability
+            )
         } else {
             state.snapshot
         }
-        return state.copy(snapshot = snapshot, consecutiveFailures = 0, silentRounds = 0) to emptyList()
+        return state.copy(
+            snapshot = snapshot, consecutiveFailures = 0, silentRounds = 0,
+            checking = state.checking && !verifiedPath
+        ) to emptyList()
     }
 
     private fun onConnectTimeout(
@@ -258,7 +274,7 @@ class ConnectionPolicyMachine {
             ConnectionState.CONNECTING,
             ConnectionState.RECONNECTING,
             -> onFailure(state, context, ConnectionCause.ConnectTimeout(connectSeconds))
-            ConnectionState.CONNECTED -> onHint(state)
+            ConnectionState.CONNECTED -> onHint(state, context)
             ConnectionState.DISCONNECTED,
             ConnectionState.FAILED,
             -> state to emptyList()
@@ -269,9 +285,12 @@ class ConnectionPolicyMachine {
      * Missed DNS, a silent watchdog window or the block detector: proof of nothing. The connection
      * is held as it is and the tunnel check is asked for one look (it keeps its own cooldown).
      */
-    private fun onHint(state: MachineState): Pair<MachineState, List<PolicyCommand>> {
+    private fun onHint(state: MachineState, context: MachineContext): Pair<MachineState, List<PolicyCommand>> {
         if (state.snapshot.state != ConnectionState.CONNECTED) {
             return state to emptyList()
+        }
+        if (context.hasTunnelProbe && state.snapshot.reachability != TunnelReachability.UNCHECKED) {
+            return state to listOf(PolicyCommand.RequestCheck)
         }
         val hold = state.snapshot.hold ?: LinkHold.JAMMED
         return state.copy(snapshot = state.snapshot.copy(hold = hold)) to listOf(PolicyCommand.RequestCheck)
@@ -414,7 +433,8 @@ class ConnectionPolicyMachine {
             outboundId == null -> failNow(state, cause)
             // A core that never came up for a fresh connect gets one retry series, then a clear
             // final error: the user is watching and nothing was protected yet.
-            cause is ConnectionCause.EngineStartFailed && !state.sessionHeld &&
+            cause is ConnectionCause.EngineStartFailed &&
+                !state.sessionHeld &&
                 failures >= context.reconnect.maxAttempts ->
                 failNow(state, ConnectionCause.ReconnectExhausted(failures, cause))
             // Already in a series of rounds without any answer: rare looks, no burst.
@@ -527,6 +547,40 @@ class ConnectionPolicyMachine {
         return next.copy(snapshot = next.snapshot.copy(hold = hold)) to commands
     }
 
+    /** Changing the folder invalidates this sample. It cannot count as a silent round or a failed server. */
+    private fun revisitCurrent(
+        state: MachineState,
+        context: MachineContext,
+        current: String,
+    ): Pair<MachineState, List<PolicyCommand>> {
+        if (state.snapshot.state == ConnectionState.CONNECTED) {
+            val snapshot = state.snapshot.copy(nextCheckAtMs = context.nowMs() + SETTLE_RECHECK_MS)
+            return state.copy(snapshot = snapshot, checking = false) to listOf(PolicyCommand.HoldCheck(SETTLE_RECHECK_MS))
+        }
+        val delay = maxOf(SETTLE_RECHECK_MS, context.budgetWaitMs(current))
+        return retrySame(
+            state, context, current, state.consecutiveFailures.coerceAtLeast(1),
+            state.snapshot.cause ?: ConnectionCause.TunnelHealthFailed("Настройки изменились. Повторим проверку."),
+            delay, PolicyCommand.REASON_RECHECK,
+        )
+    }
+
+    private fun verifiedReplacement(
+        context: MachineContext,
+        current: String,
+        now: Long,
+        event: PolicyEvent.ProbeCompleted,
+    ): String? {
+        val order = freeCandidates(context, current, now)
+        val checked = event.checkedOutboundIds
+        val confirmed = if (checked == null) event.aliveOutboundIds else event.aliveOutboundIds.intersect(checked)
+        val winner = GroupFailoverPolicy.firstAlive(order, confirmed)
+        // Older callers reported only the replies. A complete failure meant all candidates had been tried.
+        val tested = checked ?: if (winner == null) order.toSet() else emptySet()
+        order.filter { it in tested && it !in confirmed }.forEach { context.penalties.fail(it, now) }
+        return winner
+    }
+
     private fun onProbe(
         state: MachineState,
         context: MachineContext,
@@ -536,17 +590,11 @@ class ConnectionPolicyMachine {
             return state to emptyList()
         }
         val current = state.snapshot.activeOutboundId ?: return failNow(state, ConnectionCause.FailoverExhausted("?"))
+        if (event.withdrawn) return revisitCurrent(state, context, current)
         val group = context.group
         val now = context.nowMs()
-        val order = group?.let { GroupFailoverPolicy.candidates(it, current, context.penalties.resting(now)) }.orEmpty()
-        val winner = GroupFailoverPolicy.firstAlive(order, event.aliveOutboundIds)
-        // Every candidate that was really checked and did not answer rests, winner or not.
-        event.checkedOutboundIds.filter { it !in event.aliveOutboundIds && it != current }
-            .forEach { context.penalties.fail(it, now) }
+        val winner = verifiedReplacement(context, current, now, event)
         if (winner == null || group == null) {
-            if (event.checkedOutboundIds.isEmpty()) {
-                order.filter { it !in event.aliveOutboundIds }.forEach { context.penalties.fail(it, now) }
-            }
             val idle = state.copy(checking = false)
             return if (state.snapshot.state == ConnectionState.CONNECTED) {
                 silentRound(idle, context, now)

@@ -48,6 +48,31 @@ class PolicyWorkspaceRepositoryTest {
         }
     }
 
+    @Test fun aReplacedTemplateWithTheSameLabelAndIdCannotAcceptAnOldCommand() = withRepository { repo, store ->
+        repo.open(legacy)
+        val before = repo.createTemplate("Работа")
+        val expected = PolicyTemplateEditor(before.selectedTemplateId, before.templateChoices, before.saved, before.draft)
+        val archived = repo.export()
+        assertFalse("choiceVersion" in archived)
+        val next = PolicyWorkspaceRepository(store)
+        val after = next.open(legacy)
+        assertEquals(before, after)
+        assertNotEquals(before.templateChoices, after.templateChoices)
+        val other = after.otherTemplates.single().id
+        assertThrows(IllegalArgumentException::class.java) { next.deleteTemplate(other, expected) }
+        assertThrows(IllegalArgumentException::class.java) { next.renameTemplate(after.selectedTemplateId, "Новое", expected) }
+        assertThrows(IllegalArgumentException::class.java) { next.selectTemplate(other, expected) }
+        assertThrows(IllegalArgumentException::class.java) { next.createTemplate("Ещё", expected) }
+        val fresh = PolicyTemplateEditor(after.selectedTemplateId, after.templateChoices, after.saved, after.draft)
+        assertThrows(IllegalArgumentException::class.java) { next.createTemplate("Сеть\nдом", fresh) }
+        assertThrows(IllegalArgumentException::class.java) { next.deleteTemplate("absent", fresh) }
+        assertThrows(IllegalArgumentException::class.java) {
+            PolicyWorkspaceRepository(store) { other }.also { it.open(legacy) }.createTemplate("Та же запись")
+        }
+        assertEquals(after, next.snapshot())
+        assertEquals(emptyList<StoredPolicyTemplate>(), next.deleteTemplate(other, fresh).otherTemplates)
+    }
+
     @Test
     fun `old workspace opens in General and switching preserves independent saved policies and drafts`() = withRepository { repo, store ->
         val old = PolicyMigration.migrate(legacy)
@@ -83,13 +108,19 @@ class PolicyWorkspaceRepositoryTest {
         assertEquals("Офис", office.selectedTemplateName)
         assertEquals(blocked.device, office.saved.device)
         assertEquals(office.saved, office.draft)
-        assertEquals(listOf(PolicyTemplateChoice(work.selectedTemplateId, "Офис")), reopened.deleteTemplate(old.selectedTemplateId).templateChoices)
+        assertEquals(
+            listOf(PolicyTemplateChoice(work.selectedTemplateId, "Офис")),
+            reopened.deleteTemplate(old.selectedTemplateId).templateChoices
+        )
     }
 
     @Test
     fun `removed config is blocked in an inactive template too`() = withRepository { repo, _ ->
         val general = repo.open(legacy)
-        val route = general.saved.copy(revision = general.saved.revision + 1, device = general.saved.device.copy(defaultTarget = PolicyTarget.Profile("de")))
+        val route = general.saved.copy(
+            revision = general.saved.revision + 1,
+            device = general.saved.device.copy(defaultTarget = PolicyTarget.Profile("de"))
+        )
         repo.persist(route, route)
         repo.createTemplate("Работа")
         repo.reconcile(legacy.copy(profiles = emptyList()))
@@ -102,7 +133,10 @@ class PolicyWorkspaceRepositoryTest {
     fun `import of named templates keeps separate policies with remapped profile ids`() = withRepository { repo, _ ->
         val general = repo.open(legacy)
         val work = repo.createTemplate("Работа")
-        val route = work.saved.copy(revision = work.saved.revision + 1, device = work.saved.device.copy(defaultTarget = PolicyTarget.Profile("de")))
+        val route = work.saved.copy(
+            revision = work.saved.revision + 1,
+            device = work.saved.device.copy(defaultTarget = PolicyTarget.Profile("de"))
+        )
         repo.persist(route, route)
         val archive = repo.export()
         val copy = repo.previewImported(archive)
@@ -224,6 +258,23 @@ class PolicyWorkspaceRepositoryTest {
     }
 
     @Test
+    fun aRefusalBeforeWritingDoesNotBlockTheNextImportOrRestoreOldLocalData() = withRepository { repository, store ->
+        val original = repository.open(legacy)
+        val plan = repository.previewImported(TransferCodec.encode(legacy))
+        assertThrows(ImportSourceChanged::class.java) {
+            repository.commitImported(plan) { throw ImportSourceChanged() }
+        }
+        assertEquals(null, store.loadPendingImport())
+        assertEquals(original, repository.snapshot())
+        val changed = legacy.copy(profiles = listOf(profile("updated")))
+        assertEquals(changed, repository.open(changed).legacy)
+        val next = repository.previewImported(TransferCodec.encode(legacy))
+        assertEquals("updated", next.after.legacy.profiles.first().id)
+        repository.commitImported(next) {}
+        assertEquals(next.after, store.load())
+    }
+
+    @Test
     fun `interrupted cross store import recovers forward after legacy transaction`() = withRepository { repository, store ->
         repository.open(legacy)
         val plan = repository.previewImported(TransferCodec.encode(legacy))
@@ -238,6 +289,7 @@ class PolicyWorkspaceRepositoryTest {
         val before = repository.open(legacy)
         val plan = repository.previewImported(TransferCodec.encode(legacy))
         assertThrows(IllegalStateException::class.java) { repository.commitImported(plan) { error("atomic transaction failed") } }
+        assertEquals(plan, store.loadPendingImport())
         assertEquals(before, repository.snapshot())
         assertEquals(before, PolicyWorkspaceRepository(store).open(legacy))
         assertEquals(null, store.loadPendingImport())

@@ -1,10 +1,36 @@
 package app.lernet.ui.routes
 
 import app.lernet.config.repo.RuleNodeRecord
+import app.lernet.routing.BoardShift
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class CanvasGraphTest {
+    @Test fun WindowsAndAndroidPinsFollowTheirRuleWhenTheAutomaticLayoutIsRecomputed() {
+        val saved = CanvasPoint.mounted(600f, 794f, 8f, -4f, swapped = true)
+        val key = CanvasIds.pin(CanvasIds.rule("work"))
+        val json = CanvasGraph.encode(mapOf(key to saved))
+        val pin = CanvasGraph.decode(json).getValue(key)
+        assertThat(pin.displacement(36f, 143f)).isEqualTo(BoardShift(8f, -4f))
+        assertThat(CanvasGraph.decode("""{"pin:rule:work":{"x":58,"y":213}}""")[key])
+            .isEqualTo(CanvasPoint(58f, 213f))
+    }
+
+    @Test fun inactiveOrDetachedDestinationsCannotGenerateAPhantomSocket() {
+        val nodes = listOf(
+            rule("ok", pipeName = "real"), rule("legacy", action = "direct", pipeName = "direct"),
+            rule("stale", action = "block", pipeName = "reject"), rule("parent", pipeName = "fork"),
+            rule("kid", parentId = "parent"), rule("loose", parentId = RouteFolders.ORPHAN, pipeName = "old"),
+            rule("nested", parentId = "loose", pipeName = "nested"),
+        )
+        assertThat(CanvasGraph.pipeNames(nodes, listOf("pinned", "real", ""))).containsExactly("real", "pinned").inOrder()
+        for (blocked in listOf("legacy", "stale", "parent")) {
+            val rejected = CanvasGraph.applyLinks(nodes, setOf(CanvasLink(CanvasIds.rule(blocked), CanvasIds.pipe("real"))))
+            assertThat(rejected.rejectedTerminal).isTrue()
+            assertThat(rejected.nodes).isEqualTo(nodes)
+        }
+    }
+
     @Test
     fun manualPinMovesJustOneBlockAcrossDensitiesAndLeavesRulePriorityAlone() {
         val rules = listOf(rule("mail"), rule("other"), rule("child", parentId = "mail", pipeName = "office"))
@@ -12,9 +38,9 @@ class CanvasGraphTest {
         val ordinary = CanvasGraph.layout(rules, listOf("office"), emptyMap())
         val pin = mapOf(CanvasIds.pin(key) to CanvasPoint(145f, -72f))
         val fitted = CanvasGraph.layout(rules, listOf("office"), pin, pixelsPerDp = 2f)
-        assertThat(fitted).isEqualTo(ordinary + (key to CanvasPoint(290f,-144f)))
+        assertThat(fitted).isEqualTo(ordinary + (key to CanvasPoint(290f, -144f)))
         assertThat(CanvasGraph.layout(rules, listOf("office"), CanvasGraph.decode(CanvasGraph.encode(pin)))[key])
-            .isEqualTo(CanvasPoint(145f,-72f))
+            .isEqualTo(CanvasPoint(145f, -72f))
         assertThat(CanvasGraph.links(rules)).contains(CanvasLink(CanvasIds.rule("mail"), key))
     }
 
@@ -203,7 +229,7 @@ class CanvasGraphTest {
         val placed = CanvasGraph.layout(listOf(rule("a")), listOf(""), emptyMap())
         val root = placed.getValue(CanvasIds.ROOT)
         val child = placed.getValue(CanvasIds.rule("a"))
-        assertThat(CanvasGraph.isVertical(placed)).isTrue()
+        assertThat(placed[CanvasIds.AXIS]).isEqualTo(CanvasPoint(1f, 0f))
         assertThat(child.y).isGreaterThan(root.y)
     }
 

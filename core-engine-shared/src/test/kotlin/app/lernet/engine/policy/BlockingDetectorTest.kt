@@ -1,9 +1,9 @@
 package app.lernet.engine.policy
 
-import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class BlockingDetectorTest {
     private fun frozen(id: String, up: Long, down: Long = 16_384) = FlowSample(id, proxied = true, uplink = up, downlink = down)
@@ -14,7 +14,8 @@ class BlockingDetectorTest {
         assertNull(d.onFlows(0, listOf(frozen("a", 900, 5_000), frozen("b", 900, 4_000))))
         assertNull(d.onFlows(1_000, listOf(frozen("a", 1_000), frozen("b", 1_000, 15_800))))
         assertNull(d.onFlows(6_000, listOf(frozen("a", 1_400), frozen("b", 1_400, 15_800))))
-        assertEquals(BlockingSign.FROZEN_AFTER_16KB, d.onFlows(12_000, listOf(frozen("a", 1_800), frozen("b", 1_800, 15_800))))
+        assertNull(d.onFlows(12_000, listOf(frozen("a", 1_800), frozen("b", 1_800, 15_800))))
+        assertEquals(BlockingSign.FROZEN_AFTER_16KB, d.onFlows(16_000, listOf(frozen("a", 1_900), frozen("b", 1_900, 15_800))))
         // Reported once.
         assertNull(d.onFlows(30_000, listOf(frozen("a", 2_000), frozen("b", 2_000, 15_800))))
     }
@@ -26,6 +27,30 @@ class BlockingDetectorTest {
         for (t in 0L..120_000L step 2_000L) {
             assertNull(d.onFlows(t, listOf(frozen("a", 900), frozen("b", 900))))
         }
+    }
+
+    @Test fun anIdleSocketCannotLookBlockedAtTheInstantItIsUsedAgain() {
+        val d = BlockingDetector()
+        fun pair(up: Long) = listOf(frozen("a", up), frozen("b", up))
+        assertNull(d.onFlows(0, pair(500)))
+        assertNull(d.onFlows(600_000, pair(501)))
+        assertNull(d.onFlows(609_999, pair(501)))
+        assertNull(d.onFlows(610_000, pair(0)))
+        assertNull(d.onFlows(610_001, pair(1)))
+        assertNull(d.onFlows(620_000, pair(2)))
+        assertEquals(BlockingSign.FROZEN_AFTER_16KB, d.onFlows(620_001, pair(3)))
+    }
+
+    @Test fun aLongBurstReportsOnceButADistinctSecondIncidentIsStillVisible() {
+        val d = BlockingDetector()
+        val line = "error outbound TLS handshake: connection reset by peer"
+        assertNull(d.onLogLine(1, line))
+        assertNull(d.onLogLine(2, line))
+        assertEquals(BlockingSign.RESET_AFTER_HELLO, d.onLogLine(3, line))
+        repeat(10_000) { assertNull(d.onLogLine(4L + it * 10, line)) }
+        assertNull(d.onLogLine(180_000, line))
+        assertNull(d.onLogLine(180_001, line))
+        assertEquals(BlockingSign.RESET_AFTER_HELLO, d.onLogLine(180_002, line))
     }
 
     @Test
@@ -50,7 +75,8 @@ class BlockingDetectorTest {
     @Test
     fun repeatedHandshakeResetsAreFlagged() {
         val d = BlockingDetector()
-        val line = "ERROR outbound/vless[proxy]: dial: tls handshake: read tcp 10.0.0.2:4431->203.0.113.5:443: read: connection reset by peer"
+        val line =
+            "ERROR outbound/vless[proxy]: dial: tls handshake: read tcp 10.0.0.2:4431->203.0.113.5:443: read: connection reset by peer"
         assertNull(d.onLogLine(0, line))
         assertNull(d.onLogLine(5_000, line))
         assertEquals(BlockingSign.RESET_AFTER_HELLO, d.onLogLine(9_000, line))
@@ -80,13 +106,43 @@ class BlockingDetectorTest {
     fun messagesAreRegionNeutral() {
         BlockingSign.entries.forEach { sign ->
             val text = BlockingDetector.message(sign)
-            assertTrue("Переключаемся на другой конфиг" in text)
+            assertTrue("Проверьте путь через VPN" in text)
+            assertTrue("Переключаемся" !in text)
             listOf("РФ", "Росси", "РКН", "ТСПУ").forEach { assertTrue(it !in text) }
         }
     }
 }
 
 class ProxiedTrafficTest {
+    @Test fun resumingUsesABaselineAndAnotherGenerationOfTheSameSocketStartsAtZero() {
+        val t = ProxiedTraffic()
+        val row = FlowSample("x", true, 80, 90, startedAt = 1234)
+        t.observe(listOf(row))
+        t.interrupt()
+        t.observe(listOf(row.copy(uplink = 1_000, downlink = 9_000)))
+        assertEquals(80L, t.uplink)
+        assertEquals(1L, t.replies)
+        t.observe(listOf(row.copy(startedAt = 7000)))
+        assertEquals(160L, t.uplink)
+        assertEquals(2L, t.replies)
+    }
+
+    @Test fun oversizedSnapshotsCannotReplayTheSameTrafficOrProveRecoveryForever() {
+        val t = ProxiedTraffic()
+        val rows = List(5_000) { FlowSample("id-$it", true, 10, 20) }
+        t.observe(rows)
+        val sent = t.uplink
+        val replies = t.replies
+        assertEquals(1L, replies)
+        repeat(3) { t.observe(rows.asReversed()) }
+        assertEquals(sent, t.uplink)
+        assertEquals(replies, t.replies)
+        val retained = rows.first().copy(uplink = 11, downlink = 21)
+        t.observe(listOf(retained, rows.last()))
+        assertEquals(sent + 1, t.uplink)
+        assertEquals(replies + 1, t.replies)
+    }
+
     @Test
     fun countsOnlyProxiedGrowthAndSurvivesClosedConnections() {
         val t = ProxiedTraffic()

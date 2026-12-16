@@ -1,17 +1,46 @@
 package app.lernet.ui.home
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import app.lernet.R
+import app.lernet.config.model.Group
 import app.lernet.config.model.Profile
 import app.lernet.config.model.ProfileSource
+import app.lernet.review.recordFrame
+import app.lernet.ui.controls.InstrumentSearch
+import app.lernet.ui.controls.instrumentDesk
 import app.lernet.ui.theme.LerNetTheme
-import org.junit.Assert.*
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,47 +56,71 @@ class LibraryShelfLayoutTest {
 
     @Test fun smallLibraryIsSearchableAndKeepsItsGutters() = verifyShelf(1f)
 
-    @Test @Config(qualifiers = "w320dp-h700dp-mdpi")
+    @Test
+    @Config(qualifiers = "w320dp-h700dp-mdpi")
     fun largePrintOnNarrowPhoneKeepsTheQueryAfterRecreation() = verifyShelf(1.5f)
 
     @Test fun expertShelfCanCreateAndImportWithoutMountingAProfile() {
         val called = mutableListOf<String>()
-        val base = DrawerActions({}, { called += "import" }, {}, {}, {}, {}, { called += it }, {}, {},
+        val base = DrawerActions(
+            {}, { called += "import" }, {}, {}, {}, {}, { called += it }, {}, {},
             { called += "inspect-$it" }, {}, {}, { _, _ -> }, {}, { _, _, _ -> }, { _, _ -> }, {},
-            { _, _ -> }, { _, _ -> }, { _, _ -> }, managementOnly = true)
-        val p = Profile(id = "a", name = "Кассета", createdAtEpochMs = 0, updatedAtEpochMs = 0,
+            { _, _ -> }, { _, _ -> }, { _, _ -> }, managementOnly = true
+        )
+        val p = Profile(
+            id = "a", name = "Кассета", createdAtEpochMs = 0, updatedAtEpochMs = 0,
             source = ProfileSource.VLESS, selectedOutboundId = "main", outbounds = emptyList(),
-            subscriptionUrl = null, lastRefreshEpochMs = null)
+            subscriptionUrl = null, lastRefreshEpochMs = null
+        )
         ui.mainClock.autoAdvance = false
         ui.setContent { LerNetTheme { ConfigDrawer(listOf(p), emptyList(), null, emptyMap(), base) } }
         fun settle() = ui.mainClock.advanceTimeBy(400)
         settle()
         fun label(id: Int) = ui.activity.getString(id)
-        fun openMenu() { ui.onNodeWithContentDescription(label(app.lernet.R.string.drawer_create)).performClick(); settle() }
+        fun openMenu() {
+            ui.onNodeWithContentDescription(label(R.string.drawer_create)).performClick()
+            settle()
+        }
         openMenu()
-        ui.onNodeWithText(label(app.lernet.R.string.drawer_new_profile)).performClick()
+        ui.onNodeWithText(label(R.string.drawer_new_profile)).performClick()
         settle()
         openMenu()
-        ui.onNodeWithText(label(app.lernet.R.string.drawer_new_folder)).performClick()
+        ui.onNodeWithText(label(R.string.drawer_new_folder)).performClick()
         settle()
         ui.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement("Студия")
         settle()
-        ui.onNodeWithText(label(app.lernet.R.string.create_group)).performClick()
+        ui.onNodeWithText(label(R.string.create_group)).performClick()
         settle()
         ui.onNodeWithText("Кассета").performClick()
-        ui.runOnIdle { assertEquals(listOf("import","Студия","inspect-a"), called) }
+        ui.runOnIdle { assertEquals(listOf("import", "Студия", "inspect-a"), called) }
     }
 
     @Test fun folderFaceSelectsAndLeadingArrowOnlyExpands() {
         ui.mainClock.autoAdvance = false
         val selected = mutableListOf<String>()
-        val actions = DrawerActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
-            { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, onSelectFolder = { selected += it })
-        val profile = Profile(id = "de", name = "Germany", createdAtEpochMs = 0, updatedAtEpochMs = 0,
+        val actions = DrawerActions(
+            {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
+            { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, onSelectFolder = { selected += it }
+        )
+        val profile = Profile(
+            id = "de", name = "Germany", createdAtEpochMs = 0, updatedAtEpochMs = 0,
             source = ProfileSource.VLESS, selectedOutboundId = "main", outbounds = emptyList(),
-            subscriptionUrl = null, lastRefreshEpochMs = null)
-        ui.setContent { LerNetTheme { ConfigDrawer(listOf(profile), listOf(app.lernet.config.model.Group("work", "Работа",
-            listOf("de"))), null, emptyMap(), actions) } }
+            subscriptionUrl = null, lastRefreshEpochMs = null
+        )
+        ui.setContent {
+            LerNetTheme {
+                ConfigDrawer(
+                    listOf(profile),
+                    listOf(
+                        Group(
+                            "work", "Работа",
+                            listOf("de")
+                        )
+                    ),
+                    null, emptyMap(), actions
+                )
+            }
+        }
         ui.mainClock.advanceTimeBy(500)
         ui.onNodeWithTag("library_folder_work").performClick()
         ui.mainClock.advanceTimeBy(350)
@@ -82,17 +135,75 @@ class LibraryShelfLayoutTest {
         ui.runOnIdle { assertEquals(listOf("work"), selected) }
     }
 
+    @Test fun restoredSearchClearTakesOnePhysicalTapAndDoesNotRefocusTheEditor() {
+        val actions = mutableListOf<String>()
+        val restoration = StateRestorationTester(ui)
+        ui.mainClock.autoAdvance = false
+        restoration.setContent {
+            val text = rememberSaveable { mutableStateOf("") }
+            LerNetTheme {
+                InstrumentSearch(text.value, {
+                    text.value = it
+                    actions.add(it)
+                }, "Поиск")
+            }
+        }
+        ui.mainClock.advanceTimeBy(600)
+        ui.onNode(hasSetTextAction()).performTextReplacement("Nether")
+        ui.mainClock.advanceTimeBy(300)
+        // Restoring disposes and then recreates the composition in separate idle turns.
+        // Keeping the animation clock paused here would coalesce those two operations.
+        ui.mainClock.autoAdvance = true
+        restoration.emulateSavedInstanceStateRestore()
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeBy(400)
+        val field = ui.onNode(hasSetTextAction()).assertTextContains("Nether")
+        val key = ui.onNodeWithContentDescription("Очистить поиск").assertIsDisplayed()
+        field.assertIsNotFocused()
+        key.performTouchInput { click(center) }
+        ui.mainClock.advanceTimeBy(300)
+        ui.waitForIdle()
+        assertEquals(listOf("Nether", ""), actions)
+        field.assertIsNotFocused()
+        key.assertDoesNotExist()
+        ui.onNodeWithText("Nether").assertDoesNotExist()
+    }
+
+    private fun capture(name: String) = ui.runOnIdle {
+        val window = ui.activity.window.decorView
+        val image = Bitmap.createBitmap(window.width, window.height, Bitmap.Config.ARGB_8888)
+        try {
+            window.draw(Canvas(image))
+            val path = File("build/reports/ui/search-restore").apply { mkdirs() }
+            recordFrame(name, window)
+            path.resolve("$name.png").outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally {
+            image.recycle()
+        }
+    }
+
     private fun verifyShelf(scale: Float) {
-        fun profile(id: String, name: String) = Profile(id = id, name = name, createdAtEpochMs = 0, updatedAtEpochMs = 0,
-            source = ProfileSource.VLESS, selectedOutboundId = "main", outbounds = emptyList(), subscriptionUrl = null, lastRefreshEpochMs = null)
+        fun profile(id: String, name: String) = Profile(
+            id = id, name = name, createdAtEpochMs = 0, updatedAtEpochMs = 0,
+            source = ProfileSource.VLESS,
+            selectedOutboundId = "main", outbounds = emptyList(), subscriptionUrl = null, lastRefreshEpochMs = null
+        )
         val configs = listOf(profile("de", "Germany"), profile("nl", "Netherlands"), profile("local", "Личный профиль"))
-        val actions = DrawerActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
-            { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> })
+        val actions = DrawerActions(
+            {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
+            { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }
+        )
         ui.mainClock.autoAdvance = false
         val restoration = StateRestorationTester(ui)
         restoration.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
-                LerNetTheme { ConfigDrawer(configs, emptyList(), "de", mapOf("de" to ProfileProbe(tcpMs = 48, reachable = true)), actions) }
+                LerNetTheme {
+                    Box(Modifier.fillMaxSize().instrumentDesk()) {
+                        ConfigDrawer(configs, emptyList(), "de", mapOf("de" to ProfileProbe(tcpMs = 48, reachable = true)), actions)
+                    }
+                }
             }
         }
         ui.mainClock.advanceTimeBy(600)
@@ -116,12 +227,29 @@ class LibraryShelfLayoutTest {
         input.performTextReplacement("Nether")
         ui.mainClock.advanceTimeBy(300)
         ui.onNodeWithText("Germany").assertDoesNotExist()
+        // Restoring disposes and then recreates the composition in separate idle turns.
+        // Keeping the animation clock paused here would coalesce those two operations.
+        ui.mainClock.autoAdvance = true
         restoration.emulateSavedInstanceStateRestore()
+        ui.waitForIdle()
         ui.mainClock.advanceTimeBy(400)
         ui.onNodeWithText("Netherlands").assertIsDisplayed()
         ui.onNodeWithText("Germany").assertDoesNotExist()
-        ui.onNodeWithContentDescription("Очистить поиск").performClick()
+        val label = (scale * 100).toInt()
+        capture("android-shelf-restored-$label")
+        val clear = ui.onNodeWithContentDescription("Очистить поиск").assertIsDisplayed()
+        if (scale > 1f) {
+            clear.performSemanticsAction(SemanticsActions.OnClick)
+        } else {
+            clear.performClick()
+        }
         ui.mainClock.advanceTimeBy(300)
+        capture("android-shelf-reset-$label")
+        ui.onNodeWithContentDescription("Очистить поиск").assertDoesNotExist()
+        ui.onNodeWithText("Nether").assertDoesNotExist()
+        ui.onNodeWithTag("library_found").assertDoesNotExist()
         ui.onNodeWithText("Germany").assertIsDisplayed()
+        ui.onNodeWithText("Netherlands").assertIsDisplayed()
+        ui.onNodeWithText("Личный профиль").assertIsDisplayed()
     }
 }

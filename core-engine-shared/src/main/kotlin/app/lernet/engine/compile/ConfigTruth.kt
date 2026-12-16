@@ -2,21 +2,27 @@ package app.lernet.engine.compile
 
 import app.lernet.config.model.DnsPolicy
 import app.lernet.config.model.NormalizedOutbound
+import app.lernet.config.model.OutboundTls
+import app.lernet.config.net.LocalProxyAccess
 import app.lernet.config.redact.SecretRedactor
 import app.lernet.engine.RunMode
+import app.lernet.engine.text.EditorWords
 import app.lernet.routing.CompiledRoute
+import app.lernet.routing.RouteAction
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 enum class TruthFieldId {
     SERVER,
     PORT,
+    TRANSPORT,
     SNI,
+    FINGERPRINT,
     REALITY,
     DNS,
     TRANSPORT_MODE,
@@ -25,6 +31,9 @@ enum class TruthFieldId {
     TUN_MTU,
     LOG_LEVEL,
     ROUTE_PREFIX,
+    RUN_MODE,
+    USER_RULES,
+    OTHERWISE,
 }
 
 enum class FieldSource {
@@ -49,7 +58,9 @@ data class FieldView(
     val overridden: Boolean,
     val reason: OverrideReason?,
     val reasonDetail: String?,
-)
+) {
+    override fun toString(): String = "FieldView(id=$id, source=$source)"
+}
 
 data class ConfigPreview(
     val fields: List<FieldView>,
@@ -58,7 +69,14 @@ data class ConfigPreview(
     val fullEngineJson: String = "",
     /** What LerNET changed in the user's config, plain Russian (see [ConfigNotes]). */
     val userChanges: List<String> = emptyList(),
-)
+) {
+    override fun toString(): String = "ConfigPreview(fields=${fields.size}, errors=${errors.size})"
+}
+
+/** Compare two previews under the same generated credentials, never the running proxy's credentials. */
+class ConfigPreviewContext(val ruleSetDirectory: String = "") {
+    internal val proxy by lazy { LocalProxyAccess.random(LocalProxyAccess.USER_PORT) }
+}
 
 object ConfigTruth {
     private val json = Json { ignoreUnknownKeys = true }
@@ -76,7 +94,7 @@ object ConfigTruth {
         dnsJson: String?,
         dnsPolicy: DnsPolicy,
         defaults: EngineDefaults = EngineDefaults(),
-        ruleSetDirectory: String = "",
+        context: ConfigPreviewContext = ConfigPreviewContext(),
     ): ConfigPreview {
         val effectiveLog = if (logLevel == "warn" || logLevel == "error") "info" else logLevel
         val assembled = ConfigAssembler.assemble(
@@ -87,7 +105,8 @@ object ConfigTruth {
             dnsJson = dnsJson,
             dnsPolicy = dnsPolicy,
             defaults = defaults,
-            ruleSetDirectory = ruleSetDirectory,
+            ruleSetDirectory = context.ruleSetDirectory,
+            userProxy = if (mode == RunMode.PROXY) context.proxy else null,
         )
         val input = TruthInput(
             outboundJson = outbound.singBoxJson,
@@ -98,6 +117,7 @@ object ConfigTruth {
             notes = assembled.notes,
             defaults = defaults,
             systemRoutePrefix = assembled.systemRoutePrefix,
+            userRoute = assembled.userRoute,
         )
         return ConfigPreview(
             fields = fields(input),
@@ -113,11 +133,33 @@ object ConfigTruth {
         val config = root(input.assembledJson)
         val tun = (config?.get("inbounds") as? JsonArray)?.filterIsInstance<JsonObject>()?.firstOrNull { text(it, "type") == "tun" }
         val level = text(config?.get("log") as? JsonObject, "level")
-        val assembledOutbound = proxyOutbound(input.assembledJson)
-        return listOf(
+        // The compiler places the primary exit first. Its tag belongs to the profile, it need not be "proxy".
+        val assembledOutbound = (config?.get("outbounds") as? JsonArray)?.firstOrNull() as? JsonObject
+        val effectiveTls = assembledOutbound?.get("tls") as? JsonObject
+        val effectiveFingerprint = when {
+            !OutboundTls.enabled(effectiveTls) -> ""
+            OutboundTls.disabledUtls(effectiveTls) -> EditorWords.WITHOUT_UTLS
+            else -> text(effectiveTls?.get("utls") as? JsonObject, "fingerprint")
+        }
+        val profileFingerprint = if (owned.utlsDisabled) EditorWords.WITHOUT_UTLS else owned.fingerprint
+        val transport = assembledOutbound?.get("transport") as? JsonObject
+        return listOfNotNull(
+            input.userRoute?.let { systemPlain(TruthFieldId.RUN_MODE, if (it.mode == RunMode.FULL_VPN) "VPN" else "Прокси") },
+            input.userRoute?.let { systemPlain(TruthFieldId.USER_RULES, it.conditionalRules.toString()) },
+            input.userRoute?.let { systemPlain(TruthFieldId.OTHERWISE, it.otherwise.reading()) },
             textField(TruthFieldId.SERVER, owned.server, text(assembledOutbound, "server")),
             textField(TruthFieldId.PORT, owned.port, text(assembledOutbound, "server_port")),
-            textField(TruthFieldId.SNI, owned.sni, sniOf(assembledOutbound)),
+            if (owned.hasTransport) textField(TruthFieldId.TRANSPORT, owned.transportType, text(transport, "type")) else null,
+            if (owned.hasTls) textField(TruthFieldId.SNI, owned.sni, text(effectiveTls, "server_name")) else null,
+            if (owned.supportsFingerprint) {
+                FieldView(
+                    TruthFieldId.FINGERPRINT, profileFingerprint, null, effectiveFingerprint,
+                    if (profileFingerprint == effectiveFingerprint) FieldSource.PROFILE else FieldSource.SYSTEM,
+                    profileFingerprint.isNotBlank() && profileFingerprint != effectiveFingerprint, null, null,
+                )
+            } else {
+                null
+            },
             realityField(owned),
             dnsField(input),
             modeField(owned, assembledOutbound),
@@ -125,16 +167,21 @@ object ConfigTruth {
             systemPlain(TruthFieldId.TUN_STACK, text(tun, "stack")),
             FieldView(TruthFieldId.TUN_MTU, "", input.defaults.tunMtu.toString(), text(tun, "mtu"), FieldSource.GLOBAL, false, null, null),
             logField(input.logLevel, level),
-            systemPlain(TruthFieldId.ROUTE_PREFIX, input.systemRoutePrefix.joinToString("\n") { rule ->
-                rule.entries.joinToString(" · ") { (key, value) ->
-                    val printed = when (value) {
-                        is JsonArray -> value.joinToString(", ") { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull ?: it.toString() }
-                        is kotlinx.serialization.json.JsonPrimitive -> value.contentOrNull.orEmpty()
-                        else -> value.toString()
+            systemPlain(
+                TruthFieldId.ROUTE_PREFIX,
+                input.systemRoutePrefix.joinToString("\n") { rule ->
+                    rule.entries.joinToString(" · ") { (key, value) ->
+                        val printed = when (value) {
+                            is JsonArray -> value.joinToString(", ") {
+                                (it as? JsonPrimitive)?.contentOrNull ?: it.toString()
+                            }
+                            is JsonPrimitive -> value.contentOrNull.orEmpty()
+                            else -> value.toString()
+                        }
+                        "$key $printed"
                     }
-                    "$key $printed"
                 }
-            }),
+            ),
         )
     }
 
@@ -157,8 +204,8 @@ object ConfigTruth {
             else -> null
         }
         val detail = when (reason) {
-            OverrideReason.DNS_DROPPED_PROXIED -> dropped
-            OverrideReason.DNS_DROPPED_DIRECT_DETOUR -> directDetour
+            OverrideReason.DNS_DROPPED_PROXIED -> dropped?.let { "dns dropped proxied resolver" }
+            OverrideReason.DNS_DROPPED_DIRECT_DETOUR -> directDetour?.let { "dns dropped detour=direct" }
             OverrideReason.XMUX_STAMPED,
             OverrideReason.LOG_RAISED,
             null,
@@ -246,6 +293,12 @@ object ConfigTruth {
         )
     }
 
+    private fun RouteAction.reading() = when (this) {
+        RouteAction.PROXY -> "Через выход"
+        RouteAction.DIRECT -> "Напрямую"
+        RouteAction.BLOCK -> "Блокировка"
+    }
+
     private fun systemPlain(id: TruthFieldId, effective: String): FieldView =
         FieldView(
             id = id,
@@ -305,21 +358,11 @@ object ConfigTruth {
             if (tag.isNotBlank()) append(' ').append(tag)
             if (host.isNotBlank()) append(' ').append(host)
             text(server, "server_port").takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
-            if (detour.isNotBlank()) append(" detour=").append(detour)
+            if (detour.isNotBlank()) append(if (detour == "direct") " detour=direct" else " · через выход")
         }
     }
 
     private fun assembledDns(raw: String): JsonObject? = root(raw)?.get("dns") as? JsonObject
-
-    private fun proxyOutbound(raw: String): JsonObject? {
-        val servers = root(raw)?.get("outbounds") as? JsonArray ?: return null
-        return servers.mapNotNull { it as? JsonObject }.firstOrNull { text(it, "tag") == "proxy" }
-    }
-
-    private fun sniOf(outbound: JsonObject?): String {
-        val tls = outbound?.get("tls") as? JsonObject ?: return ""
-        return text(tls, "server_name")
-    }
 
     private fun root(raw: String): JsonObject? {
         if (raw.isBlank()) return null
@@ -327,7 +370,7 @@ object ConfigTruth {
     }
 
     private fun text(obj: JsonObject?, key: String): String =
-        obj?.get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
+        (obj?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
 }
 
 data class TruthInput(
@@ -339,4 +382,7 @@ data class TruthInput(
     val notes: List<String>,
     val defaults: EngineDefaults = EngineDefaults(),
     val systemRoutePrefix: List<JsonObject> = emptyList(),
-)
+    val userRoute: AssemblyRoute? = null,
+) {
+    override fun toString(): String = "TruthInput(…)"
+}

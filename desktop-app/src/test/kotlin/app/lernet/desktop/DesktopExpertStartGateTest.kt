@@ -97,6 +97,24 @@ class DesktopExpertStartGateTest {
         assertThat(started).isFalse()
     }
 
+    @Test fun noLaunchOrLateReceiptCanOutrunAnAdmittedStop() {
+        val gate = DesktopExpertStartGate(Mutex())
+        val current = requireNotNull(gate.requestIfCurrent(gate.snapshot()))
+        var writes = 0
+        gate.whileAdmitted { writes++ }
+        val ticket = requireNotNull(gate.beginStop())
+        assertThat(gate.isCurrent(current)).isFalse()
+        assertThat(gate.beginStop()).isNull()
+        gate.finishStop(current)
+        assertThat(gate.requestIfCurrent(gate.snapshot())).isNull()
+        gate.whileAdmitted { writes++ }
+        assertThat(writes).isEqualTo(1)
+        gate.finishStop(ticket)
+        assertThat(gate.requestIfCurrent(gate.snapshot())).isNotNull()
+        gate.whileAdmitted { writes++ }
+        assertThat(writes).isEqualTo(2)
+    }
+
     @Test
     fun failedShutdownStillCancelsCoordinatorScopeAndWaitingJobs(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob())

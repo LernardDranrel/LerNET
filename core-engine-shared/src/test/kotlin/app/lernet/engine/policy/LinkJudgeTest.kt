@@ -5,7 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinkJudgeTest {
-    private fun decide(up: Boolean = true, failure: LinkFailure = LinkFailure.TUNNEL_DEAD, n: Int = 1, since: Long = 60_000, alt: Boolean = true) =
+    private fun decide(
+        up: Boolean = true,
+        failure: LinkFailure = LinkFailure.TUNNEL_DEAD,
+        n: Int = 1,
+        since: Long = 60_000,
+        alt: Boolean = true
+    ) =
         LinkJudge.decide(up, failure, n, since, alt)
 
     @Test fun noNetworkAlwaysWaits() {

@@ -25,14 +25,18 @@ class TunnelProbeSchedule(
     private val minUnansweredUpBytes: Long = MIN_UNANSWERED_UP_BYTES,
     private val failuresToFail: Int = 2,
 ) {
-    enum class Verdict { HEALTHY, CONFIRM, FAILED }
+    enum class Verdict { HEALTHY, TRAFFIC, CONFIRM, FAILED }
 
-    enum class Reason { START, NETWORK, SILENCE, CONFIRM, HINT, HOLD }
+    enum class Reason { START, NETWORK, SILENCE, CONFIRM, HINT, HOLD, USER }
 
     private var nextAt: Long? = null
     private var nextReason: Reason? = null
     private var cooldownUntil = 0L
+    private var budgetUntil = 0L
     private var inFlight = false
+    private var replyDuringCheckAt: Long? = null
+    private var silenceInterrupted = false
+    private var joinedConfirmation = false
     private var failures = 0
 
     private var trafficSeen = false
@@ -49,6 +53,9 @@ class TunnelProbeSchedule(
         inFlight = false
         cooldownUntil = 0L
         trafficSeen = false
+        joinedConfirmation = false
+        nextAt = null
+        budgetUntil = 0L
         plan(nowMs + firstMs(), Reason.START)
     }
 
@@ -57,15 +64,30 @@ class TunnelProbeSchedule(
         trafficSeen = false
         inFlight = false
         failures = 0
+        joinedConfirmation = false
         nextAt = null
         cooldownUntil = 0L
+        budgetUntil = 0L
         plan(nowMs + firstMs(), Reason.NETWORK)
     }
 
     /** Something looked wrong (DNS, watchdog, block detector): one check soon, unless one just passed. */
     fun onHint(nowMs: Long) {
-        if (inFlight || nowMs < cooldownUntil) return
+        if (inFlight || nowMs < cooldownUntil || nextReason == Reason.CONFIRM && nextAt != null) return
         plan(nowMs, Reason.HINT)
+        // If a reply withdraws a deferred silence check, an independent signal must still be serviced.
+        if (nextReason == Reason.SILENCE) nextReason = Reason.HINT
+    }
+
+    /** A deliberate press may end an idle hold, but never compress the confirmation interval. */
+    fun onRequest(nowMs: Long) {
+        if (inFlight) return
+        if (nextReason == Reason.CONFIRM && nextAt != null) {
+            joinedConfirmation = true
+            return
+        }
+        plan(nowMs, Reason.USER)
+        if (nextReason == Reason.SILENCE || nextReason == Reason.HOLD) nextReason = Reason.USER
     }
 
     /**
@@ -74,18 +96,38 @@ class TunnelProbeSchedule(
      */
     fun planHold(nowMs: Long, delayMs: Long) {
         failures = 0
+        joinedConfirmation = false
         cooldownUntil = nowMs + delayMs
         nextAt = nowMs + delayMs
         nextReason = Reason.HOLD
     }
 
-    /** A due check could not run now (handshake budget): run it at [atMs] for the same reason. */
+    /** A budget pause or an interrupted probe produces no health sample. Keep the original request. */
     fun defer(reason: Reason, atMs: Long) {
+        val answeredAt = replyDuringCheckAt.takeIf { inFlight }
+        val dropSilence = inFlight && silenceInterrupted
         inFlight = false
+        budgetUntil = maxOf(budgetUntil, atMs)
         val current = nextAt
-        if (current == null || atMs < current) {
-            nextAt = atMs
-            nextReason = reason
+        if (current == null || atMs < current) nextReason = reason
+        nextAt = budgetUntil
+        // A reply may have arrived after takeDue removed the reason and before the retry was booked.
+        if (dropSilence) withdrawSilence()
+        if (answeredAt != null) onPrimaryReply(answeredAt)
+    }
+
+    /** Lost telemetry interrupts a continuous wait, without cancelling a start, confirmation or request. */
+    fun onFeedInterrupted() {
+        trafficSeen = false
+        waitingSince = null
+        withdrawSilence()
+    }
+
+    private fun withdrawSilence() {
+        if (inFlight) silenceInterrupted = true
+        if (nextReason == Reason.SILENCE) {
+            nextAt = null
+            nextReason = null
         }
     }
 
@@ -102,10 +144,7 @@ class TunnelProbeSchedule(
             waitingSince = null
             upAtLastReply = uplinkTotal
             // A budget-deferred silence check has lost its premise. Other reasons still stand.
-            if (nextReason == Reason.SILENCE && nextAt != null) {
-                nextAt = null
-                nextReason = null
-            }
+            withdrawSilence()
             return
         }
         val unanswered = uplinkTotal - upAtLastReply
@@ -117,6 +156,27 @@ class TunnelProbeSchedule(
         }
     }
 
+    /**
+     * A real user reply through the primary exit breaks a run of failed checks.
+     * Direct traffic, the probe's own handshake and replies from a reserve must never call this.
+     * A user who joined a pending confirmation still gets the requested measurement.
+     */
+    fun onPrimaryReply(nowMs: Long) {
+        if (inFlight) replyDuringCheckAt = nowMs
+        withdrawSilence()
+        failures = 0
+        if (nextReason == Reason.CONFIRM || nextReason == Reason.HOLD) {
+            if (joinedConfirmation) {
+                nextReason = Reason.USER
+            } else {
+                nextReason = null
+                nextAt = null
+            }
+            joinedConfirmation = false
+            cooldownUntil = nowMs + cooldownMs()
+        }
+    }
+
     /** Returns the reason when a check is due now; the caller then runs exactly one check. */
     fun takeDue(nowMs: Long): Reason? {
         val at = nextAt ?: return null
@@ -125,17 +185,22 @@ class TunnelProbeSchedule(
         nextAt = null
         nextReason = null
         inFlight = true
+        replyDuringCheckAt = null
+        silenceInterrupted = false
+        // A pending confirmation can still be deferred before it produces an actual result.
         return reason
     }
 
     fun onResult(nowMs: Long, ok: Boolean): Verdict {
+        val passive = inFlight && replyDuringCheckAt != null
+        joinedConfirmation = false
         inFlight = false
-        if (ok) {
+        if (ok || passive) {
             failures = 0
             cooldownUntil = nowMs + cooldownMs()
             // Fresh baseline: the check's own reply must not mask later silence.
             trafficSeen = false
-            return Verdict.HEALTHY
+            return if (ok) Verdict.HEALTHY else Verdict.TRAFFIC
         }
         failures++
         if (failures >= failuresToFail) {
@@ -148,12 +213,16 @@ class TunnelProbeSchedule(
         return Verdict.CONFIRM
     }
 
+    /** No new handshake sooner than a confirmation, even when the previous task was interrupted. */
+    fun interruptedPauseMs(): Long = confirmMs()
+
     fun nextCheckAt(): Long? = nextAt
 
     private fun plan(atMs: Long, reason: Reason) {
         val current = nextAt
-        if (current == null || atMs < current) {
-            nextAt = atMs
+        val earliest = maxOf(atMs, budgetUntil)
+        if (current == null || earliest < current) {
+            nextAt = earliest
             nextReason = reason
         }
     }

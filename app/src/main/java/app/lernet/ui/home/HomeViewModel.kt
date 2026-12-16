@@ -4,69 +4,101 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import java.util.concurrent.atomic.AtomicLong
 import app.lernet.LerNetApp
+import app.lernet.LibraryIssue
+import app.lernet.LibraryMonitor
 import app.lernet.R
+import app.lernet.config.db.LerNetDatabase
+import app.lernet.config.model.FolderConnection
+import app.lernet.config.model.FolderRemoval
 import app.lernet.config.model.Group
 import app.lernet.config.model.GroupLayout
+import app.lernet.config.model.LibraryLabels
 import app.lernet.config.model.Profile
+import app.lernet.config.net.AppTraffic
+import app.lernet.config.net.LocalProxyAccess
+import app.lernet.config.redact.DiagEvent
+import app.lernet.config.redact.DiagKind
+import app.lernet.config.redact.DiagnosticJournal
 import app.lernet.config.repo.ConfigRepository
-import app.lernet.config.subscription.SubscriptionFolders
-import app.lernet.subscription.SubscriptionAutoRefresh
-import app.lernet.config.repo.DeletedProfile
+import app.lernet.config.repo.EditorConflictException
+import app.lernet.config.repo.LibrarySnapshot
+import app.lernet.config.repo.ProfileRemoval
+import app.lernet.config.repo.RouteOwners
+import app.lernet.config.repo.RuleNodeRecord
+import app.lernet.config.transfer.ArchiveOptions
+import app.lernet.engine.AppliedRoutes
 import app.lernet.engine.ConnectionController
-import app.lernet.ui.expert.ExpertCoordinator
-import app.lernet.config.policy.PolicyWorkspace
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
+import app.lernet.engine.EngineCleanup
+import app.lernet.engine.FailoverBanner
 import app.lernet.engine.RunMode
-import app.lernet.engine.policy.VpnAction
-import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.SimpleModeOrigin
+import app.lernet.engine.applyFolderSelection
+import app.lernet.engine.compile.LocalListeners
+import app.lernet.engine.log.CrashTrail
+import app.lernet.engine.net.OutboundEndpoint
+import app.lernet.engine.net.ProbeTransport
+import app.lernet.engine.net.TunnelFirstBackupProbe
+import app.lernet.engine.pathOrigin
+import app.lernet.engine.policy.BackupRotation
+import app.lernet.engine.policy.HandshakeKey
+import app.lernet.engine.policy.LinkCheck
 import app.lernet.engine.policy.QuickAttempt
+import app.lernet.engine.policy.QuickModeGate
 import app.lernet.engine.policy.QuickResult
 import app.lernet.engine.policy.QuickSwitch
-import kotlinx.coroutines.selects.select
-import app.lernet.vpn.expert.ExpertVpnSession
-import app.lernet.engine.log.CrashTrail
-import app.lernet.engine.log.JournalCeiling
-import app.lernet.engine.net.OutboundEndpoint
-import app.lernet.engine.policy.ManualFailoverGroup
+import app.lernet.engine.policy.SessionSource
+import app.lernet.engine.policy.VpnAction
+import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.redact.LerNetLog
+import app.lernet.engine.text.UserText
 import app.lernet.settings.AppSettings
 import app.lernet.settings.SettingsStore
-import app.lernet.vpn.AndroidProtectedDialer
+import app.lernet.subscription.SubscriptionAutoRefresh
+import app.lernet.subscription.mountedProfiles
+import app.lernet.ui.expert.ExpertCoordinator
+import app.lernet.ui.expert.ExpertExportOffer
+import app.lernet.ui.importcfg.ArchiveStage
+import app.lernet.ui.importcfg.importInto
+import app.lernet.ui.importcfg.readLocalArchive
+import app.lernet.ui.isPickedDocument
+import app.lernet.ui.routes.androidInactiveRuleIds
 import app.lernet.vpn.AlwaysOnOffer
-import app.lernet.config.net.LocalProxyAccess
-import app.lernet.engine.compile.LocalListeners
+import app.lernet.vpn.AndroidProtectedDialer
 import app.lernet.vpn.expert.AndroidVpnLockdown
+import app.lernet.vpn.expert.ExpertVpnSession
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.SerializationException
 
 data class HomeUiState(
     val snapshot: ConnectionSnapshot = ConnectionSnapshot.idle(),
@@ -76,21 +108,28 @@ data class HomeUiState(
     val activeProfile: Profile? = null,
     val engineAvailable: Boolean = false,
     val loading: Boolean = true,
-    val pendingSwitch: Profile? = null,
-    val pendingFolder: Group? = null,
-    val pendingMode: RunMode? = null,
+    val libraryIssue: LibraryIssue? = null,
+    val review: HomeReview? = null,
     val offerLastLogs: Boolean = false,
     val probes: Map<String, ProfileProbe> = emptyMap(),
     val showLockdownHint: Boolean = false,
+    val reportedLockdown: AndroidVpnLockdown = AndroidVpnLockdown.UNKNOWN,
     /** Notifications are off: the user would not see that VPN stopped or asks for attention. */
     val showNotificationHint: Boolean = false,
     /** Proxy mode: address, login and password the user needs in other apps. */
     val proxyAccess: LocalProxyAccess? = null,
     /** Rules of the active profile that are skipped on Android, with the condition that cannot work here. */
     val skippedRules: List<String> = emptyList(),
+    val personalRules: Map<String, List<RuleNodeRecord>> = emptyMap(),
+    private val routeInventory: List<RuleNodeRecord> = emptyList(),
+    /** Captured only for a new, explicit diagnostic connection. */
+    val intentEpoch: Long = 0L,
 ) {
+    internal val inventory get() = LibrarySnapshot(profiles, groups, routeInventory)
+    override fun toString(): String = "HomeUiState(loading=$loading, profiles=${profiles.size})"
+
     val currentSourceName: String? get() = groups.firstOrNull { it.id == settings.selectedFolderId }?.name ?: activeProfile?.name
-    val nextSourceName: String? get() = pendingFolder?.name ?: pendingSwitch?.name
+    val nextSourceName: String? get() = review?.target?.let { it.folder?.name ?: it.profile.name }
     val effectiveMode: RunMode get() = RunMode.resolve(activeProfile?.modeOverride, settings.mode)
 }
 
@@ -107,33 +146,70 @@ data class ProfileProbe(
     /** The check waits for the handshake budget; time left, shown instead of a silent spinner. */
     val budgetWaitMs: Long? = null,
     val measuredAt: Long? = null,
+    val diagnostic: Boolean = false,
+    val interrupted: Boolean = false,
+    val httpStatus: Int? = null,
+    /** A manual reading is usable on its own native launch only, even when timestamps tie. */
+    val liveGeneration: Long? = null,
 )
 
+/** Reuse the controller's single startup measurement and keep newer explicit checks visible. */
+internal fun Map<String, ProfileProbe>.withLiveReading(snapshot: ConnectionSnapshot): Map<String, ProfileProbe> {
+    val id = snapshot.activeProfileId ?: return this
+    if (snapshot.state != ConnectionState.CONNECTED) return this
+    val current = get(id)?.takeIf { it.liveGeneration == snapshot.counterGeneration }
+    if (current?.running == true) return this
+    val latest = snapshot.tunnelMeasuredAt
+    if (current?.diagnostic != true &&
+        current?.measuredAt != null &&
+        current.measuredAt >= (snapshot.runningSinceEpochMs ?: 0L) &&
+        current.measuredAt >= (latest ?: 0L)
+    ) {
+        return this
+    }
+    if (latest == null) return if (current?.interrupted == true) this else this - id
+    return this + (
+        id to ProfileProbe(
+            tcpMs = snapshot.serverTcpMs, reachable = snapshot.serverTcpMs?.let { true },
+            tunnelMs = snapshot.tunnelLatencyMs, tunnelChecked = true, measuredAt = latest, httpStatus = snapshot.tunnelHttpStatus,
+            liveGeneration = snapshot.counterGeneration,
+        )
+        )
+}
+
 sealed class HomeIntent {
+    // Input may contain a private link, a document URI or a complete configuration.
+    final override fun toString(): String = "HomeIntent(${javaClass.simpleName})"
+
     data object ToggleConnect : HomeIntent()
     data object Disconnect : HomeIntent()
+    data class StopSession(val origin: SimpleModeOrigin) : HomeIntent()
 
-    data class SetMode(val mode: RunMode) : HomeIntent()
+    data object RequestModeApply : HomeIntent()
 
     data class SelectProfile(val id: String) : HomeIntent()
     data class SelectFolder(val id: String) : HomeIntent()
-    data class SetFolderConnection(val id: String, val autoSwap: Boolean, val policy: app.lernet.config.model.FolderConnection) : HomeIntent()
+    class ChooseBoostFolder(
+        val shown: HomeUiState,
+        val id: String,
+        val autoSwap: Boolean,
+        val policy: FolderConnection,
+    ) : HomeIntent()
+    class SetFolderConnection(
+        val shown: HomeUiState,
+        val id: String,
+        val autoSwap: Boolean,
+        val policy: FolderConnection,
+        val reconnect: Boolean = false,
+    ) : HomeIntent()
 
-    data object ConfirmSwitch : HomeIntent()
+    class AnswerReview(val review: HomeReview, val accepted: Boolean) : HomeIntent()
 
-    data object DismissSwitch : HomeIntent()
+    data class DismissBanner(val banner: FailoverBanner) : HomeIntent()
 
-    data object ConfirmModeSwitch : HomeIntent()
+    class DeleteProfile(val target: ProfileRemoval) : HomeIntent()
 
-    data object DismissModeSwitch : HomeIntent()
-
-    data object DismissBanner : HomeIntent()
-
-    data class DeleteProfile(val id: String) : HomeIntent()
-
-    data object UndoDelete : HomeIntent()
-
-    data class DuplicateProfile(val id: String) : HomeIntent()
+    class DuplicateProfile(val reviewed: Profile) : HomeIntent()
 
     data class RenameProfile(val id: String, val name: String) : HomeIntent()
 
@@ -141,7 +217,7 @@ sealed class HomeIntent {
 
     data class RenameGroup(val id: String, val name: String) : HomeIntent()
 
-    data class DeleteGroup(val id: String) : HomeIntent()
+    class DeleteGroup(val target: FolderRemoval) : HomeIntent()
 
     data class RefreshSubscription(val url: String) : HomeIntent()
 
@@ -154,19 +230,32 @@ sealed class HomeIntent {
     data class ReorderUngrouped(val id: String, val beforeId: String) : HomeIntent()
 
     data class ProbeProfiles(val ids: List<String>) : HomeIntent()
-    data class ProbeProfilesFull(val ids: List<String>) : HomeIntent()
 
-    data object ConfirmApplyRoutes : HomeIntent()
-
-    data object DismissApplyRoutes : HomeIntent()
+    /** No private configuration in toString or a saveable Bundle. */
+    class ProbeProfileFull(
+        val profile: Profile,
+        private val origin: AppSettings,
+        private val epoch: Long,
+        private val network: Long,
+    ) : HomeIntent() {
+        internal fun current(ticket: Long, snapshot: ConnectionSnapshot, cassette: Profile?, settings: AppSettings?) =
+            ticket == epoch &&
+                snapshot.networkGeneration == network &&
+                snapshot.cleanup == EngineCleanup.NONE &&
+                !isSessionActive(snapshot.state) &&
+                profile == cassette &&
+                settings != null &&
+                settings.activeProfileId == origin.activeProfileId &&
+                settings.selectedFolderId == origin.selectedFolderId &&
+                settings.engineDefaults == origin.engineDefaults &&
+                settings.healthUrl == origin.healthUrl
+    }
 
     data object DismissLastLogs : HomeIntent()
 
     data object DismissLockdownHint : HomeIntent()
 
     data object DismissNotificationHint : HomeIntent()
-
-    data object SimulatePipeSilent : HomeIntent()
 }
 
 sealed class HomeEvent {
@@ -175,199 +264,322 @@ sealed class HomeEvent {
 
     /** Android 13+: offer the notification permission once, before the first connection. */
     data object RequestNotificationPermission : HomeEvent()
+}
 
-    data class ProfileDeleted(val name: String) : HomeEvent()
+internal class LibraryUndoOffer(
+    val message: String,
+    internal val changingOwners: Set<String>,
+    internal val restore: suspend () -> Boolean,
+)
+
+private data class HomeLibrary(
+    val settings: AppSettings,
+    val profiles: List<Profile>,
+    val groups: List<Group>,
+    val active: Profile?,
+    val skippedRules: List<String>,
+    val loading: Boolean,
+    val issue: LibraryIssue?,
+    val personalRules: Map<String, List<RuleNodeRecord>>,
+    val routeInventory: List<RuleNodeRecord>,
+)
+
+/** Identity binds the buttons to the exact resolved member, even if a new question looks the same. */
+class HomeReview internal constructor(
+    internal val target: HomeActivation,
+    internal val purpose: Purpose,
+    internal val installed: SessionSource? = null,
+) {
+    internal enum class Purpose { START, SWITCH, MODE }
 }
 
 private data class HomeOverlay(
-    /** Titles of rules whose conditions do not work on Android (mockup 10: «Пропущенные условия»). */
-    val skippedRules: List<String> = emptyList(),
-    val pendingSwitchId: String? = null,
-    val pendingFolderId: String? = null,
-    val pendingMode: RunMode? = null,
-    /** Mode chosen while connected; apply only after VPN consent. */
-    val modeAwaitingVpn: RunMode? = null,
-    val profileAwaitingVpn: String? = null,
+    val review: HomeReview? = null,
     val offerLastLogs: Boolean = false,
     val probes: Map<String, ProfileProbe> = emptyMap(),
+    val probeTargets: Map<String, Profile> = emptyMap(),
     /** Null until the running VPN service has been asked. */
     val lockdown: AndroidVpnLockdown? = null,
     /** Null until checked; false when Android does not show LerNET notifications. */
     val notificationsEnabled: Boolean? = null,
-    /** Connection waiting for the answer to the notification question. */
-    val connectAfterNotificationAsk: Boolean = false,
-    val profileAwaitingNotifications: String? = null,
 )
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    @ApplicationContext private val appContext: Context,
+    @param:ApplicationContext private val appContext: Context,
     private val repository: ConfigRepository,
     private val settingsStore: SettingsStore,
     private val controller: ConnectionController,
     private val expertCoordinator: ExpertCoordinator,
     private val subscriptions: SubscriptionAutoRefresh,
+    private val monitor: LibraryMonitor,
 ) : ViewModel() {
     val boostRuntime get() = controller.boostRuntime
-    val siteRows get() = controller.liveFeed.rows
+    val siteRows get() = controller.liveFeed.journal
     val sessionTrail get() = controller.sessionTrail
+    val subscriptionApproval get() = subscriptions.approval
+    val subscriptionNotices get() = subscriptions.notices
     fun subscriptionEntry(url: String) = subscriptions.entry(url)
+    suspend fun scheduleSubscription(url: String, hours: Int?) = subscriptions.schedule(url, hours)
+    suspend fun waitForSubscriptionConnection(url: String, enabled: Boolean) = subscriptions.waitForConnection(url, enabled)
+    val pathReading get() = controller.pathReading
+    fun checkPathNow() = controller.checkPathNow()
     fun siteContext() = controller.siteContext()
     fun siteExitNames() = controller.siteExitNames(state.value.profiles)
     suspend fun siteProbeSession() = controller.siteProbeSession { state.value.profiles }
-    val events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 4)
-    val transferMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val permissions = HomePermissions()
+    val events = permissions.requests
+    private val changingSource get() = (appContext as LerNetApp).changingSource
 
-    fun exportTransfer(uri: Uri, groupId: String? = null) {
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val settings = settingsStore.settings.first()
-                    val raw = if (groupId == null) expertCoordinator.exportArchiveRaw(settings.activeProfileId, settings.selectedFolderId)
-                    else repository.exportTransfer(groupId, settings.activeProfileId, settings.selectedFolderId)
-                    val stream = appContext.contentResolver.openOutputStream(uri, "wt") ?: error("Нет доступа к файлу")
-                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(raw) }
-                }
-            }.onSuccess { transferMessages.emit("Архив LerNET сохранён") }
-                .onFailure { transferMessages.emit(app.lernet.engine.text.UserText.withReason("Экспорт не выполнен", it)) }
+    // A cold notification tap can finish before the first composition subscribes.
+    private val notices = Channel<String>(capacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val transferMessages = notices.receiveAsFlow()
+
+    private val exportPicker = LibraryExportPicker()
+
+    internal fun offerExport(groupId: String?, visible: HomeUiState): LibraryExportOffer? =
+        LibraryExportOffer.capture(groupId, visible, monitor.inventory.value.latest, expertCoordinator.state.value)
+            .also { if (it == null) notices.trySend(ArchiveOptions.CHANGED) }
+
+    internal fun beginExport(
+        offer: LibraryExportOffer,
+        options: ArchiveOptions,
+        launch: (String) -> Unit,
+    ) {
+        if (!exportPicker.launch(offer, options, launch)) {
+            notices.trySend(appContext.getString(R.string.expert_picker_missing))
         }
     }
 
-    fun importTransfer(uri: Uri) {
+    internal fun finishExport(uri: Uri?) {
+        val approval = exportPicker.take()
+        if (uri == null) return
         viewModelScope.launch {
-            runCatching {
+            if (approval == null) {
+                notices.send(appContext.getString(R.string.expert_archive_stale))
+                return@launch
+            }
+            try {
                 withContext(Dispatchers.IO) {
-                    val stream = appContext.contentResolver.openInputStream(uri) ?: error("Нет доступа к файлу")
-                    val bytes = stream.use { input ->
-                        val output = java.io.ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            check(output.size() + count <= 20_000_000) { "Архив больше 20 МБ" }
-                            output.write(buffer, 0, count)
-                        }
-                        output.toByteArray()
-                    }
-                    val raw = bytes.toString(Charsets.UTF_8)
-                    val format = runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get("format")?.jsonPrimitive?.content }.getOrNull()
-                    if (format == PolicyWorkspace.FORMAT) {
-                        val empty = repository.profiles.first().isEmpty()
-                        val restored = expertCoordinator.importArchive(raw)
-                        if (empty) restored.selectedProfileId?.let { settingsStore.setActiveProfile(it, restored.selectedFolderId) }
-                        null
-                    } else {
-                        val bundle = repository.importTransfer(raw, settingsStore.settings.first().defaultDnsPolicy) { id, folder ->
-                            settingsStore.setActiveProfile(id, folder)
-                        }
-                        app.lernet.engine.redact.LerNetLog.i(
-                            "import",
-                            app.lernet.config.redact.DiagnosticJournal.wire(
-                                app.lernet.config.redact.DiagEvent.IMPORT_RESULT,
-                                app.lernet.config.redact.DiagKind.EDGE,
-                                "outcome" to "ok",
-                                "code" to bundle.profiles.size.toString(),
-                            ),
-                        )
-                        bundle
-                    }
+                    val raw = approval.offer.encode(
+                        approval.options, repository, settingsStore.settings.first(),
+                        expertCoordinator::workspaceForExport
+                    )
+                    check(uri.isPickedDocument())
+                    val stream = appContext.contentResolver.openOutputStream(uri, "wt") ?: error("Нет доступа к файлу")
+                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(raw) }
                 }
-            }.onSuccess { bundle ->
-                if (bundle == null) transferMessages.emit(appContext.getString(R.string.expert_import_saved))
-                else transferMessages.emit("Добавлено папок: ${bundle.groups.size}, конфигов: ${bundle.profiles.size}, правил: ${bundle.rules.size}")
-            }.onFailure {
-                app.lernet.engine.redact.LerNetLog.w(
-                    "import",
-                    app.lernet.config.redact.DiagnosticJournal.wire(
-                        app.lernet.config.redact.DiagEvent.IMPORT_RESULT,
-                        app.lernet.config.redact.DiagKind.EDGE,
-                        "outcome" to "fail",
-                    ),
-                )
-                if (it is SerializationException) transferMessages.emit(appContext.getString(R.string.expert_import_invalid))
-                else transferMessages.emit(app.lernet.engine.text.UserText.withReason("Импорт не выполнен", it))
+                notices.send("Архив LerNET сохранён")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notices.send(UserText.withReason("Экспорт не выполнен", error))
             }
         }
     }
 
+    private val stage = MutableStateFlow<ArchiveStage?>(null)
+    internal val archive: StateFlow<ArchiveStage?> = stage
+    private var readingArchive: Job? = null
+
+    fun importTransfer(uri: Uri, expert: Boolean = false) {
+        val reading = ArchiveStage.Reading()
+        if (!stage.compareAndSet(null, reading)) return
+        val approval = if (expert) ExpertExportOffer(expertCoordinator.state.value) else null
+        readingArchive = viewModelScope.launch {
+            try {
+                val review = withContext(Dispatchers.IO) { repository.reviewTransfer(appContext.readLocalArchive(uri)) }
+                stage.compareAndSet(reading, ArchiveStage.Reviewing(review, expert, approval))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (stage.compareAndSet(reading, null)) archiveFailed(failure)
+            }
+        }
+    }
+
+    internal fun dismissArchive(offer: ArchiveStage) {
+        if (offer == ArchiveStage.Saving) return
+        val job = readingArchive
+        if (stage.compareAndSet(offer, null) && offer is ArchiveStage.Reading) job?.cancel()
+    }
+
+    internal fun acceptArchive(offer: ArchiveStage.Reviewing, subscriptions: Boolean, replace: Boolean) {
+        if (offer.review.empty || (replace && !offer.expert) || !stage.compareAndSet(offer, ArchiveStage.Saving)) return
+        viewModelScope.launch {
+            try {
+                val review = offer.review
+                val notice = libraryWrites.withLock {
+                    val saved = withContext(Dispatchers.IO) {
+                        review.importInto(
+                            repository, settingsStore, expertCoordinator, subscriptions, offer.expert, replace, offer.approval
+                        )
+                    }
+                    if (replace) {
+                        offered.value = null
+                        copied.value = null
+                    }
+                    saved
+                }
+                notices.send(
+                    notice ?: if (review.workspace || offer.expert) {
+                        appContext.getString(R.string.expert_import_saved)
+                    } else {
+                        appContext.getString(R.string.archive_counts, review.folders, review.profiles, review.rules)
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                archiveFailed(failure)
+            } finally {
+                stage.value = null
+            }
+        }
+    }
+
+    private suspend fun archiveFailed(failure: Exception) {
+        LerNetLog.w(
+            "import",
+            DiagnosticJournal.wire(
+                DiagEvent.IMPORT_RESULT, DiagKind.EDGE,
+                "outcome" to "fail", "code" to failure.javaClass.simpleName
+            )
+        )
+        val generic = appContext.getString(R.string.expert_import_invalid)
+        notices.send(
+            if (failure is SerializationException) {
+                generic
+            } else {
+                UserText.of(failure, generic)
+            }
+        )
+    }
     private val overlay = MutableStateFlow(
         HomeOverlay(offerLastLogs = (appContext as LerNetApp).logStore.offerBanner),
     )
     private val probeRequestIds = AtomicLong()
-    private var lastDeleted: DeletedProfile? = null
+    private val probeQueue = Mutex()
+    private val libraryWrites get() = (appContext as LerNetApp).libraryWrites
+    private val offered = MutableStateFlow<LibraryUndoOffer?>(null)
+    internal val libraryUndo: StateFlow<LibraryUndoOffer?> = offered
+    private val copied = MutableStateFlow<String?>(null)
+    internal val libraryCopy: StateFlow<String?> = copied
+    internal fun consumeCopy(id: String) = copied.compareAndSet(id, null)
 
     init {
         viewModelScope.launch {
             // A tap on the always-on offer: connect to the last profile unless already connected.
             AlwaysOnOffer.connectRequested.collect { requested ->
                 if (requested && AlwaysOnOffer.consume() && !isSessionActive(controller.snapshot.value.state)) {
-                    // The VPN permission event is dropped if nobody listens yet (cold start from the tap).
-                    events.subscriptionCount.first { it > 0 }
-                    requestConnection()
+                    requestConnection(fromOffer = true)
+                }
+            }
+        }
+        viewModelScope.launch {
+            controller.snapshot.map { it.networkGeneration }.distinctUntilChanged().drop(1).collect {
+                overlay.update { old -> old.copy(probes = emptyMap(), probeTargets = emptyMap()) }
+            }
+        }
+        // A subscription refresh can reuse the same id with a different server. Revoke both
+        // completed readings and queued checks, even when the previous cassette is later restored.
+        viewModelScope.launch {
+            monitor.inventory.map { it.latest?.profiles }.distinctUntilChanged().collect { rows ->
+                if (rows == null || overlay.value.probeTargets.isEmpty()) return@collect
+                val indexed = rows.associateBy { it.id }
+                overlay.update { old ->
+                    val retired = old.probeTargets.filter { (id, original) -> !original.sameProbeTarget(indexed[id]) }.keys
+                    if (retired.isEmpty()) {
+                        old
+                    } else {
+                        old.copy(
+                            probes = old.probes - retired, probeTargets = old.probeTargets - retired
+                        )
+                    }
                 }
             }
         }
         viewModelScope.launch {
             controller.snapshot
-                .map { it.state to it.activeProfileId }
+                .map { Triple(it.state, it.activeProfileId, it.tried) }
                 .distinctUntilChanged()
-                .collectLatest { (connectionState, profileId) ->
-                    if (connectionState == ConnectionState.CONNECTED) {
-                        overlay.update { it.copy(lockdown = AndroidVpnLockdown.read(), notificationsEnabled = NotificationHint.enabled(appContext)) }
+                .collectLatest { (connectionState, _, tried) ->
+                    val report = if (connectionState == ConnectionState.CONNECTED || tried != null) {
+                        AndroidVpnLockdown.read()
+                    } else {
+                        AndroidVpnLockdown.UNKNOWN
                     }
-                    if (connectionState == ConnectionState.CONNECTED && profileId != null) {
-                        probeProfiles(listOf(profileId))
-                    }
+                    overlay.update { it.copy(lockdown = report, notificationsEnabled = NotificationHint.enabled(appContext)) }
+                    // The controller already checks the live path on startup. A second request here
+                    // would spend another handshake and double-count the first successful check.
                 }
         }
         viewModelScope.launch {
-            // Re-read when the active profile changes or a session starts/stops (rules are edited between sessions).
-            combine(settingsStore.settings.map { it.activeProfileId }, controller.snapshot.map { it.state }) { id, st -> id to st }
-                .distinctUntilChanged()
-                .collectLatest { (activeId, _) ->
-                    val skipped = runCatching {
-                        val id = activeId ?: repository.profiles.first().firstOrNull()?.id ?: return@runCatching emptyList()
-                        val (ownerId, _) = repository.routingOwnerForProfile(id)
-                        val nodes = repository.listRuleNodes(ownerId)
-                        val inactive = app.lernet.ui.routes.androidInactiveRuleIds(nodes)
-                        nodes.filter { it.id in inactive && it.parentId !in inactive }.map { it.title.ifBlank { "без названия" } }
-                    }.getOrDefault(emptyList())
-                    overlay.update { it.copy(skippedRules = skipped) }
-                }
-        }
-        viewModelScope.launch {
-            val legacy = settingsStore.settings.first()
+            val legacy = monitor.savedSettings.first()
             if (legacy.failoverEnabled && legacy.failoverGroupId != null) {
-                repository.setGroupAutoFailover(legacy.failoverGroupId, true)
-                settingsStore.setFailover(false, null)
-            }
-        }
-        controller.setFailoverHandlers(
-            resolve = { outboundId ->
-                val profile = repository.profiles.first().firstOrNull { it.selectedOutboundId == outboundId }
-                profile?.let {
-                    val (ownerId, _) = repository.routingOwnerForProfile(it.id)
-                    it to repository.ensureDefaultElse(ownerId)
+                try {
+                    monitor.inventory.first { it.current != null }
+                    libraryWrites.withLock {
+                        repository.setGroupAutoFailover(legacy.failoverGroupId, true)
+                        settingsStore.setFailover(false, null)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    LerNetLog.w("LerNet.Library", "cannot migrate failover (${failure.javaClass.simpleName})")
                 }
-            },
-            onSelected = { profileId -> settingsStore.setResolvedProfile(profileId) },
-        )
-        viewModelScope.launch {
-            val mb = settingsStore.settings.first().journalMaxMb
-            (appContext as LerNetApp).logStore.applyJournalCap(JournalCeiling.bytes(mb))
+            }
         }
     }
 
-    val state: StateFlow<HomeUiState> = combine(
-        controller.snapshot,
-        settingsStore.settings,
-        repository.profiles,
-        repository.groups,
-        overlay,
-    ) { snapshot, settings, profiles, groups, extra ->
-        val directory = groups.firstOrNull { it.id == settings.selectedFolderId }
-        val eligible = if (settings.selectedFolderId != null) profiles.filter { directory?.profileIds?.contains(it.id) == true } else profiles
-        val active = eligible.firstOrNull { it.id == settings.activeProfileId } ?: eligible.firstOrNull()
+    internal val recovery by lazy {
+        LibraryRecovery(viewModelScope, libraryWrites, { monitor.inventory.value }) { uri ->
+            val file = appContext.getDatabasePath(LerNetDatabase.FILE_NAME)
+            require(uri.isPickedDocument())
+            checkNotNull(appContext.contentResolver.openOutputStream(uri, "wt")).use { stream ->
+                writeLibraryRecovery(file, stream)
+            }
+        }
+    }
+
+    fun retryLibrary() = monitor.retry()
+
+    // A traffic sample must not rescan all profiles or reuse stale route warnings.
+    private val library = combine(monitor.preferences, monitor.inventory) { preferences, inventory ->
+        val loading = preferences.latest == null || inventory.latest == null
+        val issue = when {
+            inventory.failed -> inventory.failure
+            preferences.failed -> preferences.failure
+            !loading && (preferences.pending || inventory.pending) -> LibraryIssue.RETRYING
+            else -> null
+        }
+        val settings = preferences.latest ?: AppSettings()
+        val profiles = inventory.latest?.profiles.orEmpty()
+        val groups = inventory.latest?.groups.orEmpty()
+        val rules = inventory.latest?.rules.orEmpty()
+        val byId = profiles.associateBy { it.id }
+        val directory = settings.selectedFolderId?.let { id -> groups.firstOrNull { it.id == id } }
+        val active = if (settings.selectedFolderId == null) {
+            byId[settings.activeProfileId] ?: profiles.firstOrNull()
+        } else {
+            directory?.profileIds?.let { ids ->
+                byId[settings.activeProfileId]?.takeIf { it.id in ids } ?: ids.firstNotNullOfOrNull(byId::get)
+            }
+        }
+        val owner = active?.let { profile ->
+            (directory ?: groups.firstOrNull { profile.id in it.profileIds })?.let { RouteOwners.group(it.id) } ?: profile.id
+        }
+        val nodes = rules.filter { it.profileId == owner }
+        val inactive = androidInactiveRuleIds(nodes)
+        val skipped = nodes.filter { it.id in inactive && it.parentId !in inactive }.map { it.title.ifBlank { "без названия" } }
+        HomeLibrary(
+            settings, profiles, groups, active, skipped, loading, issue,
+            rules.filter { it.profileId in byId }.groupBy { it.profileId }, rules
+        )
+    }.flowOn(Dispatchers.Default)
+
+    val state: StateFlow<HomeUiState> = combine(controller.snapshot, library, overlay) { snapshot, saved, extra ->
+        val (settings, profiles, groups, active) = saved
         HomeUiState(
             snapshot = snapshot,
             settings = settings,
@@ -375,48 +587,21 @@ class HomeViewModel @Inject constructor(
             groups = groups,
             activeProfile = active,
             engineAvailable = controller.engineAvailable,
-            loading = false,
-            pendingFolder = extra.pendingFolderId?.takeIf { extra.pendingSwitchId != null }?.let { id -> groups.firstOrNull { it.id == id } },
-            pendingSwitch = extra.pendingSwitchId?.let { id -> profiles.firstOrNull { it.id == id } },
-            pendingMode = extra.pendingMode,
+            loading = saved.loading,
+            libraryIssue = saved.issue,
+            personalRules = saved.personalRules,
+            routeInventory = saved.routeInventory,
+            intentEpoch = controller.intentEpoch,
+            review = extra.review,
             offerLastLogs = extra.offerLastLogs,
-            probes = extra.probes,
+            probes = extra.probes.withLiveReading(snapshot),
+            reportedLockdown = extra.lockdown ?: AndroidVpnLockdown.UNKNOWN,
             showLockdownHint = LockdownHint.visible(snapshot, settings.lockdownHintDismissed, extra.lockdown),
             showNotificationHint = NotificationHint.visible(snapshot, settings.notificationHintDismissed, extra.notificationsEnabled),
             proxyAccess = LocalListeners.userProxy(snapshot.compiledJson),
-            skippedRules = extra.skippedRules,
+            skippedRules = saved.skippedRules,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
-
-    init {
-        viewModelScope.launch {
-            combine(settingsStore.settings, repository.groups, repository.profiles) { settings, groups, profiles ->
-                Triple(settings, groups, profiles)
-            }.collect { (settings, groups, profiles) ->
-                val activeId = settings.activeProfileId ?: profiles.firstOrNull()?.id
-                val group = groups.firstOrNull {
-                    it.autoFailover && activeId in it.profileIds
-                }
-                val outboundIds = group?.profileIds.orEmpty().mapNotNull { profileId ->
-                    profiles.firstOrNull { it.id == profileId }?.selectedOutboundId
-                }
-                val labels = profiles.associate { it.selectedOutboundId to it.name }
-                controller.updateSettings(
-                    reconnect = settings.reconnect,
-                    failoverEnabled = group != null,
-                    group = group?.let {
-                        ManualFailoverGroup(
-                            id = it.id,
-                            name = it.name,
-                            outboundIds = outboundIds,
-                            labels = labels,
-                            connection = it.connection.remap(profiles.associate { p -> p.id to p.selectedOutboundId }),
-                        )
-                    },
-                )
-            }
-        }
-    }
 
     fun refreshHop() {
         val current = state.value
@@ -432,105 +617,136 @@ class HomeViewModel @Inject constructor(
     fun cancelHop() = controller.cancelHop()
 
     fun onIntent(intent: HomeIntent) {
-        if (intent is HomeIntent.SetMode || intent is HomeIntent.SelectProfile || intent is HomeIntent.SelectFolder || intent in setOf(
-                HomeIntent.ToggleConnect, HomeIntent.Disconnect, HomeIntent.ConfirmSwitch, HomeIntent.ConfirmModeSwitch, HomeIntent.ConfirmApplyRoutes,
-            )) expertCoordinator.noteSimpleModeIntent()
+        if (intent == HomeIntent.RequestModeApply ||
+            intent is HomeIntent.SelectProfile ||
+            intent is HomeIntent.SelectFolder ||
+            intent is HomeIntent.ChooseBoostFolder ||
+            intent == HomeIntent.ToggleConnect ||
+            intent == HomeIntent.Disconnect
+        ) {
+            expertCoordinator.noteSimpleModeIntent()
+        }
         viewModelScope.launch {
             when (intent) {
                 HomeIntent.ToggleConnect -> toggleConnect()
                 HomeIntent.Disconnect -> disconnect()
-                is HomeIntent.SetMode -> requestMode(intent.mode)
+                is HomeIntent.StopSession -> {
+                    if (controller.disconnectIfCurrent(intent.origin, expertCoordinator::noteSimpleModeIntent)) {
+                        (appContext as LerNetApp).logStore.markClean()
+                    } else {
+                        notices.send(appContext.getString(R.string.home_stop_changed))
+                    }
+                }
+                HomeIntent.RequestModeApply -> requestModeApply()
                 is HomeIntent.SelectProfile -> requestSelect(intent.id)
                 is HomeIntent.SelectFolder -> {
                     val folder = state.value.groups.firstOrNull { it.id == intent.id } ?: return@launch
                     val member = folderMember(folder, state.value.profiles) ?: return@launch
                     requestSelect(member, folder.id)
                 }
-                is HomeIntent.SetFolderConnection -> repository.setFolderConnection(intent.id, intent.autoSwap, intent.policy)
-                HomeIntent.ConfirmSwitch -> confirmSwitch()
-                HomeIntent.DismissSwitch -> overlay.update { it.copy(pendingSwitchId = null, pendingFolderId = null) }
-                HomeIntent.ConfirmModeSwitch -> confirmModeSwitch()
-                HomeIntent.DismissModeSwitch -> overlay.update { it.copy(pendingMode = null) }
-                HomeIntent.DismissBanner -> {
-                    val banner = state.value.snapshot.banner
-                    if (banner != null) {
-                        settingsStore.dismissBanner("${banner.fromName}->${banner.toName}")
+                is HomeIntent.SetFolderConnection -> saveFolder(intent)
+                is HomeIntent.ChooseBoostFolder -> chooseBoostFolder(intent)
+                is HomeIntent.AnswerReview -> answerReview(intent)
+                is HomeIntent.DismissBanner -> controller.dismissBanner(intent.banner)
+                is HomeIntent.DeleteProfile -> writeLibrary {
+                    val target = intent.target
+                    if (inUse(setOf(target.id))) {
+                        notices.send(appContext.getString(R.string.library_cassette_active))
+                        return@writeLibrary
+                    }
+                    val before = LibrarySource(settingsStore.settings.first())
+                    val deleted = repository.deleteForUndo(target.id, target)
+                    if (deleted == null) {
+                        notices.send(appContext.getString(R.string.library_cassette_changed))
+                        return@writeLibrary
+                    }
+                    offerUndo(appContext.getString(R.string.profile_deleted, deleted.name), before) { repository.undoDelete(deleted) }
+                }
+                is HomeIntent.DuplicateProfile -> writeLibrary {
+                    val expected = intent.reviewed
+                    val id = try {
+                        withContext(Dispatchers.IO) { repository.duplicateProfile(expected.id, expected) }
+                    } catch (_: EditorConflictException) {
+                        notices.send(appContext.getString(R.string.profile_copy_changed))
+                        return@writeLibrary
+                    }
+                    if (id == null) {
+                        notices.send(appContext.getString(R.string.library_copy_failed))
+                    } else {
+                        copied.value = id
                     }
                 }
-                is HomeIntent.DeleteProfile -> deleteProfile(intent.id)
-                HomeIntent.UndoDelete -> restoreDeleted()
-                is HomeIntent.DuplicateProfile -> {
-                    val copyId = repository.duplicateProfile(intent.id)
-                    val group = repository.groups.first().firstOrNull { intent.id in it.profileIds }
-                    if (copyId != null && group != null && !SubscriptionFolders.owned(group.subscriptionUrl)) {
-                        val groups = repository.groups.first()
-                        repository.replaceAllMemberships(
-                            GroupLayout.moveProfile(
-                                groups, copyId, group.id,
-                                group.profileIds.indexOf(intent.id) + 1
-                            )
-                        )
-                    }
-                }
-                is HomeIntent.RenameProfile -> {
+                is HomeIntent.RenameProfile -> writeLibrary {
                     val name = intent.name.trim()
                     if (name.isNotEmpty()) {
                         repository.renameProfile(intent.id, name)
                     }
                 }
-                is HomeIntent.CreateGroup -> {
+                is HomeIntent.CreateGroup -> writeLibrary {
                     val name = intent.name.trim()
                     if (name.isNotEmpty()) repository.upsertGroup(name)
                 }
                 is HomeIntent.RenameGroup -> if (intent.name.isNotBlank()) {
-                    repository.renameGroup(intent.id, intent.name)
-                }
-                is HomeIntent.DeleteGroup -> {
-                    val url = repository.groups.first().firstOrNull { it.id == intent.id }?.subscriptionUrl
-                    repository.deleteGroup(intent.id)
-                    val settings = settingsStore.settings.first()
-                    if (settings.selectedFolderId == intent.id) settingsStore.setActiveProfile(
-                        settings.activeProfileId?.takeIf { id -> repository.profiles.first().any { it.id == id } })
-                    if (SubscriptionFolders.owned(url)) subscriptions.forget(url!!)
-                }
-                is HomeIntent.RefreshSubscription -> subscriptions.refresh(intent.url)
-                is HomeIntent.SetGroupAutoFailover -> repository.setGroupAutoFailover(intent.id, intent.enabled)
-                is HomeIntent.MoveProfile -> {
-                    val groups = repository.groups.first()
-                    if (intent.groupId == null) {
-                        if (groups.any { intent.id in it.profileIds }) {
-                            repository.replaceAllMemberships(groups.map { it.copy(profileIds = it.profileIds - intent.id) })
-                        }
-                        val ordered = repository.profiles.first().map { it.id }
-                        val grouped = groups.flatMapTo(mutableSetOf()) { it.profileIds } - intent.id
-                        repository.reorderProfiles(orderAfterUngroupedMove(ordered, grouped, intent.id, intent.index))
-                    } else {
-                        repository.replaceAllMemberships(
-                            GroupLayout.moveProfile(groups, intent.id, intent.groupId, intent.index),
-                        )
+                    writeLibrary {
+                        repository.renameGroup(intent.id, intent.name)
                     }
                 }
-                is HomeIntent.MoveGroup -> {
+                is HomeIntent.DeleteGroup -> writeLibrary {
+                    val target = intent.target
+                    val ids = target.profileIds.toSet()
+                    if (inUse(ids) || target.id in expertCoordinator.activeLibrary?.mountedFolders.orEmpty()) {
+                        notices.send(
+                            appContext.getString(
+                                if (target.subscription) {
+                                    R.string.library_subscription_active
+                                } else {
+                                    R.string.library_owner_active
+                                }
+                            )
+                        )
+                        return@writeLibrary
+                    }
+                    if (target.subscription) {
+                        val result = subscriptions.removeLocked(target)
+                        if (result.removed) offered.value = null
+                        result.message?.let { notices.send(it) }
+                        return@writeLibrary
+                    }
+                    val before = LibrarySource(settingsStore.settings.first())
+                    val removed = repository.removeFolder(target)
+                    if (removed == null) {
+                        notices.send(appContext.getString(R.string.library_folder_changed))
+                    } else if (removed.canUndo) {
+                        offerUndo(appContext.getString(R.string.library_folder_deleted, removed.name), before, ids) {
+                            repository.restoreFolder(removed)
+                        }
+                    }
+                }
+                is HomeIntent.RefreshSubscription -> {
+                    val result = try {
+                        subscriptions.refresh(intent.url)
+                    } catch (
+                        cancelled: CancellationException
+                    ) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        UserText.of(failure, "Не удалось обновить подписку.")
+                    }
+                    notices.send(result)
+                }
+                is HomeIntent.SetGroupAutoFailover -> writeLibrary { repository.setGroupAutoFailover(intent.id, intent.enabled) }
+                is HomeIntent.MoveProfile -> moveProfile(intent.id, intent.groupId, intent.index)
+                is HomeIntent.MoveGroup -> writeLibrary {
                     val groups = repository.groups.first()
                     repository.reorderGroups(GroupLayout.moveGroup(groups, intent.id, intent.index).map { it.id })
                 }
-                is HomeIntent.ReorderUngrouped -> {
-                    val profiles = repository.profiles.first().map { it.id }.toMutableList()
-                    if (intent.id in profiles && intent.beforeId in profiles && intent.id != intent.beforeId) {
-                        profiles.remove(intent.id)
-                        profiles.add(profiles.indexOf(intent.beforeId), intent.id)
-                        repository.reorderProfiles(profiles)
-                    }
-                }
-                is HomeIntent.ProbeProfiles -> probeProfiles(intent.ids, app.lernet.engine.policy.LinkCheck.Intensity.GENTLE)
-                is HomeIntent.ProbeProfilesFull -> probeProfiles(intent.ids, app.lernet.engine.policy.LinkCheck.Intensity.FULL)
-                HomeIntent.ConfirmApplyRoutes -> reconnectSameOutbound()
-                HomeIntent.DismissApplyRoutes -> Unit
+                is HomeIntent.ReorderUngrouped -> moveProfile(intent.id, null, 0, intent.beforeId)
+                is HomeIntent.ProbeProfiles -> probeProfiles(intent.ids)
+                is HomeIntent.ProbeProfileFull -> probeProfiles(listOf(intent.profile.id), intent)
                 HomeIntent.DismissLastLogs -> {
                     (appContext as LerNetApp).logStore.clearPending()
                     overlay.update { it.copy(offerLastLogs = false) }
                 }
-                HomeIntent.SimulatePipeSilent -> controller.simulatePipeSilent()
                 HomeIntent.DismissLockdownHint -> settingsStore.dismissLockdownHint()
                 HomeIntent.DismissNotificationHint -> settingsStore.dismissNotificationHint()
             }
@@ -542,14 +758,18 @@ class HomeViewModel @Inject constructor(
      * when null) and takes it. Meanwhile the row of [id] shows how long, refreshed every second.
      * False when a newer check of the same row replaced this one (nothing is taken then).
      */
-    private suspend fun awaitBudget(id: String, requestId: Long, key: app.lernet.engine.policy.HandshakeKey?): Boolean {
-        fun current() = overlay.value.probes[id]?.requestId == requestId
+    private suspend fun awaitBudget(
+        id: String,
+        requestId: Long,
+        key: HandshakeKey?,
+        current: () -> Boolean,
+    ): Boolean {
         fun show(waitMs: Long?) = overlay.update { old ->
             val probe = old.probes[id]
             if (probe?.requestId == requestId) old.copy(probes = old.probes + (id to probe.copy(budgetWaitMs = waitMs))) else old
         }
-        while (current() && !(key?.let(controller::takeBudget) ?: controller.takeActiveBudget())) {
-            val wait = key?.let(controller::budgetWaitMs) ?: controller.activeBudgetWaitMs()
+        while (key != null && current() && !controller.takeBudget(key)) {
+            val wait = controller.budgetWaitMs(key)
             show(wait)
             delay(wait.coerceIn(200L, 1_000L))
         }
@@ -563,163 +783,292 @@ class HomeViewModel @Inject constructor(
      * Null when a newer check replaced this one while it waited for the budget.
      */
     private suspend fun checkServer(
-        probe: app.lernet.engine.net.TunnelFirstBackupProbe,
+        probe: TunnelFirstBackupProbe,
         endpoint: OutboundEndpoint,
         outboundJson: String?,
         connected: Boolean,
         id: String,
         requestId: Long,
+        current: () -> Boolean,
     ): ProfileProbe? {
-        val route = app.lernet.config.net.AppTraffic.route as? app.lernet.config.net.AppTraffic.Route.Through
+        val route = AppTraffic.route as? AppTraffic.Route.Through
         val access = route?.access?.takeIf { connected }
-        val key = if (access != null) null else app.lernet.engine.policy.HandshakeKey.fromOutboundJson(outboundJson)
-        if ((access != null || key != null) && !awaitBudget(id, requestId, key)) return null
+        val key = HandshakeKey.fromOutboundJson(outboundJson)
+        if (!awaitBudget(id, requestId, key, current)) return null
         val result = probe.check(endpoint, access, userAsked = true)
         return ProfileProbe(tcpMs = result?.latencyMs, reachable = result?.ok, throughTunnel = result?.throughTunnel == true)
     }
 
-    private suspend fun probeProfiles(ids: List<String>, intensity: app.lernet.engine.policy.LinkCheck.Intensity = app.lernet.engine.policy.LinkCheck.Intensity.GENTLE) {
+    private suspend fun probeProfiles(ids: List<String>, full: HomeIntent.ProbeProfileFull? = null) {
+        val intensity = if (full == null) {
+            LinkCheck.Intensity.GENTLE
+        } else {
+            LinkCheck.Intensity.FULL
+        }
+        fun approved() = full == null ||
+            (
+                !ExpertVpnSession.isOwned &&
+                    full.current(
+                        controller.intentEpoch, controller.snapshot.value,
+                        monitor.inventory.value.current?.profiles?.firstOrNull { it.id == full.profile.id },
+                        monitor.preferences.value.current
+                    )
+                )
+        if (!approved()) return changed()
+        val snapshot = controller.snapshot.value
+        val origin = snapshot.pathOrigin(controller.intentEpoch)
+        val binding = AppTraffic.bind()
+        val connected = snapshot.state == ConnectionState.CONNECTED
+        val liveId = snapshot.activeProfileId.takeIf { connected }
+        fun sameSession() = origin == controller.snapshot.value.pathOrigin(controller.intentEpoch) &&
+            !origin.waiting &&
+            origin.session.cleanup == EngineCleanup.NONE &&
+            (connected || !isSessionActive(snapshot.state))
         val profiles = repository.profiles.first().associateBy { it.id }
+        if (full != null && full.profile != profiles[full.profile.id]) return changed()
         val unique = ids.distinct().filter { it in profiles }
         if (unique.isEmpty()) return
         val requestId = probeRequestIds.incrementAndGet()
         overlay.update { old ->
-            old.copy(probes = old.probes + unique.associateWith { ProfileProbe(running = true, requestId = requestId) })
+            old.copy(
+                probes = old.probes + unique.associateWith { id ->
+                    ProfileProbe(running = true, requestId = requestId, liveGeneration = snapshot.counterGeneration.takeIf { id == liveId })
+                },
+                probeTargets = old.probeTargets + unique.associateWith { profiles.getValue(it) }
+            )
         }
         // One by one with a random pause, not a burst of parallel handshakes to every server.
         // Non-active: direct dial outside the tunnel; FULL = conscious separate path (LinkCheck.DIAGNOSTIC).
-        val probe = app.lernet.engine.net.TunnelFirstBackupProbe(AndroidProtectedDialer(), timeoutMs = app.lernet.engine.policy.LinkCheck.TIMEOUT_MS)
+        val probe = TunnelFirstBackupProbe(
+            AndroidProtectedDialer(),
+            timeoutMs = LinkCheck.TIMEOUT_MS
+        )
         try {
-            for ((index, id) in unique.withIndex()) {
-                if (index > 0) delay(app.lernet.engine.policy.BackupRotation.buttonGapMs())
-                val snapshot = controller.snapshot.value
-                val connected = snapshot.state == ConnectionState.CONNECTED
-                val endpoint = profiles[id]?.selectedOutbound()?.singBoxJson?.let(OutboundEndpoint::parse)
-                val active = connected && snapshot.activeProfileId == id
-                // One algorithm with Windows (LinkCheck): budget first, one by one, never a second core.
-                val plan = app.lernet.engine.policy.LinkCheck.plan(active, connected,
-                    endpoint?.transport == app.lernet.engine.net.ProbeTransport.TCP, intensity)
-                val server = when {
-                    endpoint == null -> ProfileProbe()
-                    // The running config is already connected: measure it through the tunnel only.
-                    plan.server == app.lernet.engine.policy.LinkCheck.Server.LIVE ->
-                        ProfileProbe(reachable = true, tcpMs = snapshot.serverTcpMs)
-                    else -> checkServer(probe, endpoint, profiles[id]?.selectedOutbound()?.singBoxJson, connected, id, requestId)
-                }
-                // A row that a newer check replaced (null) is left to that check.
-                val fullPathNow = plan.fullPath == app.lernet.engine.policy.LinkCheck.FullPath.RUNNING_VPN
-                val tunnel = if (fullPathNow && awaitBudget(id, requestId, null)) {
-                    AndroidTunnelProbe.measure(LocalListeners.appProxy(snapshot.compiledJson))
-                } else {
-                    null
-                }
-                // Полная проверка при выключенном VPN: отдельное рукопожатие к серверу уже в checkServer;
-                // временного второго ядра на телефоне нет — путь через туннель честно «при подключении».
-                val result = server?.copy(
-                    tunnelMs = tunnel?.getOrNull(),
-                    measuredAt = tunnel?.let { System.currentTimeMillis() },
-                    tunnelChecked = tunnel != null,
-                    requestId = requestId,
-                )
-                overlay.update { old ->
-                    if (result != null && old.probes[id]?.requestId == requestId) {
-                        old.copy(probes = old.probes + (id to result))
+            probeQueue.withLock {
+                for ((index, id) in unique.withIndex()) {
+                    fun requested() = overlay.value.probes[id]?.requestId == requestId
+                    if (!requested()) continue
+                    if (index > 0) delay(BackupRotation.buttonGapMs())
+                    if (!requested()) continue
+                    if (!approved()) return changed()
+                    val profile = profiles.getValue(id)
+                    val outbound = profile.selectedOutbound() ?: continue
+                    val active = liveId == id
+                    val source = if (active) AppliedRoutes.source(profile) else null
+                    fun current(): Boolean = requested() &&
+                        approved() &&
+                        sameSession() &&
+                        (!active || binding.current && controller.ownsLivePath(origin, source))
+                    val endpoint = OutboundEndpoint.parse(outbound.singBoxJson)
+                    // One algorithm with Windows (LinkCheck): budget first, one by one, never a second core.
+                    val plan = LinkCheck.plan(
+                        active, connected,
+                        endpoint?.transport == ProbeTransport.TCP, intensity
+                    )
+                    val diagnostic = plan.fullPath == LinkCheck.FullPath.DIAGNOSTIC
+                    val ticket = controller.beginMeasurement(outbound)
+                    val server = when {
+                        diagnostic -> ProfileProbe(diagnostic = true)
+                        // The running config is already connected: measure it through the tunnel only.
+                        plan.server == LinkCheck.Server.LIVE ->
+                            ProfileProbe(reachable = snapshot.serverTcpMs?.let { true }, tcpMs = snapshot.serverTcpMs)
+                        endpoint?.transport != ProbeTransport.TCP -> ProfileProbe()
+                        else -> checkServer(probe, endpoint, outbound.singBoxJson, connected, id, requestId, ::current)
+                    }
+                    if (!requested()) continue
+                    if (current() && !active && server?.reachable != null) controller.measuredServer(ticket, server.tcpMs)
+                    val fullPathNow = plan.fullPath == LinkCheck.FullPath.RUNNING_VPN
+                    var httpStatus: Int? = null
+                    val tunnel = when {
+                        fullPathNow -> {
+                            val access = LocalListeners.appProxy(snapshot.compiledJson)
+                            val key = HandshakeKey.fromOutboundJson(outbound.singBoxJson)
+                            if (access != null &&
+                                (binding.route as? AppTraffic.Route.Through)?.access == access &&
+                                awaitBudget(id, requestId, key, ::current)
+                            ) {
+                                AndroidTunnelProbe.measure(controller.sessionHealthUrl, access, snapshot.networkGeneration)
+                                    .takeUnless { it.exceptionOrNull() is AppTraffic.PathChangedException }
+                                    ?.map {
+                                        httpStatus = it.httpStatus
+                                        it.latencyMs
+                                    }
+                            } else {
+                                null
+                            }
+                        }
+                        diagnostic && !isSessionActive(snapshot.state) -> {
+                            val key = HandshakeKey.fromOutboundJson(outbound.singBoxJson)
+                            if (awaitBudget(id, requestId, key, ::current)) {
+                                if (profiles[id] != repository.profiles.first().firstOrNull { it.id == id }) return changed()
+                                val settings = settingsStore.settings.first()
+                                if (full == null || !full.current(controller.intentEpoch, controller.snapshot.value, profile, settings)) {
+                                    return changed()
+                                }
+                                controller.diagnose(profile, settings.engineDefaults, settings.healthUrl, ::current)
+                            } else {
+                                null
+                            }
+                        }
+                        else -> null
+                    }
+                    val accepted = !fullPathNow ||
+                        tunnel != null &&
+                        controller.recordLivePath(origin, source, ticket, tunnel.getOrNull(), ::current)
+                    val generation = snapshot.counterGeneration.takeIf { active }
+                    val result = if (server == null || !accepted || !current()) {
+                        ProfileProbe(
+                            requestId = requestId, interrupted = true, diagnostic = diagnostic, liveGeneration = generation,
+                        )
                     } else {
-                        old
+                        server.copy(
+                            liveGeneration = generation,
+                            tunnelMs = tunnel?.getOrNull(),
+                            httpStatus = httpStatus,
+                            measuredAt = tunnel?.let { System.currentTimeMillis() },
+                            tunnelChecked = tunnel != null,
+                            interrupted = (diagnostic || fullPathNow) && tunnel == null,
+                            requestId = requestId,
+                        )
+                    }
+                    overlay.update { old ->
+                        if (old.probes[id]?.requestId == requestId) {
+                            old.copy(probes = old.probes + (id to result))
+                        } else {
+                            old
+                        }
                     }
                 }
             }
         } finally {
             overlay.update { old ->
-                old.copy(probes = old.probes.mapValues { (id, probe) ->
-                    if (id in unique && probe.requestId == requestId) probe.copy(running = false) else probe
-                })
+                old.copy(
+                    probes = old.probes.mapValues { (id, probe) ->
+                        if (id in unique && probe.requestId == requestId) probe.copy(running = false) else probe
+                    }
+                )
             }
         }
     }
 
-    fun assignImportedToGroup(groupId: String, profileIds: List<String>) {
-        viewModelScope.launch {
-            val groups = repository.groups.first()
-            val target = groups.firstOrNull { it.id == groupId } ?: return@launch
-            if (SubscriptionFolders.owned(target.subscriptionUrl)) return@launch
-            val movable = profileIds.filter { id ->
-                !SubscriptionFolders.owned(repository.getProfile(id)?.subscriptionUrl)
-            }
-            var next = groups
-            movable.forEach { profileId ->
-                val group = next.firstOrNull { it.id == groupId } ?: return@launch
-                next = app.lernet.config.model.GroupLayout.moveProfile(next, profileId, groupId, group.profileIds.size)
-            }
-            repository.replaceAllMemberships(next)
-        }
-    }
-
-    /** The connection goes ahead whatever the answer; a refusal only shows a soft hint. */
+    /** A notification refusal is not a VPN refusal. Only the waiting request may continue. */
     fun onNotificationPermissionResult(granted: Boolean) {
-        viewModelScope.launch {
-            val connect = overlay.value.connectAfterNotificationAsk
-            val profileId = overlay.value.profileAwaitingNotifications
-            overlay.update {
-                it.copy(connectAfterNotificationAsk = false, profileAwaitingNotifications = null,
-                    notificationsEnabled = granted && NotificationHint.enabled(appContext))
-            }
-            if (connect) requestConnection(profileId)
-        }
+        permissions.complete(HomeEvent.RequestNotificationPermission, granted)
+        overlay.update { it.copy(notificationsEnabled = granted && NotificationHint.enabled(appContext)) }
     }
 
     fun onVpnPermissionResult(granted: Boolean) {
-        viewModelScope.launch {
-            CrashTrail.mark("ui vpn permission granted=$granted")
-            val awaiting = overlay.value.modeAwaitingVpn
-            val profileId = overlay.value.profileAwaitingVpn
-            overlay.update { it.copy(modeAwaitingVpn = null, profileAwaitingVpn = null) }
-            if (awaiting != null) {
-                if (granted) {
-                    persistMode(awaiting, profileId)
-                    startEngine(profileId)
-                }
-                return@launch
-            }
-            if (!granted) {
-                controller.onPermissionDenied()
-                return@launch
-            }
-            startEngine(profileId)
+        if (permissions.complete(HomeEvent.RequestVpnPermission, granted)) CrashTrail.mark("ui vpn permission granted=$granted")
+    }
+
+    private suspend fun saveFolder(intent: HomeIntent.SetFolderConnection) {
+        val shown = intent.shown
+        val group = shown.groups.singleOrNull { it.id == intent.id } ?: return changed()
+        val path = shown.snapshot.pathOrigin(shown.intentEpoch)
+        if (intent.reconnect &&
+            (
+                !path.live ||
+                    path != controller.snapshot.value.pathOrigin(controller.intentEpoch) ||
+                    shown.settings.selectedFolderId != group.id ||
+                    ExpertVpnSession.isOwned
+                )
+        ) {
+            return changed()
         }
+        val stored = try {
+            libraryWrites.withLock {
+                repository.setFolderConnectionIfCurrent(group, shown.profiles, intent.autoSwap, intent.policy)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            notices.send("Не удалось сохранить настройки папки. Подключение оставлено без изменений.")
+            return
+        }
+        if (!stored) return notices.send("Папка изменилась. Откройте настройки заново.")
+        if (!intent.reconnect) return
+        val profile = shown.profiles.singleOrNull { it.id == path.session.profileId } ?: return changed()
+        val next = group.copy(autoFailover = intent.autoSwap, connection = intent.policy)
+        val target = HomeActivation(shown.intentEpoch, shown.settings, profile, next, shown.snapshot, shown.inventory, restartAt = path)
+        val saved = settingsStore.settings.first()
+        if (target.mode != path.session.mode || saved.mode != shown.settings.mode) {
+            notices.send("Настройки сохранены. Режим изменился, применим их при следующем подключении.")
+            return
+        }
+        if (!valid(target) || !controller.ownsLivePath(path, AppliedRoutes.source(profile))) {
+            notices.send("Настройки сохранены. Сеанс изменился, применим их при следующем подключении.")
+            return
+        }
+        requestConnection(target)
+    }
+
+    private fun installed(live: ConnectionSnapshot, settings: AppSettings): SessionSource {
+        val installed = controller.boostFolderForSession
+        return SessionSource(live.activeProfileId, installed ?: settings.selectedFolderId, installed != null)
     }
 
     private suspend fun requestSelect(id: String, folderId: String? = null) {
-        val current = state.value
-        val entersBoost = current.settings.selectedFolderId != folderId && current.groups.any { it.id == folderId && it.connection.boost.enabled }
-        if (current.activeProfile?.id == id && !entersBoost) {
-            if (current.settings.selectedFolderId != folderId) settingsStore.setActiveProfile(id, folderId)
-            return
+        val shown = state.value
+        val live = controller.snapshot.value
+        if (live.cleanup != EngineCleanup.NONE) return notices.send(live.vpnStatus.text)
+        val profile = shown.profiles.firstOrNull { it.id == id } ?: return changed()
+        val folder = folderId?.let { key -> shown.groups.firstOrNull { it.id == key && id in it.profileIds } ?: return changed() }
+        val target = HomeActivation(controller.intentEpoch, shown.settings, profile, folder, live, shown.inventory)
+        writeLibrary { selectOrReview(target) }
+    }
+
+    private suspend fun chooseBoostFolder(intent: HomeIntent.ChooseBoostFolder) {
+        val shown = intent.shown
+        val epoch = shown.intentEpoch
+        writeLibrary {
+            val current = shown.groups.singleOrNull { it.id == intent.id } ?: return@writeLibrary changed()
+            if (current.id == shown.settings.selectedFolderId ||
+                current.profileIds.distinct().size < 2 ||
+                !intent.policy.boost.enabled ||
+                intent.policy.boost.validationError() != null
+            ) {
+                return@writeLibrary changed()
+            }
+
+            val next = current.copy(autoFailover = intent.autoSwap, connection = intent.policy)
+            val member = folderMember(next, shown.profiles)
+            val profile = shown.profiles.firstOrNull { it.id == member } ?: return@writeLibrary changed()
+            fun target(folder: Group) = HomeActivation(epoch, shown.settings, profile, folder, shown.snapshot, shown.inventory)
+            if (!valid(target(current)) ||
+                !repository.setFolderConnectionIfCurrent(current, shown.profiles, intent.autoSwap, intent.policy)
+            ) {
+                return@writeLibrary changed()
+            }
+
+            // Room may not have published the saved policy to the UI yet. Review that exact
+            // revision and the member it selected, including when it is already running on its own.
+            selectOrReview(target(next))
         }
-        if (isSessionActive(current.snapshot.state)) {
-            overlay.update { it.copy(pendingSwitchId = id, pendingFolderId = folderId, pendingMode = null) }
-            return
+    }
+
+    /** Caller holds libraryWrites. Neither a folder pick nor a policy save consents to restarting. */
+    private suspend fun selectOrReview(target: HomeActivation) {
+        if (!valid(target)) return changed()
+        val saved = target.origin
+        val current = installed(controller.snapshot.value, saved)
+        if (target.replacing && current.needsRestartFor(target.source)) {
+            overlay.update { it.copy(review = HomeReview(target, HomeReview.Purpose.SWITCH, current)) }
+        } else if (saved.selectedFolderId != target.folder?.id || saved.activeProfileId != target.profile.id) {
+            if (!persistSelection(target)) changed()
         }
-        settingsStore.setActiveProfile(id, folderId)
     }
 
     val quickSwitch = QuickSwitch(viewModelScope)
-    private var quickPermission: CompletableDeferred<Boolean>? = null
 
     fun onQuickVpnPermissionResult(granted: Boolean) {
-        val pending = quickPermission ?: return
-        quickPermission = null
-        pending.complete(granted)
+        permissions.complete(HomeEvent.RequestQuickVpnPermission, granted)
     }
 
     private suspend fun awaitQuickPermission(attempt: QuickAttempt) {
-        if (quickPermission != null) {
-            attempt.refuse("Дождитесь ответа на открытый запрос Android.")
+        val answer = permissions.request(HomeEvent.RequestQuickVpnPermission) ?: run {
+            attempt.refuse(WAIT_FOR_ANDROID)
             return
         }
-        val answer = CompletableDeferred<Boolean>()
-        quickPermission = answer
-        events.emit(HomeEvent.RequestQuickVpnPermission)
         select<Unit> {
             attempt.result.onAwait { }
             answer.onAwait { granted -> if (!granted) attempt.refuse("Android не разрешил запуск VPN.") }
@@ -727,102 +1076,182 @@ class HomeViewModel @Inject constructor(
         // A stopped attempt leaves the launcher occupied until Android returns its own result.
     }
 
-    fun quickSelect(id: String, folder: Boolean, name: String) = quickSwitch.pick(name) {
-        val epoch = controller.intentEpoch
-        if (ExpertVpnSession.isOwned) return@pick QuickResult.Refused("Выходами управляет Эксперт.")
-        val profiles = repository.profiles.first()
-        val folderId = id.takeIf { folder }
-        val group = if (folder) repository.groups.first().firstOrNull { it.id == id } else null
-        val member = if (folder) group?.let { folderMember(it, profiles) }
-            else profiles.firstOrNull { it.id == id }?.id
-        if (member == null) return@pick QuickResult.Refused("Источник больше не доступен.")
-        val before = controller.snapshot.value
-        val status = before.vpnStatus
-        if (status == VpnStatus.STOPPING || status == VpnStatus.STOP_FAILED) return@pick QuickResult.Refused(status.text)
-        val saved = settingsStore.settings.first()
-        val same = if (status == VpnStatus.OFF) saved.activeProfileId == member
-            else before.activeProfileId == member && isSessionActive(before.state)
-        if (same && saved.selectedFolderId == folderId) return@pick QuickResult.Current
-        if (epoch != controller.intentEpoch) return@pick QuickResult.Refused("Состояние сеанса изменилось.")
-        if ((same && group?.connection?.boost?.enabled != true) || status == VpnStatus.OFF) {
-            expertCoordinator.noteSimpleModeIntent()
-            settingsStore.setActiveProfile(member, folderId)
-            return@pick QuickResult.Selected
-        }
-        val attempt = controller.reserveQuick(member, epoch)
-        try {
-            val mode = RunMode.resolve(profiles.first { it.id == member }.modeOverride, saved.mode)
-            if (attempt.result.isActive && mode == RunMode.FULL_VPN && android.net.VpnService.prepare(appContext) != null)
-                awaitQuickPermission(attempt)
-            if (ExpertVpnSession.isOwned) attempt.refuse("Выходами управляет Эксперт.")
-            if (attempt.result.isActive) {
-                settingsStore.setActiveProfile(member, folderId)
-                startEngine(member, attempt)
+    fun quickSelect(id: String, folder: Boolean, name: String, review: QuickModeGate, shown: HomeUiState) = quickSwitch
+        .pick(name, id, folder) {
+            val epoch = shown.intentEpoch
+            if (ExpertVpnSession.isOwned) return@pick QuickResult.Refused("Выходами управляет Эксперт.")
+            val current = repository.readLibrary()
+            val (profiles, library) = current
+            val folderId = id.takeIf { folder }
+            val group = if (folder) library.firstOrNull { it.id == id } else null
+            val member = if (folder) {
+                group?.let { folderMember(it, profiles) }
+            } else {
+                profiles.firstOrNull { it.id == id }?.id
             }
-            attempt.await()
-        } finally {
-            attempt.refuse("Выбор конфига завершён.")
+            if (member == null) return@pick QuickResult.Refused("Источник больше не доступен.")
+            val before = controller.snapshot.value
+            val status = before.vpnStatus
+            if (status == VpnStatus.STOPPING || status == VpnStatus.STOP_FAILED) return@pick QuickResult.Refused(status.text)
+            val saved = settingsStore.settings.first()
+            val reviewed = shown.profiles.firstOrNull { it.id == member } ?: return@pick QuickResult.Refused(SOURCE_CHANGED)
+            val displayed = shown.groups.firstOrNull { it.id == folderId }
+            val target = HomeActivation(epoch, shown.settings, reviewed, displayed, shown.snapshot, shown.inventory)
+            if (group != displayed || !target.current(controller.intentEpoch, before, saved, current)) {
+                return@pick QuickResult.Refused(SOURCE_CHANGED)
+            }
+            val same = if (status == VpnStatus.OFF) {
+                saved.activeProfileId == member
+            } else {
+                before.activeProfileId == member && target.replacing
+            }
+            if (epoch != controller.intentEpoch) return@pick QuickResult.Refused(SOURCE_CHANGED)
+            if (same && saved.selectedFolderId == folderId) return@pick QuickResult.Current
+            if (status == VpnStatus.OFF || same && !installed(before, saved).needsRestartFor(target.source)) {
+                expertCoordinator.noteSimpleModeIntent()
+                if (!valid(target) || !persistSelection(target)) return@pick QuickResult.Refused(SOURCE_CHANGED)
+                return@pick QuickResult.Selected
+            }
+            if (before.mode != target.mode) {
+                val labels = LibraryLabels(profiles, library)
+                val nameForReview = if (folder) labels.profiles.getValue(member) else labels.standaloneProfiles.getValue(member)
+                if (!review.confirm(nameForReview, labels.folders[folderId], target.mode, target.source.boost)) {
+                    return@pick QuickResult.Cancelled
+                }
+                if (!valid(target)) return@pick QuickResult.Refused(SOURCE_CHANGED)
+            }
+            if (!changingSource.tryLock()) return@pick QuickResult.Refused(WAIT_FOR_ANDROID)
+            val attempt = controller.reserveQuick(member, epoch)
+            try {
+                try {
+                    if (attempt.result.isActive && target.mode == RunMode.FULL_VPN) awaitQuickPermission(attempt)
+                    if (attempt.result.isActive && !startEngine(target, attempt)) attempt.refuse(SOURCE_CHANGED)
+                } finally {
+                    changingSource.unlock()
+                }
+                attempt.await()
+            } finally {
+                attempt.refuse("Выбор конфига завершён.")
+            }
+        }
+
+    private suspend fun requestModeApply() {
+        val shown = state.value
+        val live = controller.snapshot.value
+        val profile = shown.activeProfile ?: return
+        if (live.state != ConnectionState.CONNECTED ||
+            live.activeProfileId != profile.id ||
+            live.waitingForNetwork ||
+            live.mode == shown.effectiveMode
+        ) {
+            return changed()
+        }
+        val folder = shown.settings.selectedFolderId?.let { id ->
+            shown.groups.firstOrNull { it.id == id && profile.id in it.profileIds } ?: return changed()
+        }
+        val target = HomeActivation(controller.intentEpoch, shown.settings, profile, folder, live, shown.inventory)
+        overlay.update { it.copy(review = HomeReview(target, HomeReview.Purpose.MODE)) }
+    }
+
+    private suspend fun answerReview(intent: HomeIntent.AnswerReview) {
+        val shown = overlay.getAndUpdate { if (it.review === intent.review) it.copy(review = null) else it }
+        if (shown.review !== intent.review || !intent.accepted) return
+        requestConnection(intent.review.target)
+    }
+
+    private fun inUse(ids: Set<String>): Boolean {
+        val expert = expertCoordinator.activeLibrary?.mountedProfiles.orEmpty()
+        return expert.any { it in ids } || controller.mountedProfiles(state.value.settings.activeProfileId).any { it in ids }
+    }
+
+    private suspend fun writeLibrary(action: suspend () -> Unit) {
+        try {
+            libraryWrites.withLock { action() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            notices.send(UserText.of(failure, appContext.getString(R.string.library_write_failed)))
         }
     }
 
-    private suspend fun requestMode(mode: RunMode) {
-        val current = state.value
-        if (current.effectiveMode == mode) return
-        if (isSessionActive(current.snapshot.state)) {
-            overlay.update { it.copy(pendingMode = mode, pendingSwitchId = null) }
-            return
+    private suspend fun moveProfile(id: String, folder: String?, index: Int, before: String? = null) = writeLibrary {
+        if (inUse(setOf(id)) && repository.groups.first().firstOrNull { id in it.profileIds }?.id != folder) {
+            notices.send(appContext.getString(R.string.library_owner_active))
+            return@writeLibrary
         }
-        persistMode(mode, current.activeProfile?.id)
-    }
-
-    private suspend fun persistMode(mode: RunMode, profileId: String?) {
-        val profile = profileId?.let { repository.getProfile(it) }
-        if (profile?.modeOverride != null) repository.setModeOverride(profile.id, mode.name)
-        else settingsStore.setMode(mode)
-    }
-
-    private suspend fun confirmSwitch() {
-        val pending = state.value.pendingSwitch ?: return
-        val folderId = overlay.value.pendingFolderId
-        overlay.update { it.copy(pendingSwitchId = null, pendingFolderId = null) }
-        if (folderId != null && repository.groups.first().none { it.id == folderId && pending.id in it.profileIds }) return
-        settingsStore.setActiveProfile(pending.id, folderId)
-        requestConnection(pending.id)
-    }
-
-    private suspend fun confirmModeSwitch() {
-        val pending = state.value.pendingMode ?: return
-        val profileId = state.value.activeProfile?.id
-        overlay.update { it.copy(pendingMode = null) }
-        if (pending == RunMode.FULL_VPN) {
-            overlay.update { it.copy(modeAwaitingVpn = pending, profileAwaitingVpn = profileId) }
-            events.emit(HomeEvent.RequestVpnPermission)
-            return
+        val selection = LibrarySource(settingsStore.settings.first())
+        val move = repository.moveInLibrary(id, folder, index, beforeId = before) ?: return@writeLibrary
+        val message = when {
+            move.from.folderId == move.to.folderId -> appContext.getString(R.string.library_reordered)
+            folder == null -> appContext.getString(R.string.library_detached)
+            else -> appContext.getString(
+                R.string.library_moved,
+                state.value.groups.firstOrNull { it.id == folder }?.name.orEmpty()
+            )
         }
-        persistMode(pending, profileId)
-        startEngine(profileId)
+        val owners = if (move.from.folderId == move.to.folderId) emptySet() else setOf(id)
+        offerUndo(message, selection, owners) { repository.moveInLibrary(id, move.from.folderId, 0, move) != null }
     }
 
-    private suspend fun deleteProfile(id: String) {
-        val deleted = repository.deleteForUndo(id) ?: return
-        lastDeleted = deleted
-        events.emit(HomeEvent.ProfileDeleted(deleted.name))
+    private suspend fun resolved(source: LibrarySource) =
+        repository.readLibrary().let { source.resolve(it.profiles, it.groups) }
+
+    private suspend fun reconcile(before: LibrarySource): LibrarySource? {
+        val after = resolved(before)
+        return after.takeIf {
+            it != before &&
+                settingsStore.reconcileSelection(before.profile, before.folder, after.profile, after.folder)
+        }
     }
 
-    private suspend fun restoreDeleted() {
-        val snapshot = lastDeleted ?: return
-        repository.undoDelete(snapshot)
-        if (lastDeleted === snapshot) lastDeleted = null
+    private suspend fun offerUndo(
+        message: String,
+        before: LibrarySource,
+        changingOwners: Set<String> = emptySet(),
+        restore: suspend () -> Boolean,
+    ) {
+        // Keep the inverse available even when a separate preferences write fails.
+        var automatic: LibrarySource? = null
+        copied.value = null
+        offered.value = LibraryUndoOffer(message, changingOwners) {
+            if (!restore()) {
+                false
+            } else {
+                val expected = automatic
+                if (expected != null && !isSessionActive(controller.snapshot.value.state)) {
+                    val original = resolved(before)
+                    settingsStore.reconcileSelection(expected.profile, expected.folder, original.profile, original.folder)
+                }
+                true
+            }
+        }
+        automatic = reconcile(before)
+    }
+
+    internal fun dismissUndo(offer: LibraryUndoOffer) {
+        offered.compareAndSet(offer, null)
+    }
+
+    internal fun undo(offer: LibraryUndoOffer) {
+        viewModelScope.launch {
+            writeLibrary {
+                if (offered.value !== offer) return@writeLibrary
+                if (inUse(offer.changingOwners)) {
+                    notices.send(appContext.getString(R.string.library_owner_active))
+                    return@writeLibrary
+                }
+                if (!offered.compareAndSet(offer, null)) return@writeLibrary
+                if (!offer.restore()) notices.send(appContext.getString(R.string.library_undo_conflict))
+            }
+        }
     }
 
     private suspend fun toggleConnect() {
         val current = state.value
         val action = current.snapshot.vpnStatus.action
         if (action == VpnAction.WAIT) return
-        if (action == VpnAction.DISCONNECT) {
-            disconnect()
-            return
-        }
+        // The connect / retry key may outlive its frame. It never means "stop".
+        if (action == VpnAction.DISCONNECT) return changed()
         CrashTrail.mark("ui connect tap")
         requestConnection()
     }
@@ -835,87 +1264,145 @@ class HomeViewModel @Inject constructor(
         (appContext as LerNetApp).logStore.markClean()
     }
 
+    fun folderReadings() = controller.folderReadings(state.value.profiles)
+
     private fun folderMember(folder: Group, profiles: List<Profile>): String? {
-        val members = folder.profileIds.filter { id -> profiles.any { it.id == id } }
+        val available = profiles.mapTo(mutableSetOf()) { it.id }
+        val members = folder.profileIds.filter { id -> id in available }
         val live = controller.snapshot.value
         if (isSessionActive(live.state) && live.activeProfileId in members) return live.activeProfileId
-        val runtime = controller.folderMeasurements()
-        val samples = profiles.mapNotNull { profile -> runtime[profile.selectedOutboundId]?.let { profile.id to it } }.toMap() +
-            overlay.value.probes.mapNotNull { (id, probe) ->
-            probe.measuredAt?.let { id to app.lernet.config.model.MemberMeasurement(it, probe.tunnelMs) }
-        }.toMap()
-        return folder.connection.ranked(members, samples = samples, nowMs = System.currentTimeMillis()).firstOrNull()
+        return controller.folderReadings(profiles).order(folder.connection, members, nowMs = System.currentTimeMillis()).firstOrNull()
     }
 
-    private suspend fun readConnectionRequest(profileId: String? = null): HomeConnectionRequest? {
+    private suspend fun readConnectionRequest(): Pair<HomeConnectionRequest, LibrarySnapshot>? {
         val settings = settingsStore.settings.first()
-        val profiles = repository.profiles.first()
-        val folder = repository.groups.first().firstOrNull { it.id == settings.selectedFolderId }
-        if (settings.selectedFolderId != null && folder == null) {
-            transferMessages.emit("Выбранная папка удалена. Выберите другой источник VPN.")
-            return null
-        }
-        val member = if (folder == null) profileId else {
-            profileId?.takeIf { it in folder.profileIds } ?: folderMember(folder, profiles) ?: run {
-                transferMessages.emit("В папке «${folder.name}» нет доступных конфигов.")
+        val current = repository.readLibrary()
+        val (profiles, groups) = current
+        val folder = settings.selectedFolderId?.let { id ->
+            groups.firstOrNull { it.id == id } ?: run {
+                notices.send("Выбранная папка удалена. Выберите другой источник.")
                 return null
             }
         }
-        return homeConnectionRequest(settings, profiles, member)
+        val member = folder?.let {
+            folderMember(it, profiles) ?: run {
+                notices.send("В папке «${folder.name}» нет доступных конфигов.")
+                return null
+            }
+        }
+        val request = homeConnectionRequest(settings, profiles, member) ?: run {
+            notices.send(appContext.getString(R.string.home_choose_before_connect))
+            return null
+        }
+        return request.copy(folder = folder) to current
     }
 
-    private suspend fun requestConnection(profileId: String? = null) {
-        val request = readConnectionRequest(profileId) ?: return
-        if (NotificationHint.shouldAsk(appContext, request.settings.notificationsAsked)) {
-            // Ask first and connect after the answer, so two system dialogs never overlap.
-            settingsStore.markNotificationsAsked()
-            overlay.update { it.copy(connectAfterNotificationAsk = true, profileAwaitingNotifications = profileId) }
-            events.emit(HomeEvent.RequestNotificationPermission)
-            return
-        }
-        CrashTrail.mark("ui connect mode=${request.mode} profile=${request.profile.id}")
-        LerNetLog.i(TAG, "ui connect mode=${request.mode} profile=${request.profile.id}")
-        if (request.mode == RunMode.FULL_VPN) {
-            overlay.update { it.copy(profileAwaitingVpn = request.profile.id) }
-            events.emit(HomeEvent.RequestVpnPermission)
-        } else {
-            startEngine(request.profile.id)
+    private suspend fun changed() = notices.send(SOURCE_CHANGED)
+
+    private suspend fun valid(target: HomeActivation): Boolean {
+        val current = repository.readLibrary()
+        val saved = settingsStore.settings.first()
+        return !ExpertVpnSession.isOwned && target.current(controller.intentEpoch, controller.snapshot.value, saved, current)
+    }
+
+    private suspend fun persistSelection(target: HomeActivation) = settingsStore.selectIfCurrent(
+        target.origin, target.profile.id, target.folder?.id,
+    ) { controller.intentEpoch == target.epoch && !ExpertVpnSession.isOwned }
+
+    private suspend fun requestConnection(candidate: HomeActivation? = null, fromOffer: Boolean = false) {
+        if (!changingSource.tryLock()) return notices.send(WAIT_FOR_ANDROID)
+        try {
+            val target = candidate ?: run {
+                val epoch = controller.intentEpoch
+                val live = controller.snapshot.value
+                if (isSessionActive(live.state)) return changed()
+                val (request, inventory) = readConnectionRequest() ?: return
+                if (fromOffer) {
+                    if (!request.isMountedSource) return notices.send(appContext.getString(R.string.always_on_select))
+                    if (request.mode != RunMode.FULL_VPN) return notices.send(appContext.getString(R.string.always_on_proxy))
+                }
+                HomeActivation(epoch, request.settings, request.profile, request.folder, live, inventory)
+            }
+            if (!valid(target)) return changed()
+            // The folder policy can choose a different cassette at launch than the last one shown.
+            if (candidate == null && !fromOffer && target.folder != null && target.mode != state.value.effectiveMode) {
+                overlay.update { it.copy(review = HomeReview(target, HomeReview.Purpose.START)) }
+                return
+            }
+            if (NotificationHint.shouldAsk(appContext, target.origin.notificationsAsked)) {
+                settingsStore.markNotificationsAsked()
+                val answer = permissions.request(HomeEvent.RequestNotificationPermission)
+                    ?: return notices.send(WAIT_FOR_ANDROID)
+                answer.await()
+                if (!valid(target)) return changed()
+            }
+            CrashTrail.mark("ui connect mode=${target.mode} profile=${target.profile.id}")
+            if (target.mode == RunMode.FULL_VPN) {
+                val answer = permissions.request(HomeEvent.RequestVpnPermission)
+                    ?: return notices.send(WAIT_FOR_ANDROID)
+                if (!answer.await()) {
+                    if (!valid(target)) return changed()
+                    if (target.replacing) {
+                        notices.send("Android не разрешил запуск VPN. Источник не изменён.")
+                    } else {
+                        controller.onPermissionDenied(target.epoch)
+                    }
+                    return
+                }
+            }
+            if (!startEngine(target)) changed()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            notices.send(UserText.of(failure, "Не удалось подключиться"))
+        } finally {
+            changingSource.unlock()
         }
     }
 
-    private suspend fun startEngine(profileId: String? = null, quick: QuickAttempt? = null) {
-        if (quick?.result?.isCompleted == true) return
+    private suspend fun startEngine(target: HomeActivation, quick: QuickAttempt? = null): Boolean {
+        if (quick?.result?.isCompleted == true || !valid(target)) return false
+        val profile = target.profile
+        val routes = repository.profileRoutes(profile.id)?.takeIf { it.profile == profile } ?: return false
+        val ownerId = routes.owner
+        val nodes = routes.effective
+        if (quick?.result?.isCompleted == true || !persistSelection(target)) return false
+        val library = repository.readLibrary()
+        if (!routes.matches(library)) return false
+        val (profiles, groups) = library
+        val settings = settingsStore.settings.first()
+        if (ExpertVpnSession.isOwned ||
+            quick?.result?.isCompleted == true ||
+            !target.current(controller.intentEpoch, controller.snapshot.value, settings, library, selected = true)
+        ) {
+            return false
+        }
         expertCoordinator.noteSimpleModeIntent()
         AlwaysOnOffer.cancel(appContext)
-        val request = readConnectionRequest(profileId)
-        if (request == null || quick != null && request.profile.id != quick.member) {
-            quick?.refuse("Выбранный конфиг больше не доступен.")
-            return
-        }
-        val profile = request.profile
-        val settings = request.settings
-        (appContext as LerNetApp).logStore.armCrashWatch()
-        val (ownerId, _) = repository.routingOwnerForProfile(profile.id)
-        val nodes = repository.ensureDefaultElse(ownerId)
-        if (settings.activeProfileId != profile.id) {
-            settingsStore.setResolvedProfile(profile.id)
-        }
-        CrashTrail.mark("ui startEngine profile=${profile.id} mode=${request.mode} routes=$ownerId")
-        LerNetLog.i(TAG, "ui startEngine profile=${profile.id} mode=${request.mode} routes=$ownerId")
+        CrashTrail.mark("ui startEngine profile=${profile.id} mode=${target.mode} routes=$ownerId")
+        LerNetLog.i(TAG, "ui startEngine profile=${profile.id} mode=${target.mode} routes=$ownerId")
+        controller.applyFolderSelection(settings, groups, profiles, profile.id)
+        target.restartAt?.let { return controller.reapplyRoutes(profile, nodes, it) }
         controller.connect(
-            profile, nodes, request.mode, settings.logLevel,
-            quick = quick,
+            profile, nodes, target.mode, settings.logLevel,
+            quick = quick, expectedEpoch = target.epoch,
             defaults = settings.engineDefaults,
-            // A fresh random pair for every connection unless the user saved their own.
+            healthUrl = settings.healthUrl,
             userProxy = LocalProxyAccess.forUserProxy(settings.proxyUsername, settings.proxyPassword),
         )
-    }
-
-    private suspend fun reconnectSameOutbound() {
-        startEngine()
+        return true
     }
 }
 
+internal fun Profile.sameProbeTarget(other: Profile?) = other != null &&
+    id == other.id &&
+    selectedOutboundId == other.selectedOutboundId &&
+    selectedOutbound() == other.selectedOutbound() &&
+    dnsJson == other.dnsJson &&
+    dnsPolicy == other.dnsPolicy
+
+private const val SOURCE_CHANGED = "Сеанс или источник изменился. Выберите источник заново."
+private const val WAIT_FOR_ANDROID = "Дождитесь ответа на открытый запрос Android."
 private const val TAG = "LerNet.Home"
 
 internal fun isSessionActive(state: ConnectionState): Boolean =

@@ -5,9 +5,50 @@ $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 function Public-Endpoint([string]$value) {
-    $safe = $value -replace '(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@','$1[hidden]@'
-    $safe = $safe -replace '[^;=\s/@]+:[^;@/]*@','[hidden]@'
-    ($safe -split '[?#]',2)[0]
+    # Never include userinfo, PAC paths, query strings, fragments or raw unparsable input in a snapshot.
+    if ([string]::IsNullOrWhiteSpace($value)) { return '' }
+    $parts = @($value -split '(?i);\s*(?=(?:https?|ftp|socks[45]?)=)' | ForEach-Object {
+        $endpoint = $_.Trim()
+        $prefix = ''
+        if ($endpoint -match '^(?i)(https?|ftp|socks[45]?)=(.*)$') {
+            $prefix = $Matches[1] + '='
+            $endpoint = $Matches[2].Trim()
+        }
+        $scheme = $endpoint -match '^[A-Za-z][A-Za-z0-9+.-]*://'
+        $absolute = if ($scheme) { $endpoint } else { 'http://' + $endpoint }
+        $uri = $null
+        if ([Uri]::TryCreate($absolute, [UriKind]::Absolute, [ref]$uri) -and $uri.Host -and
+            $uri.Scheme -in @('http','https','ftp','socks','socks4','socks5','socks5h') -and
+            $uri.HostNameType -in @('IPv4','IPv6','Dns')) {
+            $safe = if ($scheme) { $uri.Scheme + '://' } else { '' }
+            if ($uri.UserInfo) { $safe += '[hidden]@' }
+            if ($uri.HostNameType -eq [UriHostNameType]::IPv6) {
+                $addr = [Net.IPAddress]::Parse($uri.Host.Trim('[',']'))
+                $safe += '[' + $addr.ToString() + ']'
+            } else { $safe += $uri.Host }
+            $authority = (($absolute -replace '^[^:]+://','') -split '[/\\?#]',2)[0]
+            if ($uri.Port -ge 0 -and (!$uri.IsDefaultPort -or $authority -match ':\d+$')) { $safe += ':' + $uri.Port }
+            $prefix + $safe
+        } else { $prefix + '[скрыто]' }
+    })
+    $parts -join ';'
+}
+function Public-Bypass([string]$value) {
+    if ([string]::IsNullOrWhiteSpace($value)) { return '' }
+    (@($value -split '[,;]' | ForEach-Object {
+        $entry = $_.Trim()
+        if ($entry -match '^(?:<local>|<-loopback>|[\p{L}\d_.*\-\[\]:]+(?:/\d{1,3})?)$') { $entry } else { '[скрыто]' }
+    }) -join ';')
+}
+function Public-WinHttp([string]$line) {
+    if ($line -match '^([\p{L}\d ()_.\-\t]+:\s+)(.+)$') {
+        $label = $Matches[1]
+        $item = $Matches[2]
+        if ($item -match '(?:;|,|\*)' -and $item -notmatch '[/@?#=]') { return $label + (Public-Bypass $item) }
+        return $label + (Public-Endpoint $item)
+    }
+    if ($line -notmatch '[@/?#\\=]') { return $line }
+    return Public-Endpoint $line
 }
 # Convert enum values to their names before JSON (Windows PowerShell otherwise emits numbers).
 function Rows($items) {
@@ -83,7 +124,7 @@ function Read-WfpState([string]$file) {
             $action = $filter.SelectSingleNode("*[local-name()='action']")
             $key = Xml-Field $filter 'providerKey'
             if ($filter.SelectNodes("*[local-name()='filterCondition']/*[local-name()='item']").Count -gt 32) { $script:wfpPartial = $true }
-            @{FilterId=(Xml-Field $filter 'filterId');FilterKey=(Xml-Field $filter 'filterKey');
+            @{BootTimeUtc=$script:wfpBootUtc;FilterId=(Xml-Field $filter 'filterId');FilterKey=(Xml-Field $filter 'filterKey');
               Name=$(if ($display) { Xml-Field $display 'name' } else { '' });ProviderKey=$key;ProviderName=$providers[$key];
               Layer=(Xml-Field $filter 'layerKey');SubLayer=(Xml-Field $filter 'subLayerKey');Weight=(Xml-Field $filter 'weight');
               Action=$(if ($action) { Xml-Field $action 'type' } else { '' });Callout=$(if ($action) { Xml-Field $action 'calloutKey' } else { '' });
@@ -119,12 +160,12 @@ try {
         'user-proxy' {
             $key = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
             $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-            @(@{UserSID=$sid;ProxyEnable=$key.ProxyEnable;ProxyServer=(Public-Endpoint $key.ProxyServer);ProxyOverride=$key.ProxyOverride;AutoConfigURL=(Public-Endpoint $key.AutoConfigURL);AutoDetectRegistry=$key.AutoDetect;Scope='Stored current-user registry values; effective per-connection proxy and WPAD are not resolved'})
+            @(@{UserSID=$sid;ProxyEnable=$key.ProxyEnable;ProxyServer=(Public-Endpoint $key.ProxyServer);ProxyOverride=(Public-Bypass $key.ProxyOverride);AutoConfigURL=(Public-Endpoint $key.AutoConfigURL);AutoDetectRegistry=$key.AutoDetect;Scope='Stored current-user registry values; effective per-connection proxy and WPAD are not resolved'})
         }
         'environment-proxy' {
             @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY') | ForEach-Object {
                 $value=[Environment]::GetEnvironmentVariable($_,'Process')
-                if($value){@{Name=$_;Value=(Public-Endpoint $value);Scope='Current process environment'}}
+                if($value){@{Name=$_;Value=$(if($_ -eq 'NO_PROXY'){Public-Bypass $value}else{Public-Endpoint $value});Scope='Current process environment'}}
             }
         }
         'installed-apps' {
@@ -139,7 +180,7 @@ try {
         'winhttp-proxy' {
             $text = & "$env:SystemRoot\System32\netsh.exe" winhttp show proxy
             if ($LASTEXITCODE -ne 0) { throw "netsh exit $LASTEXITCODE" }
-            @(@{Configuration=(@($text | ForEach-Object { Public-Endpoint $_ }) -join "`n");Scope='Basic WinHTTP proxy configuration; advanced proxy, PAC and WPAD are not evaluated'})
+            @(@{Configuration=(@($text | ForEach-Object { Public-WinHttp $_ }) -join "`n");Scope='Basic WinHTTP proxy configuration; advanced proxy, PAC and WPAD are not evaluated'})
         }
         'listeners' { Rows (Get-NetTCPConnection -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess) }
         'connections' { Rows (Get-NetTCPConnection | Where-Object {$_.State -ne 'Listen'} | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess) }
@@ -180,6 +221,12 @@ try {
         }
         'wfp' {
             $file = $WfpStateFile
+            # A runtime filter number is useful for matching a log only within this Windows boot.
+            $script:wfpBootUtc = $null
+            try {
+                $boot = (Get-CimInstance -ClassName Win32_OperatingSystem -Property LastBootUpTime -ErrorAction Stop).LastBootUpTime
+                $script:wfpBootUtc = $boot.ToUniversalTime().ToString('o')
+            } catch { $script:wfpBootUtc = $null }
             if (-not $file) { throw 'Owned WFP output file is required' }
             try {
                 $text = & "$env:SystemRoot\System32\netsh.exe" wfp show state "file=$file"

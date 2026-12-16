@@ -1,13 +1,20 @@
 package app.lernet.desktop.observation
 
+import app.lernet.engine.text.UserText
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 internal data class ObservationCommandResult(
-    val exitCode: Int?, val output: String, val timedOut: Boolean = false,
-    val errorOutput: String = "", val outputTruncated: Boolean = false, val readError: String? = null,
+    val exitCode: Int?,
+    val output: String,
+    val timedOut: Boolean = false,
+    val errorOutput: String = "",
+    val outputTruncated: Boolean = false,
+    val readError: String? = null,
 )
 
 internal fun interface ObservationCommandRunner {
@@ -28,8 +35,10 @@ internal object SystemObservationCommandRunner : ObservationCommandRunner {
             if (!completed) destroyOwnedProcess(process)
             stdout.await()
             stderr.await()
-            return ObservationCommandResult(if (completed) process.exitValue() else null, stdout.text(), !completed,
-                errorOutput = stderr.text(), outputTruncated = stdout.truncated, readError = stdout.readError)
+            return ObservationCommandResult(
+                if (completed) process.exitValue() else null, stdout.text(), !completed,
+                errorOutput = stderr.text(), outputTruncated = stdout.truncated, readError = stdout.readError
+            )
         } finally {
             destroyOwnedProcess(process)
             runCatching { process.inputStream.close() }
@@ -45,10 +54,12 @@ internal object SystemObservationCommandRunner : ObservationCommandRunner {
     }
 }
 
-private class BoundedCommandOutput(private val stream: java.io.InputStream, private val limit: Int) {
+private class BoundedCommandOutput(private val stream: InputStream, private val limit: Int) {
     private val bytes = ByteArrayOutputStream()
+
     @Volatile var truncated = false
         private set
+
     @Volatile var readError: String? = null
         private set
     private val reader = Thread({
@@ -65,33 +76,42 @@ private class BoundedCommandOutput(private val stream: java.io.InputStream, priv
                     }
                 }
             }
-        } catch (error: Exception) { readError = app.lernet.engine.text.UserText.of(error, "чтение прервалось") }
-    }, "LerNET-observation-output").apply { isDaemon = true; start() }
+        } catch (error: Exception) {
+            readError = UserText.of(error, "чтение прервалось")
+        }
+    }, "LerNET-observation-output").apply {
+        isDaemon = true
+        start()
+    }
 
     fun await() {
         reader.join(1000)
         if (reader.isAlive) readError = "Поток ответа не завершился"
     }
     fun text(): String = synchronized(bytes) { bytes.toString(StandardCharsets.UTF_8) }.trimStart('\uFEFF')
-    fun close() { runCatching { stream.close() }; if (reader.isAlive) reader.interrupt() }
+    fun close() {
+        runCatching { stream.close() }
+        if (reader.isAlive) reader.interrupt()
+    }
 }
 
 /** Do not include the response body in errors: XML/events may contain private device data. */
 internal fun observationOutputProblem(result: ObservationCommandResult): String? = when {
     result.outputTruncated -> "Ответ источника превышает лимит 4 МБ и обрезан. JSON не разбирался; данные источника неполные."
     result.readError != null -> "Не удалось полностью прочитать ответ источника: ${result.readError}"
-    result.exitCode != 0 -> "Источник завершился с кодом ${result.exitCode ?: "неизвестен"}." +
-        if (result.errorOutput.isNotBlank()) " PowerShell передала диагностику в stderr." else ""
+    result.exitCode != 0 ->
+        "Источник завершился с кодом ${result.exitCode ?: "неизвестен"}." +
+            if (result.errorOutput.isNotBlank()) " PowerShell передала диагностику в stderr." else ""
     else -> null
 }
 
 internal fun observationJsonProblem(error: Exception): String {
     val offset = Regex("(?:offset|position)\\s+(\\d+)").find(error.message.orEmpty())?.groupValues?.get(1)
-    return app.lernet.engine.text.UserText.withReason("Не удалось разобрать JSON-ответ источника", error).trimEnd('.') +
+    return UserText.withReason("Не удалось разобрать JSON-ответ источника", error).trimEnd('.') +
         (offset?.let { ", позиция $it" } ?: "") + ". Содержимое ответа не включено в ошибку."
 }
 
-internal fun windowsTool(name: String): String = java.io.File(
+internal fun windowsTool(name: String): String = File(
     System.getenv("SystemRoot") ?: "C:\\Windows", "System32/$name",
 ).absolutePath
 

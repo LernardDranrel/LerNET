@@ -1,7 +1,12 @@
 package app.lernet.ui.controls
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,14 +20,25 @@ import androidx.compose.ui.unit.dp
 
 /** Unlit terminals describe an empty lane. Their labels never claim a measurement. */
 @Composable
-fun EmptySignalPanel(title: String, description: String, modifier: Modifier = Modifier,
-    action: String? = null, onAction: (() -> Unit)? = null, media: Boolean = false) {
+fun EmptySignalPanel(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    media: Boolean = false
+) {
     InstrumentPlate(modifier, fasteners = true) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Box(Modifier.size(50.dp).phosphorDisplay(), contentAlignment = Alignment.Center) {
-                if (media) LibraryMediaGlyph(folder = true)
-                else KeyIcon(KeyGlyph.Pulse, Modifier.size(26.dp), tint = LightGuide.accent)
+                if (media) {
+                    LibraryMediaGlyph(folder = true)
+                } else {
+                    KeyIcon(KeyGlyph.Pulse, Modifier.size(26.dp), tint = LightGuide.accent)
+                }
             }
             Text(title, Modifier.weight(1f), color = LightGuide.ink, style = MaterialTheme.typography.titleMedium)
         }
@@ -41,7 +57,8 @@ fun EmptySignalPanel(title: String, description: String, modifier: Modifier = Mo
             }
         }
         Text(description, color = LightGuide.muted, style = MaterialTheme.typography.bodyMedium)
-        if (action != null && onAction != null)
+        if (action != null && onAction != null) {
             InstrumentKey(onAction, Modifier.fillMaxWidth().testTag("empty_action")) { Text(action) }
+        }
     }
 }

@@ -17,7 +17,10 @@ object AllowedAppsGuard {
         "Ни одно из выбранных для VPN приложений не найдено на телефоне. VPN не включён, " +
             "чтобы через него не пошли все приложения. Выберите приложения заново."
 
-    /** Throws a checked [Exception] (gomobile-safe, like [VpnGuard]) when an allow-list was requested but nothing from it was accepted by Android. */
+    /**
+     * Throws a checked [Exception] (gomobile-safe, like [VpnGuard]) when an allow-list was requested
+     * but nothing from it was accepted by Android.
+     */
     fun requireSomeAllowed(requested: Collection<String>, added: Collection<String>) {
         if (requested.isNotEmpty() && added.isEmpty()) {
             throw Exception("$MARKER (requested ${requested.size})")

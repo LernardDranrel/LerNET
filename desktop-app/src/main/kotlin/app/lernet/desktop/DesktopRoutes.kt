@@ -1,58 +1,33 @@
 package app.lernet.desktop
 
-import app.lernet.config.transfer.RouteScheme
-import app.lernet.ui.controls.RouteSchemeDialog
-import app.lernet.ui.controls.rememberSchemeFiles
-import app.lernet.ui.controls.ConditionCircuit
-import app.lernet.ui.controls.PriorityArrows
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCheck
-import app.lernet.ui.controls.InstrumentChoice
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.InstrumentSearch
-import app.lernet.ui.controls.InstrumentField
-import app.lernet.ui.controls.InstrumentKey
-import app.lernet.ui.controls.InstrumentMenu
-import app.lernet.ui.controls.InstrumentMenuItem
-
-import app.lernet.ui.controls.LightGuide
-
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,80 +38,156 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.lernet.desktop.expert.*
+import app.lernet.config.subscription.SubscriptionFolders
+import app.lernet.config.transfer.InvalidScheme
+import app.lernet.config.transfer.RouteScheme
+import app.lernet.config.transfer.SchemeIssue
+import app.lernet.desktop.expert.BoardChannel
+import app.lernet.desktop.expert.BranchListChannel
+import app.lernet.desktop.expert.BranchRuleInspector
+import app.lernet.desktop.expert.DesktopBranchWorkspace
+import app.lernet.desktop.expert.DesktopRuleBranches
+import app.lernet.desktop.expert.ExpertSelect
+import app.lernet.desktop.expert.InspectorValue
+import app.lernet.desktop.expert.MapButton
+import app.lernet.desktop.expert.RuleInspector
+import app.lernet.engine.text.RouteWords
 import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionCodec
 import app.lernet.routing.ConditionKind
 import app.lernet.routing.MatchJoin
-import app.lernet.routing.PatternSign
 import app.lernet.routing.RouteCompiler
+import app.lernet.routing.RoutePlatform
+import app.lernet.routing.RouteStep
+import app.lernet.routing.RouteTree
 import app.lernet.routing.RuleConditions
 import app.lernet.routing.RuleMatch
+import app.lernet.routing.policy.BoardPacketPreview
 import app.lernet.routing.policy.PolicyCanvasKeys
+import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyTree
+import app.lernet.routing.policy.VpnEntryRules
+import app.lernet.routing.policy.vpnBranchTarget
 import app.lernet.routing.policy.vpnOwnerScope
-import app.lernet.routing.policy.vpnRuleBranch
-import app.lernet.ui.routes.CountryCatalog
-import app.lernet.ui.routes.CountryNames
-import java.io.File
+import app.lernet.ui.controls.ConditionCircuit
+import app.lernet.ui.controls.ConnectionNetworkEditor
+import app.lernet.ui.controls.DetachedBranches
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.InstrumentTabs
+import app.lernet.ui.controls.KeyGlyph
+import app.lernet.ui.controls.KeyIcon
+import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.NamedConnectionField
+import app.lernet.ui.controls.PcbProbeCatalog
+import app.lernet.ui.controls.PriorityArrows
+import app.lernet.ui.controls.RouteChannelSource
+import app.lernet.ui.controls.RouteChannelSources
+import app.lernet.ui.controls.RouteCountryEditor
+import app.lernet.ui.controls.RouteHistoryKeys
+import app.lernet.ui.controls.RouteOutcomeDialog
+import app.lernet.ui.controls.RouteOwnerChoice
+import app.lernet.ui.controls.RouteOwnerDirectory
+import app.lernet.ui.controls.RouteOwnerPicker
+import app.lernet.ui.controls.RouteParent
+import app.lernet.ui.controls.RouteParentPicker
+import app.lernet.ui.controls.RoutePatternEditor
+import app.lernet.ui.controls.RouteSchemeDialog
+import app.lernet.ui.controls.RouteValueEditor
+import app.lernet.ui.controls.rememberDialogDecision
+import app.lernet.ui.controls.rememberSchemeFiles
+import app.lernet.ui.controls.routeHistoryShortcuts
 import java.util.UUID
-import javax.swing.JFileChooser
-import javax.swing.SwingUtilities
-import javax.swing.filechooser.FileNameExtensionFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val routeBorder = LightGuide.outline
 private val routeText = LightGuide.ink
 private val routeMuted = LightGuide.muted
 private val routeBlue = LightGuide.accent
-private val routeGreen = LightGuide.success
 private val routeRed = LightGuide.problem
 private val routeAmber = LightGuide.warning
 private val routeCard = LightGuide.panel
 
-
 @Composable
-fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOwnerId: String? = null) {
-    val profile = saved.profiles.firstOrNull { it.id == saved.selectedProfileId }
-    val owners = saved.groups.map { "grp_${it.id}" to "Папка: ${it.name}" } +
-        saved.profiles.map { it.id to "Конфиг: ${it.name}" }
-    var ownerId by rememberSaveable(preferredOwnerId, saved.selectedProfileId) {
-        mutableStateOf(preferredOwnerId?.takeIf { id -> owners.any { it.first == id } }
-            ?: profile?.groupId?.let { "grp_$it" } ?: profile?.id ?: owners.firstOrNull()?.first)
+fun DesktopRoutes(
+    saved: StoredState,
+    controller: DesktopController,
+    preferredOwnerId: String? = null,
+    onShowing: (String?, Int, Boolean) -> Unit = { _, _, _ -> }
+) {
+    val directory = remember(saved.groups, saved.profiles) {
+        RouteOwnerDirectory(
+            saved.groups.map { RouteOwnerChoice("grp_${it.id}", it.name, folder = true) } +
+                saved.profiles.map { profile ->
+                    RouteOwnerChoice(
+                        profile.id, profile.name, routingOwner = profile.groupId?.let { "grp_$it" } ?: profile.id,
+                        editable = !SubscriptionFolders.owned(profile.subscriptionUrl)
+                    )
+                }
+        )
     }
-    val activeOwner = ownerId?.takeIf { id -> owners.any { it.first == id } }
-        ?: owners.firstOrNull()?.first
-    if (activeOwner == null) {
-        RouteEmpty("Сначала выберите конфиг", "Правила принадлежат конкретному конфигу и применяются при следующем подключении.")
+    fun effective(id: String?) = id?.let { directory[it] }?.routingOwner?.takeIf { directory[it]?.editable == true }
+    // A failover can change the active member while the user is editing another scheme.
+    var ownerId by rememberSaveable(preferredOwnerId) {
+        mutableStateOf(
+            effective(preferredOwnerId)
+                ?: effective(saved.selectedProfileId) ?: directory.primary.firstOrNull()?.id
+        )
+    }
+    val owner = ownerId?.let { directory[it] }?.takeIf { it.editable } ?: directory.primary.firstOrNull()
+    if (owner == null) {
+        SideEffect { onShowing(null, 0, false) }
+        RouteEmpty("Здесь будут правила", "Создайте папку или добавьте кассету в библиотеку, чтобы собрать первую схему.")
         return
     }
-    val ownerProfile = saved.profiles.firstOrNull { it.id == activeOwner }
-    val ownerGroup = ownerProfile?.groupId?.let { id -> saved.groups.firstOrNull { it.id == id } }
+    val activeOwner = owner.id
+    val ownerGroup = directory[owner.routingOwner]?.takeIf { owner.routingOwner != owner.id && it.folder }
     var draft by remember(activeOwner) { mutableStateOf(controller.routeDraft(activeOwner)) }
     var transferOpen by remember(activeOwner) { mutableStateOf(false) }
     if (transferOpen) {
-        val editableOwners = owners.filter { (id, _) -> saved.profiles.none { it.id == id && it.groupId != null } }
-        RouteSchemeDialog(activeOwner, owners.first { it.first == activeOwner }.second, editableOwners, false, read = { id ->
-            val source = if (id == activeOwner) draft else {
-                val rules = saved.rules.filter { it.profileId == id }
-                val points = VpnRuleLayout.read(saved, id)
-                DesktopController.RuleDraft(rules, rules, points, points, VpnRuleLayout.extras(saved, id))
+        RouteSchemeDialog(activeOwner, directory.label(owner), directory.sources(), false, read = { id ->
+            val current = draft
+            withContext(Dispatchers.Default) {
+                val source = if (id == activeOwner) {
+                    current
+                } else {
+                    val rules = saved.rules.filter { it.profileId == id }
+                    val points = VpnRuleLayout.read(saved, id)
+                    DesktopController.RuleDraft(rules, rules, points, points, VpnRuleLayout.extras(saved, id))
+                }
+                RouteScheme.vpn(
+                    directory.label(requireNotNull(directory[id])),
+                    source.rules.map { it.toTransferRule() }, VpnRuleLayout.archive(source)
+                )
             }
-            RouteScheme.vpn(owners.first { it.first == id }.second, source.rules.map { it.toTransferRule() }, VpnRuleLayout.archive(source))
         }, apply = { document ->
-            val (rules, board) = document.forVpnOwner(activeOwner)
-            draft = VpnRuleLayout.import(draft, rules.map { it.toStoredRule() }, board)
+            val original = draft
+            val next = withContext(Dispatchers.Default) {
+                val (rules, board) = document.forVpnOwner(activeOwner)
+                VpnRuleLayout.import(original, rules.map { it.toStoredRule() }, board)
+            }
+            if (original != draft) throw InvalidScheme(SchemeIssue.CHANGED)
+            draft = next
             controller.keepRuleDraft(activeOwner, draft)
         }, close = { transferOpen = false }) { rememberSchemeFiles(it) }
     }
     val rules = draft.rules
     val dirty = draft.dirty
+    SideEffect { onShowing(directory.label(owner), rules.size, dirty) }
     fun keep(next: DesktopController.RuleDraft) {
         draft = next
         controller.keepRuleDraft(activeOwner, next)
@@ -145,7 +196,15 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
         if (!draft.dirty) draft = controller.routeDraft(activeOwner)
     }
     val byId = remember(rules) { rules.associateBy { it.id } }
-    val nodes = remember(rules) { rules.map { it.asBranch() } }
+    val attached = remember(rules) { RouteTree.keepAttached(rules, StoredRule::id, StoredRule::parentId) }
+    val waiting = remember(rules) { rules.count { it.parentId == RouteTree.ORPHAN } }
+    val sockets = remember(draft.layout, draft.extras) { VpnRuleLayout.channels(draft) }
+    val named = remember(rules, activeOwner, sockets) {
+        namedChannelSources(rules, activeOwner).toMutableMap().apply {
+            sockets.forEach { name -> putIfAbsent(name, emptyList()) }
+        }
+    }
+    val nodes = remember(attached) { attached.map { it.asBranch() } }
     val tree = remember(activeOwner, nodes, draft.layout) { PolicyTree(vpnOwnerScope(activeOwner), nodes, positions = draft.layout) }
     val branches = remember(nodes) { DesktopRuleBranches(tree) }
     val inactive = remember(rules) { DesktopRouteTree.platformInactiveIds(rules) }
@@ -153,49 +212,67 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
     var creatingOtherwise by rememberSaveable(activeOwner) { mutableStateOf(false) }
     var selectedChannel by rememberSaveable(activeOwner) { mutableStateOf<String?>(null) }
     var editing by rememberSaveable(activeOwner, stateSaver = routeEditorStateSaver<StoredRule?>()) { mutableStateOf<StoredRule?>(null) }
+    var copyChildren by rememberSaveable(activeOwner, stateSaver = routeEditorStateSaver<List<StoredRule>>()) {
+        mutableStateOf(emptyList<StoredRule>())
+    }
     var deleting by remember(activeOwner) { mutableStateOf<StoredRule?>(null) }
-    var ownerMenu by remember { mutableStateOf(false) }
-    var pendingOwner by remember { mutableStateOf<String?>(null) }
+    var discardDraft by rememberSaveable(activeOwner) { mutableStateOf(false) }
+    var detachedOpen by rememberSaveable(activeOwner) { mutableStateOf(false) }
+    var ownerMenu by remember(activeOwner) { mutableStateOf(false) }
+    var pendingOwner by remember(activeOwner) { mutableStateOf<RouteOwnerChoice?>(null) }
     var draftError by remember(activeOwner) { mutableStateOf<String?>(null) }
-    fun applyEdit(edit: DesktopRouteTree.Edit): Boolean {
+    var apply by remember { mutableStateOf<WindowsRouteApply?>(null) }
+    var wiring by remember(activeOwner) { mutableStateOf<DesktopWireChange?>(null) }
+    fun applyEdit(edit: DesktopRouteTree.Edit, unplug: String = ""): Boolean {
         if (edit.error != null) {
             draftError = edit.error
             return false
         }
-        val removed = (rules.map { it.id } - edit.rules.mapTo(mutableSetOf()) { it.id }).map(PolicyCanvasKeys::node)
-        keep(draft.copy(rules = edit.rules, layout = draft.layout - removed.toSet()))
+        val removed = (rules.map { it.id } - edit.rules.mapTo(mutableSetOf()) { it.id })
+            .map(PolicyCanvasKeys::node)
+        val next = draft.copy(rules = edit.rules, layout = draft.layout - removed.toSet())
+        keep(if (unplug.isBlank()) next else VpnRuleLayout.keepingSocket(next, unplug))
         draftError = null
         return true
     }
     fun saveDraft(): Boolean {
         if (!dirty) return true
         if (!controller.commitRuleDraft(activeOwner, draft)) {
-            draftError = "Не удалось сохранить черновик. Проверьте сообщение о состоянии приложения."
+            draftError = controller.state.value.message.ifBlank { "Не удалось сохранить черновик. Повторите попытку." }
             return false
         }
+        val updated = draft.rules != draft.baseline
         controller.clearRuleDraft(activeOwner)
         draft = controller.routeDraft(activeOwner)
+        if (updated) apply = controller.offerSavedRoutes(activeOwner, draft.rules)
         draftError = null
         return true
     }
     fun chooseOwner(id: String) {
         ownerMenu = false
+        val choice = directory[id]?.takeIf { it.editable } ?: return
         if (id != activeOwner) {
-            if (dirty) pendingOwner = id else ownerId = id
+            if (dirty) pendingOwner = choice else ownerId = id
         }
     }
-    val selected = rules.firstOrNull { it.id == selectedId }
-    LaunchedEffect(rules, selectedChannel) {
-        if (selectedChannel != null && selectedChannel !in namedChannelSources(rules, activeOwner)) {
+    val selected = byId[selectedId]?.takeIf { it.id in branches.byId }
+    LaunchedEffect(named, selectedChannel) {
+        if (selectedChannel != null && selectedChannel !in named) {
             selectedChannel = null
         }
     }
-    val previewProfileId = if (activeOwner.startsWith("grp_"))
-        saved.profiles.firstOrNull { it.groupId == activeOwner.removePrefix("grp_") }?.id else activeOwner
-    val preview = remember(
-        rules, previewProfileId, saved.mode, saved.defaultDnsPolicy, saved.tunMtu, saved.xmuxChannels, saved.directDnsServer,
-    ) {
-        previewProfileId?.let { runCatching { controller.preview(it, draftRules = rules, draftOwnerId = activeOwner) }.getOrNull() }
+    val session by controller.tunnel.state.collectAsState()
+    var previewProblem by remember(activeOwner, rules, saved, session.attemptId, session.status) { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeOwner, rules, saved, session.attemptId, session.status) {
+        previewProblem = withContext(Dispatchers.Default) {
+            try {
+                controller.routePreview(saved, activeOwner, rules)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "Сборка схемы не завершилась. Проверьте конфиг и условия правил."
+            }
+        }
     }
 
     fun add(parent: String?) {
@@ -207,7 +284,7 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
         creatingOtherwise = existing == null
         editing = existing ?: newRule(activeOwner, null, rules).copy(title = "Иначе")
     }
-    fun inactiveReason(node: app.lernet.routing.policy.PolicyNode): String? {
+    fun inactiveReason(node: PolicyNode): String? {
         if (node.id in inactive) return "Неактивно в Windows"
         val ancestor = branches.path(node.id).firstOrNull { it.detached || !it.enabled } ?: return null
         return when {
@@ -216,55 +293,115 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
             else -> "Родительская ветка выключена"
         }
     }
-    val ownerPicker: @Composable () -> Unit = {
-        Box(Modifier.widthIn(max = 170.dp)) {
-            MapButton((owners.firstOrNull { it.first == activeOwner }?.second ?: activeOwner) + " ▾", { ownerMenu = true })
-            InstrumentMenu(ownerMenu, onDismissRequest = { ownerMenu = false }) {
-                saved.groups.forEach { group ->
-                    InstrumentMenuItem(text = { Text("▣  ${group.name}", fontWeight = FontWeight.SemiBold) },
-                        onClick = { chooseOwner("grp_${group.id}") })
-                    saved.profiles.filter { it.groupId == group.id }.forEach { child ->
-                        InstrumentMenuItem(text = {
-                            Column(Modifier.padding(start = 22.dp)) {
-                                Text("└  ${child.name}")
-                                Text("Действуют правила папки", color = routeMuted, fontSize = 12.sp)
-                            }
-                        }, onClick = { chooseOwner(child.id) })
-                    }
-                }
-                if (saved.groups.isNotEmpty() && saved.profiles.any { it.groupId == null })
-                    HorizontalDivider(color = routeBorder)
-                saved.profiles.filter { it.groupId == null }.forEach { ungrouped ->
-                    InstrumentMenuItem(text = { Text("▢  ${ungrouped.name}") },
-                        onClick = { chooseOwner(ungrouped.id) })
-                }
+    if (ownerMenu) RouteOwnerPicker(directory, activeOwner, { chooseOwner(it) }, { ownerMenu = false }, allowPersonal = true)
+    if (detachedOpen) {
+        val rows = remember(rules) {
+            rules.map { rule ->
+                RouteParent(
+                    rule.id, rule.parentId, rule.sortIndex, displayTitle(rule), DesktopRouteTree.isElse(rule),
+                    rule.shownConditions(), enabled = rule.enabled
+                )
             }
         }
+        val parents = remember(rules) { rules.mapNotNullTo(mutableSetOf()) { it.parentId } }
+        DetachedBranches(rows, selected?.id, outcome = { id ->
+            if (id in parents) "Вложенные правила" else actionLabelDesktop(byId.getValue(id))
+        }, attach = { id, parent, replace ->
+            detachedOpen = false
+            if (applyEdit(DesktopRouteTree.place(rules, id, parent, replace))) {
+                selectedId = id
+                selectedChannel = null
+            }
+        }, edit = { id ->
+            detachedOpen = false
+            creatingOtherwise = false
+            editing = byId[id]
+        }, remove = { id ->
+            detachedOpen = false
+            deleting = byId[id]
+        }, close = { detachedOpen = false })
     }
-    Column(Modifier.fillMaxSize()) {
-        if (dirty) {
+    val ownerPicker: @Composable () -> Unit = {
+        InstrumentKey({ ownerMenu = true }, Modifier.widthIn(max = 170.dp).testTag("routes_owner")) {
+            Text(directory.name(owner), Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(" ▾", color = routeMuted)
+        }
+    }
+    if (discardDraft) {
+        DiscardRouteChanges(
+            "Сбросить весь черновик?",
+            "Вернётся сохранённая схема «${directory.name(owner)}». Правки правил и положения веток будут потеряны.",
+            stay = { discardDraft = false }, discard = {
+                discardDraft = false
+                controller.clearRuleDraft(activeOwner)
+                draft = controller.routeDraft(activeOwner)
+                selectedId = null
+                selectedChannel = null
+                draftError = null
+            },
+        )
+    }
+    val blocked = ownerMenu ||
+        discardDraft ||
+        detachedOpen ||
+        editing != null ||
+        deleting != null ||
+        pendingOwner != null ||
+        transferOpen ||
+        apply != null ||
+        wiring != null
+    val steps = remember(activeOwner, draft, saved) { controller.routeSteps(activeOwner, draft) }
+    fun step(direction: RouteStep) {
+        if (blocked) return
+        val next = controller.stepRoutes(activeOwner, draft, direction) ?: return
+        draft = next
+        selectedId = selectedId?.takeIf { id -> next.rules.any { it.id == id } }
+        selectedChannel = null
+        draftError = null
+    }
+    Column(Modifier.fillMaxSize().routeHistoryShortcuts(steps, !blocked, { step(it) })) {
+        if (waiting > 0) {
+            InstrumentAuxKey(
+                { detachedOpen = true },
+                Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("detached_open")
+            ) {
+                Text("Вне схемы · $waiting")
+            }
+        }
+        if (dirty || steps.available) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val commands: @Composable (Modifier) -> Unit = { width ->
-                  Row(width, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MapButton("Отменить", {
-                    controller.clearRuleDraft(activeOwner)
-                    draft = controller.routeDraft(activeOwner)
-                    selectedId = null
-                    selectedChannel = null
-                    draftError = null
-                    }, modifier = Modifier.weight(1f))
-                    MapButton("Сохранить", { saveDraft() }, primary = true, modifier = Modifier.weight(1f))
-                  }
+                    Row(width, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MapButton(
+                            "Сбросить", { discardDraft = true }, enabled = dirty && !blocked,
+                            modifier = Modifier.weight(1f).testTag("routes_reset")
+                        )
+                        MapButton(
+                            "Сохранить", { saveDraft() }, primary = true, enabled = dirty && !blocked,
+                            modifier = Modifier.weight(1f).testTag("routes_save")
+                        )
+                    }
                 }
-                val notice: @Composable (Modifier) -> Unit = { width ->
-                    Text("Есть несохранённые изменения", width, color = routeMuted, fontSize = 13.sp)
+                val status: @Composable (Modifier) -> Unit = { width ->
+                    Row(width, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (steps.available) RouteHistoryKeys(steps, !blocked, compact = true, change = { step(it) })
+                        Text(
+                            if (dirty) "Есть несохранённые изменения" else "Как в сохранённой схеме",
+                            Modifier.weight(1f), color = routeMuted, fontSize = 13.sp
+                        )
+                    }
                 }
-                if (maxWidth < 470.dp) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    notice(Modifier.fillMaxWidth())
-                    commands(Modifier.fillMaxWidth())
-                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    notice(Modifier.weight(1f))
-                    commands(Modifier.width(214.dp))
+                val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                if (maxWidth < 556.dp * scale) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        status(Modifier.fillMaxWidth())
+                        commands(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        status(Modifier.weight(1f))
+                        commands(Modifier.width(214.dp * scale))
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -275,63 +412,120 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
         }
         if (ownerGroup != null) {
             Surface(color = Color(0xFF302B1D), shape = RoundedCornerShape(10.dp)) {
-                Text("Конфиг находится в папке «${ownerGroup.name}». Сейчас для него действуют правила папки. Эти правила конфига сохранятся, но начнут работать только после переноса конфига из папки.",
-                    color = Color(0xFFF5C16C), modifier = Modifier.padding(12.dp), fontSize = 12.sp)
+                Text(
+                    "Сейчас действуют правила «${directory.name(ownerGroup)}». Личные правила заработают после выхода из папки.",
+                    color = LightGuide.warning, modifier = Modifier.padding(10.dp), fontSize = 12.sp
+                )
             }
             Spacer(Modifier.height(10.dp))
         }
-        if (preview != null && !preview.isValid) {
-            val error = preview.errors.firstOrNull() ?: "Не удалось проверить правила"
+        previewProblem?.let { error ->
             Surface(color = Color(0xFF402B30), shape = RoundedCornerShape(10.dp)) {
                 Text(error, color = routeRed, modifier = Modifier.padding(10.dp), fontSize = 12.sp)
             }
             Spacer(Modifier.height(10.dp))
         }
         DesktopBranchWorkspace(
-            tree, branches, selectedId, { selectedId = it?.id; selectedChannel = null },
+            tree, branches, selectedId, {
+                selectedId = it?.id
+                selectedChannel = null
+            },
             targetName = { actionLabelDesktop(byId.getValue(it.id)) },
-            inactiveReason = ::inactiveReason,
+            inactiveReason = { inactiveReason(it) },
             canAdd = { true }, add = { add(it?.id) },
             move = { key, point -> keep(draft.copy(layout = draft.layout + (key to point))) },
             arrange = { keep(draft.copy(layout = emptyMap())) }, modifier = Modifier.fillMaxSize(),
-            overlayOpen = editing != null || deleting != null || pendingOwner != null || transferOpen,
+            overlayOpen = blocked,
+            wireTools = DesktopWireTools(draft, named.keys) { change ->
+                if (!blocked && wiring == null) wiring = change
+            },
             edit = { node ->
                 creatingOtherwise = false
                 if (node == null) editRoot() else editing = byId[node.id]
             },
             delete = { node -> deleting = byId[node.id] },
+            canDelete = { node -> !node.otherwise || branches.children[node.parentId].orEmpty().size == 1 },
             scopePicker = ownerPicker,
             menuItems = { close ->
-                InstrumentMenuItem(text = { Text("Перенос схемы…") }, onClick = { close(); transferOpen = true })
+                InstrumentMenuItem(text = { Text("Перенос схемы…") }, onClick = {
+                    close()
+                    transferOpen = true
+                })
             },
             reorder = { node, delta -> applyEdit(DesktopRouteTree.move(rules, node.id, delta)) },
             listExtras = { select ->
-                namedChannelSources(rules, activeOwner).forEach { (channel, sources) ->
+                named.forEach { (channel, sources) ->
                     item(key = PolicyCanvasKeys.channel(channel)) {
-                        BranchListChannel(channel, sources.joinToString { displayTitle(it) }, actionLabelDesktop("PROXY")) {
+                        BranchListChannel(
+                            channel,
+                            sources.take(3).joinToString { displayTitle(it) } +
+                                if (sources.size > 3) " · ещё " + (sources.size - 3) else "",
+                            actionLabelDesktop("PROXY")
+                        ) {
                             select(null)
                             selectedChannel = channel
                         }
                     }
                 }
             },
-            channels = namedChannelSources(rules, activeOwner).map { (name, sources) ->
-                app.lernet.desktop.expert.BoardChannel(name, name, actionLabelDesktop("PROXY"), sources.map { it.id })
+            channels = named.map { (name, sources) ->
+                BoardChannel(name, name, actionLabelDesktop("PROXY"), sources.map { it.id })
             },
             selectedChannel = selectedChannel,
-            openChannel = { selectedId = null; selectedChannel = it },
-            compilePacket = { app.lernet.routing.policy.BoardPacketPreview.vpn(
-                DesktopRouteTree.executableRules(rules, "else-$activeOwner"), tree.scope, app.lernet.routing.RoutePlatform.WINDOWS,
-            ) },
+            openChannel = {
+                selectedId = null
+                selectedChannel = it
+            },
+            compilePacket = {
+                BoardPacketPreview.vpn(
+                    DesktopRouteTree.executableRules(rules, "else-$activeOwner"), tree.scope, RoutePlatform.WINDOWS,
+                )
+            },
+            catalog = remember(tree, saved.bypassApps) {
+                PcbProbeCatalog(
+                    tree,
+                    vpn = VpnEntryRules(
+                        RoutePlatform.WINDOWS, saved.bypassApps,
+                    )
+                )
+            },
             inspector = { panel, dismissal, focus, go ->
                 val channel = selectedChannel
                 val node = branches.byId[selectedId]
                 if (channel != null) {
                     RuleInspector(channel, "Выбранный канал", panel, dismissal.selection) {
-                        val sources = namedChannelSources(rules, activeOwner)[channel].orEmpty()
+                        val sources = named[channel].orEmpty()
                         InspectorValue("Источников", sources.size.toString())
-                        sources.forEach { source ->
-                            MapButton(displayTitle(source), { selectedChannel = null; selectedId = source.id })
+                        val rows = remember(sources, branches, inactive) {
+                            sources.map { source ->
+                                val branch = branches.byId.getValue(source.id)
+                                RouteChannelSource(
+                                    source.id, branches.path(source.id).joinToString("  ›  ") { it.title },
+                                    branch.conditions.blocks.flatMap { it.displayValues() }, inactiveReason(branch)
+                                )
+                            }
+                        }
+                        RouteChannelSources(rows, {
+                            selectedChannel = null
+                            selectedId = it
+                        })
+                        if (rows.isEmpty()) {
+                            InstrumentAuxKey({
+                                if (selectedChannel == channel &&
+                                    channel in VpnRuleLayout.channels(draft) &&
+                                    controller.routeDraft(activeOwner) == draft &&
+                                    !blocked
+                                ) {
+                                    val next = VpnRuleLayout.withoutSocket(draft, channel)
+                                    if (next != draft) {
+                                        keep(next)
+                                        selectedChannel = null
+                                        dismissal.drawer?.invoke()
+                                    }
+                                }
+                            }, Modifier.fillMaxWidth().testTag("channel_unused_delete")) {
+                                Text("Удалить пустой канал")
+                            }
                         }
                     }
                 } else {
@@ -341,26 +535,64 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
                         selected.id in inactive -> DesktopRouteTree.platformNote(selected, rules)
                         else -> node?.let(::inactiveReason)
                     }
-                    BranchRuleInspector(node, branches, panel, dismissal, focus, go, status,
-                        destination = selected?.let(::actionLabelDesktop) ?: otherwise?.let(::actionLabelDesktop) ?: actionLabelDesktop("PROXY"),
-                        onEdit = { creatingOtherwise = false; if (selected == null) editRoot() else editing = selected },
+                    BranchRuleInspector(
+                        node, branches, panel, dismissal, focus, go, status,
+                        destination = selected?.let(::actionLabelDesktop)
+                            ?: otherwise?.let(::actionLabelDesktop) ?: actionLabelDesktop("PROXY"),
+                        onEdit = {
+                            creatingOtherwise = false
+                            if (selected == null) editRoot() else editing = selected
+                        },
                         onAdd = { add(selected?.id) },
                     ) {
                         if (selected != null) {
                             val peers = DesktopRouteTree.siblings(rules, activeOwner, selected.parentId).filterNot(DesktopRouteTree::isElse)
                             val index = peers.indexOfFirst { it.id == selected.id }
-                            PriorityArrows(index > 0, index >= 0 && index < peers.lastIndex,
-                                { applyEdit(DesktopRouteTree.move(rules, selected.id, -1)) }, { applyEdit(DesktopRouteTree.move(rules, selected.id, 1)) })
+                            PriorityArrows(
+                                index > 0, index >= 0 && index < peers.lastIndex,
+                                { applyEdit(DesktopRouteTree.move(rules, selected.id, -1)) },
+                                { applyEdit(DesktopRouteTree.move(rules, selected.id, 1)) }
+                            )
                             var more by remember { mutableStateOf(false) }
                             Box {
                                 MapButton("Действия ▾", { more = true })
                                 InstrumentMenu(more, { more = false }) {
-                                    InstrumentMenuItem(text = { Text(if (selected.enabled) "Выключить ветку" else "Включить ветку") },
-                                        enabled = selected.id !in inactive, onClick = {
-                                            more = false; applyEdit(DesktopRouteTree.save(rules, selected.copy(enabled = !selected.enabled)))
+                                    if (!DesktopRouteTree.isElse(selected)) {
+                                        InstrumentMenuItem(
+                                            text = { Text(if (selected.enabled) "Выключить ветку" else "Включить ветку") },
+                                            enabled = selected.id !in inactive, onClick = {
+                                                more = false
+                                                applyEdit(DesktopRouteTree.save(rules, selected.copy(enabled = !selected.enabled)))
+                                            }
+                                        )
+                                        InstrumentMenuItem(
+                                            text = { Text("Отсоединить ветку") },
+                                            modifier = Modifier.testTag("route_detach"), onClick = {
+                                                more = false
+                                                if (applyEdit(DesktopRouteTree.detach(rules, selected.id))) {
+                                                    selectedId = null
+                                                    dismissal.drawer?.invoke()
+                                                }
+                                            }
+                                        )
+                                        InstrumentMenuItem(text = { Text("Дублировать ветку") }, onClick = {
+                                            more = false
+                                            DesktopRouteTree.duplicate(rules, selected.id)?.let { copy ->
+                                                creatingOtherwise = false
+                                                copyChildren = copy.children
+                                                editing = copy.root
+                                            }
                                         })
-                                    InstrumentMenuItem(text = { Text("Удалить", color = routeRed) },
-                                        onClick = { more = false; deleting = selected; dismissal.drawer?.invoke() })
+                                    }
+                                    InstrumentMenuItem(
+                                        text = { Text("Удалить", color = routeRed) },
+                                        enabled = !DesktopRouteTree.isElse(selected) || peers.isEmpty(),
+                                        onClick = {
+                                            more = false
+                                            deleting = selected
+                                            dismissal.drawer?.invoke()
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -369,203 +601,448 @@ fun DesktopRoutes(saved: StoredState, controller: DesktopController, preferredOw
             },
         )
     }
-    editing?.let { draft ->
+    wiring?.let { change ->
+        WireChangeDialog(change, { if (wiring === change) wiring = null }) {
+            if (wiring === change) {
+                wiring = null
+                val current = controller.routeDraft(activeOwner)
+                if (current != draft) {
+                    draftError = "Схема изменилась. Выберите соединение ещё раз."
+                } else {
+                    applyEdit(change.edit(current, named.keys), change.unplug)
+                }
+            }
+        }
+    }
+    editing?.let { edit ->
+        val working = remember(rules, copyChildren) { rules + copyChildren }
+        val close: () -> Unit = {
+            editing = null
+            creatingOtherwise = false
+            copyChildren = emptyList()
+        }
         RouteRuleEditor(
-            draft = draft,
-            rules = rules,
+            draft = edit,
+            rules = working,
             newOtherwise = creatingOtherwise,
-            onClose = { editing = null },
-            onSave = { if (applyEdit(DesktopRouteTree.save(rules, it))) { selectedId = it.id; selectedChannel = null; creatingOtherwise = false; editing = null } },
+            extraChannels = sockets,
+            onClose = close,
+            onReplace = if (edit !in working) {
+                null
+            } else {
+                { terminal, keep ->
+                    if (applyEdit(DesktopRouteTree.replaceFork(working, edit, terminal, keep))) {
+                        selectedId = edit.id
+                        selectedChannel = null
+                        close()
+                    }
+                }
+            },
+            onSave = {
+                val unplug = edit.pipeName.takeIf { previous -> previous.isNotBlank() && it.pipeName.isBlank() }.orEmpty()
+                if (applyEdit(DesktopRouteTree.save(working, it), unplug)) {
+                    selectedId = it.id
+                    selectedChannel = null
+                    close()
+                }
+            },
         )
     }
     deleting?.let { rule ->
         val descendants = descendants(rules, rule.id)
+        val decision = rememberDialogDecision(rule to rules)
+        val cancel = decision.once { deleting = null }
         InstrumentDialog(
             modifier = Modifier.onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) false else when (event.key) {
-                    Key.Enter, Key.NumPadEnter -> {
-                        if (applyEdit(DesktopRouteTree.delete(rules, rule.id))) { selectedId = null; deleting = null }
-                        true
+                if (event.type != KeyEventType.KeyDown) {
+                    false
+                } else {
+                    when (event.key) {
+                        Key.Escape -> {
+                            cancel()
+                            true
+                        }
+                        else -> false
                     }
-                    Key.Escape -> { deleting = null; true }
-                    else -> false
                 }
             },
-            onDismissRequest = { deleting = null },
+            onDismissRequest = cancel,
             title = { Text("Удалить правило?") },
-            text = { Text(if (descendants.isEmpty()) "«${displayTitle(rule)}» будет удалено." else "«${displayTitle(rule)}» и ${descendants.size} дочерних правил будут удалены.") },
-            confirmButton = { InstrumentAuxKey(onClick = {
-                if (applyEdit(DesktopRouteTree.delete(rules, rule.id))) { selectedId = null; deleting = null }
-            }) { Text("Удалить") } },
-            dismissButton = { InstrumentAuxKey(onClick = { deleting = null }) { Text("Отмена") } },
+            scroll = rememberScrollState(), text = {
+                Text(
+                    when {
+                        descendants.isNotEmpty() ->
+                            "Будет удалена ветка «${displayTitle(rule)}». Вложенных правил вместе с «Иначе» · ${descendants.size}."
+                        DesktopRouteTree.isElse(rule) && rule.parentId != null && rule.parentId != RouteTree.ORPHAN ->
+                            "Действие «Иначе» вернётся в родительское правило."
+                        else -> "Убрать «${displayTitle(rule)}» из черновика схемы?"
+                    }
+                )
+            },
+            confirmButton = {
+                InstrumentAuxKey(onClick = {
+                    if (deleting === rule && decision.close()) {
+                        deleting = null
+                        if (applyEdit(DesktopRouteTree.delete(rules, rule.id))) selectedId = null
+                    }
+                }, Modifier.testTag("routes_delete_confirm")) { Text("Удалить") }
+            },
+            dismissButton = {
+                InstrumentAuxKey(onClick = cancel, Modifier.testTag("routes_delete_cancel")) { Text("Отмена") }
+            },
+        )
+    }
+    apply?.let { request ->
+        val ui by controller.state.collectAsState()
+        SavedRoutesDialog(
+            request, saved, session, waitingForNetwork = ui.waitingForNetwork,
+            changingConnection = ui.changingConnection, onApply = {
+                apply = null
+                if (!controller.applySavedRoutes(request)) {
+                    draftError = "Схема сохранена. Подключение или конфиг изменились. Проверьте источник на пульте."
+                }
+            }, onDismiss = { apply = null }
         )
     }
     pendingOwner?.let { target ->
+        val fresh = directory[target.id] == target
         InstrumentDialog(
             onDismissRequest = { pendingOwner = null },
             title = { Text("Несохранённый черновик") },
-            text = { Text("Сохранить изменения правил перед переходом?") },
-            confirmButton = { InstrumentCommand(onClick = { if (saveDraft()) { pendingOwner = null; ownerId = target } }) { Text("Сохранить и перейти") } },
-            dismissButton = {
-                Row {
-                    InstrumentAuxKey(onClick = { pendingOwner = null }) { Text("Остаться") }
-                    InstrumentAuxKey(onClick = { controller.clearRuleDraft(activeOwner); pendingOwner = null; ownerId = target }) { Text("Отменить изменения") }
+            scroll = rememberScrollState(), text = {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        if (fresh) {
+                            "Перейти к схеме «${directory.name(target)}»?"
+                        } else {
+                            "Выбранная схема изменилась. Выберите её ещё раз. Ваши правки остались в редакторе."
+                        }
+                    )
+                    draftError?.let { Text(it, color = LightGuide.problem) }
+                    if (fresh) {
+                        InstrumentAuxKey({
+                            controller.clearRuleDraft(activeOwner)
+                            pendingOwner = null
+                            ownerId = target.id
+                        }, Modifier.fillMaxWidth().testTag("routes_discard")) {
+                            Text("Перейти без сохранения", color = LightGuide.problem)
+                        }
+                    }
                 }
             },
+            confirmButton = {
+                InstrumentCommand({
+                    if (saveDraft()) {
+                        pendingOwner = null
+                        ownerId = target.id
+                    }
+                }, Modifier.testTag("routes_save_and_leave"), enabled = fresh) { Text("Сохранить и перейти") }
+            },
+            dismissButton = { InstrumentKey({ pendingOwner = null }, Modifier.testTag("routes_stay")) { Text("Остаться") } },
         )
     }
+}
+
+@Composable
+internal fun SavedRoutesDialog(
+    request: WindowsRouteApply,
+    current: StoredState,
+    session: TunnelSnapshot,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit,
+    waitingForNetwork: Boolean = false,
+    changingConnection: Boolean = false,
+) {
+    val stale = changingConnection ||
+        session.status != TunnelStatus.RUNNING ||
+        session.attemptId != request.source.nativeAttempt ||
+        current != request.saved
+    val canRestart = request.ready && !stale && !waitingForNetwork
+    InstrumentDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (canRestart) "Применить схему сейчас?" else "Схема сохранена") },
+        scroll = rememberScrollState(), text = {
+            Text(
+                when {
+                    stale ->
+                        "Подключение или настройки изменились. Проверьте источник на пульте. " +
+                            "Правила вступят в силу при следующем подключении."
+                    waitingForNetwork ->
+                        "Исходная сеть недоступна. LerNET продолжит текущий сеанс, когда сеть появится. " +
+                            "Новые правила вступят в силу при следующем подключении."
+                    canRestart ->
+                        "Схема сохранена. LerNET переподключится к «${request.profileName}». " +
+                            "Открытые соединения могут прерваться."
+                    else ->
+                        "У «${request.profileName}» изменились и другие параметры подключения. " +
+                            "Чтобы применить их вместе со схемой, переподключитесь с пульта."
+                }
+            )
+        },
+        confirmButton = {
+            if (canRestart) {
+                InstrumentCommand(
+                    onClick = onApply,
+                    modifier = Modifier.testTag("routes_apply_now")
+                ) { Text("Переподключиться") }
+            } else {
+                InstrumentAuxKey(onClick = onDismiss, modifier = Modifier.testTag("routes_apply_close")) { Text("Понятно") }
+            }
+        },
+        dismissButton = if (canRestart) {
+            (
+                {
+                    InstrumentAuxKey(onClick = onDismiss, modifier = Modifier.testTag("routes_apply_later")) { Text("Позже") }
+                }
+                )
+        } else {
+            null
+        },
+    )
 }
 
 private fun StoredRule.shownConditions(): RuleConditions {
     val decoded = ConditionCodec.decode(blocksJson, RuleMatch(apps, domains, domainSuffixes, cidrs, countries, processes))
-    return if (blocksJson.isBlank()) decoded.copy(join = MatchJoin.entries.firstOrNull { it.name.equals(join, true) } ?: decoded.join)
-        else decoded
+    return if (blocksJson.isBlank()) {
+        decoded.copy(join = MatchJoin.entries.firstOrNull { it.name.equals(join, true) } ?: decoded.join)
+    } else {
+        decoded
+    }
 }
 
-internal fun StoredRule.asBranch() = vpnRuleBranch(id, parentId, sortIndex, displayTitle(this), enabled, shownConditions(),
-    DesktopRouteTree.isElse(this), action, pipeName)
+internal fun StoredRule.asBranch() = PolicyNode(
+    id = id, parentId = parentId, sortIndex = sortIndex, title = displayTitle(this), enabled = enabled,
+    conditions = shownConditions(), otherwise = DesktopRouteTree.isElse(this), detached = parentId == RouteTree.ORPHAN,
+    target = vpnBranchTarget(action, pipeName),
+)
 
 private fun newRule(profileId: String, parentId: String?, rules: List<StoredRule>): StoredRule = StoredRule(
     id = UUID.randomUUID().toString(), profileId = profileId, parentId = parentId,
     sortIndex = DesktopRouteTree.siblings(rules, profileId, parentId).count { !DesktopRouteTree.isElse(it) },
 )
 
-private fun descendants(rules: List<StoredRule>, id: String): Set<String> {
-    val found = mutableSetOf<String>()
-    do {
-        val before = found.size
-        rules.filter { it.parentId == id || it.parentId in found }.forEach { found += it.id }
-    } while (found.size != before)
-    return found
-}
+private fun descendants(rules: List<StoredRule>, id: String) =
+    RouteTree.descendants(rules, id, StoredRule::id, StoredRule::parentId)
 
 private fun orderedTree(rules: List<StoredRule>, profileId: String): List<Pair<StoredRule, Int>> {
+    val children = rules.filter { it.profileId == profileId }
+        .sortedWith(compareBy<StoredRule> { it.sortIndex }.thenBy { it.id }).groupBy { it.parentId }
     val out = mutableListOf<Pair<StoredRule, Int>>()
     val visited = mutableSetOf<String>()
-    fun walk(parentId: String?, depth: Int) {
-        DesktopRouteTree.siblings(rules, profileId, parentId).forEach { rule ->
-            if (visited.add(rule.id)) {
-                out += rule to depth
-                walk(rule.id, depth + 1)
-            }
-        }
+    val pending = ArrayDeque<Pair<StoredRule, Int>>()
+    children[null].orEmpty().asReversed().forEach { pending.addLast(it to 0) }
+    while (pending.isNotEmpty()) {
+        val entry = pending.removeLast()
+        if (!visited.add(entry.first.id)) continue
+        out += entry
+        children[entry.first.id].orEmpty().asReversed().forEach { pending.addLast(it to entry.second + 1) }
     }
-    walk(null, 0)
     return out
 }
 
 internal fun namedChannelSources(rules: List<StoredRule>, profileId: String): Map<String, List<StoredRule>> {
     val attached = orderedTree(rules, profileId).map { it.first }
     val parents = attached.mapNotNull { it.parentId }.toSet()
-    return attached.filter { it.action == "PROXY" && it.pipeName.isNotBlank() && it.id !in parents }
+    return attached.filter { it.action.equals("PROXY", true) && it.pipeName.isNotBlank() && it.id !in parents }
         .groupBy { it.pipeName }
 }
 
 @Composable
-private fun RouteRuleEditor(draft: StoredRule, rules: List<StoredRule>, newOtherwise: Boolean, onClose: () -> Unit, onSave: (StoredRule) -> Unit) {
+internal fun RouteRuleEditor(
+    draft: StoredRule,
+    rules: List<StoredRule>,
+    newOtherwise: Boolean,
+    onClose: () -> Unit,
+    onSave: (StoredRule) -> Unit,
+    extraChannels: Set<String> = emptySet(),
+    onReplace: ((StoredRule, Boolean) -> Unit)? = null
+) {
     val wasElse = newOtherwise || rules.firstOrNull { it.id == draft.id }?.let(DesktopRouteTree::isElse) == true
     var title by rememberSaveable(draft.id) { mutableStateOf(draft.title) }
     var parentId by rememberSaveable(draft.id) { mutableStateOf(draft.parentId) }
     var priority by rememberSaveable(draft.id) { mutableIntStateOf(draft.sortIndex) }
-    var conditions by rememberSaveable(draft.id, stateSaver = routeEditorStateSaver<RuleConditions>()) { mutableStateOf(
-        draft.shownConditions()
-    ) }
+    var conditions by rememberSaveable(draft.id, stateSaver = routeEditorStateSaver<RuleConditions>()) {
+        mutableStateOf(
+            draft.shownConditions()
+        )
+    }
     var action by rememberSaveable(draft.id) { mutableStateOf(draft.action.uppercase()) }
     var namedPipe by rememberSaveable(draft.id) { mutableStateOf(draft.pipeName.isNotBlank()) }
-    val hadPipe = remember(draft.id) { draft.pipeName.isNotBlank() }
     var pipeName by rememberSaveable(draft.id) { mutableStateOf(draft.pipeName) }
     val currentRule = draft.copy(parentId = parentId, blocksJson = ConditionCodec.encode(conditions))
     val platformNote = DesktopRouteTree.platformNote(currentRule, rules.filterNot { it.id == draft.id } + currentRule)
-    val candidates = rules.filter { it.id != draft.id && it.id !in descendants(rules, draft.id) }
     val hasChildren = rules.any { it.parentId == draft.id }
-    val maxPriority = rules.count { it.profileId == draft.profileId && it.parentId == parentId && it.id != draft.id && !DesktopRouteTree.isElse(it) }
+    var terminal by rememberSaveable(draft.id) { mutableStateOf(false) }
+    val replacing = terminal && hasChildren && onReplace != null
+    val branching = hasChildren && !replacing
+    var pending by remember(draft, rules) { mutableStateOf<StoredRule?>(null) }
+    val maxPriority = rules.count {
+        it.profileId == draft.profileId && it.parentId == parentId && it.id != draft.id && !DesktopRouteTree.isElse(it)
+    }
     val conditionErrors = if (wasElse) emptyList() else RouteCompiler.validateConditions(draft.id, conditions).map { it.message }
-    val valid = conditionErrors.isEmpty() && (wasElse || (conditions.blocks.isNotEmpty() && conditions.blocks.all { it.filled() })) &&
-        (hasChildren || action != "PROXY" || !namedPipe || pipeName.trim().isNotBlank())
+    val complete = wasElse || conditions.blocks.isNotEmpty() && conditions.blocks.all { it.filled() }
+    val valid = conditionErrors.isEmpty() &&
+        complete &&
+        (branching || action != "PROXY" || !namedPipe || pipeName.trim().isNotBlank())
     fun save() {
-        val next = draft.copy(title = title.trim(), parentId = parentId, sortIndex = priority.coerceIn(0, maxPriority),
-            action = action, pipeName = if (!hasChildren && action == "PROXY" && namedPipe) pipeName.trim() else "")
-        if (wasElse || conditions == draft.shownConditions()) {
-            onSave(next)
+        val next = draft.copy(
+            title = title.trim(), parentId = parentId, sortIndex = priority.coerceIn(0, maxPriority),
+            action = action, pipeName = if (!branching && action == "PROXY" && namedPipe) pipeName.trim() else ""
+        )
+        val updated = if (wasElse || conditions == draft.shownConditions()) {
+            next
         } else {
             val flat = ConditionCodec.project(conditions)
-            onSave(next.copy(join = conditions.join.name, domains = flat.domains, domainSuffixes = flat.domainSuffixes,
+            next.copy(
+                join = conditions.join.name, domains = flat.domains, domainSuffixes = flat.domainSuffixes,
                 cidrs = flat.ipCidrs, countries = flat.geoip, processes = flat.processes, apps = flat.apps,
-                blocksJson = ConditionCodec.encode(conditions)))
+                blocksJson = ConditionCodec.encode(conditions)
+            )
         }
+        if (replacing || draft.pipeName.isNotBlank() && updated.pipeName.isBlank()) pending = updated else onSave(updated)
     }
-    RouteEditorModal(if (wasElse) "Ветка ИНАЧЕ" else "Правило", onClose, ::save, valid, "В черновик") {
-        InstrumentField(title, { title = it }, label = { Text("Название") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+    val modified = replacing ||
+        title != draft.title ||
+        parentId != draft.parentId ||
+        priority != draft.sortIndex ||
+        conditions != draft.shownConditions() ||
+        !action.equals(draft.action, true) ||
+        namedPipe != draft.pipeName.isNotBlank() ||
+        pipeName != draft.pipeName
+    RouteEditorModal(
+        if (wasElse) "Ветка ИНАЧЕ" else "Правило", onClose, ::save, valid, "В черновик",
+        modified = modified, pending = pending != null
+    ) {
+        InstrumentField(
+            title,
+            { title = it },
+            label = { Text("Название") },
+            modifier = Modifier.fillMaxWidth().testTag("route_title"),
+            singleLine = true
+        )
         if (platformNote != null) Text(platformNote, color = routeMuted, fontSize = 12.sp)
-        if (!wasElse) ExpertSelect("Родитель", listOf(null to "Корень схемы") + candidates.map { it.id to displayTitle(it) }, parentId) { parent ->
+        RouteParentPicker(draft.id, parentId, ruleBreadcrumb(parentId, rules), !wasElse, catalog = {
+            rules.filter { it.profileId == draft.profileId }.map { candidate ->
+                RouteParent(
+                    candidate.id, candidate.parentId, candidate.sortIndex, displayTitle(candidate),
+                    DesktopRouteTree.isElse(candidate), candidate.shownConditions(), enabled = candidate.enabled
+                )
+            }
+        }) { parent ->
             parentId = parent
-            priority = rules.count { it.profileId == draft.profileId && it.parentId == parent && it.id != draft.id && !DesktopRouteTree.isElse(it) }
+            priority = rules.count {
+                it.profileId == draft.profileId && it.parentId == parent && it.id != draft.id && !DesktopRouteTree.isElse(it)
+            }
         }
-        Text(ruleBreadcrumb(parentId, rules), color = routeMuted, fontSize = 12.sp)
         if (!wasElse) {
-            Text("Приоритет ${priority.coerceIn(0, maxPriority) + 1} · порядок можно изменить в действиях правила или перетаскиванием в списке",
-                color = routeMuted, fontSize = 12.sp)
+            Text(
+                "Приоритет ${priority.coerceIn(0, maxPriority) + 1} · " +
+                    "порядок можно изменить в действиях правила или перетаскиванием в списке",
+                color = routeMuted, fontSize = 12.sp
+            )
         }
         if (!wasElse) {
             val destination = when {
-                hasChildren -> "Дочерние правила"
+                branching -> "Дочерние правила"
                 action == "PROXY" && namedPipe && pipeName.isNotBlank() -> pipeName
                 else -> actionLabelDesktop(action)
             }
-            RouteConditionsEditor(conditions, { conditions = it }, ConditionKind.entries.filterNot { it == ConditionKind.APP },
-                destination = destination)
-            if (!valid) Text(conditionErrors.joinToString("\n").ifBlank { "Добавьте хотя бы одно значение в каждый блок условия." }, color = routeRed, fontSize = 12.sp)
-        } else Text("Правило срабатывает, когда ни одно предыдущее правило этого уровня не подошло.", color = routeMuted)
-        if (hasChildren) {
+            RouteConditionsEditor(
+                conditions, { conditions = it }, ConditionKind.entries.filterNot { it == ConditionKind.APP },
+                destination = destination
+            )
+            if (!complete || conditionErrors.isNotEmpty()) {
+                Text(
+                    conditionErrors.joinToString("\n").ifBlank { "Добавьте хотя бы одно значение в каждый блок условия." },
+                    color = routeRed,
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            Text("Правило срабатывает, когда ни одно предыдущее правило этого уровня не подошло.", color = routeMuted)
+        }
+        if (hasChildren && onReplace != null) {
+            InstrumentAuxKey({ terminal = !terminal }, Modifier.fillMaxWidth().testTag("route_convert_branch")) {
+                Text(if (replacing) "Оставить вложенные правила" else "Превратить в конечное правило")
+            }
+        }
+        if (branching) {
             Text("ВЛОЖЕННЫЕ ПРАВИЛА", color = routeBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Text("Этот блок проверяет условие. Действие задают его дочерние правила, включая обязательное «Иначе».", color = routeMuted, fontSize = 12.sp)
+            Text(
+                "Этот блок проверяет условие. Действие задают его дочерние правила, включая обязательное «Иначе».",
+                color = routeMuted,
+                fontSize = 12.sp
+            )
         } else {
             Text("ДЕЙСТВИЕ", color = routeMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                basicDesktopActions(draft.action.equals("BLOCK", ignoreCase = true)).forEach { value ->
-                    InstrumentChoice(action == value && (value != "PROXY" || !namedPipe),
-                        onClick = { action = value; namedPipe = false }, label = { Text(actionLabelDesktop(value)) })
-                }
-                // Audit R2: a separate connection is an Expert tool; a rule that already has one keeps the choice.
-                if (hadPipe) InstrumentChoice(action == "PROXY" && namedPipe,
-                    onClick = { action = "PROXY"; namedPipe = true }, label = { Text("Отдельное соединение") })
-            }
+            val outcomes = basicDesktopActions(draft.action.equals("BLOCK", ignoreCase = true))
+            InstrumentTabs(
+                outcomes, action, { actionLabelDesktop(it) }, { action = it },
+                tag = { "route_outcome_" + it.lowercase() }
+            )
             if (action == "BLOCK") {
                 Text(BASIC_BLOCK_EXPERT_ONLY, color = routeAmber, fontSize = 12.sp)
             }
-            if (action == "PROXY" && namedPipe) {
-                InstrumentField(pipeName, { pipeName = it }, label = { Text("Название соединения") },
-                    supportingText = { Text("Одинаковое имя — одно общее соединение. Каждое новое имя — ещё одно подключение к тому же серверу, оно заметно сети.") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true)
-                val existingPipes = rules.map { it.pipeName }.filter(String::isNotBlank).distinct()
-                if (existingPipes.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        existingPipes.take(4).forEach { name ->
-                            AssistChip(onClick = { pipeName = name }, label = { Text(name, maxLines = 1) })
-                        }
-                    }
+            if (action == "PROXY") {
+                InstrumentTabs(
+                    listOf(false, true), namedPipe, { if (it) "Другой канал" else "Основной канал" },
+                    { namedPipe = it }, tag = { if (it) "route_mode_NAMED" else "route_mode_AUTO" }
+                )
+                if (namedPipe) {
+                    NamedConnectionField(
+                        pipeName, { pipeName = it },
+                        remember(rules, extraChannels) { (namedChannelSources(rules, draft.profileId).keys + extraChannels).toList() }
+                    )
                 }
             }
+        }
+    }
+    pending?.let { next ->
+        val count = if (replacing) descendants(rules, draft.id).size else 0
+        RouteOutcomeDialog(
+            displayTitle(draft), actionLabelDesktop(next), count,
+            draft.pipeName, dismiss = { pending = null }
+        ) { keep ->
+            pending = null
+            if (replacing) onReplace(next, keep) else onSave(next)
         }
     }
 }
 
 @Composable
 internal fun RouteConditionsEditor(
-    conditions: RuleConditions, onChange: (RuleConditions) -> Unit, kinds: List<ConditionKind>,
-    onPickProcesses: ((Int) -> Unit)? = null,
+    conditions: RuleConditions,
+    onChange: (RuleConditions) -> Unit,
+    kinds: List<ConditionKind>,
+    exactProgramByDefault: Boolean = false,
     destination: String = "Действие правила",
 ) {
-    ConditionCircuit(conditions, destination, { onChange(conditions.copy(join = it)) }) { index, block ->
+    ConditionCircuit(conditions, destination, onChange) { index, block ->
         RouteConditionBlockEditor(block, onChange = { next ->
             onChange(conditions.copy(blocks = conditions.blocks.toMutableList().also { it[index] = next }))
         }, onRemove = {
             onChange(conditions.copy(blocks = conditions.blocks.filterIndexed { i, _ -> i != index }))
-        }, onPickProcesses = onPickProcesses?.let { pick -> { pick(index) } })
+        }, exactProgramByDefault = exactProgramByDefault)
     }
-    ExpertSelect<ConditionKind?>("Добавить условие", listOf(null to "Выбери тип") + kinds.map { it to conditionKindTitle(it) }, null) { kind ->
-        if (kind != null) onChange(conditions.copy(blocks = conditions.blocks + ConditionBlock(kind,
-            if (kind == ConditionKind.PRIVATE) listOf("private") else emptyList())))
+    ExpertSelect<ConditionKind?>(
+        "Добавить условие",
+        listOf(null to "Выбери тип") + kinds.map { it to conditionKindTitle(it) },
+        null,
+        tag = "route_add_kind"
+    ) { kind ->
+        if (kind != null) {
+            onChange(
+                conditions.copy(
+                    blocks = conditions.blocks + ConditionBlock(
+                        kind,
+                        if (kind == ConditionKind.PRIVATE) listOf("private") else emptyList()
+                    )
+                )
+            )
+        }
     }
 }
 
@@ -574,251 +1051,94 @@ private fun conditionKindTitle(kind: ConditionKind): String = when (kind) {
     ConditionKind.GEOIP -> "Страны"
     ConditionKind.PRIVATE -> "Частные сети"
     ConditionKind.CIDR -> "IP / CIDR"
+    ConditionKind.PORT -> "Порт назначения"
+    ConditionKind.NETWORK -> "TCP, UDP или ICMP"
     ConditionKind.PROCESS -> "Windows-процессы"
     ConditionKind.APP -> "Android-приложения"
     ConditionKind.CONNECTION_NETWORK -> "Сеть подключения"
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RouteConditionBlockEditor(
     block: ConditionBlock,
     onChange: (ConditionBlock) -> Unit,
     onRemove: () -> Unit,
-    onPickProcesses: (() -> Unit)? = null,
+    exactProgramByDefault: Boolean = false,
 ) {
-    var input by rememberSaveable(block.kind) { mutableStateOf("") }
-    var excludeNew by rememberSaveable(block.kind) { mutableStateOf(false) }
-    var countryPicker by remember { mutableStateOf(false) }
     var processPicker by remember { mutableStateOf(false) }
-    Surface(color = routeCard, shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, routeBorder)) {
+    Surface(color = routeCard, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, routeBorder)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(conditionKindTitle(block.kind), color = routeText, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                InstrumentAuxKey(onClick = onRemove) { Text("Удалить блок", color = routeRed) }
-            }
-            if (block.values.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    block.values.forEachIndexed { index, value ->
-                        val negative = PatternSign.negated(value)
-                        Surface(color = if (negative) Color(0xFF42323A) else Color(0xFF253C37), shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, if (negative) routeRed.copy(alpha = .55f) else routeGreen.copy(alpha = .55f))) {
-                            Row(Modifier.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text((if (negative) "Кроме: " else "✓ ") + PatternSign.body(value), color = routeText, maxLines = 1,
-                                    modifier = Modifier.clickable {
-                                        onChange(block.copy(values = block.values.toMutableList().also { it[index] = PatternSign.signed(value, !negative) }))
-                                    }.padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp))
-                                Text("×", color = routeRed, modifier = Modifier.clickable {
-                                    onChange(block.copy(values = block.values.filterIndexed { i, _ -> i != index }))
-                                }.padding(horizontal = 10.dp, vertical = 7.dp))
-                            }
-                        }
-                    }
+                InstrumentIconKey(onClick = onRemove, modifier = Modifier.size(48.dp)) {
+                    KeyIcon(
+                        KeyGlyph.Close,
+                        description = "Удалить блок «" + conditionKindTitle(block.kind) + "»", tint = routeRed
+                    )
                 }
-                Text("Нажмите значение, чтобы переключить его на отрицательное условие. × удаляет значение.", color = routeMuted, fontSize = 12.sp)
             }
             when (block.kind) {
-                ConditionKind.CONNECTION_NETWORK -> app.lernet.ui.controls.ConnectionNetworkEditor(block.connection) {
+                ConditionKind.CIDR, ConditionKind.PORT, ConditionKind.NETWORK ->
+                    RouteValueEditor(block, onChange)
+                ConditionKind.CONNECTION_NETWORK -> ConnectionNetworkEditor(block.connection) {
                     onChange(block.copy(connection = it))
                 }
-                ConditionKind.PRIVATE -> if (block.values.isEmpty()) InstrumentAuxKey(onClick = { onChange(block.copy(values = listOf("private"))) }) { Text("Добавить частные сети") }
-                ConditionKind.GEOIP -> InstrumentKey(onClick = { countryPicker = true }) { Text("Выбрать страны ▾") }
-                ConditionKind.APP -> Text("Условие для Android. В Windows эта ветка и её дочерние правила неактивны, но сохраняются для экспорта. Можно создать отдельную ветку с Windows-процессами.", color = routeMuted, fontSize = 12.sp)
-                else -> {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        InstrumentField(input, { input = it }, singleLine = true, modifier = Modifier.weight(1f),
-                            label = { Text(when (block.kind) {
-                                ConditionKind.DOMAIN -> "Домен или *.example.com"
-                                ConditionKind.CIDR -> "Адрес или подсеть"
-                                else -> "Имя процесса"
-                            }) })
-                        InstrumentCommand(onClick = {
-                            onChange(block.copy(values = (block.values + splitRouteValues(input).map { PatternSign.signed(it, excludeNew || PatternSign.negated(it)) }).distinct()))
-                            input = ""
-                        }, enabled = input.isNotBlank()) { Text("Добавить") }
+                ConditionKind.GEOIP, ConditionKind.PRIVATE -> RouteCountryEditor(block, onChange)
+                ConditionKind.DOMAIN, ConditionKind.APP, ConditionKind.PROCESS -> {
+                    if (block.kind == ConditionKind.APP) {
+                        Text(
+                            "Эта ветка и её дочерние правила действуют только на Android. Условия сохранятся при переносе.",
+                            color = routeMuted, fontSize = 12.sp
+                        )
                     }
-                    InstrumentChoice(excludeNew, onClick = { excludeNew = !excludeNew }, label = { Text("Кроме указанных") })
                     if (block.kind == ConditionKind.PROCESS) {
-                        InstrumentAuxKey(onClick = { onPickProcesses?.invoke() ?: run { processPicker = true } }) {
-                            Text("Выбрать программу ▾")
+                        InstrumentAuxKey(
+                            onClick = { processPicker = true },
+                            modifier = Modifier.fillMaxWidth().testTag("route_process_pick")
+                        ) {
+                            Text("Выбрать программу")
                         }
                     }
+                    RoutePatternEditor(block, onChange)
                 }
             }
-            if (block.kind == ConditionKind.DOMAIN) Text("Точный домен или маска *.example.com.", color = routeMuted, fontSize = 12.sp)
         }
     }
-    if (countryPicker) CountryPickerDialog(block.values.toSet(), onClose = { countryPicker = false },
-        onConfirm = { onChange(block.copy(values = it)); countryPicker = false }, showPrivate = false)
-    if (processPicker) ProcessPickerDialog(block.values.toSet(), onClose = { processPicker = false },
-        onConfirm = { onChange(block.copy(values = it)); processPicker = false })
-}
-
-@Composable
-internal fun CountryPickerDialog(initial: Set<String>, onClose: () -> Unit, onConfirm: (List<String>) -> Unit, showPrivate: Boolean = true) {
-    var query by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf(initial) }
-    val labels = remember { CountryNames.all }
-    val labelMap = remember(labels) { labels.associateBy { it.code } }
-    val grouped = remember(query) { CountryCatalog.groups(query, emptyList(), labels) }
-    val codes = remember(grouped) { (grouped.frequent + grouped.rest).distinct() }
-    fun cycle(code: String) {
-        val existing = selected.firstOrNull { PatternSign.body(it) == code }
-        selected = selected.filterNot { PatternSign.body(it) == code }.toSet() + when {
-            existing == null -> setOf(code)
-            !PatternSign.negated(existing) -> setOf("!$code")
-            else -> emptySet()
+    if (processPicker) {
+        WindowsProgramPicker(block.values, exactProgramByDefault, { processPicker = false }) {
+            if (block.values != it) onChange(block.withReviewedPatterns(it))
+            processPicker = false
         }
     }
-    InstrumentDialog(
-        onDismissRequest = onClose,
-        title = { Text("Страны и сети") },
-        text = {
-            Column {
-                InstrumentSearch(query, { query = it }, "Поиск страны", Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.height(350.dp)) {
-                    if (showPrivate) {
-                        item {
-                            Row(Modifier.fillMaxWidth().clickable { cycle("private") }, verticalAlignment = Alignment.CenterVertically) {
-                                val value = selected.firstOrNull { PatternSign.body(it) == "private" }
-                                Text(when { value == null -> "○"; PatternSign.negated(value) -> "✕"; else -> "✓" },
-                                    color = when { value == null -> routeMuted; PatternSign.negated(value) -> routeRed; else -> routeGreen },
-                                    modifier = Modifier.width(40.dp).padding(start = 14.dp), fontSize = 20.sp)
-                                Text("Частные сети", color = routeText)
-                            }
-                        }
-                    }
-                    items(codes) { code ->
-                        val label = labelMap[code]
-                        Row(Modifier.fillMaxWidth().clickable { cycle(code) }, verticalAlignment = Alignment.CenterVertically) {
-                            val value = selected.firstOrNull { PatternSign.body(it) == code }
-                            Text(when { value == null -> "○"; PatternSign.negated(value) -> "✕"; else -> "✓" },
-                                color = when { value == null -> routeMuted; PatternSign.negated(value) -> routeRed; else -> routeGreen },
-                                modifier = Modifier.width(40.dp).padding(start = 14.dp), fontSize = 20.sp)
-                            Text(code.uppercase() + "  " + (label?.nameRu ?: code), color = routeText)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { InstrumentAuxKey(onClick = { onConfirm(selected.sorted()) }) { Text("Выбрать") } },
-        dismissButton = { InstrumentAuxKey(onClick = onClose) { Text("Отмена") } },
-    )
 }
 
-@Composable
-private fun ProcessPickerDialog(initial: Set<String>, onClose: () -> Unit, onConfirm: (List<String>) -> Unit) {
-    var search by remember { mutableStateOf("") }
-    var available by remember { mutableStateOf<List<WindowsAppEntry>>(emptyList()) }
-    var selected by remember { mutableStateOf(initial) }
-    var loading by remember { mutableStateOf(true) }
-    var source by remember { mutableStateOf("Все") }
-    val scope = rememberCoroutineScope()
-    fun toggle(process: String) {
-        val existing = selected.firstOrNull { PatternSign.body(it).equals(process, ignoreCase = true) }
-        selected = selected.filterNot { PatternSign.body(it).equals(process, ignoreCase = true) }.toSet() + if (existing == null) setOf(process) else emptySet()
-    }
-    LaunchedEffect(Unit) {
-        available = withContext(Dispatchers.IO) { WindowsAppCatalog.load() }
-        loading = false
-    }
-    val filtered = available.filter { entry ->
-        (source == "Все" || source == "Запущенные" && entry.running || source == "Установленные" && entry.installed) &&
-            (search.isBlank() || entry.label.contains(search, ignoreCase = true) || entry.processName.contains(search, ignoreCase = true))
-    }
-    InstrumentDialog(
-        onDismissRequest = onClose,
-        title = { Text("Выбрать программу") },
-        text = {
-            Column {
-                InstrumentSearch(search, { search = it }, "Название или имя .exe", Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Все", "Запущенные", "Установленные").forEach { item ->
-                        InstrumentChoice(source == item, onClick = { source = item }, label = { Text(item) })
-                    }
-                }
-                InstrumentAuxKey(onClick = {
-                    scope.launch {
-                        val file = withContext(Dispatchers.IO) { chooseWindowsExecutable() }
-                        if (file != null) {
-                            available = (available + WindowsAppEntry(file.nameWithoutExtension, file, installed = true))
-                                .distinctBy { it.executable.absolutePath.lowercase() }
-                            selected = selected + file.name
-                            source = "Все"
-                            search = file.nameWithoutExtension
-                        }
-                    }
-                }) { Text("+ Указать файл .exe") }
-                Text("Маршрут сопоставляет имя процесса. Выбранный файл помогает определить его и показать значок.",
-                    color = routeMuted, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.height(330.dp)) {
-                    if (loading) item { Text("Ищем программы…", color = routeMuted) }
-                    if (!loading && filtered.isEmpty()) item { Text("Программы не найдены. Укажите файл вручную.", color = routeMuted) }
-                    items(filtered, key = { it.executable.absolutePath }) { entry ->
-                        var icon by remember(entry.executable.absolutePath) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-                        LaunchedEffect(entry.executable.absolutePath) {
-                            icon = withContext(Dispatchers.IO) { WindowsProcessIdentity.resolve(entry.executable.absolutePath).icon }
-                        }
-                        Row(Modifier.fillMaxWidth().clickable { toggle(entry.processName) }.padding(vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            InstrumentCheck(selected.any { PatternSign.body(it).equals(entry.processName, ignoreCase = true) },
-                                onCheckedChange = { toggle(entry.processName) })
-                            if (icon != null) Image(icon!!, null, Modifier.size(28.dp))
-                            else Box(Modifier.size(28.dp).background(routeBorder, RoundedCornerShape(6.dp)))
-                            Spacer(Modifier.width(9.dp))
-                            Column {
-                                Text(entry.label, color = routeText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${entry.processName} · ${if (entry.running) "запущена" else "установлена"}",
-                                    color = routeMuted, fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { InstrumentAuxKey(onClick = { onConfirm(selected.sorted()) }) { Text("Выбрать") } },
-        dismissButton = { InstrumentAuxKey(onClick = onClose) { Text("Отмена") } },
-    )
-}
-
-private fun chooseWindowsExecutable(): File? {
-    var chosen: File? = null
-    SwingUtilities.invokeAndWait {
-        val chooser = JFileChooser().apply {
-            dialogTitle = "Выберите исполняемый файл программы"
-            fileFilter = FileNameExtensionFilter("Программы (*.exe)", "exe")
-            isAcceptAllFileFilterUsed = false
-        }
-        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-            chosen = chooser.selectedFile?.takeIf { it.isFile && it.extension.equals("exe", ignoreCase = true) }
-        }
-    }
-    return chosen
-}
-
-private fun splitRouteValues(value: String): List<String> = value.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
 private fun ruleBreadcrumb(parentId: String?, rules: List<StoredRule>): String {
-    val path = mutableListOf("Корень")
+    val byId = rules.associateBy { it.id }
     val visited = mutableSetOf<String>()
     var current = parentId
     val reversed = mutableListOf<String>()
     while (current != null && visited.add(current)) {
-        val rule = rules.firstOrNull { it.id == current } ?: break
+        val rule = byId[current] ?: break
         reversed += displayTitle(rule)
         current = rule.parentId
     }
-    path += reversed.asReversed()
-    return path.joinToString("  /  ")
+    reversed += when (current) {
+        null -> "Корень схемы"
+        RouteTree.ORPHAN -> "Вне схемы"
+        else -> "Неизвестный родитель"
+    }
+    return reversed.asReversed().joinToString("  ›  ")
 }
-private fun actionLabelDesktop(action: String) = when (action) { "DIRECT" -> app.lernet.engine.text.RouteWords.DIRECT; "BLOCK" -> app.lernet.engine.text.RouteWords.BLOCK; else -> app.lernet.engine.text.RouteWords.VIA }
-private fun actionLabelDesktop(rule: StoredRule): String =
-    if (rule.action == "PROXY" && rule.pipeName.isNotBlank()) "Соединение: ${rule.pipeName}" else actionLabelDesktop(rule.action)
-private fun displayTitle(rule: StoredRule): String = rule.title.ifBlank { if (DesktopRouteTree.isElse(rule)) "Иначе" else "Правило ${rule.sortIndex + 1}" }
-private fun ruleSummary(rule: StoredRule): String = app.lernet.engine.text.RouteWords.conditionSummary(
-    rule.domains, rule.domainSuffixes, rule.cidrs, rule.countries, rule.processes, rule.apps)
+private fun actionLabelDesktop(action: String) = when (action.uppercase()) {
+    "DIRECT" -> RouteWords.DIRECT
+    "BLOCK" -> RouteWords.BLOCK
+    else -> RouteWords.VIA
+}
+internal fun actionLabelDesktop(rule: StoredRule): String =
+    if (rule.action.equals("PROXY", true) && rule.pipeName.isNotBlank()) "Канал · ${rule.pipeName}" else actionLabelDesktop(rule.action)
+internal fun displayTitle(rule: StoredRule): String = rule.title.ifBlank {
+    if (DesktopRouteTree.isElse(rule)) "Иначе" else "Правило ${rule.sortIndex + 1}"
+}
 
 @Composable
 private fun RouteEmpty(title: String, description: String) {
@@ -832,7 +1152,8 @@ private fun RouteEmpty(title: String, description: String) {
 }
 
 internal const val BASIC_BLOCK_EXPERT_ONLY =
-    "Это правило запрета создано в прошлой версии и продолжает действовать: эти адреса закрыты. Новые запреты можно добавить только в режиме Эксперт."
+    "Это правило запрета создано в прошлой версии и продолжает действовать: эти адреса закрыты. Новые запреты можно добавить только " +
+        "в режиме Эксперт."
 
 /** Basic-mode actions; «Запретить» is listed only for an old ban rule being edited. */
 internal fun basicDesktopActions(legacyBlock: Boolean): List<String> =

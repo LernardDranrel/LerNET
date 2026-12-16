@@ -2,7 +2,9 @@ package app.lernet.engine.policy
 
 import app.lernet.engine.ConnectionCause
 import app.lernet.engine.ConnectionState
+import app.lernet.engine.FakeClock
 import app.lernet.engine.RunMode
+import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import kotlin.random.Random
 import org.junit.Test
@@ -368,7 +370,7 @@ class ConnectionPolicyMachineTest {
         val retry = first.second.filterIsInstance<PolicyCommand.ScheduleRetry>().single()
         assertThat(retry.outboundId).isEqualTo("out-a")
         assertThat(retry.reason).isEqualTo(PolicyCommand.REASON_CORE_FAILED)
-        assertThat(retry.delayMs).isIn(com.google.common.collect.Range.closed(5_000L, 6_250L))
+        assertThat(retry.delayMs).isIn(Range.closed(5_000L, 6_250L))
         val second = machine.reduce(state, ctx(), PolicyEvent.EngineFailed(ConnectionCause.DialFailure("rst")))
         // 15 s step, capped by the user's 8 s ceiling.
         assertThat(second.second.filterIsInstance<PolicyCommand.ScheduleRetry>().single().delayMs).isEqualTo(8_000L)
@@ -413,6 +415,31 @@ class ConnectionPolicyMachineTest {
     }
 
     @Test
+    fun aWithdrawnProbeCannotIncreaseTheSilentRoundsOrBlameTheCheckedConfig() {
+        val context = folder()
+        val checking = machine.reduce(connected(), context, tunnelDead()).first
+        val old = PolicyEvent.ProbeCompleted(setOf("out-b"), setOf("out-b"), withdrawn = true)
+        val (next, commands) = machine.reduce(checking, context, old)
+        assertThat(next.snapshot.activeOutboundId).isEqualTo("out-a")
+        assertThat(next.silentRounds).isEqualTo(checking.silentRounds)
+        assertThat(next.checking).isFalse()
+        assertThat(next.snapshot.banner).isNull()
+        assertThat(context.penalties.isResting("out-b", 0L)).isFalse()
+        assertThat(commands.single()).isInstanceOf(PolicyCommand.HoldCheck::class.java)
+    }
+
+    @Test
+    fun aResultThatNamesAnUnexaminedExitIsNotConfirmation() {
+        val context = folder()
+        val checking = machine.reduce(connected(), context, tunnelDead()).first
+        val (next, commands) = machine.reduce(checking, context, PolicyEvent.ProbeCompleted(setOf("out-b"), emptySet()))
+        assertThat(next.snapshot.activeOutboundId).isEqualTo("out-a")
+        assertThat(next.snapshot.banner).isNull()
+        assertThat(commands.filterIsInstance<PolicyCommand.StartEngine>()).isEmpty()
+        assertThat(context.penalties.isResting("out-b", 0L)).isFalse()
+    }
+
+    @Test
     fun noAnsweringReplacementHoldsAndRestsTheCheckedOnes() {
         val penalties = ConfigPenalties(random = Random(1))
         val context = ctx(FailoverSettings(true, "g1"), sampleGroup(), penalties)
@@ -423,7 +450,7 @@ class ConnectionPolicyMachineTest {
         assertThat(next.silentRounds).isEqualTo(1)
         assertThat(penalties.isResting("out-b", 0L)).isTrue()
         val hold = commands.filterIsInstance<PolicyCommand.HoldCheck>().single()
-        assertThat(hold.delayMs).isIn(com.google.common.collect.Range.closed(48_000L, 72_000L))
+        assertThat(hold.delayMs).isIn(Range.closed(48_000L, 72_000L))
         assertThat(commands.filterIsInstance<PolicyCommand.StartEngine>()).isEmpty()
         assertThat(commands.filterIsInstance<PolicyCommand.ScheduleRetry>()).isEmpty()
     }
@@ -569,13 +596,14 @@ class ConnectionPolicyMachineTest {
             last = step.second.filterIsInstance<PolicyCommand.ScheduleRetry>().single()
         }
         assertThat(state.snapshot.hold).isEqualTo(LinkHold.ALL_SILENT)
-        assertThat(last!!.reason).isEqualTo(PolicyCommand.REASON_RECHECK)
-        assertThat(last!!.delayMs).isAtLeast(4 * 60_000L)
+        val recheck = requireNotNull(last)
+        assertThat(recheck.reason).isEqualTo(PolicyCommand.REASON_RECHECK)
+        assertThat(recheck.delayMs).isAtLeast(4 * 60_000L)
     }
 
     @Test
     fun watchdogUsesFakeClock() {
-        val clock = app.lernet.engine.FakeClock(10_000)
+        val clock = FakeClock(10_000)
         val watchdog = Watchdog(clock, timeoutMs = 20_000)
         watchdog.markSuccess()
         clock.advance(19_999)

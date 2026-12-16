@@ -1,7 +1,12 @@
 package app.lernet.ui.controls
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,8 +23,10 @@ import app.lernet.engine.net.observation.NetworkFinding
 
 @Composable
 internal fun FindingLine(finding: NetworkFinding, label: String, tint: Color, selected: Boolean, modifier: Modifier) {
-    Row(modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Canvas(Modifier.size(24.dp)) {
             val r = size.minDimension * .34f
             val stroke = Stroke(1.4.dp.toPx())

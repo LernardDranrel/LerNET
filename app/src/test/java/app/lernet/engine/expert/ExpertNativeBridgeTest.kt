@@ -105,11 +105,15 @@ class ExpertNativeBridgeTest {
         session.sleepExit(ack, "exit-1")
         session.recoverExit(ack, "exit-1")
         session.probeExit(ack, "exit-1", "https://example.test/health", 4_000)
+        session.clearHistory(ack, listOf(1L, Long.MAX_VALUE))
+        assertThrows(IllegalArgumentException::class.java) { session.clearHistory(ack, listOf(1L, 1L)) }
+        assertThrows(IllegalArgumentException::class.java) { session.clearHistory(ack, listOf(-2L)) }
         assertThat(fixture.calls).containsExactly(
             listOf("wake", "instance-1", "tun-27", 12L, "exit-1"),
             listOf("sleep", "instance-1", "tun-27", 12L, "exit-1"),
             listOf("recover", "instance-1", "tun-27", 12L, "exit-1"),
             listOf("probe", "instance-1", "tun-27", 12L, "exit-1", "https://example.test/health", 4_000L),
+            listOf("clear", "instance-1", "tun-27", 12L, "[1,9223372036854775807]"),
         ).inOrder()
     }
 
@@ -158,6 +162,10 @@ class ExpertNativeBridgeTest {
 
     class FencedNativeFixture {
         val calls = mutableListOf<List<Any>>()
+
+        fun clearHistoryAt(instance: String, interfaceId: String, revision: Long, ids: String) {
+            calls += listOf("clear", instance, interfaceId, revision, ids)
+        }
 
         fun wakeExitAt(instance: String, interfaceId: String, revision: Long, tag: String) {
             calls += listOf("wake", instance, interfaceId, revision, tag)

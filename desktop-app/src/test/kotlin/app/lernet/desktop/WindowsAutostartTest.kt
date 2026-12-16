@@ -2,6 +2,10 @@ package app.lernet.desktop
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,21 +36,67 @@ class WindowsAutostartTest {
     @Test
     fun switchingTheSettingSyncsWindowsAndSaysWhenItFails() {
         val dir = Files.createTempDirectory("lernet-autostart")
-        DesktopController(DesktopStore(dir)).use { controller ->
-            val calls = java.util.concurrent.LinkedBlockingQueue<Boolean>()
-            controller.setAutostartForTest(false) { calls.put(it); WindowsAutostart.Outcome.Failed("отказ") }
-            assertEquals(false, calls.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        val calls = LinkedBlockingQueue<Boolean>()
+        DesktopController(DesktopStore(dir), signInSync = {
+            calls.put(it)
+            WindowsAutostart.Outcome.Failed("отказ")
+        }).use { controller ->
+            controller.setAutostart(false)
+            assertEquals(false, calls.poll(5, TimeUnit.SECONDS))
             assertFalse(controller.state.value.saved.autostart)
             val deadline = System.currentTimeMillis() + 5_000
             while (controller.state.value.message != "отказ" && System.currentTimeMillis() < deadline) Thread.sleep(20)
             assertEquals("отказ", controller.state.value.message)
+            assertEquals("Не подтверждено", controller.state.value.startup?.label)
+            controller.syncAutostart { desired ->
+                assertFalse(desired)
+                WindowsAutostart.Outcome.Done
+            }
+            val finish = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (controller.state.value.startup?.outcome == null && System.nanoTime() < finish) Thread.sleep(10)
+            assertEquals("Вручную", controller.state.value.startup?.label)
+            assertEquals("", controller.state.value.message)
+        }
+    }
+
+    @Test
+    fun overlappingWritesFinishWithTheMostRecentChoiceAndIgnoreAnOlderRefusal() {
+        val dir = Files.createTempDirectory("lernet-autostart-order")
+        val start = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val order = CopyOnWriteArrayList<Boolean>()
+        DesktopController(DesktopStore(dir), signInSync = { desired ->
+            if (desired) {
+                start.countDown()
+                gate.await(5, TimeUnit.SECONDS)
+                order.add(desired)
+                WindowsAutostart.Outcome.Failed("устарело")
+            } else {
+                order.add(desired)
+                finished.countDown()
+                WindowsAutostart.Outcome.Done
+            }
+        }).use { controller ->
+            controller.setAutostart(true)
+            assertTrue(start.await(5, TimeUnit.SECONDS))
+            controller.setAutostart(false)
+            assertFalse(finished.await(100, TimeUnit.MILLISECONDS))
+            gate.countDown()
+            assertTrue(finished.await(5, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (controller.state.value.startup?.outcome == null && System.nanoTime() < deadline) Thread.sleep(10)
+            assertEquals(listOf(true, false), order.toList())
+            assertFalse(controller.state.value.saved.autostart)
+            assertEquals("Вручную", controller.state.value.startup?.label)
+            assertFalse(controller.state.value.message.contains("устарело"))
         }
     }
 
     @Test
     fun sessionMarksTellACrashFromACleanExitAndRememberTheVpn() {
         val dir = Files.createTempDirectory("lernet-marks")
-        DesktopSessionMarks(dir).vpnWanted()
+        DesktopSessionMarks(dir).vpnWanted("a".repeat(64))
         val afterCrash = DesktopSessionMarks(dir)
         assertTrue(afterCrash.previousSessionCrashed)
         assertTrue(afterCrash.resumeWanted)
@@ -61,7 +111,7 @@ class WindowsAutostartTest {
     @Test
     fun crashOfThePreviousSessionIsSaidAtStart() {
         val dir = Files.createTempDirectory("lernet-crash")
-        DesktopSessionMarks(dir).vpnWanted()
+        DesktopSessionMarks(dir).vpnWanted("a".repeat(64))
         DesktopController(DesktopStore(dir)).use { controller ->
             assertEquals(DesktopSessionMarks.CRASH_NOTICE, controller.state.value.message)
         }
@@ -78,10 +128,10 @@ class WindowsAutostartTest {
 
     @Test
     fun switchingToExpertMeansTheBasicVpnIsNotBroughtBackAtSignIn() {
-        val dir = java.nio.file.Files.createTempDirectory("lernet-expert-resume")
+        val dir = Files.createTempDirectory("lernet-expert-resume")
         val controller = DesktopController(DesktopStore(dir))
-        controller.sessionMarks.vpnWanted()
-        controller.reserveExpertMode()
+        controller.sessionMarks.vpnWanted("a".repeat(64))
+        controller.reserveExpertMode(requireNotNull(controller.expertOrigin()))
         assertFalse(DesktopSessionMarks(dir).resumeWanted)
         controller.releaseExpertMode()
         controller.close()

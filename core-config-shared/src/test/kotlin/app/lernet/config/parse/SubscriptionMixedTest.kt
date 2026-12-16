@@ -3,6 +3,7 @@ package app.lernet.config.parse
 import app.lernet.config.net.RemoteTextFetcher
 import com.google.common.truth.Truth.assertThat
 import java.util.Base64
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class SubscriptionMixedTest {
@@ -41,8 +42,8 @@ class SubscriptionMixedTest {
         assertThat(ImportReport.links(21)).isEqualTo("ссылку")
     }
 
-    @Test fun updateIntervalHeaderReachesTheResult() {
-        val coordinator = ImportCoordinator {
+    @Test fun updateIntervalHeaderReachesTheResult(): Unit = runBlocking {
+        val coordinator = ImportCoordinator { _, _ ->
             RemoteTextFetcher.Result.Ok(trojan, "text/plain", mapOf("profile-update-interval" to "6"))
         }
         val result = coordinator.importSubscription("https://sub.example/x") as ImportResult.Success

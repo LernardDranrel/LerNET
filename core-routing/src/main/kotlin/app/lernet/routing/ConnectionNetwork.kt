@@ -1,8 +1,8 @@
 package app.lernet.routing
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
@@ -21,30 +21,52 @@ data class ConnectionNetworkSelector(
     val profileName: String = "",
     val subscriptionName: String = "",
 ) {
+    private fun validId(id: String) = id.isEmpty() || (id.trim().trim('{', '}').isNotBlank() && !id.any(Char::isISOControl))
+
+    private fun wifiFieldsValid() = ssid.toByteArray(Charsets.UTF_8).size <= 32 &&
+        !ssid.any(Char::isISOControl) &&
+        adapter.isEmpty() &&
+        profile.isEmpty() &&
+        simSlot == null &&
+        subscription.isEmpty()
+
     fun valid(): Boolean {
-        fun validId(id: String) = id.isEmpty() || (id.trim().trim('{', '}').isNotBlank() && !id.any(Char::isISOControl))
         if (!validId(adapter) || !validId(profile) || !validId(subscription)) return false
         return when (transport) {
-            "wifi" -> ssid.toByteArray(Charsets.UTF_8).size <= 32 && !ssid.any(Char::isISOControl) &&
-                adapter.isEmpty() && profile.isEmpty() && simSlot == null && subscription.isEmpty()
+            "wifi" -> wifiFieldsValid()
             "ethernet" -> ssid.isEmpty() && simSlot == null && subscription.isEmpty()
             "cellular" -> ssid.isEmpty() && adapter.isEmpty() && profile.isEmpty() && (simSlot == null || simSlot > 0)
             else -> false
         }
     }
 
-    fun matches(facts: ConnectionNetworkFacts): Boolean = valid() && transport == facts.transport &&
+    fun matches(facts: ConnectionNetworkFacts): Boolean = valid() &&
+        transport == facts.transport &&
         (ssid.isEmpty() || ssid == facts.ssid) &&
-        (adapter.isEmpty() || adapter == facts.adapter || (guid.matches(adapter.trim('{', '}')) &&
-            adapter.trim('{', '}').equals(facts.adapter.trim('{', '}'), ignoreCase = true))) &&
-        (profile.isEmpty() || (facts.profile.isNotEmpty() && profile.trim('{', '}').equals(facts.profile.trim('{', '}'), ignoreCase = true))) &&
-        (simSlot == null || simSlot == facts.simSlot) && (subscription.isEmpty() || subscription == facts.subscription)
+        (
+            adapter.isEmpty() ||
+                adapter == facts.adapter ||
+                (
+                    guid.matches(adapter.trim('{', '}')) &&
+                        adapter.trim('{', '}').equals(facts.adapter.trim('{', '}'), ignoreCase = true)
+                    )
+            ) &&
+        (
+            profile.isEmpty() ||
+                (facts.profile.isNotEmpty() && profile.trim('{', '}').equals(facts.profile.trim('{', '}'), ignoreCase = true))
+            ) &&
+        (simSlot == null || simSlot == facts.simSlot) &&
+        (subscription.isEmpty() || subscription == facts.subscription)
 
-    fun caption(): String = listOfNotNull(
-        when (transport) { "wifi" -> "Wi-Fi"; "cellular" -> "Мобильная сеть"; "ethernet" -> "Ethernet"; else -> "Сеть неизвестна" },
-        ssid.ifEmpty { null }, adapterName.ifBlank { adapter }.ifEmpty { null }, profileName.ifBlank { profile }.ifEmpty { null },
-        subscriptionName.ifBlank { subscription }.ifEmpty { null }, simSlot?.let { "Слот SIM $it" },
-    ).distinct().joinToString(" · ")
+    fun caption(): String = when (transport) {
+        "wifi" -> listOfNotNull("Wi-Fi", ssid.ifEmpty { null })
+        "ethernet" -> listOfNotNull("Ethernet", identity(adapter, adapterName), identity(profile, profileName))
+        "cellular" -> listOfNotNull("Мобильная сеть", identity(subscription, subscriptionName), simSlot?.let { "Слот SIM $it" })
+        else -> listOf("Сеть неизвестна")
+    }.distinct().joinToString(" · ")
+
+    private fun identity(id: String, name: String): String? =
+        id.takeIf { it.isNotBlank() }?.let { ConnectionNetworkChoice(it, name).title }
 
     fun runtimeJson(): JsonObject = buildJsonObject {
         put("transport", transport)
@@ -64,12 +86,12 @@ data class ConnectionNetworkSelector(
             if (value.keys.any { it !in keys }) return null
             if (value.any { (key, v) -> key != "sim_slot" && (v !is JsonPrimitive || !v.isString || v.content.isEmpty()) }) return null
             fun field(key: String) = (value[key] as? JsonPrimitive)?.content.orEmpty()
-            val slot = value["sim_slot"]?.let {
-                if (it !is JsonPrimitive || it.isString) return null
-                it.intOrNull ?: return null
-            }
-            return ConnectionNetworkSelector(field("transport"), field("ssid"), field("adapter"), field("profile"),
-                slot, field("subscription")).takeIf { it.valid() }
+            val slot = observedSlot(value["sim_slot"])
+            if ("sim_slot" in value && slot == null) return null
+            return ConnectionNetworkSelector(
+                field("transport"), field("ssid"), field("adapter"), field("profile"),
+                slot, field("subscription")
+            ).takeIf { it.valid() }
         }
     }
 }
@@ -87,12 +109,21 @@ data class ConnectionNetworkFacts(
     val profileName: String = "",
     val subscriptionName: String = "",
 ) {
+    /** Bind a rule to the card, if known. A packet observation instead retains both card and slot. */
+    fun asObservation(): ConnectionNetworkSelector = asSelector().copy(simSlot = simSlot)
+
     fun asSelector(): ConnectionNetworkSelector = when (transport) {
         "wifi" -> ConnectionNetworkSelector(transport, ssid = ssid)
-        "ethernet" -> ConnectionNetworkSelector(transport, adapter = adapter, profile = profile,
-            adapterName = adapterName, profileName = profileName)
-        "cellular" -> ConnectionNetworkSelector(transport, subscription = subscription, subscriptionName = subscriptionName,
-            simSlot = simSlot.takeIf { subscription.isEmpty() })
+        "ethernet" -> ConnectionNetworkSelector(
+            transport, adapter = adapter, profile = profile,
+            adapterName = if (adapter.isEmpty()) "" else adapterName,
+            profileName = if (profile.isEmpty()) "" else profileName
+        )
+        "cellular" -> ConnectionNetworkSelector(
+            transport, subscription = subscription,
+            subscriptionName = if (subscription.isEmpty()) "" else subscriptionName,
+            simSlot = simSlot.takeIf { subscription.isEmpty() }
+        )
         else -> ConnectionNetworkSelector("")
     }
 
@@ -102,14 +133,22 @@ data class ConnectionNetworkFacts(
             if (raw !is JsonObject) return null
             fun field(key: String) = (raw[key] as? JsonPrimitive)?.takeIf { it.isString && !it.content.any(Char::isISOControl) }
                 ?.content?.take(256).orEmpty()
-            return ConnectionNetworkFacts(field("transport"), field("ssid"), field("adapter"), field("profile"),
-                (raw["sim_slot"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }, field("subscription"),
-                field("name"), field("profile_name"), field("subscription_name"))
+            return ConnectionNetworkFacts(
+                field("transport"), field("ssid"), field("adapter"), field("profile"),
+                observedSlot(raw["sim_slot"]), field("subscription"),
+                field("name"), field("profile_name"), field("subscription_name")
+            )
         }
     }
 }
 
-data class ConnectionNetworkChoice(val id: String, val label: String)
+private fun observedSlot(value: JsonElement?): Int? =
+    (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
+
+data class ConnectionNetworkChoice(val id: String, val label: String) {
+    val shortId: String get() = if (id.length <= 12) id else "…" + id.takeLast(8)
+    val title: String get() = if (label.isBlank() || label == id) shortId else label
+}
 
 data class ConnectionNetworkInventory(
     val current: ConnectionNetworkFacts = ConnectionNetworkFacts(),

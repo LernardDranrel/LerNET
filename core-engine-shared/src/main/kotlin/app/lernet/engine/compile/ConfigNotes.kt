@@ -16,6 +16,9 @@ object ConfigNotes {
     fun userVisible(notes: List<String>): List<String> = notes.mapNotNull(::translate).distinct()
 
     fun translate(note: String): String? {
+        if (note == DnsBlock.SITE_RULES_TUNNEL) {
+            return "Для правил DNS кассеты используется туннель. Исходные серверы доступны в режиме «DNS из конфига»."
+        }
         finalRemapped.find(note)?.let { m ->
             val (from, to) = m.destructured
             return "основной DNS-сервер «$from» в конфиге не найден — используется «$to»"

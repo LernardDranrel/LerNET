@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -21,8 +21,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,8 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -83,30 +83,30 @@ fun SiteCheckWorkspace(
     val scope = rememberCoroutineScope()
     val check = retainedCheck ?: remember(firstObservation?.id) { SiteCheck(scope, firstObservation) }
     DisposableEffect(check) { onDispose(check::stop) }
-    val state by check.state.collectAsState()
+    val state = check.state.collectAsState().value
     if (reserveDrop != null) {
         DisposableEffect(reserveDrop) { onDispose(reserveDrop::clear) }
         SideEffect {
-            reserveDrop.bind(if (state.address == null) emptySet() else state.session?.reserves.orEmpty().mapTo(mutableSetOf()) { it.id }) { id ->
-                check.state.value.session?.reserves?.firstOrNull { it.id == id }?.let(check::chooseReserve)
+            val canMount = state.address != null && !state.pastMeasurement && state.measured?.phase != SiteCheckPhase.RUNNING
+            reserveDrop.bind(if (!canMount) emptySet() else state.session?.reserves.orEmpty().mapTo(mutableSetOf()) { it.id }) { id ->
+                if (state == check.state.value) state.session?.reserves?.firstOrNull { it.id == id }?.let(check::chooseReserve)
             }
         }
     }
     val contextReader by rememberUpdatedState(readContext)
     val sessionReader by rememberUpdatedState(readSession)
     LaunchedEffect(check, sourceVersion) {
-        var bound: SiteContext? = null
         var first = true
         while (isActive) {
             val current = contextReader()
-            if (first || current != bound) {
+            if (first || current != check.state.value.session?.context) {
+                if (current != check.state.value.session?.context) check.useSession(null)
                 val next = if (current == null) null else withContext(Dispatchers.IO) { sessionReader() }
-                check.useSession(next)
-                // The engine can expose its context before the listeners are installed.
-                // A missing session is not an acknowledgement of that context.
-                bound = next?.context
+                // A slow read may finish after a switch. Never flash the obsolete sockets on screen.
+                val ready = next?.takeIf { it.context == current && it.context == contextReader() }
+                check.useSession(ready)
                 first = false
-                if (current != null && next == null) delay(750)
+                if (current != null && ready == null) delay(750)
             }
             delay(250)
         }
@@ -131,69 +131,133 @@ fun SiteCheckWorkspace(
         finishEntry()
         return true
     }
-    var stage by remember { mutableStateOf(SiteEvidenceStage.RESPONSE) }
-    var showEvidence by remember { mutableStateOf(false) }
-    var showReserves by remember { mutableStateOf(false) }
-    var showRecent by remember { mutableStateOf(false) }
-    val entries = remember(recent) { recent.distinctBy { it.address.host }.take(5) }
+    var stage by remember(state.observation?.id) { mutableStateOf(SiteEvidenceStage.RESPONSE) }
+    var showEvidence by remember(state.observation?.id) { mutableStateOf(false) }
+    var reservesFor by remember(check) { mutableStateOf<SiteCheckSession?>(null) }
+    var openRecent by remember(check) { mutableStateOf<List<SiteObservation>?>(null) }
+    val entries = remember(recent) {
+        recent.sortedByDescending { it.startedAtMs }.distinctBy { it.address.host }.take(5)
+    }
+    val history = remember(recent, state.address) {
+        recent.filter { it.address == state.address }.sortedByDescending { it.startedAtMs }.distinctBy { it.id }
+    }
     val measure = {
         if (state.measured?.phase == SiteCheckPhase.RUNNING) {
             check.stop()
-        } else if (applyAddress()) {
-            check.start()
+        } else if (!state.enteringAddress) {
+            finishEntry()
+            if (state == check.state.value && state.session?.context != contextReader()) {
+                check.useSession(null)
+            } else {
+                check.start(state)
+            }
         }
     }
     val draftAddress = remember(state.draft) { SiteAddress.parse(state.draft) }
-    val validDraft = draftAddress != null
     // Never leave an old rule or a previous exit next to a different address mid-edit.
-    val showEvidenceRail = state.address != null && !state.enteringAddress && (state.observation != null || state.session != null)
-    val matchingRecord = remember(recent, draftAddress) { recent.firstOrNull { it.address == draftAddress } }
-    val showMeasure = state.address != null && (state.session != null || state.measured != null) && when (state.restriction) {
-        SiteCheckUnavailable.DIRECT, SiteCheckUnavailable.BLOCK, SiteCheckUnavailable.LOCAL_NAME,
-        SiteCheckUnavailable.ADDRESS_WITHOUT_DOMAIN -> false
-        else -> true
+    val showEvidenceRail = state.address != null && !state.enteringAddress && state.observation != null
+    val policyOnly = state.address?.httpsUrl != null && state.session != null && state.observation == null
+    val openRules = onOpenRules?.let { open ->
+        {
+            finishEntry()
+            showEvidence = false
+            check.stop()
+            open()
+        }
     }
+    val matchingRecord = remember(recent, draftAddress) {
+        recent.filter { it.address == draftAddress }.maxByOrNull { it.startedAtMs ?: Long.MIN_VALUE }
+    }
+    val showMeasure = state.measured != null ||
+        state.address != null &&
+        state.session != null &&
+        when (state.restriction) {
+            SiteCheckUnavailable.DIRECT, SiteCheckUnavailable.BLOCK, SiteCheckUnavailable.LOCAL_NAME,
+            SiteCheckUnavailable.ADDRESS_WITHOUT_DOMAIN -> false
+            else -> true
+        }
 
     BoxWithConstraints(modifier.fillMaxSize().instrumentDesk().imePadding(), contentAlignment = Alignment.TopCenter) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val pinMeasure = maxHeight < 645.dp * scale
+        val roomForFacts = maxHeight >= 535.dp * scale
         val shortField = maxWidth < 350.dp * scale
         val chooseRecent = state.address != null && !state.enteringAddress && entries.isNotEmpty()
         Column(Modifier.widthIn(max = 1024.dp).fillMaxWidth().fillMaxHeight()) {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    InstrumentIconKey({ finishEntry(); check.stop(); onBack() }, Modifier.size(46.dp).testTag("site_check_back")) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    InstrumentIconKey({
+                        finishEntry()
+                        check.stop()
+                        onBack()
+                    }, Modifier.size(46.dp).testTag("site_check_back")) {
                         KeyIcon(KeyGlyph.Next, Modifier.rotate(180f), description = "Назад")
                     }
                     Column(Modifier.weight(1f)) {
                         Text("Проверка сайта", style = MaterialTheme.typography.headlineSmall, color = LightGuide.ink)
-                        Text(state.session?.context?.network?.label ?: "Сведения о сети недоступны",
+                        Text(
+                            state.session?.context?.network?.label ?: "Сведения о сети недоступны",
                             style = MaterialTheme.typography.labelSmall, color = LightGuide.muted, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-                val addressLabel: (@Composable () -> Unit)? = if (shortField) null else ({
-                    Text("Адрес", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
-                })
-                InstrumentField(state.draft, check::edit, Modifier.fillMaxWidth().testTag("site_check_address").semantics {
-                    contentDescription = "Адрес сайта"
-                }, leadingIcon = addressLabel, placeholder = { Text("Домен или ссылка") },
+                val addressLabel: (@Composable () -> Unit)? = if (shortField) {
+                    null
+                } else {
+                    (
+                        {
+                            Text("Адрес", style = MaterialTheme.typography.labelSmall, color = LightGuide.muted)
+                        }
+                        )
+                }
+                InstrumentField(
+                    state.draft, check::edit,
+                    Modifier.fillMaxWidth().testTag("site_check_address").semantics {
+                        contentDescription = "Адрес сайта"
+                    },
+                    leadingIcon = addressLabel, placeholder = { Text("Домен или ссылка") },
                     wellHeight = 50.dp, singleLine = true, isError = state.invalid,
-                    supportingText = if (state.invalid) ({ Text("Например, example.org или https://example.org без логина и пароля.") }) else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+                    supportingText = if (state.invalid) {
+                        (
+                            { Text("Например, example.org или https://example.org без логина и пароля.") }
+                            )
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                        autoCorrectEnabled = false
+                    ),
                     keyboardActions = KeyboardActions(onDone = { applyAddress() }),
                     trailingIcon = {
                         InstrumentIconKey({
-                            if (chooseRecent) { finishEntry(); showRecent = true } else applyAddress()
+                            if (chooseRecent) {
+                                finishEntry()
+                                openRecent = entries.toList()
+                            } else {
+                                applyAddress()
+                            }
                         }, Modifier.size(44.dp).testTag("site_check_apply"), enabled = state.draft.isNotBlank()) {
-                            KeyIcon(KeyGlyph.Next, Modifier.rotate(if (chooseRecent) 90f else 0f),
-                                description = if (chooseRecent) "Выбрать недавний адрес" else "Использовать адрес")
+                            KeyIcon(
+                                KeyGlyph.Next, Modifier.rotate(if (chooseRecent) 90f else 0f),
+                                description = if (chooseRecent) "Выбрать недавний адрес" else "Использовать адрес"
+                            )
                         }
-                    })
+                    }
+                )
 
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val wide = maxWidth >= 730.dp * scale
+                    val inlineFacts = !wide && !showMeasure && roomForFacts && showEvidenceRail
                     val body: @Composable () -> Unit = {
                         InstrumentPlate(fasteners = true) {
                             SiteStatusDisplay(state, entries.isNotEmpty())
@@ -201,57 +265,113 @@ fun SiteCheckWorkspace(
                                 SiteEvidenceRail(state.observation, stage) { chosen ->
                                     finishEntry()
                                     stage = chosen
-                                    if (!wide) showEvidence = true
+                                    if (!wide && !inlineFacts) showEvidence = true
                                 }
                             }
                             if (showMeasure) {
-                                SiteCheckHardware(state, { finishEntry(); showReserves = true }, reserveDrop)
-                                if (!pinMeasure) SiteMeasureKey(state, measure, validDraft)
+                                SiteCheckHardware(state, {
+                                    finishEntry()
+                                    reservesFor = state.session
+                                }, reserveDrop)
+                                if (!pinMeasure) SiteMeasureKey(state, measure, check::useCurrentExits)
                             }
                         }
                     }
                     val evidence: @Composable () -> Unit = {
-                        SiteEvidenceDetails(state, stage, onOpenRules?.let { open -> { finishEntry(); check.stop(); open() } })
+                        if (policyOnly) {
+                            InstrumentPlate { SitePolicyReading(state, openRules) }
+                        } else {
+                            SiteEvidenceDetails(state, stage, openRules, showTitle = wide || inlineFacts)
+                        }
                     }
-                    if (wide && showEvidenceRail) {
+                    if (wide && (showEvidenceRail || policyOnly)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.weight(1f)) { body() }
                             Box(Modifier.weight(.54f)) { evidence() }
                         }
-                    } else body()
-                    if (!wide && showEvidence && showEvidenceRail) InstrumentDialog(onDismissRequest = { showEvidence = false },
-                        title = { Text(stage.label) }, text = { evidence() },
-                        confirmButton = { InstrumentCommand({ showEvidence = false }) { Text("Закрыть") } })
+                    } else {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            body()
+                            if (inlineFacts || policyOnly) evidence()
+                        }
+                    }
+                    if (!wide && !inlineFacts && showEvidence && showEvidenceRail) {
+                        InstrumentDialog(
+                            onDismissRequest = { showEvidence = false },
+                            title = { Text(stage.label) }, scroll = rememberScrollState(), text = {
+                                Column { evidence() }
+                            },
+                            confirmButton = { InstrumentCommand({ showEvidence = false }) { Text("Закрыть") } }
+                        )
+                    }
+                }
+                val record = state.observation
+                state.address?.let { host ->
+                    SiteAddressHistory(host, history, record, state.measured?.phase == SiteCheckPhase.RUNNING) {
+                        useEntry(it)
+                    }
                 }
                 val suggestions = when {
                     state.draft.isBlank() -> entries
-                    matchingRecord != null && state.observation == null && state.measured == null -> listOf(matchingRecord)
+                    matchingRecord != null && state.observation == null && state.measured == null && history.size < 2 ->
+                        listOf(matchingRecord)
                     else -> emptyList()
                 }
                 if (suggestions.isNotEmpty()) {
-                    SiteRecentList(suggestions, ::useEntry, onOpenJournal?.let { open -> { finishEntry(); check.stop(); open() } })
+                    SiteRecentList(
+                        suggestions, ::useEntry,
+                        onOpenJournal?.let { open ->
+                            {
+                                finishEntry()
+                                check.stop()
+                                open()
+                            }
+                        }
+                    )
                 }
             }
-            if (pinMeasure && showMeasure) {
-                Column(Modifier.fillMaxWidth().instrumentPlate().padding(10.dp)) { SiteMeasureKey(state, measure, validDraft) }
+            if (pinMeasure && showMeasure && (state.session != null || !state.pastMeasurement)) {
+                Column(Modifier.fillMaxWidth().instrumentPlate().padding(10.dp)) { SiteMeasureKey(state, measure, check::useCurrentExits) }
             }
         }
     }
-    if (showReserves) {
-        SiteReservePicker(state.session?.reserves.orEmpty(), state.reserve,
-            onDismiss = { showReserves = false }, onChoose = { check.chooseReserve(it); showReserves = false })
-    }
-    if (showRecent) {
-        InstrumentDialog(onDismissRequest = { showRecent = false }, title = { Text("Недавние соединения") },
-            text = {
-                SiteRecentRows(entries, Modifier.verticalScroll(rememberScrollState())) {
-                    useEntry(it)
-                    showRecent = false
+    reservesFor?.let { proposed ->
+        val changed = state.session !== proposed || state.address == null || state.pastMeasurement
+        SiteReservePicker(
+            proposed.reserves, state.reserve, changed,
+            onDismiss = { reservesFor = null }, onChoose = { chosen ->
+                val latest = check.state.value
+                if (latest.session === proposed &&
+                    proposed.context == contextReader() &&
+                    latest.address == state.address &&
+                    !latest.pastMeasurement &&
+                    latest.measured?.phase != SiteCheckPhase.RUNNING
+                ) {
+                    check.chooseReserve(chosen)
+                    reservesFor = null
                 }
-            }, confirmButton = { InstrumentCommand({ showRecent = false }) { Text("Закрыть") } },
+            }
+        )
+    }
+    openRecent?.let { snapshot ->
+        InstrumentDialog(
+            onDismissRequest = { openRecent = null }, title = { Text("Недавние соединения") },
+            scroll = rememberScrollState(), text = {
+                SiteRecentRows(snapshot) {
+                    useEntry(it)
+                    openRecent = null
+                }
+            }, confirmButton = { InstrumentCommand({ openRecent = null }) { Text("Закрыть") } },
             dismissButton = onOpenJournal?.let { open ->
-                { InstrumentAuxKey({ showRecent = false; check.stop(); open() }) { Text("Журнал") } }
-            })
+                {
+                    InstrumentAuxKey({
+                        openRecent = null
+                        check.stop()
+                        open()
+                    }) { Text("Журнал") }
+                }
+            }
+        )
     }
 }
 
@@ -298,8 +418,10 @@ private fun SiteRecentList(entries: List<SiteObservation>, choose: (SiteObservat
 private fun SiteRecentRows(entries: List<SiteObservation>, modifier: Modifier = Modifier, choose: (SiteObservation) -> Unit) {
     Column(modifier) {
         entries.forEach { entry ->
-            InstrumentJackRow(entry.address.host, siteObservedResponse(entry), "", { choose(entry) },
-                Modifier.heightIn(min = 48.dp).testTag("site_recent_${entry.id}"))
+            InstrumentJackRow(
+                entry.address.host, siteObservedResponse(entry), "", { choose(entry) },
+                Modifier.heightIn(min = 48.dp).testTag("site_recent_${entry.id}")
+            )
         }
     }
 }

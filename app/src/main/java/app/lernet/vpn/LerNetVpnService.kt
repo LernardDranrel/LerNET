@@ -1,15 +1,18 @@
 package app.lernet.vpn
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.VpnService
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import app.lernet.config.repo.ConfigRepository
+import app.lernet.LerNetApp
+import app.lernet.LibraryMonitor
 import app.lernet.engine.ConnectionController
 import app.lernet.engine.LibboxBoxEngine
 import app.lernet.engine.RunMode
 import app.lernet.engine.log.CrashTrail
 import app.lernet.engine.redact.LerNetLog
+import app.lernet.vpn.expert.ExpertNotificationFeed
 import app.lernet.vpn.expert.ExpertServiceRestorer
 import app.lernet.vpn.expert.ExpertVpnNotification
 import app.lernet.vpn.expert.ExpertVpnSession
@@ -18,8 +21,12 @@ import app.lernet.vpn.expert.RetainedTunDescriptor
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.UUID
 import javax.inject.Inject
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class LerNetVpnService : VpnService(), TunOwner {
@@ -30,7 +37,7 @@ class LerNetVpnService : VpnService(), TunOwner {
     lateinit var controller: ConnectionController
 
     @Inject
-    lateinit var repository: ConfigRepository
+    lateinit var monitor: LibraryMonitor
 
     private var platform: LibboxPlatform? = null
     private val tunDescriptor = RetainedTunDescriptor<ParcelFileDescriptor> { it.close() }
@@ -41,15 +48,18 @@ class LerNetVpnService : VpnService(), TunOwner {
     private var teardownConfirmed = false
     private var hasStarted = false
     private var statusNotification: ConnectionNotification? = null
-    private val notificationScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
-    private var expertNotificationJob: kotlinx.coroutines.Job? = null
+    private val notificationScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate
+    )
+    private var expertNotificationJob: Job? = null
     private val serviceInstance = UUID.randomUUID().toString()
 
     @Synchronized
     override fun onCreate() {
         super.onCreate()
+        runCatching { (application as? LerNetApp)?.logStore?.watchService(this) }
         CrashTrail.mark("VpnService.onCreate")
-        DefaultNetworkMonitor.attach(this)
+        DefaultNetworkMonitor.attach(application)
         try {
             ExpertVpnSession.attachService(serviceInstance)
         } catch (failure: IllegalStateException) {
@@ -111,7 +121,7 @@ class LerNetVpnService : VpnService(), TunOwner {
             null
         } else {
             statusNotification ?: ConnectionNotification(
-                this, CHANNEL_ID, NOTIFICATION_ID, RunMode.FULL_VPN, controller, repository,
+                this, CHANNEL_ID, NOTIFICATION_ID, RunMode.FULL_VPN, controller, monitor,
             ).also { statusNotification = it }
         }
         startLernetForeground(NOTIFICATION_ID, status?.initial() ?: ExpertVpnNotification.build(this, CHANNEL_ID))
@@ -139,9 +149,9 @@ class LerNetVpnService : VpnService(), TunOwner {
         status?.observe()
         if (expert && expertNotificationJob == null) {
             expertNotificationJob = notificationScope.launch {
-                app.lernet.vpn.expert.ExpertNotificationFeed.status.collect { current ->
+                ExpertNotificationFeed.status.collect { current ->
                     runCatching {
-                        getSystemService(android.app.NotificationManager::class.java).notify(
+                        getSystemService(NotificationManager::class.java).notify(
                             NOTIFICATION_ID, ExpertVpnNotification.build(this@LerNetVpnService, CHANNEL_ID, current),
                         )
                     }.onFailure { LerNetLog.w(TAG, "Expert notification update failed", it) }
@@ -206,6 +216,7 @@ class LerNetVpnService : VpnService(), TunOwner {
     override fun onDestroy() {
         teardownSafely("destroy")
         notificationScope.cancel()
+        runCatching { (application as? LerNetApp)?.logStore?.serviceStopped(this) }
         super.onDestroy()
     }
 

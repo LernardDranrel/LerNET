@@ -4,7 +4,6 @@ import app.lernet.config.model.BoostService
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Paths
-import java.nio.file.StandardCopyOption
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -48,8 +47,11 @@ internal class BoostAutoRoutes(private val plan: BoostAutoPlan) {
         var complete = true
         for (exit in plan.exits) {
             if (exit.outboundTag !in assignments.values) continue
-            if (replace(exit, emptySet())) assignments.values.removeAll { it == exit.outboundTag }
-            else complete = false
+            if (replace(exit, emptySet())) {
+                assignments.values.removeAll { it == exit.outboundTag }
+            } else {
+                complete = false
+            }
         }
         return complete
     }
@@ -77,16 +79,23 @@ internal class BoostAutoRoutes(private val plan: BoostAutoPlan) {
                 try {
                     val content = buildJsonObject {
                         put("version", 3)
-                        put("rules", buildJsonArray {
-                            if (domains.isNotEmpty()) add(buildJsonObject {
-                                put("domain", buildJsonArray { domains.sorted().forEach { add(JsonPrimitive(it)) } })
-                            })
-                        })
+                        put(
+                            "rules",
+                            buildJsonArray {
+                                if (domains.isNotEmpty()) {
+                                    add(
+                                        buildJsonObject {
+                                            put("domain", buildJsonArray { domains.sorted().forEach { add(JsonPrimitive(it)) } })
+                                        }
+                                    )
+                                }
+                            }
+                        )
                     }
                     Files.write(staged, content.toString().toByteArray(Charsets.UTF_8))
-                    Files.move(staged, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    BoostFiles.publish(staged, to)
                 } finally {
-                    Files.deleteIfExists(staged)
+                    BoostFiles.discard(staged)
                 }
                 return true
             } catch (_: IOException) {

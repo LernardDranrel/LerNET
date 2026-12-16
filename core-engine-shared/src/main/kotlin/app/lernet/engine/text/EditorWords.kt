@@ -14,15 +14,20 @@ object EditorWords {
     const val SERVER_ERROR = "Укажите сервер"
     const val PORT_ERROR = "Порт от 1 до 65535"
     const val DISGUISE = "Маскировка"
-    const val DISGUISE_WHY = "Как подключение выглядит для сети: имя сайта для маскировки (SNI) и маскировка Reality. Ключ целиком не показывается."
+    const val DISGUISE_WHY =
+        "Как подключение выглядит для сети: имя сайта для маскировки (SNI) и маскировка Reality. Ключ целиком не показывается."
     const val SNI = "Имя сайта для маскировки (SNI)"
     const val FINGERPRINT = "Отпечаток TLS"
+    const val WITHOUT_UTLS = "Без uTLS"
     fun fingerprintDefault(name: String) = "По умолчанию LerNET · $name"
     const val FINGERPRINT_HELP = "Каким браузером представляется подключение. Если сервер не отвечает, попробуйте другой; " +
         "«По умолчанию» подойдёт почти всегда."
     const val PATH = "Путь"
     const val DNS = "DNS"
-    const val DNS_WHY = "Куда уходят запросы имён сайтов. По умолчанию — через VPN, чтобы сеть их не видела."
+    const val DNS_WHY =
+        "Куда уходят запросы имён сайтов. Обычно они идут через VPN. Для прямых веток по типу сети действуют правила маршрута."
+    const val DNS_PROFILE_WARNING = "Заработают DNS-серверы и правила кассеты. Запросы могут идти мимо туннеля. Если сайты перестанут " +
+        "открываться, верните «DNS через VPN»."
     const val DNS_TYPE = "Тип"
     const val DNS_TYPE_HELP = "Протокол запроса к DNS-серверу. Изменение может потребовать другой порт или адрес."
     const val DNS_ADDRESS = "Адрес"

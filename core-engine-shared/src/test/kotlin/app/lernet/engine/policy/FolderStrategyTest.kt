@@ -8,9 +8,9 @@ import org.junit.Test
 
 class FolderStrategyTest {
     @Test fun `fast switch needs both 40 ms and 25 percent`() {
-        assertTrue(FastSwitchRule.shouldSwitch(200, 150, null, 0))     // 50 ms, 25 %
-        assertFalse(FastSwitchRule.shouldSwitch(400, 350, null, 0))    // 50 ms but 12.5 %
-        assertFalse(FastSwitchRule.shouldSwitch(100, 70, null, 0))     // 30 %, only 30 ms
+        assertTrue(FastSwitchRule.shouldSwitch(200, 150, null, 0)) // 50 ms, 25 %
+        assertFalse(FastSwitchRule.shouldSwitch(400, 350, null, 0)) // 50 ms but 12.5 %
+        assertFalse(FastSwitchRule.shouldSwitch(100, 70, null, 0)) // 30 %, only 30 ms
         assertFalse(FastSwitchRule.shouldSwitch(100, 0, null, 0))
     }
 

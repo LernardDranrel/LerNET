@@ -1,7 +1,12 @@
 package app.lernet.engine.compile
 
-import kotlinx.serialization.json.*
-import org.junit.Assert.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DnsEditorTest {
@@ -28,10 +33,12 @@ class DnsEditorTest {
 
     @Test fun addressesAreSingleHostsAndPortsMayBeInherited() {
         val row = DnsDraft.read(source).first().copy(port = "")
-        for (host in listOf("127.0.0.1", "2001:db8::1", "пример.рф", "resolver.example"))
+        for (host in listOf("127.0.0.1", "2001:db8::1", "пример.рф", "resolver.example")) {
             assertTrue(host, DnsDraft.valid(row.copy(server = host)))
-        for (host in listOf("1.2.3.256", "dns.example:53", "https://dns.example/query", "a@b", ""))
+        }
+        for (host in listOf("1.2.3.256", "dns.example:53", "https://dns.example/query", "a@b", "")) {
             assertFalse(host, DnsDraft.valid(row.copy(server = host)))
+        }
         assertFalse(DnsDraft.valid(row.copy(port = "65536")))
         assertEquals(853, DnsDraft.defaultPort("tls"))
         assertEquals(443, DnsDraft.defaultPort("h3"))

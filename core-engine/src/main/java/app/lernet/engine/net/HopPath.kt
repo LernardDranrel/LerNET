@@ -1,15 +1,22 @@
 package app.lernet.engine.net
 
 import app.lernet.engine.redact.LerNetLog
+import app.lernet.ui.routes.TraceReplyParser
+import java.io.File
 import java.io.IOException
+import java.net.IDN
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+import kotlin.math.round
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -30,8 +37,11 @@ data class HopStop(
     val name: String? = null,
     val prefix: String? = null,
     val registeredTo: String? = null,
-    /** Destination stub after a fully silent ICMP walk under live TCP — not a mapped hop. */
+    /** TCP reached the configured endpoint independently of the ICMP trace. */
     val synthetic: Boolean = false,
+    val unreachable: Boolean = false,
+    /** A router reported an expired TTL, even if it is the last reply in the trace. */
+    val transit: Boolean = false,
 )
 
 /** Connect-path traceroute note when the channel is up. */
@@ -101,6 +111,11 @@ object HopPath {
 
     fun answered(stops: List<HopStop>): List<HopStop> =
         stops.filter { !it.synthetic && !it.timedOut && !it.address.isNullOrBlank() }
+
+    internal fun needsTcpDestination(stops: List<HopStop>): Boolean {
+        val last = stops.lastOrNull() ?: return false
+        return !last.unreachable && (last.timedOut || last.transit) && stops.none { it.synthetic }
+    }
 
     fun chips(stops: List<HopStop>, awaiting: Boolean = false): List<HopChip> {
         val out = mutableListOf<HopChip>(HopChip.Phone)
@@ -207,48 +222,46 @@ object HopPath {
 
 internal data class PingHop(val stop: HopStop, val terminal: Boolean)
 
-internal fun parsePingHop(output: String): PingHop {
-    val lower = output.lowercase()
-    val ip = replyIp(output)
-    val name = replyName(output, ip)
-    val rtt = replyRtt(output)
-    return when {
-        ip != null && "time to live exceeded" in lower ->
-            PingHop(HopStop(ip, country = null, timedOut = false, rttMs = rtt, name = name), terminal = false)
-        ip != null && "unreachable" in lower ->
-            PingHop(HopStop(ip, country = null, timedOut = false, rttMs = rtt, name = name), terminal = true)
-        ip != null && "bytes from" in lower ->
-            PingHop(HopStop(ip, country = null, timedOut = false, rttMs = rtt, name = name), terminal = true)
-        else -> PingHop(HopStop(address = null, country = null, timedOut = true), terminal = false)
-    }
+private val from = Regex(
+    """(?i)^\s*(?:\[[\d.]+\]\s*)?(?:(\d+\s+bytes)\s+)?from\s+([^\s()]+)(?:\s*\(([^()\s]+)\))?(?::?\s+|:?$)""",
+)
+private val pingRtt = Regex("""(?i)\btime\s*[=<]\s*([0-9]+(?:[.,][0-9]+)?)\s*ms\b""")
+
+internal fun parsePingHop(output: String): PingHop =
+    output.lineSequence().firstNotNullOfOrNull(::readReply)
+        ?: PingHop(HopStop(address = null, country = null, timedOut = true), terminal = false)
+
+private enum class ReplyKind { TRANSIT, UNREACHABLE, ECHO }
+
+// Read the status only after the sender. A PTR such as unreachable.test is not an ICMP error.
+private fun replyKind(message: String, echo: Boolean): ReplyKind? = when {
+    echo -> ReplyKind.ECHO
+    "time to live exceeded" in message || "time exceeded" in message || "hop limit exceeded" in message -> ReplyKind.TRANSIT
+    "unreachable" in message || "administratively prohibited" in message -> ReplyKind.UNREACHABLE
+    else -> null
 }
 
-private fun replyIp(output: String): String? {
-    val named = Regex("(?i)(?:bytes from|from)\\s+\\S+\\s+\\((\\d{1,3}(?:\\.\\d{1,3}){3})\\)").find(output)
-    val plain = Regex("(?i)(?:bytes from|from)\\s+(\\d{1,3}(?:\\.\\d{1,3}){3})").find(output)
-    val raw = named?.groupValues?.get(1) ?: plain?.groupValues?.get(1)
-    return raw?.takeIf(::validIpv4)
+private fun readReply(line: String): PingHop? {
+    val match = from.find(line) ?: return null
+    val (echo, source, literal) = match.destructured
+    val rest = line.substring(match.range.last + 1)
+    val kind = replyKind(rest.lowercase(), echo.isNotEmpty()) ?: return null
+    val ip = replyAddress(literal.ifEmpty { source }) ?: return null
+    val name = source.takeIf { literal.isNotEmpty() && it != ip && it.length <= 253 && TraceReplyParser.literalAddress(it) == null }
+    val time = pingRtt.find(rest)?.groupValues?.get(1)?.replace(',', '.')?.toFloatOrNull()
+        ?.takeIf { it.isFinite() && it >= 0f }?.let { round(it).toInt().coerceAtLeast(1) }
+    val stop = HopStop(
+        ip, country = null, timedOut = false, rttMs = time, name = name,
+        unreachable = kind == ReplyKind.UNREACHABLE,
+        transit = kind == ReplyKind.TRANSIT,
+    )
+    return PingHop(stop, terminal = !stop.transit)
 }
 
-private fun replyName(output: String, ip: String?): String? {
-    if (ip == null) return null
-    val match = Regex("(?i)(?:bytes from|from)\\s+(\\S+)\\s+\\(").find(output) ?: return null
-    val token = match.groupValues[1]
-    return token.takeIf { it.isNotEmpty() && !validIpv4(it) && it != ip }
-}
-
-private fun replyRtt(output: String): Int? {
-    val match = Regex("(?i)time[=<]\\s*([0-9]+(?:\\.[0-9]+)?)\\s*ms").find(output) ?: return null
-    val value = match.groupValues[1].toFloatOrNull() ?: return null
-    if (value <= 0f) return null
-    val rounded = kotlin.math.round(value).toInt()
-    return if (rounded == 0) 1 else rounded
-}
-
-private fun validIpv4(raw: String): Boolean {
-    val parts = raw.split('.')
-    if (parts.size != 4) return false
-    return parts.all { octet -> octet.toIntOrNull() in 0..255 }
+private fun replyAddress(token: String): String? {
+    val address = if (token.endsWith("::") && !token.endsWith(":::")) token else token.removeSuffix(":")
+    val ip = address.removeSurrounding("[", "]")
+    return ip.takeIf { TraceReplyParser.literalAddress(it) != null }
 }
 
 fun interface HopTracer {
@@ -281,10 +294,11 @@ object DialOnlyHopTracer : HopTracer {
  * Each TTL is published as it returns. Never part of tunnel dial.
  */
 class ShellPingTracer(
-    private val ping: (ttl: Int, host: String) -> String = ::systemPing,
+    private val ping: ((ttl: Int, host: String) -> String)? = null,
     private val maxHops: Int = HopPath.MAX_HOPS,
     private val annotate: (String) -> AsnFact? = { null },
     private val details: (String) -> HopNetworkDetails? = { null },
+    private val resolve: (String) -> String = if (ping == null) ::resolveTarget else { value -> value },
 ) : HopTracer {
     override suspend fun trace(target: OutboundEndpoint, dialOk: Boolean): List<HopStop> =
         traceLive(target, { dialOk }) {}
@@ -299,11 +313,14 @@ class ShellPingTracer(
             onPartial(missed)
             return@withContext missed
         }
-        walkedStops(target.host, dialOk, onPartial)
+        // One DNS answer for the entire walk. Alternating CDN replies would splice unrelated paths.
+        val targetIp = runInterruptible { resolve(target.host) }
+        walkedStops(targetIp, target.host, dialOk, onPartial)
     }
 
     private suspend fun walkedStops(
         host: String,
+        dialHost: String,
         dialOk: () -> Boolean,
         onPartial: suspend (List<HopStop>) -> Unit,
     ): List<HopStop> = coroutineScope {
@@ -311,53 +328,58 @@ class ShellPingTracer(
         val mutex = Mutex()
         val parallel = Semaphore(4)
         val detailJobs = mutableListOf<Job>()
-        var ttl = 1
-        var finished = false
-        while (ttl <= maxHops && !finished) {
+        for (ttl in 1..maxHops) {
             coroutineContext.ensureActive()
             val step = readStep(ttl, host)
-            val stop = if (step == null) timeoutStop() else enrich(step.stop)
-            val position = stops.size
-            mutex.withLock {
+            val stop = enrich(step.stop)
+            val position = mutex.withLock {
                 stops += stop
                 onPartial(stops.toList())
+                stops.lastIndex
             }
             if (!stop.synthetic && !stop.timedOut && stop.address != null) {
                 detailJobs += launch(Dispatchers.IO) {
-                    parallel.withPermit {
-                        val found = runCatching { details(stop.address) }.getOrNull() ?: return@withPermit
-                        mutex.withLock {
-                            stops[position] = stops[position].copy(
-                                asn = found.asn ?: stops[position].asn,
-                                org = found.holder ?: stops[position].org,
-                                prefix = found.prefix ?: stops[position].prefix,
-                                name = found.ptr ?: stops[position].name,
-                                registeredTo = found.registeredTo ?: stops[position].registeredTo,
-                            )
-                            onPartial(stops.toList())
-                        }
+                    val fact = parallel.withPermit { lookup(stop.address) } ?: return@launch
+                    mutex.withLock {
+                        stops[position] = stop.withDetails(fact)
+                        onPartial(stops.toList())
                     }
                 }
             }
-            finished = step?.terminal == true
-            ttl += 1
+            if (step.terminal) break
         }
         detailJobs.joinAll()
-        if (stops.isEmpty()) return@coroutineScope fallback(host, dialOk()).also { onPartial(it) }
-        if (dialOk() && !finished) {
-            val withDest = stops + fallback(host, dialOk = true)
-            onPartial(withDest)
-            return@coroutineScope withDest
+        // The socket dial resolved its own endpoint. Only an explicit literal binds it to this IP.
+        val result = when {
+            stops.isEmpty() -> fallback(dialHost, dialOk())
+            HopPath.needsTcpDestination(stops) && dialOk() -> stops + fallback(dialHost, dialOk = true)
+            else -> stops
         }
-        stops
+        if (result !== stops) onPartial(result)
+        result
     }
 
-    private fun readStep(ttl: Int, host: String): PingHop? {
-        val output = readPing(ttl, host) ?: return null
+    private suspend fun lookup(ip: String): HopNetworkDetails? = try {
+        runInterruptible { details(ip) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // Network details are optional. The measured hop is still valid.
+        null
+    }
+
+    private fun HopStop.withDetails(found: HopNetworkDetails) = copy(
+        asn = found.asn ?: asn,
+        org = found.holder ?: org,
+        prefix = found.prefix ?: prefix,
+        name = found.ptr ?: name,
+        registeredTo = found.registeredTo ?: registeredTo,
+    )
+
+    private suspend fun readStep(ttl: Int, host: String): PingHop {
+        val output = runInterruptible { ping?.invoke(ttl, host) ?: systemPing(ttl, host) }
         return parsePingHop(output)
     }
-
-    private fun timeoutStop(): HopStop = HopStop(address = null, country = null, timedOut = true)
 
     private fun enrich(stop: HopStop): HopStop {
         val ip = stop.address ?: return stop
@@ -376,16 +398,11 @@ class ShellPingTracer(
         null
     }
 
-    private fun readPing(ttl: Int, host: String): String? = try {
-        ping(ttl, host)
-    } catch (error: IOException) {
-        LerNetLog.w(TAG, "ping ttl=$ttl failed: ${error.message}", error)
-        null
-    }
-
     private fun fallback(host: String, dialOk: Boolean): List<HopStop> {
-        val base = HopStop(address = host, country = null, timedOut = !dialOk, synthetic = dialOk)
-        return listOf(enrich(base))
+        val address = host.removeSurrounding("[", "]")
+        val base = HopStop(address = address, country = null, timedOut = !dialOk, synthetic = dialOk)
+        val literal = TraceReplyParser.literalAddress(address) != null
+        return listOf(if (dialOk && literal) enrich(base) else base)
     }
 }
 
@@ -394,25 +411,30 @@ private const val TAG = "HopPath"
 private fun safeHost(host: String): Boolean =
     host.isNotBlank() && host.length <= 253 && !host.startsWith("-") && host.none { it.isWhitespace() }
 
+private fun resolveTarget(host: String): String {
+    val name = host.removeSurrounding("[", "]")
+    TraceReplyParser.literalAddress(name)?.let { return name }
+    require(':' !in name && '%' !in name && '/' !in name && '@' !in name) { "Invalid trace target" }
+    val ascii = IDN.toASCII(name, IDN.USE_STD3_ASCII_RULES)
+    return requireNotNull(InetAddress.getByName(ascii).hostAddress)
+}
+
 private fun systemPing(ttl: Int, host: String): String {
-    val wait = HopPath.PING_WAIT_SEC.toString()
-    val process = ProcessBuilder(
-        "/system/bin/ping",
-        "-n",
-        "-c",
-        "1",
-        "-W",
-        wait,
-        "-t",
-        ttl.toString(),
-        host,
-    )
-        .redirectErrorStream(true)
-        .start()
-    val ceiling = HopPath.PING_WAIT_SEC + 2L
-    if (!process.waitFor(ceiling, TimeUnit.SECONDS)) {
-        process.destroyForcibly()
-        return ""
+    val command = when {
+        ':' !in host -> listOf("/system/bin/ping")
+        File("/system/bin/ping6").canExecute() -> listOf("/system/bin/ping6")
+        else -> listOf("/system/bin/ping", "-6")
     }
-    return process.inputStream.bufferedReader().use { it.readText() }
+    val args = listOf("-n", "-c", "1", "-W", HopPath.PING_WAIT_SEC.toString(), "-t", ttl.toString(), host)
+    val process = ProcessBuilder(command + args).redirectErrorStream(true).start()
+    try {
+        if (!process.waitFor(HopPath.PING_WAIT_SEC + 2L, TimeUnit.SECONDS)) return ""
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        // Exit 1 is ordinary packet loss. A rejected option or missing capability is a tool failure.
+        if (process.exitValue() > 1 && parsePingHop(output).stop.address == null) throw IOException("ping unavailable")
+        return output
+    } finally {
+        if (process.isAlive) process.destroyForcibly()
+        process.inputStream.close()
+    }
 }

@@ -7,21 +7,19 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,27 +28,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
 import app.lernet.ui.controls.InstrumentIconKey
 import app.lernet.ui.controls.InstrumentMenu
 import app.lernet.ui.controls.InstrumentMenuItem
 import app.lernet.ui.controls.KeyGlyph
 import app.lernet.ui.controls.KeyIcon
+import app.lernet.ui.controls.PcbLocatorKey
+import app.lernet.ui.controls.pcbZoomLabel
 import io.github.xingray.compose.infinitecanvas.CanvasMode
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
@@ -61,18 +65,22 @@ internal val BoardPixelsPerUnit = SemanticsPropertyKey<Float>("BoardPixelsPerUni
 /** One viewport, grid and touch engine for VPN, Expert and simulator graphs. */
 @Composable
 internal fun rememberSchemaCanvasState(key: Any): InfiniteCanvasState {
-    var savedScale by rememberSaveable(key) { mutableStateOf(1f) }
-    var savedX by rememberSaveable(key) { mutableStateOf(0f) }
-    var savedY by rememberSaveable(key) { mutableStateOf(0f) }
+    var savedScale by rememberSaveable(key) { mutableFloatStateOf(1f) }
+    var savedX by rememberSaveable(key) { mutableFloatStateOf(0f) }
+    var savedY by rememberSaveable(key) { mutableFloatStateOf(0f) }
     var savedPan by rememberSaveable(key) { mutableStateOf(true) }
-    val state = remember(key) { InfiniteCanvasState().also {
-        it.switchMode(if (savedPan) CanvasMode.Pan else CanvasMode.Select)
-        it.viewport.scale = savedScale
-        it.viewport.offset = Offset(savedX, savedY)
-    } }
+    val state = remember(key) {
+        InfiniteCanvasState().also {
+            it.switchMode(if (savedPan) CanvasMode.Pan else CanvasMode.Select)
+            it.viewport.scale = savedScale
+            it.viewport.offset = Offset(savedX, savedY)
+        }
+    }
     LaunchedEffect(state) {
         snapshotFlow { Triple(state.viewport.scale, state.viewport.offset.x, state.viewport.offset.y) }.collect {
-            savedScale = it.first; savedX = it.second; savedY = it.third
+            savedScale = it.first
+            savedX = it.second
+            savedY = it.third
         }
     }
     LaunchedEffect(state) {
@@ -83,20 +91,27 @@ internal fun rememberSchemaCanvasState(key: Any): InfiniteCanvasState {
 
 @Composable
 internal fun SchemaCanvas(
-    state: InfiniteCanvasState, nodes: List<CanvasNode>, modifier: Modifier = Modifier,
-    navigation: AndroidPcbNavigation? = null, pixelBounds: Map<String, Rect> = emptyMap(),
+    state: InfiniteCanvasState,
+    nodes: List<CanvasNode>,
+    modifier: Modifier = Modifier,
+    navigation: AndroidPcbNavigation? = null,
+    pixelBounds: Map<String, Rect> = emptyMap(),
     onEmptyTap: (() -> Unit)? = null,
 ) {
     val current by rememberUpdatedState(navigation)
     val emptyTap by rememberUpdatedState(onEmptyTap)
-    val blank = if (onEmptyTap != null) Modifier.pointerInput(Unit) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Final)
-            if (!currentEvent.buttons.isSecondaryPressed && waitForUpOrCancellation(PointerEventPass.Final) != null) {
-                emptyTap?.invoke()
+    val blank = if (onEmptyTap != null) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Final)
+                if (!currentEvent.buttons.isSecondaryPressed && waitForUpOrCancellation(PointerEventPass.Final) != null) {
+                    emptyTap?.invoke()
+                }
             }
         }
-    } else Modifier
+    } else {
+        Modifier
+    }
     val pinch = Modifier.pointerInput(state) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -130,13 +145,19 @@ internal fun SchemaCanvas(
             val at = viewport.worldToScreen(Offset(node.state.x, node.state.y))
             val visible = pixelBounds[node.id]?.let { screen.overlaps(it.project(viewport.scale, viewport.offset)) }
                 ?: nearby.contains(at)
-            if (visible) key(node.id) {
-                Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }
-                    .graphicsLayer {
-                        scaleX = viewport.scale
-                        scaleY = viewport.scale
-                        transformOrigin = TransformOrigin(0f, 0f)
-                    }.then(node.modifier)) { node.content() }
+            if (visible) {
+                key(node.id) {
+                    Box(
+                        Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }
+                            // A tall LCD can be much larger than the viewport before zoom.
+                            .wrapContentSize(Alignment.TopStart, unbounded = true)
+                            .graphicsLayer {
+                                scaleX = viewport.scale
+                                scaleY = viewport.scale
+                                transformOrigin = TransformOrigin(0f, 0f)
+                            }.then(node.modifier)
+                    ) { node.content() }
+                }
             }
         }
     }
@@ -144,41 +165,106 @@ internal fun SchemaCanvas(
 
 @Composable
 internal fun SchemaCanvasControls(
-    state: InfiniteCanvasState, onCenter: () -> Unit,
-    frameLabel: String = stringResource(R.string.branch_map_fit),
-    onAlign: (() -> Unit)? = null, zoomAnchor: Offset = Offset.Zero,
+    state: InfiniteCanvasState,
+    onCenter: () -> Unit,
     modifier: Modifier = Modifier,
+    frameLabel: String = stringResource(R.string.branch_map_fit),
+    onAlign: (() -> Unit)? = null,
+    zoomAnchor: Offset = Offset.Zero,
     wiring: Boolean = false,
+    wireInputs: (() -> Unit)? = null,
     afterZoom: () -> Unit = {},
     workspace: PcbWorkspaceActions? = null,
+    viewportWidth: Float,
+    locator: (@Composable (close: () -> Unit) -> Unit)?,
 ) {
+    var locating by rememberSaveable { mutableStateOf(false) }
+    if (locating && locator != null) locator { locating = false }
     var localMenu by remember { mutableStateOf(false) }
     val wireActive = wiring && state.canvasMode == CanvasMode.Select
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val fitsKey = !wireActive && viewportWidth >= (if (workspace == null) 302 else 254) + 32 * (scale - 1f)
     val close = { if (workspace != null) workspace.closeCameraMenu() else localMenu = false }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (wireActive) InstrumentAuxKey({ state.switchMode(CanvasMode.Pan) }) { Text("Завершить соединение") }
+        if (wireActive) {
+            if (wireInputs != null) {
+                InstrumentIconKey(wireInputs, Modifier.testTag("wire_inputs")) {
+                    KeyIcon(KeyGlyph.Branch, description = stringResource(R.string.wire_inputs))
+                }
+            }
+            InstrumentAuxKey(
+                { state.switchMode(CanvasMode.Pan) },
+                Modifier.testTag("pcb-end-wire")
+                    .semantics { contentDescription = "Завершить соединение" }
+            ) {
+                if (viewportWidth < 271 * scale) {
+                    KeyIcon(KeyGlyph.Close)
+                } else {
+                    Text(if (viewportWidth < 465 * scale) "Завершить" else "Завершить соединение")
+                }
+            }
+        } else if (workspace?.addFirst != null) {
+            InstrumentCommand(workspace.addFirst, Modifier.testTag("pcb-first-rule")) {
+                KeyIcon(KeyGlyph.Add, description = if (viewportWidth < 236 * scale) "Добавить правило" else null)
+                if (viewportWidth >= 236 * scale) Text(if (viewportWidth > 420 * scale) "Добавить первое правило" else "Правило")
+            }
+        } else if (fitsKey && locator != null) {
+            PcbLocatorKey { locating = true }
+        }
         Box {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 InstrumentAuxKey(onCenter, Modifier.testTag("branch-map-fit").semantics { contentDescription = frameLabel }) {
                     KeyIcon(KeyGlyph.FitView)
-                    Text(state.viewport.scalePercent.toString() + "%", style = MaterialTheme.typography.labelLarge)
+                    Text(pcbZoomLabel(state.viewport.scale), style = MaterialTheme.typography.labelLarge)
                 }
-                if (workspace == null) InstrumentIconKey({ localMenu = true }) {
-                    KeyIcon(KeyGlyph.MoreHorizontal, description = "Масштаб и положение")
+                if (workspace == null) {
+                    InstrumentIconKey({ localMenu = true }) {
+                        KeyIcon(KeyGlyph.MoreHorizontal, description = "Масштаб и положение")
+                    }
                 }
             }
             InstrumentMenu(workspace?.cameraMenuOpen ?: localMenu, close) {
-                InstrumentMenuItem({ Text(stringResource(R.string.expert_graph_zoom_in)) },
-                    { zoomBoard(state, 1.25f, zoomAnchor); afterZoom(); close() },
-                    Modifier.testTag("branch-map-zoom-in"), enabled = state.viewport.scale < 2.65f)
-                InstrumentMenuItem({ Text(stringResource(R.string.expert_graph_zoom_out)) },
-                    { zoomBoard(state, .8f, zoomAnchor); afterZoom(); close() },
-                    Modifier.testTag("branch-map-zoom-out"), enabled = state.viewport.scale > BOARD_MIN_ZOOM)
-                if (wiring) InstrumentMenuItem({ Text(if (wireActive) "Завершить соединение" else "Соединить платы") }, {
-                    state.switchMode(if (wireActive) CanvasMode.Pan else CanvasMode.Select)
-                    close()
-                })
-                if (onAlign != null) InstrumentMenuItem({ Text(stringResource(R.string.expert_align_graph)) }, { close(); onAlign() })
+                if (locator != null && (!fitsKey || workspace?.addFirst != null)) {
+                    InstrumentMenuItem({ Text("Найти на плате") }, {
+                        close()
+                        locating = true
+                    }, Modifier.testTag("pcb-locate"))
+                }
+                InstrumentMenuItem(
+                    { Text(stringResource(R.string.expert_graph_zoom_in)) },
+                    {
+                        zoomBoard(state, 1.25f, zoomAnchor)
+                        afterZoom()
+                        close()
+                    },
+                    Modifier.testTag("branch-map-zoom-in"), enabled = state.viewport.scale < 2.65f
+                )
+                InstrumentMenuItem(
+                    { Text(stringResource(R.string.expert_graph_zoom_out)) },
+                    {
+                        zoomBoard(state, .8f, zoomAnchor)
+                        afterZoom()
+                        close()
+                    },
+                    Modifier.testTag("branch-map-zoom-out"), enabled = state.viewport.scale > BOARD_MIN_ZOOM
+                )
+                if (wiring && workspace?.addFirst == null) {
+                    InstrumentMenuItem({
+                        Text(if (wireActive) "Завершить соединение" else "Соединить платы")
+                    }, {
+                        state.switchMode(if (wireActive) CanvasMode.Pan else CanvasMode.Select)
+                        close()
+                    }, Modifier.testTag("pcb-wire-mode"))
+                }
+                if (onAlign != null) {
+                    InstrumentMenuItem(
+                        { Text(stringResource(R.string.expert_align_graph)) }, {
+                            close()
+                            onAlign()
+                        },
+                        Modifier.testTag("branch-map-arrange")
+                    )
+                }
             }
         }
     }
@@ -189,8 +275,10 @@ internal fun frameBranch(state: InfiniteCanvasState, size: IntSize, cards: List<
     if (size.width <= 0 || size.height <= 0 || cards.isEmpty()) return false
     val bounds = Rect(cards.minOf { it.left }, cards.minOf { it.top }, cards.maxOf { it.right }, cards.maxOf { it.bottom })
     val height = (size.height - bottom).coerceAtLeast(1f)
-    val fit = minOf((size.width - 2*margin).coerceAtLeast(1f) / bounds.width.coerceAtLeast(1f),
-        (height - 2*margin).coerceAtLeast(1f) / bounds.height.coerceAtLeast(1f), 1.25f).coerceAtLeast(BOARD_MIN_ZOOM)
+    val fit = minOf(
+        (size.width - 2 * margin).coerceAtLeast(1f) / bounds.width.coerceAtLeast(1f),
+        (height - 2 * margin).coerceAtLeast(1f) / bounds.height.coerceAtLeast(1f), 1.25f
+    ).coerceAtLeast(BOARD_MIN_ZOOM)
     state.viewport.scale = fit
     state.viewport.offset = Offset(size.width / 2f, height / 2f) - bounds.center * fit
     return true

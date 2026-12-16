@@ -171,16 +171,28 @@ internal class ExpertRestartJournal(private val storage: ExpertRestartStorage) {
             val eligible = body["eligible"] as? JsonPrimitive
             val captured = body["fingerprint"] as? JsonPrimitive
             val revision = body["revision"] as? JsonPrimitive
-            if (version?.takeUnless { it.isString }?.longOrNull != 1L || eligible?.takeUnless { it.isString }?.booleanOrNull != true) return null
+            if (version?.takeUnless { it.isString }?.longOrNull != 1L ||
+                eligible?.takeUnless { it.isString }?.booleanOrNull != true
+            ) {
+                return null
+            }
             val hash = captured?.takeIf { it.isString }?.content ?: return null
             val rev = revision?.takeUnless { it.isString }?.longOrNull?.takeIf { it >= 0 } ?: return null
-            val id = if ("template" in body) (body["template"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-                else PolicyWorkspace.DEFAULT_TEMPLATE_ID
+            val id = if ("template" in body) {
+                (body["template"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+            } else {
+                PolicyWorkspace.DEFAULT_TEMPLATE_ID
+            }
             Ack(id, rev, hash)
         }.getOrNull()
     }
 
-    private fun record(eligible: Boolean, fingerprint: String? = null, revision: Long? = null, templateId: String? = null): String = buildJsonObject {
+    private fun record(
+        eligible: Boolean,
+        fingerprint: String? = null,
+        revision: Long? = null,
+        templateId: String? = null
+    ): String = buildJsonObject {
         put("version", 1)
         put("eligible", eligible)
         if (fingerprint != null) put("fingerprint", fingerprint)

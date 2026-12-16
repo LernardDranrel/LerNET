@@ -7,6 +7,7 @@ data class FlowSample(
     val uplink: Long,
     val downlink: Long,
     val open: Boolean = true,
+    val startedAt: Long = 0L,
 )
 
 enum class BlockingSign {
@@ -37,69 +38,88 @@ class BlockingDetector(
     private val resetsToFlag: Int = 3,
     private val windowMs: Long = 60_000L,
 ) {
-    private class Flow(var down: Long, var up: Long, var grewAt: Long, var upAtGrow: Long, var flagged: Boolean = false)
+    private class Flow(val startedAt: Long, var down: Long, var up: Long) {
+        var waitingSince: Long? = null
+        var flagged = false
+    }
 
     private val flows = HashMap<String, Flow>()
     private val frozenAt = ArrayDeque<Long>()
     private val resetAt = ArrayDeque<Long>()
-    private var reported = false
+    private var incidentAt: Long? = null
 
-    /** Feeds the current connection list. Returns a sign once, when the pattern is reached. */
+    /** Feeds the current connection list. Returns at most one sign per continuous incident. */
     fun onFlows(nowMs: Long, rows: List<FlowSample>, complete: Boolean = true): BlockingSign? {
         if (complete) {
             val alive = rows.mapTo(HashSet()) { it.id }
             flows.keys.retainAll(alive)
         }
+        var found = false
         rows.forEach { row ->
-            if (!row.proxied) return@forEach
-            if (!row.open) {
+            if (!row.proxied || !row.open) {
                 flows.remove(row.id)
                 return@forEach
             }
             val flow = flows[row.id]
-            if (flow == null) {
-                flows[row.id] = Flow(row.downlink, row.uplink, nowMs, row.uplink)
+            if (flow == null || row.startedAt > 0L && flow.startedAt != row.startedAt) {
+                if (flow == null && flows.size >= MAX_TRACKED) return@forEach
+                flows[row.id] = Flow(row.startedAt, row.downlink, row.uplink)
                 return@forEach
             }
-            if (row.downlink > flow.down) {
-                flow.down = row.downlink
-                flow.grewAt = nowMs
-                flow.upAtGrow = row.uplink
+            // Idle time belongs to the previous, answered request. A new wait can start only
+            // when additional upload is actually observed. A reset is a new baseline too.
+            if (row.downlink != flow.down || row.uplink < flow.up) {
+                flow.waitingSince = null
+            } else if (row.uplink > flow.up && flow.waitingSince == null && row.downlink in band) {
+                flow.waitingSince = nowMs
             }
-            flow.up = maxOf(flow.up, row.uplink)
-            if (!flow.flagged && flow.down in band && nowMs - flow.grewAt >= stallMs && flow.up > flow.upAtGrow) {
+            flow.down = row.downlink
+            flow.up = row.uplink
+            val since = flow.waitingSince ?: return@forEach
+            if (!flow.flagged && nowMs - since >= stallMs) {
                 flow.flagged = true
-                frozenAt.addLast(nowMs)
+                if (record(frozenAt, nowMs, flowsToFlag)) found = true
             }
         }
-        if (flows.size > MAX_TRACKED) flows.clear()
-        trim(frozenAt, nowMs)
-        return report(if (frozenAt.size >= flowsToFlag) BlockingSign.FROZEN_AFTER_16KB else null)
+        return if (found) BlockingSign.FROZEN_AFTER_16KB else null
     }
 
     /** Feeds one core log line. */
-    fun onLogLine(nowMs: Long, line: String): BlockingSign? {
-        if (isHandshakeReset(line)) resetAt.addLast(nowMs)
-        trim(resetAt, nowMs)
-        return report(if (resetAt.size >= resetsToFlag) BlockingSign.RESET_AFTER_HELLO else null)
+    fun onLogLine(nowMs: Long, line: String): BlockingSign? = if (isHandshakeReset(line) && record(resetAt, nowMs, resetsToFlag)) {
+        BlockingSign.RESET_AFTER_HELLO
+    } else {
+        null
+    }
+
+    /** Never count a gap in connection observations as an interval of proven stalling. */
+    fun interruptFlows() {
+        flows.clear()
+        frozenAt.clear()
     }
 
     /** New config or new network: forget everything. */
     fun reset() {
-        flows.clear()
+        interruptFlows()
+        resetAt.clear()
+        incidentAt = null
+    }
+
+    /** A burst occupies at most the threshold number of timestamps. After a quiet window,
+     * a new burst must be able to request its own independent check on the same connection. */
+    private fun record(events: ArrayDeque<Long>, nowMs: Long, threshold: Int): Boolean {
+        val last = incidentAt
+        if (last != null && nowMs - last in 0L..windowMs) {
+            incidentAt = nowMs
+            return false
+        }
+        incidentAt = null
+        while (events.isNotEmpty() && nowMs - events.first() !in 0L..windowMs) events.removeFirst()
+        events.addLast(nowMs)
+        if (events.size < threshold) return false
+        incidentAt = nowMs
         frozenAt.clear()
         resetAt.clear()
-        reported = false
-    }
-
-    private fun report(sign: BlockingSign?): BlockingSign? {
-        if (sign == null || reported) return null
-        reported = true
-        return sign
-    }
-
-    private fun trim(events: ArrayDeque<Long>, nowMs: Long) {
-        while (events.isNotEmpty() && nowMs - events.first() > windowMs) events.removeFirst()
+        return true
     }
 
     companion object {
@@ -108,18 +128,21 @@ class BlockingDetector(
         internal fun isHandshakeReset(line: String): Boolean {
             val text = line.lowercase()
             if ("handshake" !in text && "reality" !in text) return false
-            return "connection reset" in text || "reset by peer" in text ||
-                "forcibly closed" in text || text.trimEnd().endsWith(": eof") || "unexpected eof" in text
+            return "connection reset" in text ||
+                "reset by peer" in text ||
+                "forcibly closed" in text ||
+                text.trimEnd().endsWith(": eof") ||
+                "unexpected eof" in text
         }
 
         /** Honest, region-neutral text for the user. */
         fun message(sign: BlockingSign): String = when (sign) {
             BlockingSign.FROZEN_AFTER_16KB ->
-                "Похоже, сеть останавливает соединение с сервером после первых ~16 КБ. Так делают некоторые " +
-                    "фильтры трафика. Переключаемся на другой конфиг. Если не поможет, нужен другой сервер или транспорт."
+                "Несколько соединений получили по 8–32 КБ и перестали отвечать на новые запросы. " +
+                    "Возможны перегрузка или фильтрация. Проверьте путь через VPN."
             BlockingSign.RESET_AFTER_HELLO ->
-                "Сеть обрывает соединение с сервером сразу после начала TLS-рукопожатия. Похоже на фильтр трафика. " +
-                    "Переключаемся на другой конфиг. Может помочь «Дробить первое сообщение TLS» в настройках."
+                "Повторяются обрывы в начале защищённого соединения (TLS). " +
+                    "Причина может быть в сервере, сети или фильтрации. Проверьте путь через VPN."
         }
     }
 }
@@ -130,7 +153,10 @@ class BlockingDetector(
  * the rules send past the tunnel say nothing about the tunnel.
  */
 class ProxiedTraffic {
-    private val seen = HashMap<String, LongArray>()
+    private class Counters(val start: Long, var sent: Long = 0, var received: Long = 0)
+    private val seen = HashMap<String, Counters>()
+    private var overflow = false
+    private var interrupted = false
 
     var uplink: Long = 0
         private set
@@ -139,30 +165,64 @@ class ProxiedTraffic {
     var replies: Long = 0
         private set
 
-    fun observe(rows: List<FlowSample>, complete: Boolean = true) {
+    /** Individual growth events, for the Android connection feed. */
+    var receivedUpdates: Long = 0
+        private set
+
+    /** The next complete observation will include bytes from an unknown interval. */
+    fun interrupt() {
+        interrupted = true
+    }
+
+    fun observe(rows: List<FlowSample>, complete: Boolean = true, baseline: Boolean = false) {
         if (complete) {
             val alive = rows.mapTo(HashSet()) { it.id }
             seen.keys.retainAll(alive)
         }
         var grew = false
-        rows.forEach { row ->
-            if (!row.proxied) return@forEach
-            val last = seen.getOrPut(row.id) { longArrayOf(0L, 0L) }
-            if (row.uplink > last[0]) {
-                uplink += row.uplink - last[0]
-                last[0] = row.uplink
+        var omitted = false
+        for (row in rows) {
+            if (!row.proxied) {
+                seen.remove(row.id)
+                continue
             }
-            if (row.downlink > last[1]) {
-                grew = true
-                last[1] = row.downlink
+            val previous = seen[row.id]?.takeIf { row.startedAt == 0L || it.start == row.startedAt }
+            if (previous == null && row.open && seen.size >= MAX_TRACKED && row.id !in seen) {
+                omitted = true
+                continue
             }
-            if (!row.open) seen.remove(row.id)
+            // Retain tracked baselines during overload. When space returns, a previously omitted
+            // socket may still carry old bytes. Its first reading cannot count as a fresh reply.
+            val startHere = baseline || interrupted || previous == null && overflow
+            val last = previous ?: Counters(row.startedAt)
+            if (startHere) {
+                last.sent = row.uplink.coerceAtLeast(0)
+                last.received = row.downlink.coerceAtLeast(0)
+            } else {
+                if (row.uplink > last.sent) {
+                    uplink += (row.uplink - last.sent).coerceAtMost(Long.MAX_VALUE - uplink)
+                    last.sent = row.uplink
+                }
+                if (row.downlink > last.received) {
+                    grew = true
+                    if (receivedUpdates < Long.MAX_VALUE) receivedUpdates++
+                    last.received = row.downlink
+                }
+            }
+            if (row.open) seen[row.id] = last else seen.remove(row.id)
         }
-        if (grew) replies++
-        if (seen.size > 4_096) seen.clear()
+        if (grew && replies < Long.MAX_VALUE) replies++
+        overflow = omitted || !complete && overflow
+        if (complete) interrupted = false
     }
 
     fun clear() {
         seen.clear()
+        overflow = false
+        interrupted = false
+    }
+
+    private companion object {
+        const val MAX_TRACKED = 4_096
     }
 }

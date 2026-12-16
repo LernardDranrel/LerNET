@@ -33,7 +33,10 @@ class ProtectionControlProcessTest {
     @Test fun excessOutputStopsReadingBeforeLargeAllocationAndKillsTheHelper() {
         val readCount = AtomicInteger()
         val source = object : InputStream() {
-            override fun read(): Int { readCount.incrementAndGet(); return 'x'.code }
+            override fun read(): Int {
+                readCount.incrementAndGet()
+                return 'x'.code
+            }
             override fun read(target: ByteArray, offset: Int, length: Int): Int {
                 target.fill('x'.code.toByte(), offset, offset + length)
                 readCount.addAndGet(length)
@@ -50,7 +53,12 @@ class ProtectionControlProcessTest {
 
     @Test fun exitingHelperCannotLeaveCallerWaitingForAnUnclosedOutputPipe() {
         val release = CountDownLatch(1)
-        val source = object : InputStream() { override fun read(): Int { release.await(); return -1 } }
+        val source = object : InputStream() {
+            override fun read(): Int {
+                release.await()
+                return -1
+            }
+        }
         val process = FakeProcess(source, alive = false)
         val started = System.nanoTime()
         try {
@@ -95,13 +103,21 @@ class ProtectionControlProcessTest {
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
         override fun isAlive(): Boolean = alive
-        override fun exitValue(): Int { check(!alive); return 0 }
-        override fun waitFor(): Int { check(!alive); return 0 }
+        override fun exitValue(): Int {
+            check(!alive)
+            return 0
+        }
+        override fun waitFor(): Int {
+            check(!alive)
+            return 0
+        }
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
             if (alive) TimeUnit.NANOSECONDS.sleep(unit.toNanos(timeout).coerceAtLeast(0L))
             return !alive
         }
-        override fun destroy() { destroyForcibly() }
+        override fun destroy() {
+            destroyForcibly()
+        }
         override fun destroyForcibly(): Process {
             kills++
             if (!refusesKill) alive = false

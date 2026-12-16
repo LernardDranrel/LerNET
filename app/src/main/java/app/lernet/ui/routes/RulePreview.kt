@@ -54,6 +54,8 @@ internal object RulePreview {
             ConditionKind.PRIVATE -> privateLabel
             ConditionKind.DOMAIN -> body
             ConditionKind.CIDR -> body
+            ConditionKind.PORT -> body.replace(':', '–')
+            ConditionKind.NETWORK -> body.uppercase()
             ConditionKind.APP -> body
             ConditionKind.PROCESS -> body
             ConditionKind.CONNECTION_NETWORK -> body

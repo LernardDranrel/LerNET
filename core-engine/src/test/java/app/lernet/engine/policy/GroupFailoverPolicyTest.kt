@@ -41,6 +41,13 @@ class GroupFailoverPolicyTest {
     }
 
     @Test
+    fun anUnrelatedActiveConfigNeverBorrowsAReserveFromThisGroup() {
+        val requested = FailoverSettings(true, group.id)
+        assertThat(GroupFailoverPolicy.isEligible(requested, group, "out-elsewhere")).isFalse()
+        assertThat(GroupFailoverPolicy.isEligible(requested, group, null)).isFalse()
+    }
+
+    @Test
     fun firstAliveKeepsGroupOrder() {
         assertThat(GroupFailoverPolicy.firstAlive(listOf("out-b", "out-c"), setOf("out-c", "out-b")))
             .isEqualTo("out-b")

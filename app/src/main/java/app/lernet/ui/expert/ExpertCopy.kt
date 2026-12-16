@@ -7,6 +7,7 @@ import app.lernet.config.transfer.TransferBundle
 import app.lernet.engine.policy.ExitPhase
 import app.lernet.engine.policy.ExpertExitKey
 import app.lernet.engine.policy.ExpertSessionPhase
+import app.lernet.engine.text.FlowStatus
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
@@ -63,7 +64,6 @@ internal fun idleDurationTitle(milliseconds: Long): String =
         stringResource(R.string.expert_duration_seconds, expertSecondsInput(milliseconds).replace('.', ','))
     }
 
-@Composable
 internal fun exitTitle(key: ExpertExitKey, bundle: TransferBundle, policy: NetworkPolicy?): String {
     val channel = key.channelId?.let { id -> policy?.channels?.firstOrNull { it.id == id }?.name ?: id }
     val folder = key.folderId?.let { id -> bundle.groups.firstOrNull { it.id == id }?.name ?: id }
@@ -76,14 +76,13 @@ internal fun exitIdentity(key: ExpertExitKey): String =
 
 @Composable
 internal fun observationTimeTitle(atMs: Long?): String =
-    atMs?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(it)) }
+    atMs?.takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(it)) }
         ?: stringResource(R.string.expert_value_unknown)
 
 @Composable
-internal fun connectionStateTitle(active: Boolean?): String = stringResource(
-    when (active) {
-        true -> R.string.expert_connection_active
-        false -> R.string.expert_connection_closed
-        null -> R.string.expert_connection_unknown
-    },
-)
+internal fun connectionStateTitle(status: FlowStatus): String = when (status) {
+    FlowStatus.ACTIVE -> stringResource(R.string.expert_connection_active)
+    FlowStatus.CLOSED -> stringResource(R.string.expert_connection_closed)
+    FlowStatus.UNKNOWN -> stringResource(R.string.expert_connection_unknown)
+    else -> status.title
+}

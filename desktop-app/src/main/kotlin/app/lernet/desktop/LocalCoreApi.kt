@@ -2,6 +2,8 @@ package app.lernet.desktop
 
 import app.lernet.engine.boost.BoostOutcome
 import app.lernet.engine.boost.BoostProbe
+import app.lernet.engine.site.RequestEndpoint
+import java.net.InetAddress
 import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.URI
@@ -14,6 +16,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -41,6 +44,9 @@ data class LiveConnection(
     val startedAt: Long = 0,
     /** Captured at polling time. A later selection may reuse this tag for a different profile. */
     val primaryViaVpn: Boolean = false,
+    /** A lost snapshot or shutdown cannot prove a particular flow ended silently. */
+    val observationEnded: Boolean = false,
+    val observedExit: String? = null,
 )
 
 data class CoreDiagnostics(
@@ -52,28 +58,32 @@ data class CoreDiagnostics(
 
 /** The core exposes its Clash API only on localhost with a per-launch bearer token. */
 class LocalCoreApi(
-    val port: Int = ServerSocket(0).use { it.localPort },
+    val port: Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort },
     private val secret: String = UUID.randomUUID().toString(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val client = HttpClient.newBuilder().proxy(ProxySelector.of(null)).connectTimeout(Duration.ofSeconds(2)).build()
 
-    fun inject(config: String): String {
+    fun inject(config: String, includeControl: Boolean = true): String {
         val root = json.parseToJsonElement(config).jsonObject
         val route = (root["route"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
         val hasTun = (root["inbounds"] as? JsonArray).orEmpty().any {
             (it as? JsonObject)?.string("type") == "tun"
         }
         if (hasTun) route["find_process"] = JsonPrimitive(true)
+        // A preview can be copied to the clipboard. The live controller token never belongs there.
+        if (!includeControl) return JsonObject(root + ("route" to JsonObject(route))).toString()
         val experimental = (root["experimental"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
         experimental["clash_api"] = buildJsonObject {
             put("external_controller", "127.0.0.1:$port")
             put("secret", secret)
         }
-        return JsonObject(root.toMutableMap().apply {
-            put("route", JsonObject(route))
-            put("experimental", JsonObject(experimental))
-        }).toString()
+        return JsonObject(
+            root.toMutableMap().apply {
+                put("route", JsonObject(route))
+                put("experimental", JsonObject(experimental))
+            }
+        ).toString()
     }
 
     fun poll(): CoreDiagnostics {
@@ -84,28 +94,33 @@ class LocalCoreApi(
         val response = client.send(request, HttpResponse.BodyHandlers.ofString())
         check(response.statusCode() == 200) { "API ядра: HTTP ${response.statusCode()}" }
         val root = json.parseToJsonElement(response.body()).jsonObject
-        val connections = (root["connections"] as? JsonArray).orEmpty().mapNotNull { element ->
-            val row = element as? JsonObject ?: return@mapNotNull null
-            val metadata = row["metadata"] as? JsonObject ?: JsonObject(emptyMap())
+        // A missing or malformed collection is an interrupted poll. Treating it as a valid
+        // empty list would falsely close every live request.
+        val entries = root["connections"]
+        check(entries is JsonArray || entries == JsonNull) { "Не получен список соединений" }
+        val connections = (entries as? JsonArray).orEmpty().map { element ->
+            val row = element.jsonObject
+            check(row.string("id").isNotBlank()) { "В ответе ядра пропущен идентификатор соединения" }
+            val metadata = checkNotNull(row["metadata"]).jsonObject
             val started = row.string("start")
+            val port = metadata.string("destinationPort").toIntOrNull()?.takeIf { it in 1..65535 } ?: 0
             LiveConnection(
                 id = row.string("id"),
                 host = metadata.string("host"),
-                destination = listOf(metadata.string("destinationIP"), metadata.string("destinationPort"))
-                    .filter(String::isNotBlank).joinToString(":"),
+                destination = RequestEndpoint.format(metadata.string("destinationIP"), port),
                 process = metadata.string("processPath").ifBlank { metadata.string("process") },
                 rule = row.string("rule"),
                 chains = (row["chains"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
-                upload = row.long("upload"),
-                download = row.long("download"),
+                upload = row.counter("upload"),
+                download = row.counter("download"),
                 started = started,
                 network = metadata.string("network"),
                 inbound = metadata.string("type").substringAfterLast('/'),
-                port = metadata.string("destinationPort").toIntOrNull() ?: 0,
+                port = port,
                 startedAt = runCatching { Instant.parse(started).toEpochMilli() }.getOrDefault(0),
             )
         }
-        return CoreDiagnostics(root.long("uploadTotal"), root.long("downloadTotal"), connections)
+        return CoreDiagnostics(root.counter("uploadTotal"), root.counter("downloadTotal"), connections)
     }
 
     fun delay(outboundTag: String, url: String, timeoutMs: Int = 30_000): Long {
@@ -116,7 +131,7 @@ class LocalCoreApi(
                 val error = json.parseToJsonElement(body).jsonObject
                 (error["message"] ?: error["error"])?.jsonPrimitive?.contentOrNull
             }.getOrNull().orEmpty().ifBlank { body }.replace('\r', ' ').replace('\n', ' ').take(160)
-            val reason = if (response.statusCode() == 504) "истёк лимит ${timeoutMs} мс" else detail
+            val reason = if (response.statusCode() == 504) "истёк лимит $timeoutMs мс" else detail
             "Проверка VPN: HTTP ${response.statusCode()}" +
                 reason.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty() +
                 detail.takeIf { it.isNotBlank() && it != reason }?.let { " ($it)" }.orEmpty()
@@ -131,7 +146,11 @@ class LocalCoreApi(
             200 -> json.parseToJsonElement(response.body()).jsonObject.long("delay")
                 .takeIf { it > 0 }?.let { BoostProbe.reply(it.toInt()) }
             504 -> BoostProbe(BoostOutcome.TIMEOUT)
-            503 -> BoostProbe(BoostOutcome.ERROR)
+            503 -> BoostProbe.failure(
+                runCatching {
+                    json.parseToJsonElement(response.body()).jsonObject["message"]?.jsonPrimitive?.contentOrNull
+                }.getOrNull().orEmpty()
+            )
             else -> null
         }
     }.getOrNull()
@@ -155,6 +174,10 @@ class LocalCoreApi(
         .timeout(timeout).header("Authorization", "Bearer $secret")
 
     private fun pathSegment(value: String) = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+
+    private fun JsonObject.counter(key: String): Long = checkNotNull(this[key]?.jsonPrimitive?.longOrNull?.takeIf { it >= 0L }) {
+        "Некорректный счётчик ядра"
+    }
 
     private fun JsonObject.string(key: String): String = this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
     private fun JsonObject.long(key: String): Long = this[key]?.jsonPrimitive?.longOrNull ?: 0L

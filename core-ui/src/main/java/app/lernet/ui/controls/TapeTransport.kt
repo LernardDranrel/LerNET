@@ -3,28 +3,41 @@ package app.lernet.ui.controls
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.lernet.engine.site.ConnectionTape
 import app.lernet.engine.site.TransferMark
 import app.lernet.engine.site.mark
-import kotlin.math.*
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.sqrt
 
 private val mint = Color(0xff79f7c2)
 private val copper = Color(0xffffb568)
@@ -35,52 +48,7 @@ internal fun TransferMark.tint(): Color = when (this) {
     TransferMark.SILENT -> coral
     TransferMark.BLOCKED -> LightGuide.warning
     TransferMark.OPEN -> Color(0xff97d4ed)
-    TransferMark.EMPTY -> LightGuide.muted
-}
-
-/** Honor vertical page scrolling. Only take over after horizontal slop, or on an actual tap. */
-@Composable
-private fun Modifier.seekTape(tape: ConnectionTape, index: Int, change: (Int) -> Unit): Modifier {
-    val seek by rememberUpdatedState(change)
-    val last = tape.entries.lastIndex
-    return testTag("tape_seek").semantics {
-        contentDescription = "Перемотка по соединениям"
-        stateDescription = "${index + 1} из ${last + 1}"
-        progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..last.toFloat(), (last - 1).coerceAtLeast(0))
-        if (last > 0) setProgress { seek(it.roundToInt().coerceIn(0, last)); true }
-    }.onKeyEvent {
-        if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
-        val target = when (it.key) {
-            Key.DirectionLeft -> index - 1
-            Key.DirectionRight -> index + 1
-            Key.MoveHome -> 0
-            Key.MoveEnd -> last
-            else -> return@onKeyEvent false
-        }
-        seek(target.coerceIn(0, last))
-        true
-    }.focusable().pointerInput(tape) {
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            var dragging = false
-            while (true) {
-                val event = awaitPointerEvent()
-                val pointer = event.changes.find { it.id == down.id } ?: break
-                if (pointer.isConsumed || event.changes.size > 1) break
-                val delta = pointer.position - down.position
-                if (!dragging && delta.getDistance() > viewConfiguration.touchSlop) {
-                    if (abs(delta.y) >= abs(delta.x)) break
-                    dragging = true
-                }
-                if (dragging || !pointer.pressed) {
-                    val cell = (pointer.position.x / size.width.coerceAtLeast(1) * (last + 1)).toInt()
-                    seek(cell.coerceIn(0, last))
-                    pointer.consume()
-                }
-                if (!pointer.pressed) break
-            }
-        }
-    }
+    TransferMark.EMPTY, TransferMark.UNOBSERVED -> LightGuide.muted
 }
 
 /** Each column is one connection. Both halves share the same logarithmic byte scale. */
@@ -88,7 +56,15 @@ private fun Modifier.seekTape(tape: ConnectionTape, index: Int, change: (Int) ->
 internal fun TapeScope(tape: ConnectionTape, index: Int, modifier: Modifier, seek: ((Int) -> Unit)? = null) {
     val peak = remember(tape) { ln(1.0 + tape.entries.maxOf { maxOf(1L, it.download, it.upload) }) }
     val interactive = seek != null
-    Canvas(if (seek == null) modifier else modifier.seekTape(tape, index, seek)) {
+    val input = if (seek == null) {
+        modifier
+    } else {
+        modifier.seekChart(
+            tape, index, tape.entries.lastIndex,
+            ChartReadout("tape_seek", "Перемотка по соединениям"), change = seek,
+        )
+    }
+    Canvas(input) {
         val px = 1.dp.toPx()
         val h = size.height
         val w = size.width
@@ -144,21 +120,30 @@ internal fun TapeScope(tape: ConnectionTape, index: Int, modifier: Modifier, see
             if (tape.entries[index].download == 0L) {
                 drawLine(Color(0xffffefb8), Offset(head, 0f), Offset(head, mid - half * .75f), 1.25f * px)
                 drawLine(Color(0xffffefb8), Offset(head, mid), Offset(head, h), 1.25f * px)
-            } else drawLine(Color(0xffffefb8), Offset(head, 0f), Offset(head, h), 1.25f * px)
+            } else {
+                drawLine(Color(0xffffefb8), Offset(head, 0f), Offset(head, h), 1.25f * px)
+            }
             val r = 5 * px
             for (bottom in listOf(false, true)) {
                 val y = if (bottom) h else 0f
-                drawPath(Path().apply {
-                    moveTo(head - r, y); lineTo(head + r, y)
-                    lineTo(head, y + if (bottom) -r * 1.5f else r * 1.5f); close()
-                }, Color(0xffffdf93))
+                drawPath(
+                    Path().apply {
+                        moveTo(head - r, y)
+                        lineTo(head + r, y)
+                        lineTo(head, y + if (bottom) -r * 1.5f else r * 1.5f)
+                        close()
+                    },
+                    Color(0xffffdf93)
+                )
             }
         }
     }
 }
 
-private val steelFinish = listOf(0xff697d7b, 0xffece9d2, 0xff54605d, 0xffa3afaa, 0xff525e5b,
-    0xffe6e3cb, 0xff697d7b).map { Color(it) }
+private val steelFinish = listOf(
+    0xff697d7b, 0xffece9d2, 0xff54605d, 0xffa3afaa, 0xff525e5b,
+    0xffe6e3cb, 0xff697d7b
+).map { Color(it) }
 
 /** The tape pack grows by area. Spokes move with the hub, the reflection stays under the lamp. */
 @Composable
@@ -182,15 +167,22 @@ private fun TapeSpool(fraction: Float, modifier: Modifier) {
         rotate(1080 * (roll / r)) {
             repeat(6) { i ->
                 rotate(i * 60f) {
-                    drawRoundRect(if (i == 0) copper else Color(0xffc7c8b7),
-                        center - Offset(.052f * r, .37f * r), Size(.104f * r, .17f * r), CornerRadius(r * .028f))
+                    drawRoundRect(
+                        if (i == 0) copper else Color(0xffc7c8b7),
+                        center - Offset(.052f * r, .37f * r), Size(.104f * r, .17f * r), CornerRadius(r * .028f)
+                    )
                 }
             }
         }
         drawCircle(steel, .17f * r)
         drawCircle(Color(0xff17201f), .075f * r)
-        drawCircle(Brush.linearGradient(listOf(Color(0x30ffffff), Color.Transparent, Color(0x19000000)),
-            Offset.Zero, Offset(size.width, size.height)), r * .94f)
+        drawCircle(
+            Brush.linearGradient(
+                listOf(Color(0x30ffffff), Color.Transparent, Color(0x19000000)),
+                Offset.Zero, Offset(size.width, size.height)
+            ),
+            r * .94f
+        )
     }
 }
 
@@ -200,8 +192,10 @@ internal fun TapeTransport(index: Int, count: Int, playing: Boolean, toggle: () 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val spool = ((maxWidth - 156.dp) / 2).coerceIn(0.dp, 72.dp)
         val show = spool >= 33.dp
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             if (show) TapeSpool(1f - fraction, Modifier.size(spool))
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
                 TransportKey("Назад на одно соединение", "tape_prev", index > 0, { seek(index - 1) }, -1)
@@ -219,22 +213,32 @@ private fun RowScope.TransportKey(label: String, tag: String, enabled: Boolean, 
     Box(cell, contentAlignment = Alignment.Center) {
         val key = Modifier.widthIn(max = 122.dp).fillMaxSize().testTag(tag).semantics { contentDescription = label }
         val cap: @Composable RowScope.() -> Unit = {
-            val ink = androidx.compose.material3.LocalContentColor.current
+            val ink = LocalContentColor.current
             Canvas(Modifier.size(18.dp)) {
                 val u = size.minDimension / 18
                 if (symbol == 2) {
                     for (n in listOf(4, 11)) drawRect(ink, Offset(n * u, 2 * u), Size(3.2f * u, 14 * u))
-                } else rotate(if (symbol < 0) 180f else 0f) {
-                    val offset = if (symbol == 0) 2 * u else 0f
-                    drawPath(Path().apply {
-                        moveTo(offset + 2 * u, 2 * u); lineTo(offset + 13 * u, 9 * u)
-                        lineTo(offset + 2 * u, 16 * u); close()
-                    }, ink)
-                    if (symbol != 0) drawRect(ink, Offset(13 * u, 2 * u), Size(2.5f * u, 14 * u))
+                } else {
+                    rotate(if (symbol < 0) 180f else 0f) {
+                        val offset = if (symbol == 0) 2 * u else 0f
+                        drawPath(
+                            Path().apply {
+                                moveTo(offset + 2 * u, 2 * u)
+                                lineTo(offset + 13 * u, 9 * u)
+                                lineTo(offset + 2 * u, 16 * u)
+                                close()
+                            },
+                            ink
+                        )
+                        if (symbol != 0) drawRect(ink, Offset(13 * u, 2 * u), Size(2.5f * u, 14 * u))
+                    }
                 }
             }
         }
-        if (abs(symbol) == 1) InstrumentKey(action, key, enabled, content = cap)
-        else InstrumentCommand(action, key, enabled, content = cap)
+        if (abs(symbol) == 1) {
+            InstrumentKey(action, key, enabled, content = cap)
+        } else {
+            InstrumentCommand(action, key, enabled, content = cap)
+        }
     }
 }

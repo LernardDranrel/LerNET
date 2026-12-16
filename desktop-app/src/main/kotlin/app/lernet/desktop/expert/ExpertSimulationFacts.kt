@@ -1,5 +1,8 @@
 package app.lernet.desktop.expert
 
+import app.lernet.engine.policy.TunIdentity
+import app.lernet.routing.ConnectionNetworkFacts
+import app.lernet.routing.RoutePatterns
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicySimulationInput
 
@@ -9,16 +12,24 @@ internal fun ExpertConnection.simulationInput(): PolicySimulationInput = PolicyS
     destinationIp = destinationIp,
     sourceIp = sourceIp,
     processName = processName,
+    processPath = processPath?.takeIf(RoutePatterns::processPath),
     network = network,
     protocol = sniffedProtocol,
     destinationPort = destinationPort,
     sourcePort = sourcePort,
     geoCountry = geoCountry,
-    connection = physicalNetwork ?: app.lernet.routing.ConnectionNetworkFacts(),
+    connection = physicalNetwork ?: ConnectionNetworkFacts(),
     connectionObserved = physicalNetwork != null,
 )
 
 /** Draft revisions can equal a saved revision while their contents differ. */
-internal fun ExpertUiState.recordedPolicy(revision: Long?): NetworkPolicy? = revision?.let { knownRevision ->
-    applied?.takeIf { it.revision == knownRevision } ?: saved.takeIf { it.revision == knownRevision }
+internal fun ExpertUiState.recordedPolicy(
+    revision: Long?,
+    identity: TunIdentity? = null,
+): NetworkPolicy? = if (identity != null) {
+    policyHistory.policy(identity, revision)
+} else {
+    revision?.let { knownRevision ->
+        applied?.takeIf { it.revision == knownRevision } ?: saved.takeIf { it.revision == knownRevision }
+    }
 }

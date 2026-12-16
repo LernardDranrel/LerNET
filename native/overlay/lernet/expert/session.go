@@ -433,8 +433,24 @@ func (s *Session) Close() error {
 	s.stateMu.Lock()
 	s.closed, s.running = true, false
 	s.stateMu.Unlock()
-	s.mux.stop()
-	return s.closeIngress()
+	// An explicit stop races the last flow/DNS owner releasing a retired
+	// generation. Its one close pass is already in progress. Give it a short
+	// window to publish the real outcome before reporting uncertain cleanup.
+	// Keep s.mu as the publication fence. The owners need only mux/gate locks.
+	err := s.closeIngress()
+	if s.ingressCloseErr != nil || !onlyCleanupPending(err) {
+		return err
+	}
+	deadline := time.Now().Add(400 * time.Millisecond)
+	for delay := 2 * time.Millisecond; onlyCleanupPending(err); delay = min(delay*2, 32*time.Millisecond) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		time.Sleep(min(remaining, delay))
+		err = s.refreshCleanupProofLocked()
+	}
+	return err
 }
 
 // The pinned Box remembers its completed close result, including automatic
@@ -634,7 +650,9 @@ func (s *Session) Status() string {
 	if s.closed && s.ingressCloseFinished {
 		_ = s.refreshCleanupProofLocked()
 	}
-	s.mu.Unlock()
+	// Freeze the revision, network label and epoch together. A concurrent platform callback
+	// can invalidate a route read, but cannot stamp an old sample with a newer epoch.
+	networkEpoch := s.mux.networkEpoch.Load()
 	s.stateMu.Lock()
 	ack, running, closeConfirmed, stopReason, cleanupReason, networkReason := s.ack, s.running, s.closeConfirmed, s.stopReason, ErrorCode(s.closeErr), s.networkReason
 	var exits []ExitStatus
@@ -642,6 +660,20 @@ func (s *Session) Status() string {
 	var retirementFailures []RetiredCleanupStatus
 	current, generations, release := s.mux.snapshot()
 	s.stateMu.Unlock()
+	underlayName := ""
+	var directFamilies *dialer.LerNETDirectFamilies
+	if running && networkReason == "" && !s.mux.networkPaused.Load() {
+		if underlay := s.underlay.Load(); underlay != nil {
+			underlayName = underlay.Name
+		}
+		if s.directFamilies != nil {
+			value := s.directFamilies.snapshot()
+			if networkEpoch == s.mux.networkEpoch.Load() {
+				directFamilies = &value
+			}
+		}
+	}
+	s.mu.Unlock()
 	defer release()
 	byTag := make(map[string]ExitStatus)
 	for _, g := range generations {
@@ -709,19 +741,8 @@ func (s *Session) Status() string {
 	}
 	sort.Slice(exits, func(i, j int) bool { return exits[i].Tag < exits[j].Tag })
 	sort.Slice(retirementFailures, func(i, j int) bool { return retirementFailures[i].Revision < retirementFailures[j].Revision })
-	underlayName := ""
-	if underlay := s.underlay.Load(); underlay != nil {
-		underlayName = underlay.Name
-	}
 	flows, dropped := s.flows.snapshotStatus()
-	var directFamilies *dialer.LerNETDirectFamilies
-	s.mu.Lock()
-	if running && s.directFamilies != nil {
-		value := s.directFamilies.snapshot()
-		directFamilies = &value
-	}
-	s.mu.Unlock()
-	return Encode(struct {
+	status := struct {
 		Ack
 		Running                bool                         `json:"running"`
 		CloseConfirmed         bool                         `json:"close_confirmed"`
@@ -737,7 +758,13 @@ func (s *Session) Status() string {
 		UnderlayInterface      string                       `json:"underlay_interface,omitempty"`
 		NetworkEpoch           int64                        `json:"network_epoch"`
 		DirectFamilies         *dialer.LerNETDirectFamilies `json:"direct_families,omitempty"`
-	}{ack, running, closeConfirmed, cleanupReason, stopReason, networkReason, retirementFailures, exits, folders, flows, s.flows.limit, dropped, underlayName, s.mux.networkEpoch.Load(), directFamilies})
+	}{ack, running, closeConfirmed, cleanupReason, stopReason, networkReason, retirementFailures, exits, folders, flows, s.flows.limit, dropped, underlayName, networkEpoch, directFamilies}
+	raw := Encode(status)
+	if len(raw) > maxStatusBytes && len(flows) > 0 {
+		fitHistorySnapshot(flows, len(raw)-maxStatusBytes)
+		return Encode(status)
+	}
+	return raw
 }
 
 func (s *Session) ProbeExit(ctx context.Context, tag, address string, timeoutMs int64) ProbeResult {

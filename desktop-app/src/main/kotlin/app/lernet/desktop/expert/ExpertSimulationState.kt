@@ -1,8 +1,9 @@
 package app.lernet.desktop.expert
 
 import androidx.compose.runtime.saveable.mapSaver
-import app.lernet.routing.policy.PolicySimulationInput
+import app.lernet.engine.policy.TunIdentity
 import app.lernet.routing.ConnectionNetworkFacts
+import app.lernet.routing.policy.PolicySimulationInput
 import kotlinx.serialization.json.Json
 
 internal val ExpertInputSaver = mapSaver<PolicySimulationInput>(
@@ -12,6 +13,7 @@ internal val ExpertInputSaver = mapSaver<PolicySimulationInput>(
             "destinationIp" to value.destinationIp,
             "sourceIp" to value.sourceIp,
             "processName" to value.processName,
+            "processPath" to value.processPath,
             "packageName" to value.packageName,
             "network" to value.network,
             "protocol" to value.protocol,
@@ -28,6 +30,7 @@ internal val ExpertInputSaver = mapSaver<PolicySimulationInput>(
             destinationIp = saved["destinationIp"] as? String,
             sourceIp = saved["sourceIp"] as? String,
             processName = saved["processName"] as? String,
+            processPath = saved["processPath"] as? String,
             packageName = saved["packageName"] as? String,
             network = saved["network"] as? String,
             protocol = saved["protocol"] as? String,
@@ -60,6 +63,8 @@ internal val ExpertConnectionSaver = mapSaver<ExpertConnection?>(
                 "active" to value.active,
                 "protected" to value.protected,
                 "policyRevision" to value.policyRevision,
+                "instance" to value.identity?.instanceId,
+                "interface" to value.identity?.interfaceId,
                 "startedAtMs" to value.startedAtMs,
                 "domain" to value.domain,
                 "destinationIp" to value.destinationIp,
@@ -100,6 +105,9 @@ internal val ExpertConnectionSaver = mapSaver<ExpertConnection?>(
                 active = saved["active"] as? Boolean,
                 protected = saved["protected"] as Boolean,
                 policyRevision = saved["policyRevision"] as? Long,
+                identity = (saved["instance"] as? String)?.let {
+                    TunIdentity(it, saved["interface"] as? String)
+                },
                 startedAtMs = saved["startedAtMs"] as? Long,
                 domain = saved["domain"] as? String,
                 destinationIp = saved["destinationIp"] as? String,

@@ -17,9 +17,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,15 +53,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lernet.engine.site.SiteCheckPhase
 import app.lernet.engine.site.SiteCheckState
 import app.lernet.engine.site.SiteExit
+import app.lernet.engine.site.SiteProbeIssue
 import app.lernet.engine.site.SiteProbeOutcome
 import app.lernet.engine.site.SiteProbeStage
 import app.lernet.engine.site.SiteReading
+import app.lernet.engine.site.SiteTimings
 import kotlin.math.abs
 
 @Composable
@@ -83,20 +86,25 @@ private fun SiteMountedPlug(exitId: String?) {
     Box(Modifier.size(21.dp)) {
         SiteSocketPicture(Modifier.matchParentSize())
         if (exitId != null) {
-            SiteSocketPicture(Modifier.matchParentSize().graphicsLayer {
-                val distance = 1f - travel.value
-                translationX = -4.dp.toPx() * distance
-                rotationZ = -10f * distance
-                alpha = 1f - .32f * distance
-            }, occupied = true)
+            SiteSocketPicture(
+                Modifier.matchParentSize().graphicsLayer {
+                    val distance = 1f - travel.value
+                    translationX = -4.dp.toPx() * distance
+                    rotationZ = -10f * distance
+                    alpha = 1f - .32f * distance
+                },
+                occupied = true
+            )
         }
     }
 }
 
 @Composable
 internal fun SiteCheckHardware(state: SiteCheckState, onPickReserve: () -> Unit, reserveDrop: SiteReserveDrop?) {
-    if (reserveDrop != null) DisposableEffect(reserveDrop) {
-        onDispose { reserveDrop.bounds = null }
+    if (reserveDrop != null) {
+        DisposableEffect(reserveDrop) {
+            onDispose { reserveDrop.bounds = null }
+        }
     }
     val session = state.session
     val run = state.measured
@@ -104,79 +112,180 @@ internal fun SiteCheckHardware(state: SiteCheckState, onPickReserve: () -> Unit,
     val primary = run?.exits?.firstOrNull() ?: session?.primary
     val reserve = if (run != null) run.exits.getOrNull(1) else state.reserve
     var readReserve by remember(reserve?.id) { mutableStateOf(false) }
-    val canChoose = session?.reserves?.isNotEmpty() == true
+    val canChoose = !state.pastMeasurement && !running && session?.reserves?.isNotEmpty() == true
     val showB = canChoose || reserve != null
     Column(Modifier.fillMaxWidth().instrumentGlass().padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text("Выходы замера", Modifier.padding(start = 4.dp, top = 2.dp), color = LightGuide.muted,
-            style = MaterialTheme.typography.labelSmall)
+        Text(
+            if (state.pastMeasurement) "Выходы прошлого замера" else "Выходы замера",
+            Modifier.padding(
+                start = 4.dp,
+                top = 2.dp
+            ),
+            color = LightGuide.muted,
+            style = MaterialTheme.typography.labelSmall
+        )
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val stacked = maxWidth < 346.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             val a: @Composable (Modifier) -> Unit = { modifier ->
-                SiteSocket("A · основной", primary, run?.readings?.get(primary?.id), running && run.readings.isEmpty(),
-                    !readReserve, { readReserve = false }.takeIf { reserve != null }, modifier, "site_socket_a")
+                SiteSocket(
+                    "A · основной", primary, run?.readings?.get(primary?.id), running && run.readings.isEmpty(),
+                    !readReserve, { readReserve = false }.takeIf { reserve != null }, modifier, "site_socket_a"
+                )
             }
             val b: @Composable (Modifier) -> Unit = { modifier ->
-                SiteSocket("B · резерв", reserve, run?.readings?.get(reserve?.id), running && run.readings.isNotEmpty(),
+                SiteSocket(
+                    "B · резерв", reserve, run?.readings?.get(reserve?.id), running && run.readings.isNotEmpty(),
                     readReserve, { readReserve = true }.takeIf { reserve != null },
-                    modifier.then(if (reserveDrop != null) Modifier.onGloballyPositioned {
-                        reserveDrop.bounds = it.boundsInWindow()
-                    } else Modifier), "site_socket_b", highlighted = reserveDrop?.highlighted == true,
-                    onEject = onPickReserve.takeIf { canChoose })
+                    modifier.then(
+                        if (reserveDrop != null) {
+                            Modifier.onGloballyPositioned {
+                                reserveDrop.bounds = it.boundsInWindow()
+                            }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                    "site_socket_b", highlighted = reserveDrop?.highlighted == true,
+                    onEject = onPickReserve.takeIf { canChoose }
+                )
             }
             if (!showB) {
                 a(Modifier.fillMaxWidth())
-            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (stacked) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        a(Modifier.fillMaxWidth())
-                        b(Modifier.fillMaxWidth())
+            } else {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (stacked) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            a(Modifier.fillMaxWidth())
+                            b(Modifier.fillMaxWidth())
+                        }
+                        SiteDial(readReserve, reserve != null, { readReserve = it })
+                    } else {
+                        a(Modifier.weight(1f))
+                        SiteDial(readReserve, reserve != null, { readReserve = it })
+                        b(Modifier.weight(1f))
                     }
-                    SiteDial(readReserve, reserve != null, { readReserve = it })
-                } else {
-                    a(Modifier.weight(1f))
-                    SiteDial(readReserve, reserve != null, { readReserve = it })
-                    b(Modifier.weight(1f))
                 }
             }
         }
         val read = run?.readings?.get(if (readReserve) reserve?.id else primary?.id)
-        Text(siteSocketReadout(read), color = LightGuide.muted, fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.labelSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 4.dp).testTag("site_socket_readout"))
+        val label = when {
+            read != null -> siteSocketReadout(read)
+            run == null -> "HEAD · HTTPS · порт 443 · без перехода по ссылкам"
+            !running -> "Нет завершённого замера"
+            else -> if (readReserve && run.readings.isEmpty()) "Резерв будет проверен следом" else "Ждём ответ от выхода"
+        }
+        Text(
+            label,
+            color = if (read?.outcome == SiteProbeOutcome.ERROR || read?.outcome == SiteProbeOutcome.TIMEOUT) {
+                LightGuide.warning
+            } else {
+                LightGuide.muted
+            },
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(start = 4.dp).testTag("site_socket_readout")
+        )
+        read?.timings?.let { SiteTimingStrip(it) }
     }
 }
 
-private fun siteSocketReadout(reading: SiteReading?): String {
-    val stage = when (reading?.reached) {
-        SiteProbeStage.TLS -> "TLS установлен"
-        SiteProbeStage.CONNECT -> "CONNECT принят"
-        else -> "До ответа на CONNECT"
+/** All numbers in this row are phase durations. Missing measurements are not zeroes. */
+@Composable
+private fun SiteTimingStrip(times: SiteTimings) {
+    BoxWithConstraints(Modifier.fillMaxWidth().phosphorDisplay().testTag("site_timing_strip").padding(8.dp)) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val tight = maxWidth < 220.dp * scale
+        val rows = listOf("CONNECT" to times.connectMs, "TLS" to times.tlsMs, "HTTP" to times.httpMs)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            rows.chunked(if (tight) 1 else 3).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    group.forEach { (name, value) ->
+                        val time = when (value) {
+                            null -> "—"
+                            0L -> "< 1 мс"
+                            else -> "$value мс"
+                        }
+                        val shade = if (value == null) LightGuide.muted else LightGuide.phosphor
+                        if (tight) {
+                            Text(name, Modifier.weight(1f), color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
+                            Text(time, color = shade, style = MaterialTheme.typography.labelMedium)
+                        } else {
+                            Column(Modifier.weight(1f)) {
+                                Text(name, color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
+                                Text(time, color = shade, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
-    return when (reading?.outcome) {
-        SiteProbeOutcome.REPLY -> "HTTP ${reading.statusCode} · ${reading.elapsedMs} мс"
-        SiteProbeOutcome.TIMEOUT -> "$stage · таймаут"
-        SiteProbeOutcome.ERROR -> "$stage · ошибка"
+}
+
+internal fun siteSocketReadout(reading: SiteReading): String {
+    val waiting = when (reading.reached) {
+        SiteProbeStage.TLS -> "HTTP"
+        SiteProbeStage.CONNECT -> "TLS"
+        else -> "CONNECT"
+    }
+    val detail = when (reading.outcome) {
+        SiteProbeOutcome.REPLY -> reading.statusCode?.let { "HTTP $it" } ?: "Получен ответ"
+        SiteProbeOutcome.TIMEOUT -> "Таймаут на этапе $waiting"
+        SiteProbeOutcome.ERROR -> when (reading.issue) {
+            SiteProbeIssue.CERTIFICATE -> "Не прошла проверка сертификата TLS"
+            SiteProbeIssue.LOCAL_CONNECT -> "Локальный прокси недоступен"
+            SiteProbeIssue.TLS -> "Не удалось установить TLS"
+            SiteProbeIssue.NO_HTTP -> "TLS установлен, ответа HTTP нет"
+            SiteProbeIssue.NO_TUNNEL -> "Нет подтверждения CONNECT от прокси"
+            null -> "Сбой на этапе $waiting"
+        }
         SiteProbeOutcome.DEFERRED -> "Лимит запросов · повторите позже"
-        else -> "Контрольный HTTPS · порт 443"
+        SiteProbeOutcome.UNAVAILABLE -> "Выход недоступен"
     }
+    return reading.elapsedMs?.let { "$detail · $it мс" } ?: detail
 }
 
 @Composable
-internal fun SiteMeasureKey(state: SiteCheckState, onMeasure: () -> Unit, draftValid: Boolean, modifier: Modifier = Modifier) {
+internal fun SiteMeasureKey(state: SiteCheckState, onMeasure: () -> Unit, useCurrent: () -> Unit) {
     val running = state.measured?.phase == SiteCheckPhase.RUNNING
-    val enabled = running || state.restriction == null || state.enteringAddress && draftValid && state.session != null
-    InstrumentCommand(onMeasure, modifier.fillMaxWidth().heightIn(min = 49.dp).testTag("site_measure"), enabled) {
-        Text(when {
-            running -> "Остановить"
-            state.reserve != null -> "Проверить A и B"
-            else -> "Проверить сайт"
-        }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    if (!running && state.pastMeasurement) {
+        if (state.session != null) {
+            InstrumentAuxKey(
+                useCurrent,
+                Modifier.fillMaxWidth().heightIn(min = 49.dp).testTag("site_use_current")
+            ) { Text("К текущим выходам") }
+        }
+        return
+    }
+    val enabled = running || state.restriction == null
+    InstrumentCommand(onMeasure, Modifier.fillMaxWidth().heightIn(min = 49.dp).testTag("site_measure"), enabled) {
+        Text(
+            when {
+                running -> "Остановить"
+                state.reserve != null -> "Проверить A и B"
+                else -> "Проверить сайт"
+            },
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
+        )
     }
 }
 
 @Composable
-private fun SiteSocket(label: String, exit: SiteExit?, reading: SiteReading?, busy: Boolean, selected: Boolean,
-    onRead: (() -> Unit)?, modifier: Modifier, tag: String, highlighted: Boolean = false, onEject: (() -> Unit)? = null) {
+private fun SiteSocket(
+    label: String,
+    exit: SiteExit?,
+    reading: SiteReading?,
+    busy: Boolean,
+    selected: Boolean,
+    onRead: (() -> Unit)?,
+    modifier: Modifier,
+    tag: String,
+    highlighted: Boolean = false,
+    onEject: (() -> Unit)? = null
+) {
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val action = if (onRead != null) Modifier.selectable(selected, role = Role.RadioButton, onClick = onRead) else Modifier
     val tint = when (reading?.outcome) {
@@ -185,25 +294,49 @@ private fun SiteSocket(label: String, exit: SiteExit?, reading: SiteReading?, bu
         else -> LightGuide.muted
     }
     val shape = InstrumentShapes.small
-    Row(modifier.heightIn(min = 66.dp * scale).clip(shape)
-        .background(Brush.verticalGradient(listOf(if (selected) LightGuide.selection else LightGuide.surface, LightGuide.well)), shape)
-        .border(1.dp, when { highlighted -> LightGuide.accent; selected -> LightGuide.paperShade; else -> LightGuide.rim }, shape).padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).heightIn(min = 49.dp).then(action).testTag(tag), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(
+        modifier.heightIn(min = 66.dp * scale).clip(shape)
+            .background(Brush.verticalGradient(listOf(if (selected) LightGuide.selection else LightGuide.surface, LightGuide.well)), shape)
+            .border(
+                1.dp,
+                when {
+                    highlighted -> LightGuide.accent
+                    selected -> LightGuide.paperShade
+                    else -> LightGuide.rim
+                },
+                shape
+            ).padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 49.dp).then(action).testTag(tag), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             SiteMountedPlug(exit?.id)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(label, color = LightGuide.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(exit?.name ?: "Пусто", color = LightGuide.ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(when (reading?.outcome) {
-                    SiteProbeOutcome.REPLY -> "${reading.elapsedMs} мс"
-                    SiteProbeOutcome.TIMEOUT -> "Таймаут"
-                    SiteProbeOutcome.ERROR -> "Ошибка"
-                    SiteProbeOutcome.DEFERRED -> "Лимит"
-                    else -> if (busy) "Замер…" else "—"
-                }, color = tint, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    label,
+                    color = LightGuide.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    exit?.name ?: "Пусто",
+                    color = LightGuide.ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    when (reading?.outcome) {
+                        SiteProbeOutcome.REPLY -> reading.statusCode?.let { "HTTP $it" } ?: "Ответ"
+                        SiteProbeOutcome.TIMEOUT -> "Таймаут"
+                        SiteProbeOutcome.ERROR -> "Ошибка"
+                        SiteProbeOutcome.DEFERRED -> "Лимит"
+                        else -> if (busy) "Замер…" else "—"
+                    },
+                    color = tint, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
         }
         if (onEject != null) {
@@ -222,35 +355,61 @@ private fun SiteDial(readReserve: Boolean, enabled: Boolean, onSelect: (Boolean)
     var turning by remember { mutableStateOf(false) }
     val reduced = LocalInstrumentMotionReduced.current
     val detent = if (readReserve) 30f else -30f
-    val angle by animateFloatAsState((detent + pointerTurn).coerceIn(-41f, 41f),
-        tween(if (turning || reduced) 0 else 175), label = "site dial detent")
-    val action = if (enabled) Modifier.onKeyEvent { key ->
-        if (key.type != KeyEventType.KeyDown) false else when (key.key) {
-            Key.DirectionLeft -> { choose(false); true }
-            Key.DirectionRight -> { choose(true); true }
-            else -> false
-        }
-    }.pointerInput(reduced) {
-        var drag = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { drag = 0f; turning = true; pointerTurn = 0f },
-            onDragEnd = {
-                if (abs(drag) > 8.dp.toPx()) choose(drag > 0)
-                pointerTurn = 0f
-                turning = false
-            },
-            onDragCancel = { pointerTurn = 0f; turning = false },
-            onHorizontalDrag = { change, amount ->
-                change.consume()
-                drag += amount
-                if (!reduced) pointerTurn = (drag / 1.dp.toPx()).coerceIn(-28f, 28f)
-            },
-        )
-    }.clickable(role = Role.Button) { choose(!readReserve) } else Modifier
-    Column(Modifier.clip(InstrumentShapes.small).then(action).testTag("site_dial").semantics(mergeDescendants = true) {
-        contentDescription = "Показания выходов"
-        stateDescription = "Выбран выход ${if (readReserve) "B" else "A"}"
-    }, horizontalAlignment = Alignment.CenterHorizontally) {
+    val angle by animateFloatAsState(
+        (detent + pointerTurn).coerceIn(-41f, 41f),
+        tween(if (turning || reduced) 0 else 175), label = "site dial detent"
+    )
+    val action = if (enabled) {
+        Modifier.onKeyEvent { key ->
+            if (key.type != KeyEventType.KeyDown) {
+                false
+            } else {
+                when (key.key) {
+                    Key.DirectionLeft -> {
+                        choose(false)
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        choose(true)
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }.pointerInput(reduced) {
+            var drag = 0f
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    drag = 0f
+                    turning = true
+                    pointerTurn = 0f
+                },
+                onDragEnd = {
+                    if (abs(drag) > 8.dp.toPx()) choose(drag > 0)
+                    pointerTurn = 0f
+                    turning = false
+                },
+                onDragCancel = {
+                    pointerTurn = 0f
+                    turning = false
+                },
+                onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    drag += amount
+                    if (!reduced) pointerTurn = (drag / 1.dp.toPx()).coerceIn(-28f, 28f)
+                },
+            )
+        }.clickable(role = Role.Button) { choose(!readReserve) }
+    } else {
+        Modifier
+    }
+    Column(
+        Modifier.clip(InstrumentShapes.small).then(action).testTag("site_dial").semantics(mergeDescendants = true) {
+            contentDescription = "Показания выходов"
+            stateDescription = "Выбран выход ${if (readReserve) "B" else "A"}"
+        },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Box(Modifier.size(45.dp), contentAlignment = Alignment.Center) {
             Image(plate, null, Modifier.size(39.dp).graphicsLayer { rotationZ = angle })
         }
@@ -262,19 +421,42 @@ private fun SiteDial(readReserve: Boolean, enabled: Boolean, onSelect: (Boolean)
 }
 
 @Composable
-internal fun SiteReservePicker(exits: List<SiteExit>, current: SiteExit?, onDismiss: () -> Unit, onChoose: (SiteExit?) -> Unit) {
+internal fun SiteReservePicker(
+    exits: List<SiteExit>,
+    current: SiteExit?,
+    changed: Boolean,
+    onDismiss: () -> Unit,
+    onChoose: (SiteExit?) -> Unit
+) {
     var query by remember { mutableStateOf("") }
-    val visible = remember(exits, query) { exits.filter { it.name.contains(query.trim(), true) || it.country?.contains(query.trim(), true) == true } }
+    val visible = remember(exits, query) {
+        val terms = query.trim().split(Regex("\\s+"))
+        exits.filter { exit -> terms.all { term -> exit.name.contains(term, true) || exit.country?.contains(term, true) == true } }
+    }
     InstrumentDialog(onDismissRequest = onDismiss, title = { Text("Резерв для замера") }, text = {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (exits.size > 6) InstrumentSearch(query, { query = it }, "Найти кассету", Modifier.fillMaxWidth())
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
-                item { InstrumentJackRow("Только основной выход", "Один контрольный запрос", "", { onChoose(null) }) }
-                items(visible, key = SiteExit::id) { exit ->
-                    InstrumentJackRow(exit.name, exit.country.orEmpty(), if (exit.id == current?.id) "Выбран" else "",
-                        { onChoose(exit) }, Modifier.testTag("site_reserve_${exit.id}"))
+        if (changed) {
+            Text(
+                "Подключение изменилось. Откройте список заново, чтобы выбрать резерв в текущей сети.",
+                Modifier.verticalScroll(rememberScrollState()).testTag("site_reserve_changed"), color = LightGuide.warning
+            )
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (exits.size > 6) {
+                    InstrumentSearch(
+                        query, { query = it.take(128) }, "Найти кассету", Modifier.fillMaxWidth(),
+                        inputModifier = Modifier.testTag("site_reserve_search")
+                    )
                 }
-                if (visible.isEmpty()) item { Text("Подходящих кассет нет", color = LightGuide.muted) }
+                DialogList(Modifier.fillMaxWidth().heightIn(max = 280.dp).weight(1f, fill = false)) {
+                    item { InstrumentJackRow("Только основной выход", "Один контрольный запрос", "", { onChoose(null) }) }
+                    items(visible, key = SiteExit::id) { exit ->
+                        InstrumentJackRow(
+                            exit.name, exit.country.orEmpty(), if (exit.id == current?.id) "Выбран" else "",
+                            { onChoose(exit) }, Modifier.testTag("site_reserve_${exit.id}")
+                        )
+                    }
+                    if (visible.isEmpty()) item { Text("Подходящих кассет нет", color = LightGuide.muted) }
+                }
             }
         }
     }, confirmButton = { InstrumentCommand(onDismiss) { Text("Закрыть") } })

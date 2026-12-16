@@ -33,6 +33,7 @@ interface SiteCheckSession {
     fun route(address: SiteAddress): SiteRoute
     fun canMeasure(address: SiteAddress, projected: SiteRoute = route(address)): Boolean = projected == SiteRoute.VPN
     fun current(exitId: String): Boolean
+
     /** Stage callbacks can arrive on the HTTP client's worker thread. */
     suspend fun measure(exitId: String, address: SiteAddress, onStage: (SiteProbeStage) -> Unit = {}): SiteReading
 }
@@ -115,9 +116,11 @@ class SiteProbeSession private constructor(
                 paths[candidate.profileId] = Path(login, candidateServer)
                 SiteExit(candidate.profileId, label, candidate.country)
             }
-            val requestContext = PolicySimulationInput(processName = processName, packageName = packageName,
+            val requestContext = PolicySimulationInput(
+                processName = processName, packageName = packageName,
                 network = "tcp", protocol = "tls", destinationPort = 443,
-                connection = context.underlay ?: ConnectionNetworkFacts(), connectionObserved = context.underlay != null)
+                connection = context.underlay ?: ConnectionNetworkFacts(), connectionObserved = context.underlay != null
+            )
             return SiteProbeSession(context, primary, reserves, policy, requestContext, paths, isStillCurrent, takeBudget)
         }
 

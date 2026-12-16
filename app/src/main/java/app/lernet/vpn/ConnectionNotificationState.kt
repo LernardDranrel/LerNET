@@ -4,7 +4,6 @@ import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.RunMode
 import app.lernet.engine.policy.VpnStatus
-import app.lernet.engine.policy.VpnTone
 
 internal data class ConnectionNotificationState(
     val state: ConnectionState,

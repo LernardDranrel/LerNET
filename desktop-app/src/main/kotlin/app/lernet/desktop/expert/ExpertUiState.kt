@@ -1,17 +1,31 @@
 package app.lernet.desktop.expert
 
-import androidx.compose.ui.graphics.ImageBitmap
 import app.lernet.config.policy.ExternalExitRequest
 import app.lernet.config.policy.PolicyTemplateChoice
 import app.lernet.config.policy.PolicyWorkspace
 import app.lernet.config.policy.VerifiedInterfaceBinding
+import app.lernet.desktop.protection.ProtectionState
 import app.lernet.engine.policy.ExitPhase
 import app.lernet.engine.policy.ExpertDirectNetworkFacts
+import app.lernet.engine.policy.ExpertEditorVersion
+import app.lernet.engine.policy.ExpertExitKey
+import app.lernet.engine.policy.ExpertFlowPath
+import app.lernet.engine.policy.ExpertOutputReading
+import app.lernet.engine.policy.ExpertPolicyHistory
+import app.lernet.engine.policy.ExpertPult
+import app.lernet.engine.policy.ExpertReason
 import app.lernet.engine.policy.ExpertTunnelHealth
 import app.lernet.engine.policy.FlowInspection
 import app.lernet.engine.policy.PolicyControlCapabilities
+import app.lernet.engine.policy.PultPhase
+import app.lernet.engine.policy.PultStatus
+import app.lernet.engine.policy.TunIdentity
+import app.lernet.routing.ConnectionNetworkFacts
+import app.lernet.routing.RoutePlatform
 import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.routing.policy.PolicyCanvasPoint
 import app.lernet.routing.policy.PolicyInventory
+import app.lernet.routing.policy.PolicyProgram
 import app.lernet.routing.policy.PolicyScope
 
 /** Presentation snapshots are supplied by the controller; the UI never owns a network engine. */
@@ -43,8 +57,7 @@ data class ExpertUiState(
     val inactiveReasons: Map<String, String> = emptyMap(),
     val exits: List<ExpertExit> = emptyList(),
     val connections: List<ExpertConnection> = emptyList(),
-    val events: List<ExpertEvent> = emptyList(),
-    val applications: List<ExpertApplication> = emptyList(),
+    val events: List<ExpertReason> = emptyList(),
     val protection: ExpertProtection = ExpertProtection(),
     val externalProfiles: List<ExpertExternalProfile> = emptyList(),
     val interfaces: List<ExpertInterface> = emptyList(),
@@ -57,34 +70,67 @@ data class ExpertUiState(
     val connectionHistoryLimit: Int = 500,
     val connectionHistoryTruncated: Boolean = false,
     val connectionDroppedCount: Long = 0,
+    val historyClearing: Boolean = false,
+    val historyChange: Long = 0,
+    val historyClearIssue: String? = null,
     val directNetwork: ExpertDirectNetworkFacts? = null,
     val selectedTemplateId: String = PolicyWorkspace.DEFAULT_TEMPLATE_ID,
     val templateChoices: List<PolicyTemplateChoice> = listOf(
         PolicyTemplateChoice(PolicyWorkspace.DEFAULT_TEMPLATE_ID, PolicyWorkspace.DEFAULT_TEMPLATE_NAME),
     ),
     val appliedTemplateId: String? = null,
+    val outputReading: ExpertOutputReading? = null,
+    val appliedProgram: PolicyProgram? = null,
+    val nativeTunnel: TunIdentity? = null,
+    val policyHistory: ExpertPolicyHistory = ExpertPolicyHistory.Empty,
+    val inventoryRevision: Long = 0,
+    val draftErrors: List<String>? = null,
+    val editReceipt: ExpertEditReceipt? = null,
 ) {
-    val hasDraftChanges: Boolean get() = draft != saved
-    /** The same pult status as on Android: lever word, headline, counter and schema line agree. */
-    val pultStatus: app.lernet.engine.policy.PultStatus
-        get() = app.lernet.engine.policy.ExpertPult.status(
-            when (phase) {
-                ExpertPhase.STOPPED -> app.lernet.engine.policy.PultPhase.STOPPED
-                ExpertPhase.STARTING -> app.lernet.engine.policy.PultPhase.STARTING
-                ExpertPhase.RUNNING -> app.lernet.engine.policy.PultPhase.RUNNING
-                ExpertPhase.APPLYING -> app.lernet.engine.policy.PultPhase.APPLYING
-                ExpertPhase.STOPPING -> app.lernet.engine.policy.PultPhase.STOPPING
-                ExpertPhase.FAILED -> app.lernet.engine.policy.PultPhase.FAILED
-            },
-            tunnelHealth,
+    override fun toString(): String = "ExpertUiState(phase=$phase, ready=$workspaceReady)"
+
+    internal val editorVersion get() =
+        ExpertEditorVersion(
+            saved, draft, applied, nativeTunnel, nativeTunnel ?: connections.firstOrNull()?.identity,
         )
-    val hasUnappliedChanges: Boolean get() = appliedRevision != saved.revision
+    val hasDraftChanges: Boolean get() = draft != saved
+    internal val expertInUse: Boolean get() = desiredEnabled ||
+        nativeTunnel != null ||
+        tunnelIdentity != null ||
+        phase !in setOf(ExpertPhase.STOPPED, ExpertPhase.FAILED)
+    internal val changingSession: Boolean get() = phase == ExpertPhase.STARTING || phase == ExpertPhase.STOPPING || busy
+    internal val waitingForNetwork: Boolean get() = (phase == ExpertPhase.RUNNING || phase == ExpertPhase.APPLYING) &&
+        networkReason != null &&
+        tunnelHealth == ExpertTunnelHealth.PENDING
+
+    /** The same pult status as on Android: lever word, headline, counter and schema line agree. */
+    val pultStatus: PultStatus
+        get() = ExpertPult.status(
+            when (phase) {
+                ExpertPhase.STOPPED -> PultPhase.STOPPED
+                ExpertPhase.STARTING -> PultPhase.STARTING
+                ExpertPhase.RUNNING -> PultPhase.RUNNING
+                ExpertPhase.APPLYING -> PultPhase.APPLYING
+                ExpertPhase.STOPPING -> PultPhase.STOPPING
+                ExpertPhase.FAILED -> PultPhase.FAILED
+            },
+            tunnelHealth, waitingForNetwork,
+        )
+    internal fun controlStatus(reserved: Boolean): PultStatus? =
+        ExpertPult.controlStatus(pultStatus, reserved || nativeTunnel != null || tunnelIdentity != null)
+
+    val hasUnappliedChanges: Boolean get() = appliedRevision != saved.revision ||
+        (applied != null && applied != saved) ||
+        (appliedTemplateId != null && selectedTemplateId != appliedTemplateId)
+    fun edit(policy: NetworkPolicy) = ExpertIntent.EditPolicy(policy, draft, selectedTemplateId)
+
     val inventory: PolicyInventory
         get() = PolicyInventory(
             profiles.map { it.id }.toSet(),
-            folders.associate { folder ->
-                folder.id to profiles.filter { it.folderId == folder.id }.map { it.id }
-            }
+            profiles.groupBy({ it.folderId }, { it.id }).let { members ->
+                folders.associate { folder -> folder.id to (folder.members ?: members[folder.id].orEmpty()) }
+            },
+            profiles.mapNotNull { profile -> profile.requiredPlatform?.let { profile.id to it } }.toMap(),
         )
 }
 
@@ -97,8 +143,19 @@ data class ExpertProfile(
     val protocol: String = "",
     val interfaceBinding: VerifiedInterfaceBinding? = null,
     val subscriptionUrl: String? = null,
-)
-data class ExpertFolder(val id: String, val name: String, val subscriptionUrl: String? = null)
+    val requiredPlatform: RoutePlatform? = null,
+    val suggestedTree: PolicyScope = PolicyScope.Profile(id),
+) {
+    override fun toString(): String = "ExpertProfile(…)"
+}
+data class ExpertFolder(
+    val id: String,
+    val name: String,
+    val subscriptionUrl: String? = null,
+    val members: List<String>? = null,
+) {
+    override fun toString(): String = "ExpertFolder(…)"
+}
 
 data class ExpertExternalProfile(val id: String, val request: ExternalExitRequest, val fingerprint: String = "")
 
@@ -109,13 +166,29 @@ data class ExpertInterface(
     val eligible: Boolean,
     val reason: String? = null,
 )
-data class ExpertApplication(
-    val name: String,
-    val executable: String,
-    val installed: Boolean,
-    val running: Boolean,
-    val icon: ImageBitmap? = null,
-)
+
+/** Imported identifiers can contain separators, even in chains of nested channels. */
+internal fun ExpertExitKey.displayId(): String = buildString {
+    fun part(value: String?) {
+        if (value == null) append("-:") else append(value.length).append(':').append(value)
+    }
+    part(profileId)
+    part(folderId)
+    part(channelId)
+    channelPath.forEach { part(it) }
+}
+
+/** A single profile can be live as a standalone exit, in a folder and through several channels. */
+internal fun ExpertExitKey.description(
+    channels: Map<String, String>,
+    folders: Map<String, String>,
+    selected: Boolean,
+): String = buildList {
+    channelId?.let { add("Канал «${channels[it] ?: it}»") }
+    folderId?.let { add("Папка «${folders[it] ?: it}»") }
+    if (isEmpty()) add("Отдельный конфиг")
+    if (selected) add("выбран ядром")
+}.joinToString(" · ")
 
 data class ExpertExit(
     val id: String,
@@ -134,6 +207,8 @@ data class ExpertExit(
     val lastCheck: String? = null,
     val canWake: Boolean = false,
     val canSleep: Boolean = false,
+    val chosen: Boolean = false,
+    val drainingFlows: Int = 0,
 )
 
 data class ExpertConnection(
@@ -169,15 +244,11 @@ data class ExpertConnection(
     val errorStage: String? = null,
     val closeReason: String? = null,
     val inspection: FlowInspection? = null,
-    val physicalNetwork: app.lernet.routing.ConnectionNetworkFacts? = null,
-)
-
-data class ExpertEvent(
-    val id: String,
-    val time: String,
-    val title: String,
-    val explanation: String,
-    val warning: Boolean = false,
+    val physicalNetwork: ConnectionNetworkFacts? = null,
+    val path: ExpertFlowPath? = null,
+    val countersKnown: Boolean = true,
+    val detailsLimited: Boolean = false,
+    val identity: TunIdentity? = null,
 )
 
 data class ExpertProtection(
@@ -187,13 +258,47 @@ data class ExpertProtection(
     val systemGuardEnforced: Boolean = false,
     val explanation: String =
         "Системная защита от обхода туннеля не подтверждена. Правила внутри работающего туннеля не заменяют защиту при его остановке.",
+    val requested: Boolean = systemGuardEnforced,
+    val observed: ProtectionState? = if (systemGuardEnforced) ProtectionState.ACTIVE else null,
+    val checkedAt: String? = null,
+    val changing: Boolean = false,
+    val checking: Boolean = false,
+    val operation: Long = 0L,
+    val failure: String? = null,
+    val persistentKeys: Set<String>? = null,
+    val preferenceKnown: Boolean = true,
+) {
+    internal val evidence get() = GuardEvidence(requested, observed, systemGuardEnforced, operation, persistentKeys, preferenceKnown)
+    internal val restrictsSimple get() = changing ||
+        !preferenceKnown ||
+        requested ||
+        systemGuardEnforced ||
+        observed == ProtectionState.INCOMPLETE ||
+        observed == ProtectionState.DISABLED
+    internal val canRecover get() = !preferenceKnown || requested || observed != ProtectionState.OFF
+}
+
+internal data class GuardEvidence(
+    val requested: Boolean,
+    val observed: ProtectionState?,
+    val enforced: Boolean,
+    val operation: Long,
+    val persistentKeys: Set<String>?,
+    val preferenceKnown: Boolean,
 )
 
+data class ExpertEditReceipt(val requestId: String, val failure: String?)
+
 sealed interface ExpertIntent {
-    data class EditPolicy(val policy: NetworkPolicy) : ExpertIntent
+    data class EditPolicy(
+        val policy: NetworkPolicy,
+        val base: NetworkPolicy,
+        val templateId: String,
+        val requestId: String? = null,
+    ) : ExpertIntent
     data class UpdateLayout(
         val scope: PolicyScope,
-        val points: Map<String, app.lernet.routing.policy.PolicyCanvasPoint> = emptyMap(),
+        val points: Map<String, PolicyCanvasPoint> = emptyMap(),
         val clear: Boolean = false,
     ) : ExpertIntent
     data class SelectScope(val scope: PolicyScope) : ExpertIntent
@@ -208,7 +313,7 @@ sealed interface ExpertIntent {
     data object OpenNetworkObservation : ExpertIntent
     data object Import : ExpertIntent
     data object Export : ExpertIntent
-    data object ChooseExecutable : ExpertIntent
+    data object InspectSystemGuard : ExpertIntent
     data object EnableSystemGuard : ExpertIntent
     data object DisableSystemGuard : ExpertIntent
     data object RecoverSystemGuard : ExpertIntent

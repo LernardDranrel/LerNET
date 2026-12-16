@@ -3,6 +3,6 @@
     <style name="Theme.LerNet" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@color/lernet_black</item>
         <item name="android:navigationBarColor">@color/lernet_black</item>
-        <item name="android:windowBackground">@color/lernet_black</item>
+        <item name="android:windowBackground">@color/lernet_desk</item>
     </style>
 </resources>

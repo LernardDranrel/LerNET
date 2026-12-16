@@ -30,8 +30,10 @@ abstract class LerNetDatabase : RoomDatabase() {
     abstract fun groupMemberDao(): GroupMemberDao
 
     companion object {
-        fun create(context: Context): LerNetDatabase =
-            Room.databaseBuilder(context, LerNetDatabase::class.java, "lernet.db")
+        const val FILE_NAME = "lernet.db"
+
+        fun create(context: Context, name: String = FILE_NAME): LerNetDatabase =
+            Room.databaseBuilder(context, LerNetDatabase::class.java, name)
                 .addMigrations(
                     MIGRATION_2_3,
                     MIGRATION_3_4,
@@ -46,7 +48,7 @@ abstract class LerNetDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                 )
-                .fallbackToDestructiveMigration(dropAllTables = true)
+                .openHelperFactory(LibraryOpenHelper)
                 .build()
 
         val MIGRATION_2_3 = object : Migration(2, 3) {

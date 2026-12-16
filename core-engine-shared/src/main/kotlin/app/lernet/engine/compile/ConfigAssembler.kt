@@ -4,16 +4,18 @@ import app.lernet.config.model.DnsPolicy
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.config.policy.ExternalExitProfiles
+import app.lernet.engine.RunMode
 import app.lernet.engine.boost.BoostPause
 import app.lernet.engine.boost.BoostPlan
 import app.lernet.engine.boost.BoostRequest
-import app.lernet.engine.RunMode
+import app.lernet.engine.policy.HandshakeKey
 import app.lernet.routing.CompiledRoute
 import app.lernet.routing.GeoRuleSets
 import app.lernet.routing.RouteAction
 import app.lernet.routing.RouteCompiler
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.RoutePlatformRules
+import app.lernet.routing.policy.VpnEntryRules
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -25,6 +27,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+
+/** Computed before service rules and the final reject are lowered into sing-box JSON. */
+data class AssemblyRoute(val mode: RunMode, val conditionalRules: Int, val otherwise: RouteAction)
 
 data class AssembledConfig(
     val json: String,
@@ -42,7 +47,10 @@ data class AssembledConfig(
     val boostNote: String? = null,
     val boostPause: BoostPause? = null,
     val guardedSiteJson: String? = null,
+    val userRoute: AssemblyRoute? = null,
 ) {
+    override fun toString(): String = "AssembledConfig(valid=$isValid, errors=${errors.size})"
+
     val isValid: Boolean get() = errors.isEmpty()
 
     /** What LerNET changed in the user's config, for the screen (see [ConfigNotes]). */
@@ -57,8 +65,11 @@ data class AssembledConfig(
 
     inline fun checkOptionalSite(accept: (String) -> Boolean): AssembledConfig {
         val candidate = guardedSiteJson ?: return this
-        return if (isValid && accept(candidate)) copy(json = candidate, guardedSiteJson = null)
-        else copy(guardedSiteJson = null)
+        return if (isValid && accept(candidate)) {
+            copy(json = candidate, guardedSiteJson = null)
+        } else {
+            copy(guardedSiteJson = null)
+        }
     }
 
     inline fun checkOptionalRoutes(
@@ -67,7 +78,16 @@ data class AssembledConfig(
         ordinary: () -> AssembledConfig,
     ): AssembledConfig {
         if (!isValid) return this
-        if (boost == null) return checkOptionalSite(accept)
+        if (boost == null) {
+            val preferred = checkOptionalSite(accept)
+            if (standbyTags.isEmpty() || preferred.json != json || accept(json)) return preferred
+            // A malformed optional backup must not cost a valid primary at cold start.
+            val basic = ordinary().checkOptionalSite(accept)
+            return basic.copy(
+                boostNote = boostNote, boostPause = boostPause,
+                notes = basic.notes + "Ядро не приняло дополнительные выходы. Проверка резервов в этом сеансе ограничена.",
+            )
+        }
         val prepared = prepareBoost()
         val preferred = if (prepared) checkOptionalSite(accept) else this
         return preferred.checkOptionalBoost({ prepared && (preferred.json != json || accept(it)) }) {
@@ -82,9 +102,11 @@ object ConfigAssembler {
     const val TUN_ADDRESS = "172.19.0.1/30"
     const val WINDOWS_TUN_INTERFACE = "LerNET"
     const val TUN_STACK = "gvisor"
+
     /** Internal listener for LerNET's own requests (updates, subscriptions, checks). Never without a password. */
     const val APP_PROXY_PORT = 2081
     internal const val STANDARD_ACTION_COUNT = 3
+
     // Keep an unusually expensive diagnostic graph out of ordinary VPN startup.
     private const val SITE_GUARD_LIMIT = 512 * 1024
     const val ANDROID_PROBE_URL = "https://cp.cloudflare.com/generate_204"
@@ -95,9 +117,56 @@ object ConfigAssembler {
     const val MAX_STANDBY = 4
 
     /** Plain proxy outbounds only: nothing that brings its own interface, chain or endpoint. */
-    private val STANDBY_TYPES = setOf("vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls")
+    private val STANDBY_TYPES = setOf(
+        "vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls",
+        "socks", "http", "ssh", "hysteria", "naive"
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** A single outbound and its resolvers. No listener, TUN, OS routes or user traffic. */
+    class Diagnostic internal constructor(val json: String, val tag: String)
+
+    fun diagnostic(
+        outbound: NormalizedOutbound,
+        dnsJson: String? = null,
+        dnsPolicy: DnsPolicy = DnsPolicy.DEFAULT,
+        defaults: EngineDefaults = EngineDefaults(),
+    ): Diagnostic {
+        val source = json.parseToJsonElement(outbound.singBoxJson).jsonObject
+        val type = source["type"]?.jsonPrimitive?.content
+        require(type in STANDBY_TYPES && ExternalExitProfiles.INTERFACE_FIELD !in source && "detour" !in source) {
+            "Этот выход нельзя проверить отдельно"
+        }
+        val tag = outbound.tag
+        require(tag.isNotBlank() && tag != "direct")
+        val stamped = stamp(source, tag, defaults)
+        val dns = DnsBlock.prepare(dnsJson, tag, dnsPolicy, defaults.directDnsServer).dns
+        val root = buildJsonObject {
+            putJsonObject("log") { put("level", "error") }
+            put("dns", dns)
+            put("outbounds", outboundArray(stamped, emptyList()))
+            put("route", routeBlock(emptyList(), tag, dns, emptyList()))
+        }
+        require(DnsDependency.dangling(root).isEmpty()) { "Не удалось собрать DNS для проверки" }
+        return Diagnostic(root.toString(), tag)
+    }
+
+    /** Also works after restoring a saved launch. A reused id cannot point at a different server. */
+    fun installedStandby(compiled: String, outbound: NormalizedOutbound, defaults: EngineDefaults): String? =
+        runCatching {
+            val source = json.parseToJsonElement(outbound.singBoxJson).jsonObject
+            val entries = json.parseToJsonElement(compiled).jsonObject["outbounds"] as? JsonArray
+            entries?.drop(1)?.firstNotNullOfOrNull { entry ->
+                val tag = entry.jsonObject["tag"]?.jsonPrimitive?.content ?: return@firstNotNullOfOrNull null
+                tag.takeIf { standbyTag.matches(it) && entry == stamp(source, it, defaults) }
+            }
+        }.getOrNull()
+
+    private fun stamp(source: JsonObject, tag: String, defaults: EngineDefaults): JsonObject {
+        val stamped = TlsHandshake.apply(JsonObject(source + ("tag" to JsonPrimitive(tag))), defaults)
+        return XhttpMode.normalize(stamped, defaults.xmuxChannels).outbound
+    }
 
     fun assemble(
         outbound: NormalizedOutbound,
@@ -135,10 +204,13 @@ object ConfigAssembler {
                 return AssembledConfig("", outbound.tag, listOf("outbound: повреждённый JSON узла"))
             }
         if (ExternalExitProfiles.INTERFACE_FIELD in outboundObj) {
-            return AssembledConfig("", outbound.tag, listOf(
-                "Подтверждённый интерфейс Windows используется только в Эксперте. " +
-                    "Выберите его целью правила в «Эксперте»; обычный VPN этот выход не запускает.",
-            ))
+            return AssembledConfig(
+                "", outbound.tag,
+                listOf(
+                    "Подтверждённый интерфейс Windows используется только в Эксперте. " +
+                        "Выберите его целью правила в «Эксперте»; обычный VPN этот выход не запускает.",
+                )
+            )
         }
         val routingPlatform = if (platform == EnginePlatform.WINDOWS) RoutePlatform.WINDOWS else RoutePlatform.ANDROID
         // Also protect callers that supplied a route compiled without a platform.
@@ -161,12 +233,13 @@ object ConfigAssembler {
         val standbyOutbounds = standbyEntries(standby, outbound, defaults)
         val boostConfig = BoostConfig.build(boost, outbound, defaults)
         val proxyAccess = if (mode == RunMode.PROXY) userProxy ?: LocalProxyAccess.random(LocalProxyAccess.USER_PORT) else null
-        val inbound = inboundFor(mode, defaults, platform, proxyAccess)
+        val entry = VpnEntryRules(routingPlatform, defaults.bypassApps)
+        val inbound = inboundFor(mode, defaults, platform, proxyAccess, entry)
         val preparedDns = DnsBlock.prepare(dnsJson, outbound.tag, dnsPolicy, defaults.directDnsServer)
         val userRules = RouteCompiler.toSingBoxRules(activeRoute, outbound.tag, pipeTags)
         val networkAware = userRules.any(ConnectionNetworkDns::usesUplink)
         val dns = if (networkAware) ConnectionNetworkDns.apply(preparedDns.dns, userRules, activeRoute.finalAction) else preparedDns.dns
-        val system = platformRules(mode, networkAware) + bypassRules(mode, platform, defaults)
+        val system = platformRules(mode, networkAware, entry)
         val prefix = listOfNotNull(appProxy?.let { SiteProbeAccounts.route(outbound.tag) }) + system
         val userRoutes = boostConfig.route(userRules, outbound.tag, activeRoute.finalAction) + finalReject(activeRoute)
         val finalTag = when (activeRoute.finalAction) {
@@ -182,29 +255,38 @@ object ConfigAssembler {
                 put("timestamp", true)
             }
             put("dns", dns)
-            put("inbounds", buildJsonArray {
-                add(inbound)
-                if (appProxy != null) add(localListener(LocalListeners.APP_PROXY_TAG, appProxy))
-            })
+            put(
+                "inbounds",
+                buildJsonArray {
+                    add(inbound)
+                    if (appProxy != null) add(localListener(LocalListeners.APP_PROXY_TAG, appProxy))
+                }
+            )
             put("outbounds", outbounds)
             put("route", routeBlock(prefix + userRoutes, finalTag, dns, ruleSets.entries + boostConfig.ruleSets))
         }
-        val siteConfig = appProxy?.takeIf { app.lernet.engine.policy.HandshakeKey.fromOutbound(tagged) != null }?.let { access ->
+        val siteConfig = appProxy?.takeIf { HandshakeKey.fromOutbound(tagged) != null }?.let { access ->
             val platformConditions = system.drop(STANDARD_ACTION_COUNT)
             val guard = SiteProbeGate.rejectRule(platformConditions + userRules, activeRoute.finalAction == RouteAction.PROXY)
             if (guard != null && guard.toString().length > SITE_GUARD_LIMIT) return@let null
             val accounts = SiteProbeAccounts.create(access, outbound.tag, boostConfig.plan, outbounds)
             val augmented = listOf(SiteProbeAccounts.route(outbound.tag, access.username)) + system.take(STANDARD_ACTION_COUNT) +
                 accounts.routes(guard) + platformConditions + userRoutes
-            JsonObject(root + mapOf(
-                "inbounds" to JsonArray(listOf(inbound, localListener(LocalListeners.APP_PROXY_TAG, access, accounts.users))),
-                "outbounds" to JsonArray(outbounds + accounts.outbounds),
-                "route" to routeBlock(augmented, finalTag, dns, ruleSets.entries + boostConfig.ruleSets),
-            )).toString()
+            JsonObject(
+                root + mapOf(
+                    "inbounds" to JsonArray(listOf(inbound, localListener(LocalListeners.APP_PROXY_TAG, access, accounts.users))),
+                    "outbounds" to JsonArray(outbounds + accounts.outbounds),
+                    "route" to routeBlock(augmented, finalTag, dns, ruleSets.entries + boostConfig.ruleSets),
+                )
+            ).toString()
         }
         val notes = buildList {
             val inactiveCount = (compiledRoute.inactiveNodeIds + unsupported.map { it.nodeId }).size
-            if (inactiveCount > 0) add("На этом устройстве неактивны ветки другой платформы: $inactiveCount. Они сохранены для редактирования и экспорта.")
+            if (inactiveCount > 0) {
+                add(
+                    "На этом устройстве неактивны ветки другой платформы: $inactiveCount. Они сохранены для редактирования и экспорта."
+                )
+            }
             xhttp.note?.let(::add)
             clones.mapNotNull { it.note }.forEach(::add)
             addAll(preparedDns.notes)
@@ -228,19 +310,50 @@ object ConfigAssembler {
                 boostConfig.note?.let { BoostPause(request.folderId, it) }
             },
             guardedSiteJson = siteConfig,
+            userRoute = AssemblyRoute(mode, activeRoute.rules.size, activeRoute.finalAction),
         )
     }
 
+    private val standbyTag = Regex("""$STANDBY_TAG_PREFIX[1-9][0-9]*""")
+
+    private fun standbyIndexes(outbounds: JsonArray): Set<Int> =
+        outbounds.indices.filterTo(hashSetOf()) { index ->
+            // The first outbound is the active cassette. It may have a user-supplied tag.
+            index > 0 &&
+                ((outbounds[index] as? JsonObject)?.get("tag") as? JsonPrimitive)
+                    ?.content?.let(standbyTag::matches) == true
+        }
+
     /** True when [json] carries folder backups for checks ([STANDBY_TAG_PREFIX]). */
-    fun hasStandby(json: String): Boolean = json.contains("\"$STANDBY_TAG_PREFIX")
+    fun hasStandby(json: String): Boolean = json.contains("\"$STANDBY_TAG_PREFIX") &&
+        runCatching {
+            val entries = this.json.parseToJsonElement(json).jsonObject["outbounds"] as? JsonArray
+            entries != null && standbyIndexes(entries).isNotEmpty()
+        }.getOrDefault(false)
 
     /** [json] without the standby outbounds; nothing routes to them, so nothing else changes. */
     fun withoutStandby(json: String): String {
-        if (!hasStandby(json)) return json
+        if (!json.contains("\"$STANDBY_TAG_PREFIX")) return json
         val root = runCatching { this.json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return json
         val outbounds = root["outbounds"] as? JsonArray ?: return json
-        val kept = outbounds.filterNot { (it as? JsonObject)?.get("tag")?.jsonPrimitive?.content?.startsWith(STANDBY_TAG_PREFIX) == true }
+        val standby = standbyIndexes(outbounds)
+        if (standby.isEmpty()) return json
+        val kept = outbounds.filterIndexed { index, _ -> index !in standby }
         return JsonObject(root.toMutableMap().apply { put("outbounds", JsonArray(kept)) }).toString()
+    }
+
+    fun canStandBy(outbound: NormalizedOutbound): Boolean = standbyOptions(outbound) != null
+
+    private fun standbyOptions(candidate: NormalizedOutbound): JsonObject? {
+        if (candidate.type.lowercase() !in STANDBY_TYPES) return null
+        val options = runCatching { json.parseToJsonElement(candidate.singBoxJson).jsonObject }.getOrNull() ?: return null
+        if (ExternalExitProfiles.INTERFACE_FIELD in options ||
+            "detour" in options ||
+            (options["type"] as? JsonPrimitive)?.content !in STANDBY_TYPES
+        ) {
+            return null
+        }
+        return options
     }
 
     private fun standbyEntries(
@@ -248,19 +361,19 @@ object ConfigAssembler {
         active: NormalizedOutbound,
         defaults: EngineDefaults,
     ): List<Pair<String, JsonObject>> = standby
-        .filter { it.id != active.id && it.type.lowercase() in STANDBY_TYPES }
-        .distinctBy { it.id }
+        .asSequence()
+        .filter { it.id != active.id }
+        .mapNotNull { candidate -> standbyOptions(candidate)?.let { candidate.id to it } }
+        .distinctBy { it.first }
         .take(MAX_STANDBY)
-        .mapNotNull { candidate ->
-            val obj = runCatching { json.parseToJsonElement(candidate.singBoxJson).jsonObject }.getOrNull() ?: return@mapNotNull null
-            if (ExternalExitProfiles.INTERFACE_FIELD in obj || obj["detour"] != null) return@mapNotNull null
-            candidate.id to obj
-        }
         .mapIndexed { index, (id, obj) ->
-            val tag = "$STANDBY_TAG_PREFIX${index + 1}"
-            val stamped = TlsHandshake.apply(JsonObject(obj.toMutableMap().apply { put("tag", JsonPrimitive(tag)) }), defaults)
-            id to XhttpMode.normalize(stamped, defaults.xmuxChannels).outbound
-        }
+            val tag = if (active.tag == "$STANDBY_TAG_PREFIX${index + 1}") {
+                "$STANDBY_TAG_PREFIX${MAX_STANDBY + 1}"
+            } else {
+                "$STANDBY_TAG_PREFIX${index + 1}"
+            }
+            id to stamp(obj, tag, defaults)
+        }.toList()
 
     private fun ruleSetEntries(route: CompiledRoute, directory: String): RuleSetAttach {
         val tags = GeoRuleSets.tags(route.rules.flatMap { it.match.geoip })
@@ -296,7 +409,7 @@ object ConfigAssembler {
             )
         }
 
-    private fun platformRules(mode: RunMode, networkAware: Boolean): List<JsonObject> =
+    private fun platformRules(mode: RunMode, networkAware: Boolean, entry: VpnEntryRules): List<JsonObject> =
         buildList {
             // Canonical: sniff without inbound so TCP rematches after timeout.
             // Hijack port 53 then protocol=dns (sing-box#3878). Never mixed.
@@ -306,42 +419,8 @@ object ConfigAssembler {
                     put("timeout", SNIFF_TIMEOUT)
                 },
             )
-            add(
-                buildJsonObject {
-                    put("port", 53)
-                    put("action", "hijack-dns")
-                },
-            )
-            add(
-                buildJsonObject {
-                    put("protocol", "dns")
-                    put("action", "hijack-dns")
-                },
-            )
-            // A private address on an unfamiliar uplink can belong to a different LAN.
-            if (mode == RunMode.FULL_VPN && !networkAware) {
-                add(
-                    buildJsonObject {
-                        put("ip_is_private", true)
-                        put("outbound", "direct")
-                    },
-                )
-            }
+            entry.ordered(fullVpn = mode == RunMode.FULL_VPN, networkAware = networkAware).mapTo(this) { it.toNative() }
         }
-
-    /** Windows, VPN mode: programs chosen in «Программы через VPN» go direct before any user rule. */
-    private fun bypassRules(mode: RunMode, platform: EnginePlatform, defaults: EngineDefaults): List<JsonObject> {
-        val bypass = bypassList(defaults)
-        if (mode != RunMode.FULL_VPN || platform != EnginePlatform.WINDOWS || bypass.isEmpty()) return emptyList()
-        return listOf(buildJsonObject {
-            put("process_name", buildJsonArray { bypass.forEach { add(JsonPrimitive(it)) } })
-            put("outbound", "direct")
-        })
-    }
-
-    private fun bypassList(defaults: EngineDefaults): List<String> =
-        defaults.bypassApps.map { it.trim() }.filter { it.isNotEmpty() && it.length <= 255 && it.none(Char::isISOControl) }
-            .distinct().sorted()
 
     private fun finalReject(compiledRoute: CompiledRoute): List<JsonObject> =
         if (compiledRoute.finalAction == RouteAction.BLOCK) {
@@ -370,6 +449,7 @@ object ConfigAssembler {
         defaults: EngineDefaults,
         platform: EnginePlatform,
         proxyAccess: LocalProxyAccess?,
+        entry: VpnEntryRules,
     ): JsonObject =
         when (mode) {
             RunMode.FULL_VPN -> buildJsonObject {
@@ -394,7 +474,7 @@ object ConfigAssembler {
                 // Windows: without it DNS can leave through the physical adapter. Android has no use for it.
                 put("strict_route", platform == EnginePlatform.WINDOWS && defaults.strictRoute)
                 // Audit R3: Android takes these apps out of the VPN itself (TunEstablisher → addDisallowedApplication).
-                val bypass = bypassList(defaults)
+                val bypass = entry.applications
                 if (platform == EnginePlatform.ANDROID && bypass.isNotEmpty()) {
                     put("exclude_package", buildJsonArray { bypass.forEach { add(JsonPrimitive(it)) } })
                 }
@@ -412,14 +492,19 @@ object ConfigAssembler {
         put("tag", tag)
         put("listen", LocalProxyAccess.HOST)
         put("listen_port", access.port)
-        put("users", buildJsonArray {
-            (listOf(access) + additionalUsers).forEach { user ->
-                add(buildJsonObject {
-                    put("username", user.username)
-                    put("password", user.password)
-                })
+        put(
+            "users",
+            buildJsonArray {
+                (listOf(access) + additionalUsers).forEach { user ->
+                    add(
+                        buildJsonObject {
+                            put("username", user.username)
+                            put("password", user.password)
+                        }
+                    )
+                }
             }
-        })
+        )
     }
 
     private data class RuleSetAttach(val entries: List<JsonObject>, val error: String?)

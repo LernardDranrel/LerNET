@@ -15,8 +15,12 @@ import app.lernet.engine.ConnectionState
  */
 internal object NotificationHint {
     fun shouldAsk(context: Context, alreadyAsked: Boolean, sdk: Int = Build.VERSION.SDK_INT): Boolean =
-        sdk >= Build.VERSION_CODES.TIRAMISU && !alreadyAsked &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            sdk >= Build.VERSION_CODES.TIRAMISU &&
+            !alreadyAsked &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
 
     fun enabled(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled()
 

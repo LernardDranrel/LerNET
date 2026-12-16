@@ -50,4 +50,24 @@ class PolicyCanvasEditingTest {
         val invalid = mapOf(fallback.id to PolicyCanvasPoint(Float.NaN, 2f))
         assertEquals(current, PolicyCanvasEditing.update(current, PolicyScope.Device, invalid))
     }
+
+    @Test fun firstGestureCreatesOnlyTheSelectedKnownBoardAndOnlyForAValidPoint() {
+        val original = NetworkPolicy()
+        val known = PolicyInventory(setOf("p"), mapOf("box" to listOf("p")))
+        val root = mapOf(PolicyCanvasKeys.ROOT to PolicyCanvasPoint(12f, -9f))
+        for (scope in listOf(PolicyScope.Profile("p"), PolicyScope.Folder("box"))) {
+            assertEquals(original, PolicyCanvasEditing.update(original, scope, root))
+            assertEquals(original, PolicyCanvasEditing.update(original, scope, root, clear = true, inventory = known))
+            val invalid = mapOf(PolicyCanvasKeys.ROOT to PolicyCanvasPoint(0f, Float.POSITIVE_INFINITY))
+            assertEquals(original, PolicyCanvasEditing.update(original, scope, invalid, inventory = known))
+            val updated = PolicyCanvasEditing.update(original, scope, root, inventory = known)
+            assertEquals(scope, updated.trees.single().scope)
+            assertEquals(root, updated.trees.single().positions)
+            assertTrue(updated.trees.single().nodes.isEmpty())
+            assertEquals(original.device, updated.device)
+        }
+        for (missing in listOf(PolicyScope.Profile("box"), PolicyScope.Folder("p"))) {
+            assertEquals(original, PolicyCanvasEditing.update(original, missing, root, inventory = known))
+        }
+    }
 }

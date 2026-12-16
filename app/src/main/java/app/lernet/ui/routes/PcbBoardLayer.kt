@@ -19,8 +19,9 @@ import androidx.compose.ui.unit.dp
 import app.lernet.routing.BoardPart
 import app.lernet.routing.RouteBoardLane
 import app.lernet.routing.RouteBoardLayout
-import app.lernet.ui.controls.PcbCamera
+import app.lernet.ui.controls.PcbAddress
 import app.lernet.ui.controls.PcbBranchKey
+import app.lernet.ui.controls.PcbCamera
 import app.lernet.ui.controls.RoutePcbBranchHeader
 import app.lernet.ui.controls.branchFrame
 import app.lernet.ui.controls.constrainPcbCamera
@@ -29,10 +30,13 @@ import app.lernet.ui.controls.drawPcbLanes
 import app.lernet.ui.controls.drawPcbPulse
 import app.lernet.ui.controls.drawRoutePcb
 import app.lernet.ui.controls.fitPcbCamera
+import app.lernet.ui.controls.openingPcbCamera
 import app.lernet.ui.controls.pcbBoardTrack
-import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
+import app.lernet.ui.controls.pcbRect
+import app.lernet.ui.controls.readablePcbCamera
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.CanvasNodeState
+import io.github.xingray.compose.infinitecanvas.InfiniteCanvasState
 
 internal data class PcbBoardEdge(val from: String, val to: String, val editable: SchemaEdge? = null)
 
@@ -43,31 +47,47 @@ internal fun pcbBounds(cards: Collection<Rect>, plate: BoardPart? = null): Rect 
         .inflate(if (plate == null) 31f else 24f)
     if (plate == null) return bounds
     val shape = plate.worldRect()
-    return Rect(minOf(shape.left, bounds.left), minOf(shape.top, bounds.top), maxOf(shape.right, bounds.right), maxOf(shape.bottom, bounds.bottom))
+    return Rect(
+        minOf(shape.left, bounds.left),
+        minOf(shape.top, bounds.top),
+        maxOf(shape.right, bounds.right),
+        maxOf(shape.bottom, bounds.bottom)
+    )
 }
 
 internal fun Rect.project(scale: Float, offset: Offset = Offset.Zero): Rect = Rect(topLeft * scale + offset, bottomRight * scale + offset)
 
 @Composable
 internal fun rememberBoardCopper(
-    cards: Map<String, Rect>, edges: List<PcbBoardEdge>, input: String, sockets: Set<String>,
-    layout: RouteBoardLayout, lanes: Map<String, RouteBoardLane>,
+    cards: Map<String, Rect>,
+    edges: List<PcbBoardEdge>,
+    input: String,
+    sockets: Set<String>,
+    layout: RouteBoardLayout,
+    lanes: Map<String, RouteBoardLane>,
 ): Map<PcbBoardEdge, List<Offset>> = remember(cards, edges, input, sockets, layout, lanes) {
     val walls = cards.values.toList()
     edges.mapNotNull { edge ->
         val from = cards[edge.from] ?: return@mapNotNull null
         val to = cards[edge.to] ?: return@mapNotNull null
-        edge to pcbBoardTrack(layout, from, to, lanes[edge.from], lanes[edge.to],
-            edge.from == input, edge.to in sockets, walls)
+        edge to pcbBoardTrack(
+            layout, from, to, lanes[edge.from], lanes[edge.to],
+            edge.from == input, edge.to in sockets, walls
+        )
     }.toMap()
 }
 
 @Composable
 internal fun PcbBoardLayer(
-    canvas: InfiniteCanvasState, density: Float, bounds: Rect,
-    layout: RouteBoardLayout, activeLane: String?,
-    copper: Map<PcbBoardEdge, List<Offset>>, lit: Set<PcbBoardEdge>,
-    playback: List<PcbBoardEdge> = emptyList(), progress: () -> Float = { 1f },
+    canvas: InfiniteCanvasState,
+    density: Float,
+    bounds: Rect,
+    layout: RouteBoardLayout,
+    activeLane: String?,
+    copper: Map<PcbBoardEdge, List<Offset>>,
+    lit: Set<PcbBoardEdge>,
+    playback: List<PcbBoardEdge> = emptyList(),
+    progress: () -> Float = { 1f },
 ) {
     Canvas(Modifier.fillMaxSize()) {
         val factor = canvas.viewport.scale * density
@@ -97,17 +117,34 @@ internal class AndroidPcbNavigation(
     private val setActive: (String?) -> Unit,
     private val onBranch: (String) -> Unit,
 ) {
-    fun show(id: String?, whole: Boolean = false) {
-        val lane = layout.lanes.firstOrNull { it.rootId == id }
-        setActive(lane?.rootId)
-        val pose = fitPcbCamera(bounds, lane?.let(layout::branchFrame), viewport, density, whole)
+    private fun set(pose: PcbCamera) {
         canvas.viewport.scale = pose.scale
         canvas.viewport.offset = pose.offset
     }
 
+    fun open(selected: String?) {
+        val lane = selected?.let(layout::laneFor) ?: layout.lanes.firstOrNull()
+        val part = selected?.let(layout.rules::get) ?: lane?.rootId?.let(layout.rules::get)
+        setActive(lane?.rootId)
+        set(openingPcbCamera(bounds, lane?.let(layout::branchFrame), part?.pcbRect(), viewport, density))
+    }
+
+    fun locate(address: PcbAddress) {
+        setActive(address.rule?.let(layout::laneFor)?.rootId)
+        set(readablePcbCamera(bounds, address.bounds, viewport, density, address.focus))
+    }
+
+    fun show(id: String?, whole: Boolean = false) {
+        val lane = layout.lanes.firstOrNull { it.rootId == id }
+        setActive(lane?.rootId)
+        set(fitPcbCamera(bounds, lane?.let(layout::branchFrame), viewport, density, whole))
+    }
+
     fun constrain() {
-        canvas.viewport.offset = constrainPcbCamera(PcbCamera(canvas.viewport.scale, canvas.viewport.offset),
-            bounds, viewport, density).offset
+        canvas.viewport.offset = constrainPcbCamera(
+            PcbCamera(canvas.viewport.scale, canvas.viewport.offset),
+            bounds, viewport, density, clearControls = true
+        ).offset
     }
 
     fun pick(id: String, whole: Boolean = false) {
@@ -130,13 +167,14 @@ internal fun rememberAndroidPcbNavigation(
 ): AndroidPcbNavigation {
     var active by rememberSaveable(owner, initialRule) { mutableStateOf<String?>(null) }
     var framed by rememberSaveable(owner, initialRule) { mutableStateOf(false) }
-    val navigation = AndroidPcbNavigation(active, layout, bounds, Size(viewport.width.toFloat(), viewport.height.toFloat()),
-        density, canvas, { active = it }, onBranch)
+    val navigation = AndroidPcbNavigation(
+        active, layout, bounds, Size(viewport.width.toFloat(), viewport.height.toFloat()),
+        density, canvas, { active = it }, onBranch
+    )
     LaunchedEffect(ready, viewport, layout, initialRule, active, framed) {
         if (!ready || viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
         if (!framed) {
-            val initial = initialRule?.let(layout::laneFor)?.rootId ?: layout.lanes.firstOrNull()?.rootId
-            navigation.show(initial, whole = initial != null && viewport.height >= 380 * density)
+            navigation.open(initialRule)
             framed = true
         } else {
             if (active != null && layout.lanes.none { it.rootId == active }) active = null
@@ -148,11 +186,24 @@ internal fun rememberAndroidPcbNavigation(
 
 @Composable
 internal fun pcbLaneHeaders(
-    layout: RouteBoardLayout, keys: List<PcbBranchKey>, navigation: AndroidPcbNavigation, density: Float,
+    layout: RouteBoardLayout,
+    keys: List<PcbBranchKey>,
+    navigation: AndroidPcbNavigation,
+    density: Float,
+    occupied: Set<String>,
 ): Pair<List<CanvasNode>, Map<String, Rect>> {
-    val bounds = remember(layout, density) {
+    // IDs in imported trees can contain any of our display prefixes.
+    val headerIds = remember(layout, occupied) {
+        val reserved = occupied.toMutableSet()
         layout.lanes.associate { lane ->
-            "lane:" + lane.rootId to Rect(
+            var id = "lane:" + lane.rootId
+            while (!reserved.add(id)) id += ":"
+            lane.rootId to id
+        }
+    }
+    val bounds = remember(layout, density, headerIds) {
+        layout.lanes.associate { lane ->
+            headerIds.getValue(lane.rootId) to Rect(
                 Offset(lane.plate.x + 14f, lane.plate.y + 4f),
                 Size(lane.plate.width - 22f, 33f),
             )
@@ -162,7 +213,7 @@ internal fun pcbLaneHeaders(
         bounds.mapValues { (_, box) -> CanvasNodeState(box.left * density, box.top * density, fixed = true) }
     }
     return keys.map { key ->
-        val id = "lane:" + key.id
+        val id = headerIds.getValue(key.id)
         val box = bounds.getValue(id)
         CanvasNode(id, state = states.getValue(id), content = {
             RoutePcbBranchHeader(key, { navigation.pick(key.id, whole = true) }, Modifier.size(box.width.dp, box.height.dp))

@@ -9,6 +9,7 @@ import app.lernet.engine.boost.BoostMember
 import app.lernet.engine.boost.BoostNetwork
 import app.lernet.engine.boost.BoostRequest
 import app.lernet.engine.compile.ConfigAssembler
+import app.lernet.engine.compile.EnginePlatform
 import app.lernet.engine.compile.LocalListeners
 import app.lernet.engine.compile.SiteProbeAccounts
 import app.lernet.routing.CompiledRoute
@@ -20,6 +21,7 @@ import app.lernet.routing.RouteAction
 import app.lernet.routing.RuleMatch
 import app.lernet.routing.Specificity
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -33,9 +35,19 @@ class SiteProbeSessionTest {
     private val profile = SiteExit("main", "Основная")
     private val socket = LocalProxyAccess(18080, "ordinary-user", "ordinary-pass")
     private val context = SiteContext(1, BoostNetwork("wifi", "Тестовая сеть"), 1)
-    private val boost = BoostRequest("folder", FolderBoost(true, services = listOf(checkNotNull(
-        BoostService.draft("video", "Видео", "video.example", "")))), emptyMap(), "main",
-        listOf(BoostMember("main", main), BoostMember("spare", spare)))
+    private val boost = BoostRequest(
+        "folder",
+        FolderBoost(
+            true,
+            services = listOf(
+                checkNotNull(
+                    BoostService.draft("video", "Видео", "video.example", "")
+                )
+            )
+        ),
+        emptyMap(), "main",
+        listOf(BoostMember("main", main), BoostMember("spare", spare))
+    )
 
     @Test fun dedicatedReserveUsesSamePortButItsOwnCredentials() {
         val config = assembled(emptyList())
@@ -51,7 +63,10 @@ class SiteProbeSessionTest {
         assertEquals(socket, LocalListeners.appProxy(config.json))
         assertNotEquals(socket, credentials.getValue(mainTag))
         assertTrue(SiteProbeAccounts.fromInstalled(config.json, emptySet()).isEmpty())
-        assertEquals(setOf(mainTag), SiteProbeAccounts.fromInstalled(config.json.replace(reserveTag, "other-tag"), setOf(mainTag, reserveTag)).keys)
+        assertEquals(
+            setOf(mainTag),
+            SiteProbeAccounts.fromInstalled(config.json.replace(reserveTag, "other-tag"), setOf(mainTag, reserveTag)).keys
+        )
         assertEquals(SiteRoute.VPN, runtime(emptyList()).route(address("video.example")))
     }
 
@@ -59,8 +74,15 @@ class SiteProbeSessionTest {
         var current = true
         var admitted = 0
         val config = assembled(emptyList())
-        val source = checkNotNull(SiteProbeSession.installed(config.json, RunMode.FULL_VPN, config.proxyTag, context,
-            profile, config.boost, mapOf("spare" to "Резерв"), { current }, { admitted++; false }))
+        val source = checkNotNull(
+            SiteProbeSession.installed(
+                config.json, RunMode.FULL_VPN, config.proxyTag, context,
+                profile, config.boost, mapOf("spare" to "Резерв"), { current }, {
+                    admitted++
+                    false
+                }
+            )
+        )
         assertEquals(listOf("spare"), source.reserves.map { it.id })
         assertEquals(SiteProbeOutcome.DEFERRED, source.measure("spare", address("video.example")).outcome)
         assertEquals(1, admitted)
@@ -71,8 +93,10 @@ class SiteProbeSessionTest {
     }
 
     @Test fun directAndBlockAndUncertainProtectionTakePrecedenceOverBoost() = runTest {
-        val rules = listOf(rule("direct", RuleMatch(domains = listOf("docs.video.example")), RouteAction.DIRECT),
-            rule("blocked", RuleMatch(domains = listOf("private.video.example")), RouteAction.BLOCK))
+        val rules = listOf(
+            rule("direct", RuleMatch(domains = listOf("docs.video.example")), RouteAction.DIRECT),
+            rule("blocked", RuleMatch(domains = listOf("private.video.example")), RouteAction.BLOCK)
+        )
         val source = runtime(rules)
         assertEquals(SiteRoute.DIRECT, source.route(address("docs.video.example")))
         assertEquals(SiteRoute.BLOCK, source.route(address("private.video.example")))
@@ -86,9 +110,11 @@ class SiteProbeSessionTest {
 
     @Test fun installedPolicyUsesKnownPhysicalNetworkAndKeepsMissingIdentityUncertain() {
         val office = ConnectionNetworkSelector("wifi", ssid = "CompanyOffice")
-        val rule = rule("office", RuleMatch(), RouteAction.DIRECT).copy(body = kotlinx.serialization.json.JsonObject(
-            mapOf(ConnectionNetworkSelector.FIELD to office.runtimeJson()),
-        ))
+        val rule = rule("office", RuleMatch(), RouteAction.DIRECT).copy(
+            body = JsonObject(
+                mapOf(ConnectionNetworkSelector.FIELD to office.runtimeJson()),
+            )
+        )
         val site = address("video.example")
         assertEquals(SiteRoute.UNKNOWN, runtime(listOf(rule)).route(site))
         val company = context.copy(underlay = ConnectionNetworkFacts(transport = "wifi", ssid = "CompanyOffice"))
@@ -100,9 +126,13 @@ class SiteProbeSessionTest {
     @Test fun aRuleForAnotherProgramDoesNotStopTheLerNetRequest() {
         val matches = RuleMatch(processes = listOf("Browser.exe"))
         val rules = listOf(rule("browser", matches, RouteAction.DIRECT))
-        val application = assembled(rules, platform = app.lernet.engine.compile.EnginePlatform.WINDOWS)
-        fun source(process: String?) = checkNotNull(SiteProbeSession.installed(application.json, RunMode.FULL_VPN, application.proxyTag,
-            context, profile, application.boost, emptyMap(), { true }, { false }, processName = process))
+        val application = assembled(rules, platform = EnginePlatform.WINDOWS)
+        fun source(process: String?) = checkNotNull(
+            SiteProbeSession.installed(
+                application.json, RunMode.FULL_VPN, application.proxyTag,
+                context, profile, application.boost, emptyMap(), { true }, { false }, processName = process
+            )
+        )
         val address = address("video.example")
         assertEquals(SiteRoute.UNKNOWN, source(null).route(address))
         assertEquals(SiteRoute.DIRECT, source("Browser.exe").route(address))
@@ -113,8 +143,12 @@ class SiteProbeSessionTest {
         val proposal = proposal(emptyList())
         val kept = proposal.checkOptionalSite { false }
         assertEquals(proposal.json, kept.json)
-        val source = checkNotNull(SiteProbeSession.installed(kept.json, RunMode.FULL_VPN, kept.proxyTag, context,
-            profile, kept.boost, mapOf("spare" to "Резерв"), { true }, { false }))
+        val source = checkNotNull(
+            SiteProbeSession.installed(
+                kept.json, RunMode.FULL_VPN, kept.proxyTag, context,
+                profile, kept.boost, mapOf("spare" to "Резерв"), { true }, { false }
+            )
+        )
         assertEquals(emptyList<SiteExit>(), source.reserves)
         assertEquals(SiteRoute.VPN, source.route(address("video.example")))
         assertFalse(source.canMeasure(address("video.example")))
@@ -122,8 +156,10 @@ class SiteProbeSessionTest {
 
     @Test fun anExpensiveDiagnosticGraphLeavesTheOrdinaryRouteIntact() {
         val rules = (0 until 2048).map { index ->
-            rule("host-$index", RuleMatch(domainSuffixes = listOf("node-$index.fixture.example")),
-                if (index % 2 == 0) RouteAction.PROXY else RouteAction.BLOCK)
+            rule(
+                "host-$index", RuleMatch(domainSuffixes = listOf("node-$index.fixture.example")),
+                if (index % 2 == 0) RouteAction.PROXY else RouteAction.BLOCK
+            )
         }
         val compiled = proposal(rules)
         assertTrue(compiled.isValid)
@@ -149,25 +185,42 @@ class SiteProbeSessionTest {
         assertTrue(SiteProbeTraffic.isConnection("app-in", outbound = tag))
         assertFalse(SiteProbeTraffic.isConnection("app-in", chain = listOf("proxy")))
         assertFalse(SiteProbeTraffic.isConnection("tun-in", outbound = tag))
-        assertTrue(SiteProbeTraffic.isLogLine("ERROR [1 10ms] connection: open connection to video.example:443 using outbound/selector[$tag]: TLS handshake: connection reset by peer"))
+        assertTrue(
+            SiteProbeTraffic.isLogLine(
+                "ERROR [1 10ms] connection: open connection to video.example:443 using outbound/selector[$tag]: " +
+                    "TLS handshake: connection reset by peer"
+            )
+        )
         assertFalse(SiteProbeTraffic.isLogLine("ERROR outbound/vless[proxy]: TLS handshake: connection reset by peer"))
     }
 
     private fun rule(id: String, match: RuleMatch, action: RouteAction) =
         CompiledRule(id, Specificity(MatchKind.CATCH_ALL, 0, 0), match, action)
 
-    private fun proposal(rules: List<CompiledRule>, platform: app.lernet.engine.compile.EnginePlatform = app.lernet.engine.compile.EnginePlatform.ANDROID) =
-        ConfigAssembler.assemble(main, CompiledRoute(rules, RouteAction.PROXY, emptyList()), RunMode.FULL_VPN,
-            "warn", appProxy = socket, boost = boost, platform = platform)
+    private fun proposal(
+        rules: List<CompiledRule>,
+        platform: EnginePlatform = EnginePlatform.ANDROID
+    ) =
+        ConfigAssembler.assemble(
+            main, CompiledRoute(rules, RouteAction.PROXY, emptyList()), RunMode.FULL_VPN,
+            "warn", appProxy = socket, boost = boost, platform = platform
+        )
 
-    private fun assembled(rules: List<CompiledRule>, platform: app.lernet.engine.compile.EnginePlatform = app.lernet.engine.compile.EnginePlatform.ANDROID) =
+    private fun assembled(
+        rules: List<CompiledRule>,
+        platform: EnginePlatform = EnginePlatform.ANDROID
+    ) =
         proposal(rules, platform).checkOptionalSite { true }
 
     private fun runtime(rules: List<CompiledRule>, network: SiteContext = context): SiteProbeSession {
         val config = assembled(rules)
         assertTrue(config.errors.toString(), config.isValid)
-        return checkNotNull(SiteProbeSession.installed(config.json, RunMode.FULL_VPN, config.proxyTag, network,
-            profile, config.boost, mapOf("spare" to "Резерв"), { true }, { false }))
+        return checkNotNull(
+            SiteProbeSession.installed(
+                config.json, RunMode.FULL_VPN, config.proxyTag, network,
+                profile, config.boost, mapOf("spare" to "Резерв"), { true }, { false }
+            )
+        )
     }
 
     private fun address(value: String) = checkNotNull(SiteAddress.parse(value))

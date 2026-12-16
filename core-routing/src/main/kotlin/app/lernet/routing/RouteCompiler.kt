@@ -1,16 +1,10 @@
 package app.lernet.routing
 
-import java.net.Inet6Address
-import java.net.InetAddress
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 object RouteCompiler {
-    private val ipv4Cidr = Regex("""^(\d{1,3}\.){3}\d{1,3}/(\d{1,2})$""")
-    private val ipv6Cidr = Regex("""^[0-9a-fA-F:]+/\d{1,3}$""")
-    private val packageName = Regex("""^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$""")
-    private val invalidProcessCharacters = setOf('<', '>', ':', '"', '/', '\\', '|', '?', '*')
     private val geoCode = Regex("""^!?([a-zA-Z]{2}|private)$""")
 
     /**
@@ -19,6 +13,9 @@ object RouteCompiler {
      * Sibling priority is [RuleNode.sortIndex]. Specificity does not reorder rules.
      */
     fun compile(input: List<RuleNode>, platform: RoutePlatform? = null): CompiledRoute {
+        RouteTree.hierarchyError(input, RuleNode::id, RuleNode::parentId)?.let {
+            return CompiledRoute(emptyList(), RouteAction.PROXY, listOf(it))
+        }
         // Validate the same conditions that will be emitted, not stale legacy mirror fields.
         val normalized = input.map { node ->
             node.conditions?.let { node.copy(match = ConditionCodec.project(it)) } ?: node
@@ -50,22 +47,13 @@ object RouteCompiler {
         }
         val nested = RouteTerminal.childErrors(input)
         val nodes = if (nested.isEmpty()) RouteTree.keepAttached(input) else emptyList()
-        val errors = mutableListOf<FieldError>()
-        errors += nested
-        if (nodes.isEmpty()) {
-            if (nested.isEmpty()) {
-                errors += FieldError(null, "tree", "Дерево маршрутов пусто")
-            }
-            return CompiledRoute(emptyList(), RouteAction.PROXY, errors)
-        }
         val enabled = nodes.filter { it.enabled }
-        if (enabled.isEmpty()) {
-            errors += FieldError(null, "tree", "Нет включённых правил")
-            return CompiledRoute(emptyList(), RouteAction.PROXY, errors)
+        val errors = when {
+            nested.isNotEmpty() -> nested
+            nodes.isEmpty() -> listOf(FieldError(null, "tree", "Дерево маршрутов пусто"))
+            enabled.isEmpty() -> listOf(FieldError(null, "tree", "Нет включённых правил"))
+            else -> enabled.flatMap(::validate) + RouteElse.errors(nodes) + RouteElse.blankRules(enabled)
         }
-        enabled.forEach { node -> errors += validate(node) }
-        errors += RouteElse.errors(nodes)
-        errors += RouteElse.blankRules(enabled)
         if (errors.isNotEmpty()) {
             return CompiledRoute(emptyList(), RouteAction.PROXY, errors)
         }
@@ -209,14 +197,13 @@ object RouteCompiler {
         }
         val order = linkedMapOf<String, Int>()
         var cursor = 0
-        fun walk(parentId: String?) {
-            byParent[parentId].orEmpty().forEach { node ->
-                order[node.id] = cursor
-                cursor += 1
-                walk(node.id)
-            }
+        val pending = ArrayDeque(byParent[null].orEmpty())
+        while (pending.isNotEmpty()) {
+            val node = pending.removeFirst()
+            if (node.id in order) continue
+            order[node.id] = cursor++
+            byParent[node.id].orEmpty().asReversed().forEach(pending::addFirst)
         }
-        walk(null)
         nodes.forEach { node ->
             if (node.id !in order) {
                 order[node.id] = cursor
@@ -231,20 +218,10 @@ object RouteCompiler {
         if (node.conditions?.blocks?.any { !it.filled() } == true) {
             errors += FieldError(node.id, "match", "Заполните все блоки условий правила")
         }
-        node.match.domains.forEach { value ->
-            val body = PatternSign.body(value)
-            if (body.isBlank() || body.contains(' ')) {
-                errors += FieldError(node.id, "domain", "Некорректный домен: '$value'")
-            }
-        }
-        node.match.domainSuffixes.forEach { value ->
-            val body = PatternSign.body(value)
-            if (body.isBlank() || body.contains(' ')) {
-                errors += FieldError(node.id, "domain_suffix", "Некорректный суффикс: '$value'")
-            }
-        }
+        val blocks = node.conditions?.blocks ?: ConditionCodec.fromMatch(node.match).blocks
+        blocks.forEach { block -> errors += blockErrors(node.id, block) }
         node.match.ipCidrs.forEach { value ->
-            if (!isCidr(PatternSign.body(value))) {
+            if ('/' !in value || AddressPrefix.parse(value) == null) {
                 errors += FieldError(node.id, "ip_cidr", "Некорректный CIDR: '$value'")
             }
         }
@@ -252,34 +229,37 @@ object RouteCompiler {
             errors += geoError(node.id, value)
         }
         node.match.apps.forEach { value ->
-            if (!packageName.matches(PatternSign.body(value))) {
-                errors += FieldError(node.id, "app", "Некорректный package name: '$value'")
-            }
-        }
-        node.match.processes.forEach { value ->
-            val body = PatternSign.body(value)
-            if (body.isBlank() || body.any { it in invalidProcessCharacters || it.isISOControl() } || body == "." || body == "..") {
-                errors += FieldError(node.id, "process_name", "Недопустимое имя процесса: '$value'")
+            if (RoutePatterns.token(ConditionKind.APP, value) == null) {
+                errors += FieldError(node.id, "app", "Укажите имя пакета Android, например org.example.app")
             }
         }
         return errors
     }
 
-    private fun isCidr(value: String): Boolean {
-        if (ipv4Cidr.matches(value)) {
-            val prefix = prefixLength(value)
-            val octets = value.substringBefore("/").split(".").mapNotNull { it.toIntOrNull() }
-            return prefix in 0..32 && octets.size == 4 && octets.all { it in 0..255 }
+    private fun blockErrors(id: String, block: ConditionBlock): List<FieldError> = buildList {
+        when (block.kind) {
+            ConditionKind.DOMAIN -> if (block.values.any { DomainPatterns.canonical(it) == null }) {
+                add(FieldError(id, "domain", "Укажите домен без пути и порта. Для поддоменов добавьте в начале «*.»."))
+            }
+            ConditionKind.PORT -> if (block.values.any { DestinationPorts.parse(it) == null }) {
+                add(FieldError(id, "port", "Укажите порт от 1 до 65535 или возрастающий диапазон"))
+            }
+            ConditionKind.NETWORK -> if (block.values.any { !TransportNetwork.valid(it) }) {
+                add(FieldError(id, "network", "Выберите TCP, UDP или ICMP"))
+            }
+            ConditionKind.PROCESS -> if (block.values.any {
+                    RoutePatterns.token(ConditionKind.PROCESS, it, block.processFiles) == null
+                }
+            ) {
+                val message = if (block.processFiles) {
+                    "Нужно имя процесса или полный путь Windows без маски"
+                } else {
+                    "Укажите только имя файла. Для полного пути выберите режим «Путь»."
+                }
+                add(FieldError(id, "process_name", message))
+            }
+            else -> Unit
         }
-        if (ipv6Cidr.matches(value)) {
-            val prefix = prefixLength(value)
-            val address = value.substringBefore('/')
-            // Only numeric IPv6 text reaches the parser; never resolve a hostname here.
-            return prefix in 0..128 &&
-                ':' in address &&
-                runCatching { InetAddress.getByName(address) is Inet6Address }.getOrDefault(false)
-        }
-        return false
     }
 
     private fun geoError(nodeId: String, value: String): List<FieldError> {

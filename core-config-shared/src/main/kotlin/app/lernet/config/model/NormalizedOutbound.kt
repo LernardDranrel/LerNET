@@ -5,4 +5,6 @@ data class NormalizedOutbound(
     val tag: String,
     val type: String,
     val singBoxJson: String,
-)
+) {
+    override fun toString() = "NormalizedOutbound(…)"
+}

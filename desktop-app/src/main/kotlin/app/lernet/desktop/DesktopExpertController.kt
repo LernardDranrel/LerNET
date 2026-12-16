@@ -1,24 +1,24 @@
 package app.lernet.desktop
 
+import app.lernet.config.model.FolderRemoval
+import app.lernet.config.net.AppTraffic
 import app.lernet.config.policy.ExternalExitKind
 import app.lernet.config.policy.ExternalExitProfiles
+import app.lernet.config.policy.ImportSourceChanged
 import app.lernet.config.policy.PolicyInventoryChange
 import app.lernet.config.policy.PolicyMigration
+import app.lernet.config.policy.PolicyTemplateEditor
 import app.lernet.config.policy.PolicyWorkspace
 import app.lernet.config.policy.PolicyWorkspaceRepository
 import app.lernet.config.policy.PolicyWorkspaceStore
-import app.lernet.routing.policy.PolicyScope
-import app.lernet.ui.controls.TemplateAction
 import app.lernet.config.redact.DiagEvent
 import app.lernet.config.redact.DiagKind
 import app.lernet.config.redact.DiagnosticJournal
-import app.lernet.config.redact.DiagnosticLevels
-import app.lernet.config.redact.SecretRedactor
+import app.lernet.config.transfer.ArchiveOptions
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.config.transfer.TransferCodec
-import app.lernet.desktop.expert.ExpertApplication
 import app.lernet.desktop.expert.ExpertConnection
-import app.lernet.desktop.expert.ExpertEvent
+import app.lernet.desktop.expert.ExpertEditReceipt
 import app.lernet.desktop.expert.ExpertExit
 import app.lernet.desktop.expert.ExpertExternalProfile
 import app.lernet.desktop.expert.ExpertFolder
@@ -27,15 +27,15 @@ import app.lernet.desktop.expert.ExpertInterface
 import app.lernet.desktop.expert.ExpertPhase
 import app.lernet.desktop.expert.ExpertProfile
 import app.lernet.desktop.expert.ExpertUiState
+import app.lernet.desktop.expert.description
+import app.lernet.desktop.expert.displayId
 import app.lernet.desktop.protection.ProtectionIpc
 import app.lernet.desktop.protection.ProtectionLease
 import app.lernet.desktop.protection.ProtectionPlan
 import app.lernet.desktop.protection.ProtectionRequest
 import app.lernet.desktop.protection.ProtectionScope
-import app.lernet.desktop.protection.ProtectionState
 import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.compile.EnginePlatform
-import app.lernet.engine.policy.ExitPhase
 import app.lernet.engine.policy.ExpertExitKey
 import app.lernet.engine.policy.ExpertIntent as RuntimeIntent
 import app.lernet.engine.policy.ExpertPolicyPersistence
@@ -43,26 +43,33 @@ import app.lernet.engine.policy.ExpertRuntimeController
 import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.engine.policy.ExpertSessionPhase
 import app.lernet.engine.policy.ExpertWorkspaceGate
-import app.lernet.engine.policy.PolicyConfigAssembler
 import app.lernet.engine.policy.PolicyAssembledConfig
+import app.lernet.engine.policy.PolicyConfigAssembler
+import app.lernet.engine.policy.outputReading
 import app.lernet.engine.policy.tunnelHealth
+import app.lernet.engine.text.UserText
 import app.lernet.routing.GeoRuleSets
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
+import app.lernet.ui.controls.TemplateAction
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.UUID
 import java.util.Collections
+import java.util.UUID
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -73,11 +80,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -88,36 +94,42 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
     private val startGate = DesktopExpertStartGate(mutex)
     private val root = simple.workspaceDirectory()
     private val repository = PolicyWorkspaceRepository(PolicyWorkspaceStore(root.resolve("network-workspace.json")))
-    private val mutable = MutableStateFlow(ExpertUiState(NetworkPolicy(), administrator = WindowsElevation.isElevated, workspaceReady = false))
+    private val mutable = MutableStateFlow(
+        ExpertUiState(NetworkPolicy(), administrator = WindowsElevation.isElevated, workspaceReady = false)
+    )
     val state = mutable
     private val closed = AtomicBoolean()
-    private val epochOffsetMs = System.currentTimeMillis() - System.nanoTime() / 1_000_000
 
     @Volatile private var runtime: ExpertRuntimeController? = null
 
     @Volatile private var externalError: String? = null
 
-    @Volatile private var guardEnabled = runCatching {
-        Files.readString(root.resolve("expert-guard-enabled")) == "enabled"
-    }.getOrDefault(false)
+    private val guardEnabled get() = guard.requested
 
     @Volatile private var deferredInventory = false
 
     @Volatile private var automaticInventoryAllowed = true
     private var adoptedInventory: TransferBundle? = null
+
+    @Volatile private var admission: WindowsExpertAdmission? = null
+
+    @Volatile private var adapterRetry: WindowsExpertAttempt? = null
+
     @Volatile private var restoring: Pair<DesktopExpertAck, PolicyWorkspace>? = null
     private val templateForConfig = Collections.synchronizedMap(WeakHashMap<PolicyAssembledConfig, DesktopExpertAck>())
 
-    @Volatile private var activeGuardPlan: ProtectionPlan? = null
     private val protection = WindowsExpertProtection()
+    private val guard = WindowsGuardControl(root, protection)
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
     private val backend = WindowsExpertBackend(
         object : WindowsExpertOwner {
             override fun workspaceDirectory() = simple.workspaceDirectory()
-            override fun reserveExpertMode() = simple.reserveExpertMode()
+            override fun admissionCurrent() = admission?.allowed() == true
+            override fun reserveExpertMode() = requireNotNull(admission) { WindowsExpertRequest.CHANGED }.reserve()
             override fun releaseExpertMode(restorePrevious: Boolean) = simple.releaseExpertMode(restorePrevious)
         },
         scope, assemble = { program ->
+            check(guard.preferenceKnown) { WindowsGuardPreference.UNKNOWN }
             val restore = restoring
             val snapshot = restore?.second ?: repository.snapshot()
             val preferences = simple.state.value.saved
@@ -135,7 +147,7 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                     templateForConfig[config] = ack
                 }
             }
-        }, probeUrl = { simple.state.value.saved.healthUrl }, log = ::writeLog, controlReady = { core, port ->
+        }, log = ::writeLog, controlReady = { core, port ->
             if (guardEnabled) armGuard(core, port, null)
         }, prepareIngress = { core, tunName, capturedLease ->
             if (!guardEnabled) {
@@ -157,10 +169,16 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
     )
 
     init {
+        simple.expertLibrary = { runtime?.state?.value }
+        simple.archiveOffer = { source -> archiveOffer(source, mutable.value) }
         simple.simpleModeRestriction = {
-            if (guardEnabled || mutable.value.protection.systemGuardEnforced) {
-                "Системная защита Эксперта блокирует обычный VPN. " +
-                    "Открой «Эксперт → Защита и DNS» и восстанови сеть перед переключением."
+            if (mutable.value.protection.changing) {
+                "Меняется защита Windows. Дождись проверки результата."
+            } else if (!guard.preferenceKnown) {
+                WindowsGuardPreference.UNKNOWN
+            } else if (guardEnabled || mutable.value.protection.restrictsSimple) {
+                "Обычному VPN может мешать системная защита Эксперта. " +
+                    "Открой «Эксперт → Инструменты → Защита и DNS» и восстанови сеть перед переключением."
             } else {
                 null
             }
@@ -170,7 +188,6 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                 mutex.withLock { refreshInventory() }
             }
         }
-        refreshApplications()
         scope.launch {
             while (!closed.get()) {
                 refreshProtection()
@@ -190,7 +207,9 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
         while (!closed.get()) {
             delay(3_000)
             val signature = runCatching { WindowsTunnelHealth.networkSignature() }.getOrDefault("")
-            if (signature == lastSignature) continue
+            val retry = adapterRetry
+            if (signature == lastSignature && retry == null) continue
+            if (signature != lastSignature) AppTraffic.directLinkChanged()
             lastSignature = signature
             val snapshot = runtime?.state?.value ?: continue
             when {
@@ -198,12 +217,23 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                     runCatching { backend.networkChanged() }
                         .onFailure { writeLog("Смена сети: не удалось обновить underlay Эксперта: ${it.message}") }
                 }
-                ExpertUnderlayRecovery.shouldRetryFailedStart(
-                    snapshot.desiredEnabled, snapshot.phase, snapshot.errors,
-                ) && runCatching { WindowsPhysicalNetwork.select() }.isSuccess -> {
-                    writeLog("Физический адаптер снова доступен — повторяем запуск Эксперта.")
+                retry != null && !startGate.isCurrent(retry.epoch) -> {
+                    if (adapterRetry === retry) adapterRetry = null
+                }
+                retry != null &&
+                    ExpertUnderlayRecovery.shouldRetryFailedStart(
+                        snapshot.desiredEnabled, snapshot.phase, snapshot.errors,
+                    ) &&
+                    runCatching { WindowsPhysicalNetwork.select() }.isSuccess -> {
+                    if (adapterRetry !== retry) continue
+                    adapterRetry = null
+                    if (!retry.source.sameAs(simple.expertOrigin())) {
+                        reportError(WindowsExpertRequest.CHANGED)
+                        continue
+                    }
+                    writeLog("Физический адаптер снова доступен. Повторяем запуск Эксперта.")
                     writeLog(DiagnosticJournal.wire(DiagEvent.START_RETRY, DiagKind.EDGE, "outcome" to "adapter"))
-                    dispatch(UiIntent.Start)
+                    dispatch(UiIntent.Start, retry)
                 }
             }
         }
@@ -276,24 +306,29 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                     rememberAcknowledged(current)
                 }
             }
+            val inventoryChanged = adoptedInventory != bundle
             adoptedInventory = bundle
+            val folderIndex = PolicyMigration.folderIndex(workspace.legacy)
+            val suggestedTrees = PolicyMigration.effectiveScopes(workspace.legacy, folderIndex)
             mutable.update {
                 it.copy(
                     workspaceReady = true,
                     workspaceError = null,
+                    inventoryRevision = if (inventoryChanged) it.inventoryRevision + 1 else it.inventoryRevision,
                     selectedTemplateId = workspace.selectedTemplateId,
                     templateChoices = workspace.templateChoices,
                     profiles = workspace.legacy.profiles.map { profile ->
-                        val folder = workspace.legacy.groups.firstOrNull { profile.id in it.profileIds }
                         ExpertProfile(
-                            profile.id, profile.name, folder?.id,
+                            profile.id, profile.name, folderIndex[profile.id],
                             profile.outbounds.firstOrNull { outbound -> outbound.id == profile.selectedOutboundId }?.type.orEmpty(),
                             interfaceBinding = ExternalExitProfiles.binding(profile),
                             subscriptionUrl = profile.subscriptionUrl,
+                            requiredPlatform = ExternalExitProfiles.platformRequirement(profile),
+                            suggestedTree = suggestedTrees.getValue(profile.id),
                         )
                     },
                     folders = workspace.legacy.groups.map { group ->
-                        ExpertFolder(group.id, group.name, group.subscriptionUrl)
+                        ExpertFolder(group.id, group.name, group.subscriptionUrl, group.profileIds)
                     },
                     externalProfiles = workspace.legacy.profiles.mapNotNull { profile ->
                         ExternalExitProfiles.describe(profile)?.let { request ->
@@ -303,7 +338,7 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                 )
             }
         } catch (failure: Exception) {
-            val message = app.lernet.engine.text.UserText.withReason("Не удалось прочитать рабочую область", failure)
+            val message = UserText.withReason("Не удалось прочитать рабочую область", failure)
             mutable.update {
                 if (it.workspaceReady && runtime != null) {
                     // Already open: one operation banner, keep the pages.
@@ -319,25 +354,71 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
         }
     }
 
-    fun startKeepingVpn(profileId: String, expected: NetworkPolicy) = dispatch(UiIntent.Start, profileId to expected)
+    fun startRequest(visible: ExpertUiState, library: StoredState, tunnel: TunnelSnapshot): WindowsExpertRequest? {
+        if (!guard.preferenceKnown) {
+            reportError(WindowsGuardPreference.UNKNOWN)
+            return null
+        }
+        val epoch = startGate.snapshot()
+        val offer = WindowsExpertRequest.capture(simple.expertOrigin(library, tunnel), epoch, visible)
+        if (offer == null || !offer.matches(mutable.value)) {
+            reportError(WindowsExpertRequest.CHANGED)
+            return null
+        }
+        return offer
+    }
 
-    fun copyProfile(profileId: String) = simple.duplicateProfile(profileId)
+    /** Elevation itself never starts Expert. The new process asks for its own decision. */
+    fun acceptElevation(request: WindowsExpertRequest): Boolean {
+        val accepted = !closed.get() && request.consume(mutable.value, simple.expertOrigin(), startGate)
+        if (!accepted) reportError(WindowsExpertRequest.CHANGED)
+        return accepted
+    }
+
+    fun start(request: WindowsExpertRequest, keepVpn: Boolean) {
+        if (closed.get() ||
+            !request.consume(mutable.value, simple.expertOrigin(), startGate) ||
+            keepVpn &&
+            request.keepProfile == null
+        ) {
+            reportError(WindowsExpertRequest.CHANGED)
+            return
+        }
+        dispatch(
+            UiIntent.Start,
+            WindowsExpertAttempt(
+                request.source, request.epoch, request.template,
+                request.saved, request.draft, request.keepProfile.takeIf { keepVpn }
+            )
+        )
+    }
+
+    suspend fun copyProfile(profileId: String): String? {
+        val expected = simple.state.value.saved.profiles.singleOrNull { it.id == profileId } ?: return null
+        return withContext(Dispatchers.IO) { simple.duplicateReviewedProfile(expected) }
+    }
 
     fun renameFolder(id: String, name: String) = simple.renameGroup(id, name)
 
-    fun deleteFolder(id: String) = simple.deleteGroup(id)
+    suspend fun deleteFolder(target: FolderRemoval): String? =
+        withContext(Dispatchers.IO) { simple.deleteGroup(target) }
 
-    fun refreshSubscription(url: String) = simple.refreshSubscription(url)
+    suspend fun refreshSubscription(url: String): String =
+        withContext(Dispatchers.IO) { simple.refreshSubscriptionNow(url) }
 
-    suspend fun changeTemplate(action: TemplateAction): String? {
-        val expected = mutable.value.selectedTemplateId
+    suspend fun changeTemplate(visible: ExpertUiState, action: TemplateAction): String? {
+        val expected = PolicyTemplateEditor(
+            visible.selectedTemplateId, visible.templateChoices, visible.saved, visible.draft,
+        )
         return try {
             withContext(Dispatchers.IO) {
                 mutex.withLock {
                     val controller = checkNotNull(runtime) { "Дождись загрузки схемы." }
                     val snapshot = controller.state.value
                     val before = repository.snapshot()
-                    check(before.selectedTemplateId == expected) { "Шаблон уже изменился. Повтори действие." }
+                    check(visible.workspaceReady && visible.inventoryRevision == mutable.value.inventoryRevision) {
+                        "Состав библиотеки изменился. Проверьте шаблоны и повторите действие."
+                    }
                     check(!snapshot.applying && snapshot.phase !in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)) {
                         "Дождись завершения операции с туннелем."
                     }
@@ -351,19 +432,22 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                     // Keep the runtime and store together if the picker is dismissed during the disk write.
                     withContext(NonCancellable) {
                         val next = when (action) {
-                            is TemplateAction.Select -> repository.selectTemplate(action.id)
-                            is TemplateAction.Create -> repository.createTemplate(action.name)
-                            is TemplateAction.Rename -> repository.renameTemplate(action.id, action.name)
-                            is TemplateAction.Delete -> repository.deleteTemplate(action.id)
+                            is TemplateAction.Select -> repository.selectTemplate(action.id, expected)
+                            is TemplateAction.Create -> repository.createTemplate(action.name, expected)
+                            is TemplateAction.Rename -> repository.renameTemplate(action.id, action.name, expected)
+                            is TemplateAction.Delete -> repository.deleteTemplate(action.id, expected)
                         }
                         val switched = next.selectedTemplateId != before.selectedTemplateId
                         if (switched) {
-                            controller.handle(RuntimeIntent.WorkspaceChanged(next.saved, next.draft, PolicyMigration.inventory(next.legacy)))
+                            controller.handle(
+                                RuntimeIntent.WorkspaceChanged(next.saved, next.draft, PolicyMigration.inventory(next.legacy))
+                            )
                         }
                         mutable.update { state ->
                             state.copy(
                                 selectedTemplateId = next.selectedTemplateId, templateChoices = next.templateChoices,
                                 saved = next.saved, draft = next.draft, appliedTemplateId = appliedId,
+                                draftErrors = controller.state.value.draftErrors.distinct(),
                                 selectedScope = if (switched) PolicyScope.Device else state.selectedScope,
                             )
                         }
@@ -374,14 +458,23 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            app.lernet.engine.text.UserText.of(failure, "Не удалось изменить шаблон")
+            UserText.of(failure, "Не удалось изменить шаблон")
         }
     }
 
-    fun dispatch(intent: UiIntent) = dispatch(intent, null)
+    fun dispatch(intent: UiIntent, visible: ExpertUiState = mutable.value) = dispatch(intent, null, visible)
 
-    private fun dispatch(intent: UiIntent, handover: Pair<String, NetworkPolicy>?, atSignIn: Boolean = false) {
-        val expectedTemplate = mutable.value.selectedTemplateId
+    private fun dispatch(intent: UiIntent, start: WindowsExpertAttempt?, visible: ExpertUiState = mutable.value) {
+        if (intent == UiIntent.InspectSystemGuard ||
+            intent == UiIntent.EnableSystemGuard ||
+            intent == UiIntent.DisableSystemGuard ||
+            intent == UiIntent.RecoverSystemGuard
+        ) {
+            // Access to local recovery must survive an unreadable workspace.
+            guardAction(intent, visible)
+            return
+        }
+        val expectedTemplate = start?.template ?: visible.selectedTemplateId
         fun requireSameTemplate() = check(repository.snapshot().selectedTemplateId == expectedTemplate) {
             "Шаблон изменился. Повтори действие в открытой схеме."
         }
@@ -389,23 +482,64 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
             requireSameTemplate()
             action()
         }
+        suspend fun updateScheme(controller: ExpertRuntimeController, action: RuntimeIntent) = editTemplate {
+            val current = repository.snapshot()
+            check(
+                visible.templateChoices == current.templateChoices &&
+                    visible.inventoryRevision == mutable.value.inventoryRevision &&
+                    visible.workspaceReady &&
+                    current.selectedTemplateId in current.templateChoices.map { it.id } &&
+                    TransferCodec.decode(DesktopTransfer.export(simple.state.value.saved)) == current.legacy
+            ) {
+                "Список конфигов или шаблонов изменился. Проверьте схему ещё раз."
+            }
+            controller.handle(action, visible.editorVersion)
+            if (action == RuntimeIntent.ApplySaved) {
+                rememberAcknowledged(controller)
+                if (controller.state.value.appliedRevision == controller.state.value.saved.revision) {
+                    automaticInventoryAllowed = true
+                }
+            }
+        }
+        fun completeEdit(requestId: String?, failure: String?) {
+            if (requestId == null) return
+            mutable.update { it.copy(editReceipt = ExpertEditReceipt(requestId, failure)) }
+        }
         val startTicket = when (intent) {
-            UiIntent.Start -> startGate.requestStart()
+            UiIntent.Start -> {
+                if (start == null || mutable.value.protection.changing) {
+                    reportError("Откройте подтверждение запуска Эксперта.")
+                    return
+                }
+                val accepted = startGate.requestIfCurrent(start.epoch)
+                if (accepted == null) {
+                    reportError(WindowsExpertRequest.CHANGED)
+                    return
+                }
+                adapterRetry = null
+                accepted
+            }
             UiIntent.Stop -> {
-                simple.sessionMarks.expertStopped()
-                startGate.requestStop()
+                val ticket = startGate.beginStop() ?: return
+                if (!simple.sessionMarks.expertStopped()) {
+                    mutable.update { it.copy(notice = DesktopSessionMarks.RESUME_STOP_ERROR) }
+                }
+                adapterRetry = null
                 flushExpertJournal(expertJournal, root, System.currentTimeMillis())
                 writeLog(DiagnosticJournal.wire(DiagEvent.PROCESS_EXIT, DiagKind.EDGE, "outcome" to "user_stop", "stage" to "ui"))
-                null
+                ticket
             }
             else -> null
         }
         externalError = null
         if (intent is UiIntent.SaveExternalExit) {
-            mutable.update {
-                it.copy(
-                    externalSavePending = intent.requestId, externalSaveError = null, externalSaveErrorRequestId = null
+            while (true) {
+                val current = mutable.value
+                if (current.externalSavePending != null || current.externalSaveAck == intent.requestId) return
+                val writing = current.copy(
+                    externalSavePending = intent.requestId, externalSaveError = null, externalSaveErrorRequestId = null,
                 )
+                if (mutable.compareAndSet(current, writing)) break
             }
         }
         scope.launch {
@@ -416,7 +550,6 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                     externalError = null
                     mutable.update { it.copy(workspaceError = null, error = null) }
                     mutex.withLock { refreshInventory() }
-                    refreshApplications()
                     refreshProtection()
                     return@launch
                 }
@@ -425,85 +558,140 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                     is UiIntent.SelectScope -> editTemplate { mutable.update { it.copy(selectedScope = intent.scope) } }
                     is UiIntent.EditPolicy -> editTemplate {
                         check(intent.policy.revision == controller.state.value.saved.revision) { "Схема обновилась. Повтори изменение." }
-                        controller.handle(RuntimeIntent.Edit(intent.policy))
-                    }
-                    is UiIntent.UpdateLayout -> editTemplate {
-                        controller.handle(RuntimeIntent.UpdateLayout(intent.scope, intent.points, intent.clear))
-                    }
-                    UiIntent.SaveDraft -> editTemplate { controller.handle(RuntimeIntent.SaveDraft) }
-                    UiIntent.DiscardDraft -> editTemplate { controller.handle(RuntimeIntent.DiscardDraft) }
-                    UiIntent.RestoreAppliedToDraft -> editTemplate { controller.handle(RuntimeIntent.RestoreAppliedToDraft) }
-                    UiIntent.ApplySaved -> editTemplate {
-                        controller.handle(RuntimeIntent.ApplySaved)
-                        rememberAcknowledged(controller)
-                        if (controller.state.value.appliedRevision == controller.state.value.saved.revision) {
-                            automaticInventoryAllowed = true
+                        check(intent.templateId == expectedTemplate) { "Шаблон изменился. Откройте схему заново." }
+                        controller.handle(RuntimeIntent.EditChecked(intent.base, intent.policy))
+                        if (intent.requestId != null) {
+                            val snapshot = controller.state.value
+                            val durable = repository.snapshot()
+                            val failure = snapshot.draftPersistenceError ?: if (durable.draft != snapshot.draft ||
+                                durable.selectedTemplateId != intent.templateId
+                            ) {
+                                "Запись черновика не подтверждена."
+                            } else {
+                                null
+                            }
+                            completeEdit(intent.requestId, failure)
                         }
                     }
+                    is UiIntent.UpdateLayout -> {
+                        val change = RuntimeIntent.UpdateLayout(intent.scope, intent.points, intent.clear)
+                        if (change.clear) {
+                            updateScheme(controller, change)
+                        } else {
+                            editTemplate { controller.handle(change) }
+                        }
+                    }
+                    UiIntent.SaveDraft -> updateScheme(controller, RuntimeIntent.SaveDraft)
+                    UiIntent.DiscardDraft -> updateScheme(controller, RuntimeIntent.DiscardDraft)
+                    UiIntent.RestoreAppliedToDraft -> updateScheme(controller, RuntimeIntent.RestoreAppliedToDraft)
+                    UiIntent.ApplySaved -> updateScheme(controller, RuntimeIntent.ApplySaved)
                     UiIntent.Start -> startGate.runIfCurrent(requireNotNull(startTicket)) {
-                        if (!atSignIn) requireSameTemplate()
-                        if (handover != null) {
-                            check(simple.connectedVpnProfileId() == handover.first) {
-                                "VPN-подключение изменилось. Повтори переключение режимов."
+                        check(!mutable.value.protection.changing) { "Дождись завершения настройки защиты Windows." }
+                        check(guard.preferenceKnown) { WindowsGuardPreference.UNKNOWN }
+                        val attempt = requireNotNull(start)
+                        val before = repository.snapshot()
+                        val live = controller.state.value
+                        if (attempt.template != null) {
+                            requireSameTemplate()
+                            check(
+                                live.saved == attempt.saved &&
+                                    live.draft == attempt.draft &&
+                                    live.tun == null &&
+                                    !live.applying &&
+                                    live.phase in setOf(ExpertSessionPhase.STOPPED, ExpertSessionPhase.FAILED)
+                            ) {
+                                WindowsExpertRequest.CHANGED
                             }
-                            val target = PolicyTarget.Profile(
-                                handover.first,
-                                routeScope = PolicyMigration.effectiveScope(repository.snapshot().legacy, handover.first)
-                            )
-                            if (!controller.prepareVpnHandover(handover.second, target)) return@runIfCurrent
                         }
-                        if (!startGate.isCurrent(requireNotNull(startTicket))) return@runIfCurrent
-                        if (atSignIn) {
-                            val candidate = checkNotNull(simple.sessionMarks.restoreCandidate(repository.snapshot(), simple.state.value.saved)) {
-                                "Не удалось подтвердить последнюю действующую схему. Проверь шаблон и включи Эксперт вручную."
-                            }
-                            restoring = candidate
-                            try {
+                        val access = WindowsExpertAdmission(simple, attempt.source) {
+                            !closed.get() && startGate.isCurrent(startTicket)
+                        }
+                        check(
+                            access.allowed() &&
+                                TransferCodec.decode(DesktopTransfer.export(attempt.source.saved)) == before.legacy
+                        ) {
+                            WindowsExpertRequest.CHANGED
+                        }
+                        attempt.keepProfile?.let { profile ->
+                            check(attempt.source.vpnProfileId == profile && access.allowed()) { WindowsExpertRequest.CHANGED }
+                            val target = PolicyTarget.Profile(profile, routeScope = PolicyMigration.effectiveScope(before.legacy, profile))
+                            if (!controller.prepareVpnHandover(requireNotNull(attempt.saved), target)) return@runIfCurrent
+                        }
+                        if (!startGate.isCurrent(startTicket)) return@runIfCurrent
+                        check(access.allowed()) { WindowsExpertRequest.CHANGED }
+                        admission = access
+                        try {
+                            if (attempt.atSignIn) {
+                                check(attempt.source.idle) { WindowsExpertRequest.CHANGED }
+                                val candidate = checkNotNull(simple.sessionMarks.restoreCandidate(before, attempt.source.saved)) {
+                                    "Не удалось подтвердить последнюю действующую схему. Проверь шаблон и включи Эксперт вручную."
+                                }
+                                restoring = candidate
                                 controller.restore(candidate.second.saved)
-                            } finally {
-                                restoring = null
+                            } else {
+                                controller.handle(RuntimeIntent.Start)
                             }
-                        } else controller.handle(RuntimeIntent.Start)
-                        if (startGate.isCurrent(startTicket)) rememberAcknowledged(controller)
-                        if (controller.state.value.appliedRevision == controller.state.value.saved.revision) {
-                            automaticInventoryAllowed = true
+                        } finally {
+                            restoring = null
+                            admission = null
+                        }
+                        if (!startGate.isCurrent(startTicket)) return@runIfCurrent
+                        rememberAcknowledged(controller)
+                        val after = controller.state.value
+                        if (after.appliedRevision == after.saved.revision) automaticInventoryAllowed = true
+                        if (ExpertUnderlayRecovery.shouldRetryFailedStart(after.desiredEnabled, after.phase, after.errors) &&
+                            attempt.source.sameAs(simple.expertOrigin())
+                        ) {
+                            adapterRetry = attempt.retry(startTicket, before.selectedTemplateId, after.saved, after.draft)
+                        } else if (attempt.atSignIn && after.phase == ExpertSessionPhase.FAILED) {
+                            simple.reportResume(ResumeIssue.START_FAILED)
                         }
                         refreshProtection()
                     }
                     UiIntent.Stop -> {
                         val stopped = runCatching { controller.handle(RuntimeIntent.Stop) }
-                        writeLog(DiagnosticJournal.wire(
-                            DiagEvent.PROCESS_EXIT, DiagKind.EDGE,
-                            "outcome" to "cleanup",
-                            "code" to if (stopped.isSuccess) "ok" else "fail",
-                            "stage" to "ui",
-                        ))
+                        writeLog(
+                            DiagnosticJournal.wire(
+                                DiagEvent.PROCESS_EXIT, DiagKind.EDGE,
+                                "outcome" to "cleanup",
+                                "code" to if (stopped.isSuccess) "ok" else "fail",
+                                "stage" to "ui",
+                            )
+                        )
                         stopped.getOrThrow()
-                        simple.sessionMarks.expertStopped()
                         refreshProtection()
                     }
                     UiIntent.Refresh -> Unit // handled before ensureRuntime
                     UiIntent.RefreshInterfaces -> refreshInterfaces()
-                    UiIntent.ClearConnectionHistory -> controller.handle(RuntimeIntent.ClearConnectionHistory)
+                    UiIntent.ClearConnectionHistory -> controller.handle(RuntimeIntent.ClearConnectionHistory, visible.editorVersion)
                     is UiIntent.SaveExternalExit -> saveExternalExit(intent)
-                    is UiIntent.WakeExit -> exitKey(intent.id)?.let { controller.handle(RuntimeIntent.WakeExit(it)) }
-                    is UiIntent.SleepExit -> exitKey(intent.id)?.let { controller.handle(RuntimeIntent.SleepExit(it)) }
-                    UiIntent.EnableSystemGuard -> error("Сначала подтверди защиту всего устройства")
-                    UiIntent.DisableSystemGuard, UiIntent.RecoverSystemGuard -> disableSystemGuard()
+                    is UiIntent.WakeExit -> exitKey(intent.id)?.let { controller.handle(RuntimeIntent.WakeExit(it), visible.editorVersion) }
+                    is UiIntent.SleepExit ->
+                        exitKey(intent.id)?.let { controller.handle(RuntimeIntent.SleepExit(it), visible.editorVersion) }
+                    UiIntent.EnableSystemGuard, UiIntent.DisableSystemGuard,
+                    UiIntent.RecoverSystemGuard, UiIntent.InspectSystemGuard -> Unit // handled before ensureRuntime
                     // Window actions are handled by the shell.
-                    UiIntent.Import, UiIntent.Export, UiIntent.ChooseExecutable, UiIntent.OpenNetworkObservation -> Unit
+                    UiIntent.Import, UiIntent.Export, UiIntent.OpenNetworkObservation -> Unit
                 }
             } catch (failure: Exception) {
+                if (start?.atSignIn == true && startTicket != null && startGate.isCurrent(startTicket) && !closed.get()) {
+                    simple.reportResume(ResumeIssue.START_FAILED)
+                }
                 if (intent is UiIntent.SaveExternalExit) {
                     mutable.update {
                         it.copy(
                             externalSavePending = null, externalSaveErrorRequestId = intent.requestId,
-                            externalSaveError = app.lernet.engine.text.UserText.of(failure, "Не удалось сохранить внешний выход")
+                            externalSaveError = UserText.of(failure, "Не удалось сохранить внешний выход")
                         )
                     }
                 } else {
                     showFailure("Действие не выполнено", failure)
+                    if (intent is UiIntent.EditPolicy) {
+                        completeEdit(intent.requestId, externalError ?: "Не удалось записать изменения.")
+                    }
                 }
+            } finally {
+                if (intent == UiIntent.Stop) startGate.finishStop(requireNotNull(startTicket))
             }
         }
     }
@@ -530,6 +718,9 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
             requireNotNull(beforeBundle.profiles.firstOrNull { it.id == id }) { "Конфиг удалён" }
         }
         if (existing != null) {
+            check(existing.subscriptionUrl.isNullOrBlank()) {
+                "Этот конфиг обновляется по подписке. Создайте копию перед редактированием."
+            }
             check(intent.expectedFingerprint == ExternalExitProfiles.fingerprint(existing)) {
                 "Конфиг изменился. Открой его заново перед редактированием."
             }
@@ -611,39 +802,78 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                 mutable.update {
                     it.copy(
                         interfacesLoading = false, interfaces = emptyList(),
-                        interfacesNotice = app.lernet.engine.text.UserText.withReason("Не удалось прочитать интерфейсы", failure)
+                        interfacesNotice = UserText.withReason("Не удалось прочитать интерфейсы", failure)
                     )
                 }
             }
         }
     }
 
-    fun enableSystemGuard() {
+    private fun guardAction(intent: UiIntent, visible: ExpertUiState) {
+        val inspect = intent == UiIntent.InspectSystemGuard
+        val ticket = startGate.snapshot()
+        while (true) {
+            val current = mutable.value
+            val status = current.protection
+            if (closed.get() || status.changing || status.checking) return
+            val pending = status.copy(checking = inspect, changing = !inspect, failure = null)
+            if (mutable.compareAndSet(current, current.copy(protection = pending))) break
+        }
         scope.launch {
+            var problem: String? = null
             try {
-                mutex.withLock {
-                    check(WindowsElevation.isElevated) { "Защите Windows нужны права администратора" }
-                    check(
-                        backend.identity == null &&
-                            runtime?.state?.value?.phase !in setOf(
-                                ExpertSessionPhase.RUNNING, ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING,
+                if (!inspect) {
+                    mutex.withLock {
+                        check(WindowsElevation.isElevated) { "Для изменения защиты Windows запусти LerNET от имени администратора." }
+                        refreshProtection()
+                        check(
+                            !closed.get() &&
+                                !visible.changingSession &&
+                                guardConsentCurrent(visible, mutable.value, runtime?.state?.value) &&
+                                backend.identity == visible.nativeTunnel &&
+                                startGate.requestIfCurrent(ticket) != null
+                        ) {
+                            "Туннель или защита изменились. Проверь текущее состояние и повтори действие."
+                        }
+                        if (intent == UiIntent.EnableSystemGuard) {
+                            enableSystemGuard(visible)
+                        } else {
+                            disableSystemGuard(
+                                checkNotNull(visible.protection.persistentKeys) {
+                                    "Проверь системные фильтры Windows перед снятием защиты."
+                                }
                             )
-                    ) {
-                        "Сначала останови Эксперт. " +
-                            "Системная защита создаёт собственный адаптер при следующем включении."
+                        }
                     }
-                    backend.negotiateCapabilities()
-                    val core = requireNotNull(backend.corePath)
-                    val port = requireNotNull(backend.controlPort)
-                    writeGuardPreference(true)
-                    guardEnabled = true
-                    armGuard(core, port, null)
-                    refreshProtection()
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
-                showFailure("Не удалось включить защиту Windows", failure)
+                problem = UserText.withReason("Не удалось изменить защиту Windows", failure)
+                writeLog(problem)
+            } finally {
+                if (!closed.get()) refreshProtection()
+                mutable.update { state ->
+                    state.copy(
+                        protection = state.protection.copy(
+                            checking = false, changing = false, failure = problem,
+                            operation = state.protection.operation + if (inspect) 0L else 1L,
+                        )
+                    )
+                }
             }
         }
+    }
+
+    private suspend fun enableSystemGuard(visible: ExpertUiState) {
+        check(visible.workspaceReady && !visible.expertInUse && backend.identity == null) {
+            "Сначала останови Эксперт и дождись открытия рабочей области."
+        }
+        val simpleSession = simple.expertOrigin()?.takeIf { it.idle }
+        check(simpleSession != null) { "Перед настройкой защиты отключи обычный VPN или прокси LerNET." }
+        backend.negotiateCapabilities()
+        check(!closed.get() && simpleSession.sameAs(simple.expertOrigin())) { WindowsExpertRequest.CHANGED }
+        armGuard(requireNotNull(backend.corePath), requireNotNull(backend.controlPort), null, explicit = true)
     }
 
     private fun permitGuardIngress(ack: ExpertNativeAck, capturedLease: () -> ProtectionLease) {
@@ -654,7 +884,13 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
         armGuard(requireNotNull(backend.corePath), requireNotNull(backend.controlPort), luid, capturedLease())
     }
 
-    private fun armGuard(core: Path, port: Int, luid: Long?, capturedLease: ProtectionLease? = null) {
+    private fun armGuard(
+        core: Path,
+        port: Int,
+        luid: Long?,
+        capturedLease: ProtectionLease? = null,
+        explicit: Boolean = false,
+    ) {
         val gui = ProcessHandle.current().info().command().orElseThrow()
         val windows = System.getenv("SystemRoot") ?: "C:\\Windows"
         val plan = ProtectionPlan.build(
@@ -671,147 +907,112 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                 "Встроенное ядро не подтвердило, что разрешение на туннель выдано именно ему"
             }
         }
-        protection.arm(plan, lease).getOrThrow()
+        guard.arm(plan, lease, explicit)
         writeLog(DiagnosticJournal.wire(DiagEvent.GUARD, DiagKind.EDGE, "outcome" to "arm"))
-        activeGuardPlan = plan
     }
 
-    private suspend fun disableSystemGuard() = mutex.withLock {
+    private suspend fun disableSystemGuard(approvedKeys: Set<String>) {
+        adapterRetry = null
+        // Do not re-launch a user-stopped tunnel at the next sign-in.
+        simple.sessionMarks.invalidateExpert()
         runtime?.handle(RuntimeIntent.Stop)
-        check(backend.identity == null && runtime?.state?.value?.tun == null) {
-            "Ядро не подтвердило остановку. Системная защита сохранена; повтори остановку перед восстановлением сети."
-        }
+        // Enabling while stopped can have opened the control process without starting a TUN.
+        if (backend.identity == null && backend.processLease() != null) backend.stop(null)
         try {
-            protection.recover().getOrThrow()
+            guard.recover(approvedKeys) {
+                val live = runtime?.state?.value
+                !closed.get() &&
+                    backend.identity == null &&
+                    backend.processLease() == null &&
+                    (live == null || live.tun == null && live.phase == ExpertSessionPhase.STOPPED && !live.desiredEnabled)
+            }
             writeLog(DiagnosticJournal.wire(DiagEvent.GUARD, DiagKind.EDGE, "outcome" to "revoke"))
         } catch (failure: Exception) {
             writeLog(DiagnosticJournal.wire(DiagEvent.GUARD, DiagKind.EDGE, "outcome" to "recovery_failed"))
             throw failure
         }
-        writeGuardPreference(false)
-        guardEnabled = false
-        refreshProtection()
     }
 
-    private fun writeGuardPreference(enabled: Boolean) {
-        val target = root.resolve("expert-guard-enabled")
-        val temporary = root.resolve("expert-guard-enabled.tmp")
-        Files.writeString(temporary, if (enabled) "enabled" else "disabled")
-        Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
-    }
-
+    @Synchronized
     private fun refreshProtection() {
-        val expected = activeGuardPlan?.let { plan ->
-            if (backend.identity == null) plan.copy(filters = plan.filters.filter { it.persistent }) else plan
-        }
-        val inspected = protection.inspect(expected)
-        mutable.update { before ->
-            before.copy(
-                protection = before.protection.copy(
-                    systemGuardEnforced = inspected.getOrNull()?.state == ProtectionState.ACTIVE,
-                    explanation = inspected.getOrNull()?.let { report ->
-                        report.description + "\n" + report.limitations.joinToString("\n")
-                    }
-                        ?: (
-                            "Windows не подтвердила системные фильтры. Права администратора или восстановление могут понадобиться; " +
-                                "защита при сбое не доказана."
-                            ),
-                )
-            )
-        }
+        val reading = guard.read(backend.identity != null)
+        val time = timeFormat.format(Instant.now())
+        mutable.update { before -> before.copy(protection = reading.present(before.protection, time)) }
     }
 
-    fun importArchive(raw: String, replace: Boolean = false) {
-        scope.launch {
-            mutex.withLock {
-                try {
-                    check(runtime?.state?.value?.phase !in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)) {
-                        "Дождись завершения переключения"
-                    }
-                    check(runtime?.state?.value?.applying != true) { "Дождись завершения применения схемы" }
-                    refreshInventory(allowLiveApply = false)
-                    synchronized(simple) {
-                        val beforeBundle = TransferCodec.decode(DesktopTransfer.export(simple.state.value.saved))
-                        check(repository.snapshot().legacy == beforeBundle) {
-                            "Список конфигов изменился. Обнови его перед импортом."
-                        }
-                        val plan = repository.previewImported(raw, replace)
-                        repository.commitImported(plan) { updated ->
-                            simple.commitWorkspaceInventoryIfUnchanged(beforeBundle, updated)
-                        }
-                        if (replace) {
-                            templateForConfig.clear()
-                            simple.sessionMarks.expertStopped()
-                            mutable.update { it.copy(appliedTemplateId = null) }
-                        }
-                    }
-                    automaticInventoryAllowed = false
-                    refreshInventory(allowLiveApply = false)
-                    externalError = null
-                    mutable.update {
-                        it.copy(
-                            notice = "Импортирована копия рабочей области. Проверь схему перед применением.",
-                            error = projectedRuntimeError(runtime?.state?.value)
-                        )
-                    }
-                } catch (failure: kotlinx.serialization.SerializationException) {
-                    showFailure("Импорт не завершён: проверь формат архива LerNET", null)
-                } catch (failure: Exception) {
-                    showFailure("Импорт не завершён", failure)
+    internal fun importerFor(approval: DesktopArchiveOffer?): WorkspaceImport = { raw, replace ->
+        importArchive(raw, replace, approval)
+    }
+
+    private suspend fun importArchive(raw: String, replace: Boolean, approval: DesktopArchiveOffer?) {
+        mutex.withLock {
+            try {
+                check(runtime?.state?.value?.phase !in setOf(ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)) {
+                    "Дождись завершения переключения"
                 }
-            }
-        }
-    }
-
-    fun exportArchive(target: Path) {
-        scope.launch {
-            mutex.withLock {
-                try {
-                    val raw = repository.export()
-                    Files.writeString(target, raw)
-                    externalError = null
-                    mutable.update {
-                        it.copy(
-                            notice = "Рабочая область сохранена: ${target.fileName}",
-                            error = projectedRuntimeError(runtime?.state?.value)
-                        )
+                check(runtime?.state?.value?.applying != true) { "Дождись завершения применения схемы" }
+                refreshInventory(allowLiveApply = false)
+                synchronized(simple) {
+                    val beforeBundle = TransferCodec.decode(DesktopTransfer.export(simple.state.value.saved))
+                    check(repository.snapshot().legacy == beforeBundle) {
+                        "Список конфигов изменился. Обнови его перед импортом."
                     }
-                } catch (failure: Exception) {
-                    showFailure("Не удалось сохранить архив", failure)
+                    val plan = repository.previewImported(raw, replace)
+                    if (replace) {
+                        if (approval?.acceptsReplacement(simple.state.value.saved, state.value, plan.before) != true) {
+                            throw ImportSourceChanged()
+                        }
+                        simple.sessionMarks.invalidateRestores()
+                    }
+                    repository.commitImported(plan) { updated ->
+                        simple.commitWorkspaceInventoryIfUnchanged(beforeBundle, updated)
+                    }
+                    if (replace) {
+                        templateForConfig.clear()
+                        mutable.update { it.copy(appliedTemplateId = null) }
+                    }
                 }
+                automaticInventoryAllowed = false
+                refreshInventory(allowLiveApply = false)
+                externalError = null
+                mutable.update {
+                    it.copy(
+                        notice = "Импортирована копия рабочей области. Проверь схему перед применением.",
+                        error = projectedRuntimeError(runtime?.state?.value)
+                    )
+                }
+            } catch (_: SerializationException) {
+                showFailure("Импорт не завершён. Проверьте формат архива LerNET", null)
+                throw IllegalArgumentException("Проверьте формат архива LerNET")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                showFailure("Импорт не завершён", failure)
+                throw failure
             }
         }
     }
 
-    fun addExecutable(path: String) {
-        scope.launch {
-            val file = Path.of(path).toFile()
-            if (!file.isFile || !file.extension.equals("exe", true)) {
-                showFailure("Выбери существующий EXE", null)
-                return@launch
-            }
-            val icon = WindowsProcessIdentity.resolveObservation(file.absolutePath)?.icon
-            mutable.update {
-                it.copy(
-                    applications = (
-                        it.applications +
-                            ExpertApplication(file.nameWithoutExtension, file.absolutePath, false, false, icon)
-                        )
-                        .distinctBy { app -> app.executable.lowercase() }
-                )
-            }
-        }
-    }
+    internal fun archiveOffer(source: StoredState, visible: ExpertUiState) =
+        DesktopArchiveOffer(source, visible = visible) { mutex.withLock { repository.snapshot() } }
 
-    private fun refreshApplications() {
+    fun exportArchive(target: Path, offer: DesktopArchiveOffer, subscriptions: Boolean) {
         scope.launch {
-            val applications = WindowsAppCatalog.load().map { app ->
-                ExpertApplication(
-                    app.label, app.executable.absolutePath, app.installed, app.running,
-                    WindowsProcessIdentity.resolveObservation(app.executable.absolutePath)?.icon
-                )
+            try {
+                val options = ArchiveOptions(templates = true, subscriptions = subscriptions)
+                offer.write(target, options) { simple.state.value.saved }
+                externalError = null
+                mutable.update {
+                    it.copy(
+                        notice = "Рабочая область сохранена · ${target.fileName}",
+                        error = projectedRuntimeError(runtime?.state?.value)
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                showFailure("Не удалось сохранить архив", failure)
             }
-            mutable.update { it.copy(applications = applications) }
         }
     }
 
@@ -820,7 +1021,12 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
      * The workspace loads in the background, so the start waits for it (up to 30 s).
      */
     fun resumeAtSignIn() {
-        dispatch(UiIntent.Start, null, atSignIn = true)
+        val epoch = startGate.snapshot()
+        val source = simple.expertOrigin()?.takeIf { it.idle } ?: run {
+            simple.reportResume(ResumeIssue.SCHEME)
+            return
+        }
+        dispatch(UiIntent.Start, WindowsExpertAttempt(source, epoch, null, null, null, atSignIn = true))
     }
 
     /**
@@ -839,30 +1045,36 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
         error("Рабочая область не загрузилась за 30 с. Нажми «Обновить» в меню Эксперта и повтори.")
     }
 
-    private fun rememberAcknowledged(controller: ExpertRuntimeController) {
+    private fun rememberAcknowledged(controller: ExpertRuntimeController) = startGate.whileAdmitted {
         val state = controller.state.value
-        val ack = backend.assembled?.let { templateForConfig[it] } ?: return
+        val ack = backend.assembled?.let { templateForConfig[it] } ?: return@whileAdmitted
         if (state.desiredEnabled && state.phase == ExpertSessionPhase.RUNNING && state.appliedRevision == ack.revision) {
-            if (!simple.sessionMarks.expertWanted(ack)) {
-                mutable.update { it.copy(notice = "Схема действует. Для автозапуска не удалось записать подтверждение в папку настроек LerNET.") }
+            val persisted = simple.sessionMarks.expertWanted(ack)
+            simple.reportResume(if (persisted) null else ResumeIssue.WRITE)
+            if (!persisted) {
+                mutable.update {
+                    it.copy(notice = "Схема действует. Для автозапуска не удалось записать подтверждение в папку настроек LerNET.")
+                }
             }
         }
     }
 
     private fun present(snapshot: ExpertRuntimeState) {
         val config = backend.assembled
-        val policy = snapshot.appliedPolicy
-        val protected = policy?.let {
-            (listOf(it.device) + it.trees).flatMap { tree -> tree.nodes }
-                .filter { node -> node.protected }.map { node -> node.id }.toSet()
-        }.orEmpty()
         val paths = snapshot.inactiveNodeIds
+        val physicalExits = config?.exits?.associateBy { it.key }.orEmpty()
+        val channels = snapshot.appliedPolicy?.channels.orEmpty().associate { it.id to it.name }
         mutable.update { previous ->
+            val profiles = previous.profiles.associate { it.id to it.name }
+            val folders = previous.folders.associate { it.id to it.name }
             previous.copy(
                 workspaceReady = true,
                 workspaceError = null,
                 saved = snapshot.saved, draft = snapshot.draft,
+                nativeTunnel = snapshot.tun, draftErrors = snapshot.draftErrors.distinct(),
+                policyHistory = snapshot.policyHistory,
                 applied = snapshot.appliedPolicy, appliedRevision = snapshot.appliedRevision,
+                outputReading = snapshot.outputReading, appliedProgram = snapshot.appliedProgram,
                 appliedTemplateId = config?.let { templateForConfig[it] }?.takeIf { it.revision == snapshot.appliedRevision }?.templateId,
                 tunnelIdentity = snapshot.tun?.let { "${it.instanceId} · ${it.interfaceId}" },
                 capabilities = snapshot.capabilities,
@@ -883,41 +1095,26 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                     }
                 },
                 exits = snapshot.exits.map { exit ->
-                    val physical = config?.exits?.firstOrNull { it.key == exit.key }
+                    val physical = physicalExits[exit.key]
+                    val selected = snapshot.evidence.selected(exit.key)
                     ExpertExit(
                         id = exitId(exit.key),
-                        name = previous.profiles.firstOrNull { it.id == exit.key.profileId }?.name ?: exit.key.profileId,
-                        targetDescription = (
-                            exit.key.folderId?.let { id ->
-                                "Папка: ${previous.folders.firstOrNull { it.id == id }?.name ?: id}"
-                            } ?: "Отдельный конфиг"
-                            ) +
-                            if (exit.key in snapshot.actualFolderSelections.values) " · выбран ядром" else "",
+                        name = profiles[exit.key.profileId] ?: exit.key.profileId,
+                        targetDescription = exit.key.description(channels, folders, selected),
                         phase = exit.phase, profileId = exit.key.profileId, channelId = exit.key.channelId,
                         latencyMs = exit.latencyMs, activeFlows = exit.activeFlows, pendingFlows = exit.pendingFlows,
                         coldStart = physical?.lifecycle?.coldStart == true, reason = exit.reason,
-                        lastCheck = exit.lastCheckMs?.let {
-                            timeFormat.format(
-                                Instant.ofEpochMilli(
-                                    if (snapshot.capabilities.nativeHealthRecovery) it else it + epochOffsetMs
-                                )
-                            )
-                        },
-                        canWake = physical != null &&
-                            exit.phase in setOf(ExitPhase.SLEEPING, ExitPhase.FAILED, ExitPhase.DEGRADED),
-                        canSleep = physical != null &&
-                            exit.activeFlows == 0 &&
-                            exit.pendingFlows == 0 &&
-                            exit.phase == ExitPhase.READY,
-                        folderId = exit.key.folderId
+                        lastCheck = exit.lastCheckMs?.let { timeFormat.format(Instant.ofEpochMilli(it)) },
+                        canWake = physical != null && exit.canWake && !snapshot.applying,
+                        canSleep = physical != null && exit.canSleep && !snapshot.applying,
+                        folderId = exit.key.folderId, chosen = selected,
+                        drainingFlows = exit.drainingFlows,
                     )
                 },
                 connections = snapshot.connections.map { flow ->
                     ExpertConnection(
                         "${flow.identity?.instanceId.orEmpty()}:${flow.id}",
-                        flow.application?.takeIf { it.isNotBlank() }?.let { path ->
-                            WindowsProcessIdentity.resolveObservation(path)?.label ?: path
-                        }
+                        flow.application?.takeIf { it.isNotBlank() }?.let(WindowsProcessIdentity::observationLabel)
                             ?: "Владелец не определён ядром",
                         flow.destination, flow.protocol, flow.decision,
                         if (flow.nodeIds.isEmpty()) {
@@ -927,7 +1124,7 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                                 "версии ${flow.policyRevision ?: "не определена"}."
                         },
                         flow.nodeIds, flow.exit?.let(::exitId), flow.uploadedBytes, flow.downloadedBytes, flow.active,
-                        flow.policyRevision == policy?.revision && flow.nodeIds.any { it in protected },
+                        snapshot.protectedRule(flow),
                         policyRevision = flow.policyRevision,
                         startedAtMs = flow.startedAtMs,
                         domain = flow.domain, destinationIp = flow.destinationIp, destinationPort = flow.destinationPort,
@@ -939,19 +1136,18 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
                         errorReason = flow.errorReason, state = flow.state, lastUpdateAtMs = flow.lastUpdateAtMs,
                         errorStage = flow.errorStage,
                         closeReason = flow.closeReason,
-                        inspection = flow.inspection,
+                        inspection = flow.inspection, detailsLimited = flow.detailsLimited,
+                        path = flow.path,
+                        countersKnown = flow.countersKnown, identity = flow.identity,
                     )
                 },
                 connectionHistoryLimit = snapshot.connectionHistoryLimit,
+                historyClearing = snapshot.historyClearing, historyClearIssue = snapshot.historyClearIssue,
+                historyChange = snapshot.historyChange,
                 connectionHistoryTruncated = snapshot.connectionHistoryTruncated,
-                connectionDroppedCount = snapshot.connectionDroppedCount.toLong(),
+                connectionDroppedCount = snapshot.connectionDroppedCount,
                 directNetwork = snapshot.directNetwork,
-                events = snapshot.reasons.map { event ->
-                    ExpertEvent(
-                        event.sequence.toString(), timeFormat.format(Instant.ofEpochMilli(epochOffsetMs + event.atMs)),
-                        event.message, event.message, event.level.name != "INFO"
-                    )
-                },
+                events = snapshot.reasons,
                 protection = previous.protection.copy(
                     exitFailureEnforced = snapshot.phase == ExpertSessionPhase.RUNNING && snapshot.appliedRevision != null,
                     dnsFollowsPolicy = config?.dnsSafetyErrors?.isEmpty() == true && snapshot.phase == ExpertSessionPhase.RUNNING,
@@ -962,8 +1158,7 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
     }
 
     private fun exitKey(id: String) = runtime?.state?.value?.exits?.firstOrNull { exitId(it.key) == id }?.key
-    private fun exitId(key: ExpertExitKey): String =
-        listOf(key.profileId, key.folderId.orEmpty(), key.channelPath.joinToString("/")).joinToString("|")
+    private fun exitId(key: ExpertExitKey): String = key.displayId()
 
     private fun prepareRuleSets(): Path {
         val directory = root.resolve("rule-set")
@@ -980,7 +1175,7 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
     }
 
     private fun showFailure(prefix: String, failure: Throwable?) {
-        val message = if (failure == null) prefix else app.lernet.engine.text.UserText.withReason(prefix.trimEnd('.', ' '), failure)
+        val message = if (failure == null) prefix else UserText.withReason(prefix.trimEnd('.', ' '), failure)
         externalError = message
         mutable.update { it.copy(error = message) }
         writeLog(message)
@@ -996,6 +1191,7 @@ internal class DesktopExpertController(private val simple: DesktopController) : 
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        simple.archiveOffer = null
         startGate.requestStop()
         cancelExpertScopeAfterShutdown(scope) {
             runBlocking(Dispatchers.IO) { backend.stop(null) }
@@ -1015,11 +1211,31 @@ internal inline fun cancelExpertScopeAfterShutdown(scope: CoroutineScope, shutdo
 /** Stop invalidates Start requests waiting behind a previous operation, before its coroutine is scheduled. */
 internal class DesktopExpertStartGate(private val mutex: Mutex) {
     private val desiredEpoch = AtomicLong()
+    private var stopping: Long? = null
+
+    fun snapshot(): Long = desiredEpoch.get()
+
+    @Synchronized fun requestIfCurrent(expected: Long): Long? =
+        if (stopping == null && desiredEpoch.compareAndSet(expected, expected + 1)) expected + 1 else null
 
     fun requestStart(): Long = desiredEpoch.incrementAndGet()
 
     fun requestStop() {
         desiredEpoch.incrementAndGet()
+    }
+
+    /** Serialize receipt publication with revocation, without delaying native cancellation on the operation mutex. */
+    @Synchronized fun beginStop(): Long? {
+        if (stopping != null) return null
+        return desiredEpoch.incrementAndGet().also { stopping = it }
+    }
+
+    @Synchronized fun finishStop(ticket: Long) {
+        if (ticket == stopping) stopping = null
+    }
+
+    @Synchronized fun whileAdmitted(action: () -> Unit) {
+        if (stopping == null) action()
     }
 
     fun isCurrent(ticket: Long): Boolean = ticket == desiredEpoch.get()
@@ -1036,26 +1252,26 @@ internal fun projectedRuntimeError(snapshot: ExpertRuntimeState?): String? = sna
 }
 
 /** File rotation stays at 5_000_000 bytes and one previous file. A disk error is remembered, not thrown. */
-internal fun flushExpertJournal(journal: DiagnosticJournal, root: java.nio.file.Path, nowMs: Long) {
+internal fun flushExpertJournal(journal: DiagnosticJournal, root: Path, nowMs: Long) {
     journal.drain(nowMs).forEach { line -> appendExpertLine(journal, root, line) }
 }
 
-internal fun writeExpertJournal(journal: DiagnosticJournal, root: java.nio.file.Path, message: String, nowMs: Long) {
+internal fun writeExpertJournal(journal: DiagnosticJournal, root: Path, message: String, nowMs: Long) {
     val line = journal.incoming(message, nowMs) ?: return
     appendExpertLine(journal, root, line)
 }
 
-private fun appendExpertLine(journal: DiagnosticJournal, root: java.nio.file.Path, line: String) {
+private fun appendExpertLine(journal: DiagnosticJournal, root: Path, line: String) {
     try {
         val file = root.resolve("expert.log")
-        if (java.nio.file.Files.exists(file) && java.nio.file.Files.size(file) > 5_000_000) {
-            java.nio.file.Files.move(
-                file, root.resolve("expert.log.1"), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        if (Files.exists(file) && Files.size(file) > 5_000_000) {
+            Files.move(
+                file, root.resolve("expert.log.1"), StandardCopyOption.REPLACE_EXISTING,
             )
         }
-        java.nio.file.Files.writeString(
+        Files.writeString(
             file, line + "\n",
-            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND,
+            StandardOpenOption.CREATE, StandardOpenOption.APPEND,
         )
     } catch (failure: Exception) {
         journal.noteDrop()

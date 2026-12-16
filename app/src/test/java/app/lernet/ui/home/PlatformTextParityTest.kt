@@ -1,13 +1,22 @@
 package app.lernet.ui.home
 
+import app.lernet.engine.EngineErrorMapper
+import app.lernet.engine.TrafficDisplay
 import app.lernet.engine.policy.BudgetNotice
+import app.lernet.engine.policy.DirectFamilyAvailability
+import app.lernet.engine.policy.ExpertDirectNetworkFacts
 import app.lernet.engine.policy.LinkHold
 import app.lernet.engine.policy.LinkJudge
+import app.lernet.engine.text.ConfigListWords
+import app.lernet.engine.text.CoreFailureWords
 import app.lernet.engine.text.EditorWords
 import app.lernet.engine.text.ExpertWords
 import app.lernet.engine.text.HomeWords
 import app.lernet.engine.text.ImportWords
 import app.lernet.engine.text.JournalWords
+import app.lernet.engine.text.PathCheckWords
+import app.lernet.engine.text.RouteWords
+import app.lernet.engine.text.SchemaWords
 import app.lernet.engine.text.SettingsWords
 import app.lernet.engine.text.StatusWords
 import app.lernet.engine.text.TrafficUnits
@@ -15,22 +24,34 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Android keeps these words in resources, Windows in shared code; they must stay the same. */
+/** Keep Android resources aligned with desktop and lock the wording of shared controls on both platforms. */
 class PlatformTextParityTest {
     private val strings: Map<String, String> by lazy {
-        val dir = listOf("src/main/res/values", "app/src/main/res/values").map(::File).first { it.isDirectory }
-        dir.listFiles { f -> f.extension == "xml" }.orEmpty().flatMap { file ->
-            Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(file.readText())
-                .map { it.groupValues[1] to it.groupValues[2].replace("\\'", "'").replace("&amp;", "&") }.toList()
-        }.toMap()
+        val root = listOf(File("src"), File("app/src")).first { it.resolve("main/res/values").isDirectory }
+        val values = root.resolve("main/res/values").listFiles { f -> f.extension == "xml" }.orEmpty().toList()
+        val shared = root.resolve("test/resources/shared-words-ru.xml")
+        val labels = mutableMapOf<String, String>()
+        for (file in values + shared) {
+            val rows = Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(file.readText())
+            for (row in rows) {
+                val key = row.groupValues[1]
+                val value = row.groupValues[2].replace("\\'", "'").replace("&amp;", "&")
+                check(labels.put(key, value) == null) { "Duplicate label $key in ${file.name}" }
+            }
+        }
+        labels
     }
 
     private fun same(resource: String, shared: String) =
-        assertEquals("R.string.$resource differs from the Windows text", shared, strings.getValue(resource))
+        assertEquals("$resource differs from the shared text", shared, strings.getValue(resource))
 
     /** Every word of the plain home: the config line, «Связь», the hold report, the error card. */
     @Test
     fun homeWordsMatchWindows() {
+        same("home_hop_start_hint", HomeWords.TRACE_NOTICE)
+        same("home_hop_title", HomeWords.PATH)
+        same("home_hop_check", HomeWords.TRACE_CHECK)
+        same("home_hop_checking", HomeWords.CHECKING_BUTTON)
         same("home_tap_connect", HomeWords.TAP_CONNECT)
         same("home_tap_disconnect", HomeWords.TAP_DISCONNECT)
         same("home_profile_rules", HomeWords.RULES)
@@ -43,6 +64,9 @@ class PlatformTextParityTest {
         same("home_link_check", HomeWords.CHECK)
         same("home_latency_checking", HomeWords.CHECKING_BUTTON)
         same("home_link_internet", HomeWords.INTERNET)
+        same("home_link_proxy", HomeWords.INTERNET_PROXY)
+        same("home_last_check_vpn", HomeWords.LAST_TUNNEL_CHECK)
+        same("home_last_check_proxy", HomeWords.LAST_PROXY_CHECK)
         same("home_link_server", HomeWords.SERVER)
         same("home_link_speed", HomeWords.SPEED)
         same("home_link_total", HomeWords.TOTAL)
@@ -55,7 +79,10 @@ class PlatformTextParityTest {
         assertEquals(HomeWords.works(142), strings.getValue("home_link_works").replace("%1\$d", "142"))
         assertEquals(HomeWords.answers(38), strings.getValue("home_link_answers").replace("%1\$d", "38"))
         assertEquals(HomeWords.pathValue("7 узлов", "NL"), strings.getValue("home_link_path_value").replace("%1\$s", "7 узлов · NL"))
-        assertEquals(HomeWords.pair("1 КБ/с", "2 КБ/с"), strings.getValue("traffic_rates").replace("%1\$s", "1 КБ/с").replace("%2\$s", "2 КБ/с"))
+        assertEquals(
+            HomeWords.pair("1 КБ/с", "2 КБ/с"),
+            strings.getValue("traffic_rates").replace("%1\$s", "1 КБ/с").replace("%2\$s", "2 КБ/с")
+        )
         same("home_journal_row", HomeWords.JOURNAL_ROW)
         same("home_attention_less", HomeWords.ATTENTION_LESS)
         assertEquals(HomeWords.attentionMore(2), strings.getValue("home_attention_more").replace("%1\$d", "2"))
@@ -63,6 +90,7 @@ class PlatformTextParityTest {
         same("state_failed", HomeWords.FAILED)
         same("failover_other_folder", HomeWords.OTHER_FOLDER)
         same("failover_turn_off", HomeWords.TURN_OFF)
+        same("failover_turn_off_proxy", HomeWords.TURN_OFF_PROXY)
         same("failover_turn_off_note", HomeWords.TURN_OFF_NOTE)
         same("retry", HomeWords.RETRY)
         same("to_profiles", HomeWords.OTHER_CONFIG)
@@ -95,6 +123,7 @@ class PlatformTextParityTest {
         same("settings_apps_all", SettingsWords.APPS_ALL)
         same("apps_help", SettingsWords.APPS_HELP)
         same("apps_reconnect", SettingsWords.APPS_RECONNECT)
+        same("apps_review_hint", SettingsWords.APPS_REVIEW_HINT)
         same("apps_search", SettingsWords.APPS_SEARCH)
         same("apps_all_on", SettingsWords.APPS_ALL_ON)
         same("settings_boot_row", SettingsWords.BOOT)
@@ -216,6 +245,7 @@ class PlatformTextParityTest {
         same("cfg_path", EditorWords.PATH)
         same("cfg_dns", EditorWords.DNS)
         same("cfg_dns_why", EditorWords.DNS_WHY)
+        same("cfg_dns_warning_body", EditorWords.DNS_PROFILE_WARNING)
         same("cfg_dns_type", EditorWords.DNS_TYPE)
         same("cfg_dns_type_help", EditorWords.DNS_TYPE_HELP)
         same("cfg_dns_address", EditorWords.DNS_ADDRESS)
@@ -257,6 +287,7 @@ class PlatformTextParityTest {
         same("expert_activity_active", ExpertWords.FILTER_ACTIVE)
         same("expert_activity_long", ExpertWords.FILTER_LONG)
         same("expert_activity_closed", ExpertWords.FILTER_CLOSED)
+        same("expert_activity_failed", ExpertWords.FILTER_FAILED)
         same("expert_activity_empty", ExpertWords.ACTIVITY_EMPTY)
         assertEquals("ещё нет", ExpertWords.exitsValue(0, 0))
         assertEquals("2 из 3", ExpertWords.exitsValue(2, 3))
@@ -275,19 +306,21 @@ class PlatformTextParityTest {
         assertEquals("Скорость ещё не измерена", ExpertWords.eventsRate(null, null))
         assertEquals("Скорость 2 из 3: ↑ 1,5 КБ/с · ↓ 2 МБ/с", ExpertWords.eventsRate(1536, 2L * 1024 * 1024, 2, 3))
         assertEquals(
-            "Прямой выход · основной интерфейс wlan0: IPv4 — маршрут есть; IPv6 — пути нет",
-            ExpertWords.directFamilies(app.lernet.engine.policy.ExpertDirectNetworkFacts(
-                interfaceName = "wlan0",
-                ipv4 = app.lernet.engine.policy.DirectFamilyAvailability.AVAILABLE,
-                ipv6 = app.lernet.engine.policy.DirectFamilyAvailability.UNAVAILABLE,
-                source = "test", networkEpoch = 0, observedAtMs = 0,
-            )),
+            "Основной интерфейс · Ethernet\nIPv4 · маршрут есть\nIPv6 · маршрут не найден",
+            ExpertWords.directFamilies(
+                ExpertDirectNetworkFacts(
+                    interfaceName = "Ethernet",
+                    ipv4 = DirectFamilyAvailability.AVAILABLE,
+                    ipv6 = DirectFamilyAvailability.UNAVAILABLE,
+                    source = "windows_routes", networkEpoch = 0, observedAtMs = 0,
+                )
+            ),
         )
     }
 
     @Test
     fun pathCheckWordsMatchWindows() {
-        val w = app.lernet.engine.text.PathCheckWords
+        val w = PathCheckWords
         listOf(
             "expert_simulation_hint" to w.HINT, "expert_simulation_choose_history" to w.CHOOSE,
             "expert_simulation_create_example" to w.CREATE, "expert_simulation_edit_parameters" to w.EDIT,
@@ -313,37 +346,40 @@ class PlatformTextParityTest {
             "dial tcp: i/o timeout", "context deadline exceeded", "network is unreachable",
             "start service: something else", "",
         ).forEach { raw ->
-            assertEquals(raw, app.lernet.engine.EngineErrorMapper.map(raw).titleRu(), app.lernet.engine.text.CoreFailureWords.title(raw))
+            assertEquals(raw, EngineErrorMapper.map(raw).titleRu(), CoreFailureWords.title(raw))
         }
     }
 
     @Test
     fun routeWordsMatchWindows() {
-        val w = app.lernet.engine.text.RouteWords
+        val w = RouteWords
         same("rule_block_domain", w.DOMAIN)
         same("action_proxy", w.VIA)
         same("action_direct", w.DIRECT)
         same("action_block", w.BLOCK)
-        assertEquals("Домен: *.corp.example", w.conditionSummary(emptyList(), listOf("corp.example"), emptyList(), emptyList(), emptyList()))
+        assertEquals(
+            "Домен: *.corp.example",
+            w.conditionSummary(emptyList(), listOf("corp.example"), emptyList(), emptyList(), emptyList())
+        )
     }
 
     @Test
     fun configListWordsMatchWindows() {
-        val w = app.lernet.engine.text.ConfigListWords
+        val w = ConfigListWords
         same("drawer_title", w.TITLE)
-        same("empty_profiles", app.lernet.engine.text.HomeWords.NO_CONFIGS_TITLE)
-        same("expert_activity_empty", app.lernet.engine.text.ExpertWords.ACTIVITY_EMPTY)
+        same("empty_profiles", HomeWords.NO_CONFIGS_TITLE)
+        same("expert_activity_empty", ExpertWords.ACTIVITY_EMPTY)
         assertEquals(strings.getValue("drawer_folder_probe").replace("%1\$d", "1").replace("%2\$d", "2"), w.folderAnswer(1, 2))
         assertEquals(strings.getValue("drawer_folder_checking").replace("%1\$d", "1").replace("%2\$d", "2"), w.folderChecking(1, 2))
         assertEquals("1 конфиг", w.configCount(1))
         assertEquals("2 конфига", w.configCount(2))
         assertEquals("11 конфигов", w.configCount(11))
-        assertEquals("Проверено 3 из 4 · отвечают: 2", w.summary(3, 4, 2, checking = false))
+        assertEquals("Проверено 3 из 4 · с ответом 2", w.summary(3, 4, 2, checking = false))
     }
 
     @Test
     fun schemaWordsMatchWindows() {
-        val words = app.lernet.engine.text.SchemaWords
+        val words = SchemaWords
         same("route_schema", words.VIEW_SCHEMA)
         same("route_list", words.VIEW_LIST)
         same("expert_align_graph", words.ALIGN)
@@ -355,8 +391,10 @@ class PlatformTextParityTest {
     @Test
     fun statusStripMatchesWindows() {
         same("status_connected", StatusWords.CONNECTED)
-        assertEquals(StatusWords.connected("Нидерланды", dnsOk = false),
-            strings.getValue("status_connected_profile").replace("%1\$s", "Нидерланды"))
+        assertEquals(
+            StatusWords.connected("Нидерланды", dnsOk = false),
+            strings.getValue("status_connected_profile").replace("%1\$s", "Нидерланды")
+        )
         same("status_connecting", StatusWords.CONNECTING)
         same("status_reconnecting", StatusWords.RECONNECTING)
         same("status_off", StatusWords.OFF)
@@ -373,7 +411,7 @@ class PlatformTextParityTest {
         assertEquals("1,5 КБ", TrafficUnits.bytes(1536))
         assertEquals("2 МБ", TrafficUnits.bytes(2L * 1024 * 1024))
         assertEquals("1,2 ГБ", TrafficUnits.bytes((1.2 * (1L shl 30)).toLong()))
-        assertEquals("1,5 КБ/с", app.lernet.engine.TrafficDisplay.formatRate(1536))
+        assertEquals("1,5 КБ/с", TrafficDisplay.formatRate(1536))
     }
 
     @Test

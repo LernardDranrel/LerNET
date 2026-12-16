@@ -1,6 +1,5 @@
 package app.lernet.ui.theme
 
-import app.lernet.ui.controls.InstrumentShapes
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,6 +7,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.lernet.ui.controls.InstrumentShapes
 
 /** Shared Material 3 layout tokens — screens must not invent sizes. */
 object LerNetDimens {

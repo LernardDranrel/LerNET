@@ -80,37 +80,118 @@ footer{padding:19px 0 24px;margin-top:12px;border-top:1px solid var(--line);font
 .labLine i.reply{background:var(--mint)}
 .labVerdict{padding:16px;border:1px solid #435c57;border-radius:7px;box-shadow:inset 0 3px 8px #01080a8a;background:repeating-linear-gradient(#132924 0,#132924 2px,#132723 2px,#132723 4px);display:grid;gap:6px}
 .labVerdict strong{color:var(--mint);font-size:18px}.labBody small{color:var(--hint);font-size:13px}
-.labBody hr{width:100%;height:1px;background:var(--line);border:0}
+.labBody,.labPanel{grid-template-columns:minmax(0,1fr)}
+.labPanel{display:grid;gap:14px;min-width:0}
+#labModes button{flex:1;min-width:0;padding:7px 3px;min-height:42px}
+#lab .labPanel .meter{font-size:14px}
+#lab .labPanel .meter label{display:block}
+#lab input[type=range]{min-height:40px}
+#boostLine{grid-template-columns:repeat(7,1fr)}
+.boostDials{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:0}
+.boostDials div{text-align:center;background:#101d20;border:1px solid #435756;box-shadow:inset 0 2px 6px #0007;border-radius:6px;padding:8px 0}
+.boostDials dt{font-size:13px;color:var(--hint)}.boostDials dd{font:600 23px/1.3 Consolas,monospace;color:var(--mint);margin:4px 0 0}
+.boostDials #unanswered{color:var(--warm)}.boostDials #pending{color:var(--text)}
+#lab #boostVerdict[data-state=CHECK] strong{color:var(--warm)}
+.sessionBoard{background:linear-gradient(112deg,#1d3531,#122524);padding:12px;border:1px solid #47625e;box-shadow:inset 0 2px 6px #0006;border-radius:8px}
+#sessionGrid{grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;padding-block:12px 4px}
+#sessionGrid i{height:7px;box-shadow:inset 0 0 2px #071a1980}
+#sessionGrid i.reply{box-shadow:inset 0 0 2px #071a1980,0 0 5px #84ecd651}
+#sessionGrid i.current{outline:2px solid var(--warm);outline-offset:1px}
+#sessionDemo .meter output{font-size:clamp(15px,4vw,19px);white-space:nowrap;letter-spacing:-.03em}
+.sessionTrack{display:grid;grid-template-columns:42px minmax(0,1fr) 42px;gap:10px;align-items:center}
+.sessionTrack button{padding:0;min-height:44px;font-size:21px}
+#sessionDemo small{display:block}
+#sessionViews{font:600 14px Consolas,monospace;color:var(--mint)}
+@media(max-width:425px){#labModes:has(#sessionMode:not([hidden])) button{font-size:13px}}
+@media(max-width:400px){#lab .labPanel{gap:10px}#lab .labVerdict{padding:12px}.boostDials dt{font-size:12px}.boostDials{gap:4px}}
+@media(max-height:440px){#lab .top{padding:6px 12px}.labBody{padding:10px;gap:9px}}
 .labChoices{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media(max-width:600px){.labBody{padding:13px}.labChoices{grid-template-columns:1fr}.labBody select{padding-inline:7px}#lab .top{padding:10px 12px;flex-wrap:nowrap}#lab h2{font-size:18px}}
+.wipe{position:relative;display:grid;place-items:center;max-width:100%;min-width:0;cursor:ew-resize;touch-action:pan-y;user-select:none;--cut:50%}
+.wipe img{grid-area:1/1;pointer-events:none;filter:none}
+.wipe img:last-of-type{clip-path:inset(0 0 0 var(--cut))}
+.wipe:after{content:'';position:absolute;top:0;bottom:0;left:var(--cut);border-left:2px solid #ffda92;box-shadow:0 0 5px #231606}
+.wipe:before{content:'‹ ›';position:absolute;top:50%;left:var(--cut);transform:translate(-50%,-50%);font:700 19px/32px system-ui;text-align:center;width:34px;background:#edd3a9;color:#15201e;border-radius:25px;z-index:1;box-shadow:0 2px 6px #0006}
+#divide{display:flex;align-items:center;gap:12px;width:min(100%,560px);margin:auto;padding:5px 16px;color:var(--hint);font-size:13px}
+#divider{margin:0;min-width:0;flex:1;padding:0;accent-color:var(--warm);cursor:ew-resize}
+#photo[data-wipe=true] .picture{grid-template-columns:minmax(0,1fr)}
+#photo[data-wipe=true] .picture img{border-radius:0}
+#checks{font-size:13px;color:var(--warm)}
+@media(max-width:580px){.controls .tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.tools select{width:100%;min-width:0}#query{grid-column:span 2;width:100%}.focusbar .switch button{font-size:13px;padding:6px 2px}.focusbar .switch{min-width:0}.build{white-space:nowrap}#photo{padding:10px}}
+#filters{display:none}
+#photo{touch-action:pan-y pinch-zoom}
+@media(max-width:830px){
+ header.top{padding:10px 0;gap:8px;align-items:center}
+ .brand{gap:7px}.brand b{white-space:nowrap;font-size:19px}.logo{width:37px;height:29px}
+ #filters{display:flex;align-items:center;gap:6px;min-height:42px;padding:7px 10px;font-size:14px}
+ #filters svg{height:17px;width:17px}
+ #filters[data-active=true]{border-color:#72ac9e;color:var(--mint)}
+ #filters[aria-expanded=true]{background:#2c4844;color:var(--mint)}
+ body:not([data-expanded]) :is(#counts,#platform,#source,.controls .tools){display:none}
+ .controls{margin:8px 0}.controls .row{gap:7px}
+ #counts{flex-wrap:wrap;width:100%;margin-top:4px;gap:4px 13px}
+ #counts span{white-space:nowrap}.counts b{font-size:13px}
+ #openClip,#openLab{flex-grow:1;justify-content:center;min-height:42px;font-size:14px;padding:6px 9px}
+ #mobileSelect{min-height:44px;padding:8px 10px;font-size:15px}
+ .prevnext button{width:43px;min-height:42px}
+ .caption{padding:10px 13px}.caption p{line-height:1.38}
+ .headline{margin-top:4px;font-size:21px}
+ .focusbar{padding:7px 10px;gap:7px}
+ .focusbar button{font-size:13px;min-height:40px}
+ #full{min-width:0;flex:1 1 auto;width:auto}
+ #peers{flex:1 1 auto}
+ #photo[data-portrait=true] .picture img{max-height:72svh}
+ #viewer .top{flex-wrap:nowrap;font-size:14px;max-width:100vw}
+ #viewerTitle{overflow-wrap:anywhere}
+}
+@media(max-width:535px){
+ .build{display:none}body[data-expanded] .build{display:block;border:0;padding:0;flex-basis:100%}
+ body[data-expanded] .brand{display:grid;grid-template-columns:37px 1fr;gap:0 6px}
+ body[data-expanded] .build{grid-column:2}
+ #query,.tools select,#mobileSelect{font-size:16px}
+}
+@media(max-width:380px){
+ .frame{padding:0 9px}.brand b{font-size:18px}.logo{width:32px}
+ #filters{padding:6px 7px;font-size:13px}
+ #openClip,#openLab{font-size:13px;padding:6px;gap:4px}
+ #openClip svg{display:none}
+ .caption{padding:9px 10px}.headline{font-size:20px}
+ .kicker{font-size:12px}
+ .focusbar .switch button{font-size:12px;padding:5px 3px}
+ #full,#peers{font-size:12px;padding:6px}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head>
 <body><div class="frame"><header class="top">
 <div class="brand"><svg class="logo" viewBox="0 0 54 40" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
 <rect x="1" y="1" width="52" height="38" rx="6"/><path d="M7 39l4-9h32l4 9"/><rect x="7" y="7" width="40" height="17" rx="8.5" stroke="#68827d"/>
 <g stroke="#93e9cc"><circle cx="16" cy="15.5" r="5"/><circle cx="38" cy="15.5" r="5"/><path d="M16 8v3m22 9v3M9 15h3m30 0h3"/></g></svg>
-<b>LerNET <span>Студия</span></b><span class="build">1.5.1 · studio.1</span></div>
+<b>LerNET <span>Студия</span></b><span class="build">/*VERSION*/</span></div>
+<button id="filters" aria-expanded="false" aria-controls="source platform tools counts">
+<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8.5" cy="8" r="6"/><path d="M13 12.5l5 5"/></svg><span>Фильтры</span></button>
 <div class="counts" id="counts"></div></header>
 <div class="controls"><div class="row"><div class="switch" id="source"><button data-s="picks">Обзор</button><button data-s="screens">Атлас</button><button data-s="phases">Движение</button></div>
-<div class="switch" id="platform"><button data-p="">Обе</button><button data-p="Windows">Windows</button><button data-p="Android">Android</button></div><button id="openLab">Что будет в лифте?</button>
+<div class="switch" id="platform"><button data-p="">Обе</button><button data-p="Windows">Windows</button><button data-p="Android">Android</button></div><button id="openLab">Проверить сценарий</button>
 <button id="openClip" hidden><svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3 1L15 8L3 15Z"/></svg>Запись Android</button></div>
-<div class="row tools"><select id="area" aria-label="Область"><option value="">Все разделы</option></select><input id="query" type="search" placeholder="Найти экран" aria-label="Поиск по названию и сценарию"></div></div>
+<div class="row tools" id="tools"><select id="area" aria-label="Область"><option value="">Все разделы</option></select><select id="format" aria-label="Формат кадра"><option value="">Любой формат</option><option value="portrait">Вертикальные</option><option value="wide">Горизонтальные</option><option value="paired">Есть сравнение</option><option value="new">Новые кадры</option><option value="device">На эмуляторе</option></select><input id="query" type="search" placeholder="Найти экран" aria-label="Поиск по названию и сценарию"></div></div>
 <main class="work"><aside class="rail"><div class="meta"><span id="listname">Сценарии</span><span class="mono" id="count"></span></div><nav id="list" aria-label="Выбрать сценарий"></nav></aside>
 <div id="content"><select id="mobileSelect" aria-label="Выберите экран"></select>
 <section id="empty" class="panel" hidden><h2>Подходящих кадров нет</h2><button id="reset">Сбросить фильтры</button></section>
 <section class="panel" id="card">
 <div class="caption"><div class="titlebar"><span class="kicker" id="topic"></span><div class="prevnext"><button id="prev" aria-label="Предыдущий кадр">←</button><button id="next" aria-label="Следующий кадр">→</button></div></div>
 <h1 class="headline" id="title" aria-live="polite"></h1><p id="tip"></p></div>
-<div class="focusbar"><div class="switch" id="display"><button data-mode="new">Сейчас</button><button data-mode="old">Раньше</button><button data-mode="both">Рядом</button></div>
+<div class="focusbar"><div class="switch" id="display"><button data-mode="new">Сейчас</button><button data-mode="old">Раньше</button><button data-mode="both">Рядом</button><button data-mode="wipe" id="wipe">Сдвиг</button></div>
 <div class="switch" id="motion" hidden><button data-mode="new">Кадр 1</button><button data-mode="phase">+190 мс</button></div>
 <button id="peers" hidden aria-pressed="false">Windows + Android</button>
 <span id="pixels" class="size"></span><button id="full">Открыть 1:1</button></div>
+<div id="divide" hidden><span>Раньше</span><input id="divider" aria-label="Граница сравнения" type="range" min="0" max="100" step="1" value="50"><span>Сейчас</span></div>
 <div id="strip" hidden><label for="scrub"><span id="unit"></span><output id="position" for="scrub"></output></label>
 <input id="scrub" type="range" min="1" step="1"></div><div id="photo"></div></section>
 <div class="foot"><span id="evidence"></span><span id="key" class="mono"></span></div></div></main>
 <footer><p><b>О проверке.</b> Кадры Compose сняты локально с тестовыми данными. Сценарии эмулятора отмечены отдельно. Они не подтверждают скорость, доступность внешних сервисов и работу туннеля в конкретной сети.</p>
-<p>«Раньше» показывает сохранённый кадр до доработки. За время разработки могли измениться размеры окна, прокрутка, показания часов и состав тестовых данных. На большом экране выбирай кадр стрелками. Для увеличения нажми на снимок.</p>
-<p id="links"><a href="audit/screens.csv">Снимки</a><a href="audit/panels.csv">Экраны по разделам</a><a href="audit/fields.csv">Поля и диалоги</a><a href="audit/controls.csv">Все элементы</a><a href="audit/navigation.csv">Навигация</a><a href="audit/tests.csv">Результаты тестов</a></p></footer>
+<p id="checks" hidden></p>
+<p>«Раньше» показывает тот же сценарий до доработки. За это время могли измениться размеры окна, прокрутка, показания часов и тестовые данные. Если размеры совпадают, можно перетащить границу в режиме «Сдвиг». Листай кадры пальцем или стрелками. Для увеличения нажми «Открыть 1:1».</p>
+<p id="links"><a download href="LerNET-Lab.html">Опыты отдельным файлом</a><a href="audit/screens.csv">Снимки</a><a href="audit/panels.csv">Экраны по разделам</a><a href="audit/fields.csv">Поля и диалоги</a><a href="audit/controls.csv">Все элементы</a><a href="audit/navigation.csv">Навигация</a><a href="audit/tests.csv">Результаты тестов</a></p></footer>
 </div>
 <dialog id="viewer"><div class="top"><div id="viewerTitle"></div><button id="close">Закрыть</button></div><img id="zoom" alt=""></dialog>
 <dialog id="clip" aria-labelledby="clipTitle">
@@ -120,29 +201,87 @@ footer{padding:19px 0 24px;margin-top:12px;border-top:1px solid var(--line);font
 </dialog>
 <dialog id="lab" aria-labelledby="labTitle">
 <div class="top"><h2 id="labTitle">Что сделает LerNET?</h2><button id="closeLab">Закрыть</button></div>
+<!--lab-panel-->
 <div class="labBody">
-<small>Офлайн-стенд обзора. Ответы рассчитаны библиотекой из сборки. Твои настройки и подключения не меняются.</small>
-<h3>01　Лифт и запасная кассета</h3>
+<div id="labModes" class="switch" role="group" aria-label="Выберите опыт">
+<button aria-controls="boostDemo" id="boostMode">Boost</button>
+<button aria-controls="liftDemo" id="liftMode">Резерв</button>
+<button aria-controls="tunnelDemo" id="tunnelMode">Туннель</button>
+<button aria-controls="sessionDemo" id="sessionMode" hidden>Запись</button>
+</div>
+<section class="labPanel" id="boostDemo" hidden>
+<h3>Почему в Boost нет проверок?</h3>
+<label>Что видит Boost<select id="boostSample">
+<option value="normal">20 ответов в секунду</option>
+<option value="single">Один запрос без ответа</option>
+<option value="repeat">Два запроса к одному сайту</option>
+<option value="split">Два разных сайта</option>
+<option value="late">Ответ на пятой секунде</option>
+<option value="udp">UDP на порту 443</option>
+<option value="other">TCP на порту 8443</option>
+<option value="unknown">Домен неизвестен</option>
+<option value="gap">Разрыв наблюдения</option>
+<option value="idle">Нет запросов</option>
+</select></label>
+<div>
+<div class="meter"><label for="boostElapsed">Время с начала примера</label><output id="boostSeconds" for="boostElapsed"></output></div>
+<div class="labLine" id="boostLine" aria-hidden="true"></div>
+<input id="boostElapsed" type="range" min="0" max="6" step="1" value="6">
+</div>
+<dl class="boostDials" aria-label="Соединения"><div><dt>С ответом</dt><dd id="replied"></dd></div><div><dt>Без ответа</dt><dd id="unanswered"></dd></div><div><dt>Ещё ждём</dt><dd id="pending"></dd></div></dl>
+<div class="labVerdict" id="boostVerdict" aria-live="polite" aria-atomic="true">
+<strong id="boostAction"></strong><p id="boostReason"></p>
+</div>
+<small>Обычные ответы видны на графике соединений. В таблицу попадают только отдельные HTTPS-проверки. Здесь показан автоматический режим без сервисов, добавленных вручную.</small>
+</section>
+<section class="labPanel" id="sessionDemo" hidden>
+<h3 id="sessionTitle"></h3>
+<small>Android 13 · VPN в эмуляторе · папка «База»</small>
+<div class="sessionBoard">
+<div class="meter"><label for="sessionStep">С начала</label><output id="sessionTime" for="sessionStep"></output></div>
+<div class="labLine" id="sessionGrid" aria-hidden="true"></div>
+</div>
+<div class="sessionTrack">
+<button id="sessionPrev" aria-label="Предыдущий замер">‹</button>
+<input id="sessionStep" type="range" min="0" step="1">
+<button id="sessionNext" aria-label="Следующий замер">›</button>
+</div>
+<dl class="boostDials" aria-label="Итого к выбранному времени"><div><dt>С ответом</dt><dd id="sessionGood"></dd></div><div><dt>Без ответа</dt><dd id="sessionMiss"></dd></div><div><dt>Проверок</dt><dd id="sessionProbes"></dd></div></dl>
+<div class="labVerdict" aria-live="polite" aria-atomic="true">
+<strong id="sessionViews"></strong>
+<p>Каждая лампа — один ответ. Все соединения получили данные. Дополнительно проверять домен через резерв не понадобилось.</p>
+</div>
+<small id="sessionMethod"></small>
+</section>
+<section class="labPanel" id="liftDemo" hidden>
+<h3>В лифте пропала связь</h3>
 <div class="labChoices">
 <label>Исходная сеть<select id="age"><option value="-1">Сеть пропала</option><option value="2">Вернулась 2 с назад</option><option value="20">Доступна 20 с</option></select></label>
 <label>План Б<select id="reserve"><option value="1">Есть запасной выход</option><option value="0">Только текущий</option></select></label>
 </div>
-<label>Что известно о соединении<select id="fault"><option value="failed">Две проверки без ответа</option><option value="unproven">Есть только признак задержки</option><option value="core">Ядро остановилось впервые</option><option value="again">Ядро остановилось повторно</option></select></label>
+<label>Что известно о соединении<select id="fault"><option value="failed">Две проверки без ответа</option><option value="unproven">Замечена задержка</option><option value="core">Ядро остановилось впервые</option><option value="again">Ядро остановилось повторно</option></select></label>
 <div class="labVerdict" aria-live="polite"><strong id="action"></strong><p id="word"></p><small id="why"></small></div>
-<hr>
-<h3>02　После минуты простоя</h3>
-<label>Что передали приложения<select id="pattern"><option value="silent">2 КБ без ответа</option><option value="replied">2 КБ с ответом на третьей секунде</option><option value="small">Только 120 байт</option><option value="idle">Ничего</option></select></label>
+<small>Время переключения зависит от сети, разрешений и ответа запасного выхода.</small>
+</section>
+<section class="labPanel" id="tunnelDemo" hidden>
+<h3>После минуты простоя</h3>
+<label>Что передали приложения<select id="pattern"><option value="silent">2 КБ без ответа</option><option value="replied">2 КБ, ответ через 3 с</option><option value="small">Только 120 байт</option><option value="idle">Ничего</option></select></label>
 <div><div class="meter"><label for="elapsed">Время с начала примера</label><output id="seconds" for="elapsed"></output></div>
 <div class="labLine" id="labLine" aria-hidden="true"></div>
 <input id="elapsed" type="range" min="0" max="12" value="5" step="1"></div>
 <div class="labVerdict" aria-live="polite"><strong id="check"></strong><p id="explain"></p></div>
-<small>Это два отдельных опыта. Во втором показана дополнительная проверка молчания при стандартных порогах, без других проверок и ограничений на их частоту. Время настоящего переключения зависит от сети, разрешений и ответа запасного выхода.</small>
-</div></dialog>
+<small>Здесь показана дополнительная проверка при стандартных порогах, без других проверок и ограничений на их частоту.</small>
+</section>
+<small id="labAbout">Примеры рассчитаны библиотекой из сборки. Стенд работает без сети. Твои настройки и подключения не меняются.</small>
+</div>
+<!--/lab-panel-->
+</dialog>
 <script>
 const data=/*DATA*/null;
 const el=id=>document.getElementById(id);
 if(data.clip){
  const viewer=el('clip'), film=el('film');
+ if(data.clipDescription)el('clipDescription').textContent=data.clipDescription;
  el('openClip').hidden=false;
  el('openClip').onclick=()=>{
   viewer.showModal();
@@ -153,7 +292,90 @@ if(data.clip){
  el('closeClip').onclick=()=>viewer.close();
  viewer.onclose=()=>film.pause();
 }
+/*lab-logic*/
+const labModes=Array.from(el('labModes').querySelectorAll('button'));
+const showsBoost=data.cases.some(item=>item.kind==='boost');
+el('boostMode').hidden=!showsBoost;
+const session=data.session||[];
+el('sessionMode').hidden=!session.length;
+if(session.length){
+ const end=session.length-1, full=end===120, step=el('sessionStep');
+ el('sessionTitle').textContent=full?'Два часа с Boost':'24 секунды с Boost';
+ el('sessionMethod').textContent='Запись проверки установленного APK. '+(full?'Каждую минуту':'Каждые две секунды')+
+ ' клиент через VPN обращался к тестовому серверу в эмуляторе. Сразу после ответа он закрывал соединение. Все показания взяты из журнала проверки.';
+ const lamps=Array.from({length:end},()=>document.createElement('i'));
+ el('sessionGrid').replaceChildren(...lamps);
+ step.max=end;
+ function move(index){
+  step.value=Math.max(0,Math.min(end,index));
+  const position=Number(step.value);
+  const [id,ms,seen,replies,probes]=session[position];
+  const elapsed=[Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,'0')).join(':')+','+String(ms%1000).padStart(3,'0');
+  el('sessionTime').textContent=elapsed;
+  el('sessionViews').textContent=(id?'Замер '+id+' из '+end:'Конец записи')+' · '+replies+'/'+seen;
+  step.setAttribute('aria-valuetext',elapsed+', ответили '+replies+' из '+seen);
+  lamps.forEach((lamp,i)=>{
+   lamp.classList.toggle('reply',i<replies);
+   lamp.classList.toggle('current',i+1===id);
+  });
+  el('sessionPrev').disabled=position===0;
+  el('sessionNext').disabled=position===end;
+  el('sessionGood').textContent=replies;
+  el('sessionMiss').textContent=seen-replies;
+  el('sessionProbes').textContent=probes;
+ }
+ el('sessionPrev').onclick=()=>move(Number(step.value)-1);
+ el('sessionNext').onclick=()=>move(Number(step.value)+1);
+ step.oninput=()=>move(step.value);
+ move(end);
+}
+function chooseLab(mode){
+ for(const button of labModes){
+  button.setAttribute('aria-pressed',String(button===mode));
+  el(button.getAttribute('aria-controls')).hidden=button!==mode;
+ }
+ el('labAbout').hidden=mode===el('sessionMode');
+ el('lab').scrollTo(0,0);
+}
+for(const button of labModes)button.onclick=()=>chooseLab(button);
+chooseLab(el(session.length&&location.hash==='#session'?'sessionMode':showsBoost?'boostMode':'liftMode'));
+function showBoost(){
+ const sample=el('boostSample').value,seconds=el('boostElapsed').value;
+ const tick=data.cases.find(x=>x.kind==='boost'&&x.seconds===seconds&&x.sample===sample);
+ const counts=tick.message.split(' / ');
+ for(const [index,id] of ['replied','unanswered','pending'].entries())el(id).textContent=counts[index];
+ el('boostSeconds').textContent=seconds+' с';
+ el('boostElapsed').setAttribute('aria-valuetext',seconds+' с');
+ el('boostLine').replaceChildren(...Array.from({length:7},(_,i)=>{
+  const lamp=document.createElement('i');
+  if(i<=+seconds)lamp.className=(sample==='normal'&&i>0||sample==='late'&&i>=5)?'reply':'active';
+  return lamp;
+ }));
+ const verdicts={
+  CHECK:['Есть повод проверить домен','Оба соединения с одним доменом через один выход ждали ответ не меньше четырёх секунд. Boost может начать HTTPS-проверку. Для перехода на резерв нужен ответ через него.'],
+  INTERRUPTED:['Наблюдение прервалось','После четырёх секунд наблюдение прервалось. Первый случай уже учтён, а второй подтвердить нельзя.'],
+  NO_DOMAIN:['Нет имени домена','Без имени Boost не знает, какой сайт проверить. Эти соединения не попадут в счётчики.'],
+  UDP_443:['Это UDP','Даже на порту 443 такие соединения не учитываются. Автоматический режим следит за TCP.'],
+  OTHER_PORT:['Другой порт','Для автоматического наблюдения нужен TCP на порту 443. Подключения к порту 8443 в счётчики не входят.'],
+  PENDING:['Ждём ответ',sample==='single'?'Чтобы учесть молчание, нужно четыре секунды. Один запрос не вызовет проверку.':
+   +seconds===4?'Первое соединение уже молчит четыре секунды. Второе открыто на секунду позже.':
+   'Первый запрос отправлен в начале опыта, второй — через секунду. Для каждого отсчитываются свои четыре секунды.'],
+ };
+ const ordinary={
+  normal:+seconds===0?'Передвинь ползунок вправо. Каждую секунду ещё 20 соединений получат ответ.':
+   'Все соединения получили ответ. Нет причины дополнительно проверять домен или менять выход.',
+  single:'Сколько бы ни длилось ожидание, одно соединение учитывается один раз. Для проверки нужен ещё один такой случай за 90 секунд.',
+  split:'На каждый домен пришлось по одному молчанию. Две неудачи на разных сайтах не складываются.',
+  late:'На пятой секунде первый ответ всё-таки пришёл. Boost исправил счётчики. Без ответа осталось только второе соединение.',
+  idle:'Пока нет запросов, отсутствие ответов ничего не говорит о состоянии выхода.'
+ };
+ const [action,reason]=verdicts[tick.result]||['Проверка не нужна',ordinary[sample]];
+ el('boostVerdict').dataset.state=tick.result;
+ el('boostAction').textContent=action;
+ el('boostReason').textContent=reason;
+}
 function decide(){
+ if(showsBoost)showBoost();
  const age=el('age').value, reserve=el('reserve').value, fault=el('fault').value;
  const item=data.cases.find(x=>x.kind==='decision'&&x.seconds===age&&x.alternative===reserve&&x.sample===fault);
  const labels={WAIT_FOR_NETWORK:'Дождаться сети',HOLD:'Оставить текущий выход',SWITCH_NOW:'Проверить запасной выход',RETRY_SAME:'Повторить запуск с той же кассетой'};
@@ -168,6 +390,7 @@ function decide(){
  const tick=data.cases.find(x=>x.kind==='timer'&&x.seconds===t&&x.sample===sample);
  const reply=tick.message.endsWith('/ 1');
  el('seconds').textContent=t+' с';
+ el('elapsed').setAttribute('aria-valuetext',t+' с');
  el('labLine').replaceChildren(...Array.from({length:13},(_,j)=>{
   const lamp=document.createElement('i');if(j<=+t)lamp.className=reply&&j>=3?'reply':'active';return lamp
  }));
@@ -177,25 +400,56 @@ function decide(){
  sample==='idle'?'Когда приложения ничего не отправляют, тишина ожидаема.':sample==='small'?'120 байт ниже порога 1 500 байт. Короткий служебный обмен не запускает эту проверку.':
  'Считается время после отправки. Минута простоя не прибавляется. Порог ожидания в этом примере — восемь секунд.';
 }
-el('openLab').onclick=()=>{decide();el('lab').showModal();el('lab').scrollTo(0,0)};
+/*/lab-logic*/
+el('openLab').onclick=()=>{
+ if(session.length&&state.listing[state.index]?.key?.startsWith('android/device/boost-session-'))chooseLab(el('sessionMode'));
+ decide();el('lab').showModal();el('lab').scrollTo(0,0)
+};
 el('closeLab').onclick=()=>el('lab').close();
 el('lab').addEventListener('input',decide);
 const testData=data.tests, items=data.items;
 const state={s:'picks',p:'',mode:'new',index:0,listing:[]};
-const frames=i=>/\/tape\/(?:all|radio)-\d+$|edge-\d+$|\/pulse-[ab]$|\/cassette-touch\/|\/radio-motion\/\d+$|\/light-guide-preview\/.*-\d+$/i.test(i.key);
+const frames=i=>/\/tape\/(?:all|radio)-\d+$|edge-\d+$|\/pulse-[ab]$|\/radio-motion\/\d+$|\/light-guide-preview\/.*-\d+$/i.test(i.key);
 const fmt=x=>String(x).padStart(2,'0');
 const keyText=s=>s.toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/[-_\/]+/g,' ');
 const count=(n,label)=>{const a=document.createElement('span'),b=document.createElement('b');b.textContent=n;a.append(b,document.createTextNode(label));el('counts').append(a)};
 if(data.draft)count('Черновик','');
+count(items.length,'кадров');
 count(items.filter(i=>i.tip).length,'в обзоре');
 count(items.filter(i=>i.old).length,'пар кадров');
 if(!data.draft)count(testData.passed.toLocaleString('ru-RU'),'тестов прошли');
-if(data.compact){el('source').hidden=true;el('links').hidden=true}
+const checks=[];
+if(testData.skipped)checks.push('В основном прогоне пропущено тестов · '+testData.skipped+'. В итог успешных проверок они не входят.');
+if(testData.packaged)checks.push('Повторно проверили на библиотеках из ZIP для Windows · '+testData.packaged+' тестов.');
+if(testData.installed)checks.push('В установленном APK на эмуляторе прошли дополнительные проверки · '+testData.installed+'.');
+if(session.length)checks.push('Во вкладке «Запись» можно проверить, как росли счётчики Boost на установленном APK.');
+if(testData.coverage?.fields){
+ const {reached,total}=testData.coverage.fields;
+ checks.push('Тесты дошли до '+reached+' из '+total+' мест в коде, где создаются поля, переключатели и диалоги. В счёт входят и составные элементы, и их части. Вызов элемента сам по себе не подтверждает, что его нажали или проверили все значения.');
+}
+if(checks.length){
+ el('checks').hidden=false;
+ el('checks').textContent=checks.join(' ');
+}
+for(const [available,path,text] of [
+ [testData.coverage,'visits.csv','Охват по платформам'],
+ [testData.coverage,'review.csv','Без подтверждённого вызова'],
+ [session.length,'boost-session.csv','Замеры Boost'],
+ [testData.packaged,'packaged.json','Проверка ZIP'],[testData.installed,'device-tests.csv','Проверка APK']]){
+ if(available){const a=document.createElement('a');a.href='audit/'+path;a.textContent=text;el('links').append(a)}
+}
+if(!items.some(i=>i.device))el('format').querySelector('[value="device"]').remove();
+el('source').hidden=data.compact;
+el('links').hidden=data.draft||data.compact;
 const selectedGroup=(id,attr,val)=>el(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[attr]===val)));
 for(const name of [...new Set(items.map(i=>i.area))].sort((a,b)=>a.localeCompare(b,'ru')))el('area').add(new Option(name,name));
 function pickMode(m){
  const i=state.listing[state.index];if(!i)return;
  const peer=i.peer&&items.find(other=>other.key===i.peer);
+ const canDivide=i.old&&i.oldsize===i.width+' × '+i.height&&!i.phase;
+ if(m==='wipe'&&!canDivide)m='new';
+ el('wipe').hidden=!canDivide;
+ el('divide').hidden=m!=='wipe';
  if((m==='both'||m==='old')&&!i.old||m==='phase'&&!i.phase||m==='peers'&&!peer)m='new';
  el('peers').hidden=!peer;el('peers').setAttribute('aria-pressed',String(m==='peers'));
  state.mode=m;selectedGroup('display','mode',m);selectedGroup('motion','mode',m);
@@ -204,6 +458,30 @@ function pickMode(m){
  el('key').textContent=i.key;
  const plate=el('photo');plate.dataset.portrait=String(i.height>i.width);plate.dataset.pulse=String(!!i.phase);plate.replaceChildren();
  plate.dataset.peers=String(m==='peers');
+ plate.dataset.wipe=String(m==='wipe');
+ if(m==='wipe'){
+  const figure=document.createElement('figure'),pane=document.createElement('div'),slider=el('divider');
+  figure.className='picture';pane.className='wipe';
+  for(const [src,caption] of [[i.old,'Раньше'],[i.image,'Сейчас']]){
+   const img=new Image();img.width=i.width;img.height=i.height;img.alt=i.title+' · '+caption;
+   img.draggable=false;img.src=src;pane.append(img)
+  }
+  figure.append(pane);plate.append(figure);
+  slider.oninput=()=>{
+   pane.style.setProperty('--cut',slider.value+'%');
+   slider.setAttribute('aria-valuetext','Раньше '+slider.value+' %, сейчас '+(100-slider.value)+' %')
+  };
+  slider.oninput();
+  const drag=e=>{
+   const bounds=pane.getBoundingClientRect();
+   slider.value=Math.round((e.clientX-bounds.left)*100/Math.max(1,bounds.width));
+   slider.oninput();
+  };
+  pane.onpointerdown=e=>{if(e.isPrimary&&e.button===0){pane.setPointerCapture(e.pointerId);drag(e)}};
+  pane.onpointermove=e=>{if(pane.hasPointerCapture(e.pointerId))drag(e)};
+  el('pixels').textContent=i.width+' × '+i.height;
+  el('evidence').textContent='Граница сравнения · слева исходный кадр, справа текущий';return
+ }
  function add(src,caption,title=i.title){
   const fig=document.createElement('figure');fig.className='picture';
   if(m==='both'||m==='peers'){const tag=document.createElement('figcaption');tag.textContent=caption;fig.append(tag)}
@@ -254,12 +532,27 @@ function select(index,scroll=true){
  el('tip').textContent=i.tip||(i.device?'Экран приложения на изолированном Android.':'');
  el('key').textContent=i.key;
  el('prev').disabled=el('next').disabled=len<2;
- pickMode(!i.strip&&['both','peers'].includes(state.mode)?state.mode:'new');
+ pickMode(!i.strip&&['both','peers','wipe'].includes(state.mode)?state.mode:'new');
 }
+function filters(open){
+ document.body.toggleAttribute('data-expanded',open);
+ el('filters').setAttribute('aria-expanded',String(open));
+ el('filters').querySelector('span').textContent=open?'Свернуть':'Фильтры'
+}
+el('filters').onclick=()=>filters(!document.body.hasAttribute('data-expanded'));
+el('query').onkeydown=e=>{
+ if(e.key==='Enter'||e.key==='Escape'){
+  if(e.key==='Escape'&&el('query').value)return;
+  if(el('filters').offsetWidth){filters(false);el('filters').focus()}
+ }
+};
 function list(){
  const words=keyText(el('query').value).split(/\s+/).filter(Boolean);
  selectedGroup('source','s',state.s);selectedGroup('platform','p',state.p);
- state.listing=items.filter(i=>(data.compact||(state.s==='picks'?i.tip:frames(i)===(state.s==='phases')))&&(!state.p||i.platform===state.p)
+ const format=el('format').value;
+ el('filters').dataset.active=String(!!(format||state.p||el('area').value||words.length||state.s!=='picks'));
+ const shows=i=>!format||({wide:i.width>i.height,portrait:i.width<=i.height,paired:!!i.old,new:!i.old,device:i.device})[format];
+ state.listing=items.filter(i=>shows(i)&&(data.compact||(state.s==='picks'?i.tip:frames(i)===(state.s==='phases')))&&(!state.p||i.platform===state.p)
   &&(!el('area').value||el('area').value===i.area)&&words.every(w=>keyText([i.title,i.platform,i.area,i.tip,i.key].join(' ')).includes(w)));
  if(state.s!=='picks')state.listing.sort((a,b)=>(a.area+a.key).localeCompare(b.area+b.key,'ru',{numeric:true}));
  const n=state.listing.length;el('count').textContent=String(n);
@@ -277,17 +570,30 @@ function list(){
  }
  el('list').scrollTop=0;select(0,false)
 }
-el('area').onchange=el('query').oninput=list;
+el('format').onchange=el('area').onchange=el('query').oninput=list;
 el('peers').onclick=()=>pickMode(state.mode==='peers'?'new':'peers');
-el('mobileSelect').onchange=()=>select(+el('mobileSelect').value);
+el('mobileSelect').onchange=()=>{select(+el('mobileSelect').value);filters(false)};
 document.querySelectorAll('button[data-mode]').forEach(b=>b.onclick=()=>pickMode(b.dataset.mode));
 document.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>{state.p=b.dataset.p;list()});
 document.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{state.s=b.dataset.s;el('area').value='';el('query').value='';list()});
-el('reset').onclick=()=>{state.p='';el('area').value=el('query').value='';list()};
+el('reset').onclick=()=>{state.p='';el('format').value=el('area').value=el('query').value='';list()};
 el('prev').onclick=()=>select(state.index-1);el('next').onclick=()=>select(state.index+1);
-el('full').onclick=()=>openFull(el('photo').querySelector(state.mode==='peers'&&state.listing[state.index].platform==='Windows'?'figure:first-child img':'figure:last-child img'));
+el('full').onclick=()=>{
+ const front=state.mode==='peers'&&state.listing[state.index].platform==='Windows';
+ openFull(el('photo').querySelector(front?'figure:first-child img':'figure:last-child img:last-of-type'))
+};
 el('close').onclick=el('zoom').onclick=()=>el('viewer').close();
 document.addEventListener('keydown',e=>{if(el('viewer').open||el('lab').open||el('clip').open||e.altKey||e.ctrlKey||e.metaKey||e.target.matches('input,select'))return;
  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();select(state.index+(e.key==='ArrowRight'?1:-1))}});
+let startTouch=null;
+el('photo').addEventListener('touchstart',e=>{
+ startTouch=state.mode!=='wipe'&&e.touches.length===1?e.touches[0]:null;
+},{passive:true});
+el('photo').addEventListener('touchcancel',()=>{startTouch=null},{passive:true});
+el('photo').addEventListener('touchend',e=>{
+ if(!startTouch)return;
+ const dx=e.changedTouches[0].clientX-startTouch.clientX,dy=e.changedTouches[0].clientY-startTouch.clientY;startTouch=null;
+ if(Math.abs(dx)>55&&Math.abs(dx)>2*Math.abs(dy))select(state.index+(dx<0?1:-1));
+},{passive:true});
 list();if(innerWidth>710)pickMode('peers')
 </script></body></html>

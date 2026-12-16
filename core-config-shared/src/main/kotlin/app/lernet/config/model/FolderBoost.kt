@@ -29,7 +29,33 @@ data class FolderBoost(
     companion object {
         const val MAX_SERVICES = 24
     }
+
+    /** Deleting a final manual-only target cannot opt the owner into discovery. */
+    fun withoutService(id: String): FolderBoost {
+        val remaining = services.filterNot { it.id == id }
+        if (remaining.size == services.size) return this
+        return copy(services = remaining, enabled = enabled && (remaining.isNotEmpty() || discoversDomains))
+    }
 }
+
+enum class BoostInputProblem(val hint: String) {
+    NAME("Название должно содержать от 1 до 80 символов без переносов."),
+    REQUIRED("Укажите хотя бы один домен."),
+    TOO_LONG("Список доменов длиннее 4096 символов."),
+    TOO_MANY("Укажите не больше 24 разных доменов."),
+    DOMAIN("Нужны домены без порта, пути или маски, например video.example."),
+    DUPLICATE("Этот домен уже указан у другого сервиса."),
+    ADDRESS("Укажите HTTPS-адрес на порту 443 без логина, параметров и #."),
+    FOREIGN("Адрес проверки должен принадлежать одному из доменов выше или его поддомену."),
+    ADDRESS_SIZE("Сократите адрес проверки до 512 символов."),
+}
+
+class BoostServiceReview(
+    val service: BoostService? = null,
+    val problem: BoostInputProblem? = null,
+    val hosts: List<String> = emptyList(),
+    val pastedHost: String? = null,
+)
 
 @Serializable
 data class BoostService(
@@ -39,6 +65,7 @@ data class BoostService(
     val probeUrl: String,
 ) {
     fun valid(): Boolean = draft(id, name, domains.joinToString("\n"), probeUrl) == this
+    override fun toString() = "BoostService(domains=${domains.size})"
 
     companion object {
         private val localSuffixes = setOf("local", "localhost", "internal", "lan", "home", "arpa", "onion")
@@ -47,28 +74,83 @@ data class BoostService(
             it.substringAfterLast('.') in localSuffixes
         }
 
-        fun draft(id: String, name: String, domains: String, probeUrl: String): BoostService? {
-            val label = name.trim().takeIf { it.isNotEmpty() && it.length <= 80 && it.none(Char::isISOControl) } ?: return null
-            if (id.isBlank() || id.length > 80 || id.any(Char::isISOControl) || domains.length > 4096) return null
-            val hosts = domains.split(Regex("[\\s,]+")).filter(String::isNotBlank)
-                .map { domain(it) ?: return null }.distinct()
-            if (hosts.isEmpty() || hosts.size > 24) return null
+        fun draft(id: String, name: String, domains: String, probeUrl: String): BoostService? =
+            review(id, name, domains, probeUrl, defaultName = false).service
+
+        /** Shared by the editor and archive validator. A pasted URL becomes a host only by a separate action. */
+        fun review(
+            id: String,
+            name: String,
+            domains: String,
+            probeUrl: String,
+            others: List<BoostService> = emptyList(),
+            defaultName: Boolean = true,
+        ): BoostServiceReview {
+            if (domains.length > 4096) return BoostServiceReview(problem = BoostInputProblem.TOO_LONG)
+            val hosts = linkedSetOf<String>()
+            for (part in domains.split(Regex("[\\s,]+"))) {
+                if (part.isBlank()) continue
+                val host = domain(part) ?: return BoostServiceReview(
+                    problem = BoostInputProblem.DOMAIN,
+                    pastedHost = pastedDomain(domains.trim())
+                )
+                hosts += host
+                if (hosts.size > 24) return BoostServiceReview(problem = BoostInputProblem.TOO_MANY)
+            }
+            val list = hosts.toList()
+            fun issue(problem: BoostInputProblem) = BoostServiceReview(problem = problem, hosts = list)
+            if (hosts.isEmpty()) return issue(BoostInputProblem.REQUIRED)
+            if (others.any { other -> other.id != id && other.domains.any(hosts::contains) }) {
+                return issue(BoostInputProblem.DUPLICATE)
+            }
+            val label = name.trim().ifEmpty { if (defaultName) hosts.first() else "" }
+            if (label.isEmpty() ||
+                label.length > 80 ||
+                label.any(Char::isISOControl) ||
+                id.isBlank() ||
+                id.length > 80 ||
+                id.any(Char::isISOControl)
+            ) {
+                return issue(BoostInputProblem.NAME)
+            }
             val url = probeUrl.trim().ifEmpty { "https://${hosts.first()}/" }
-            val uri = runCatching { URI(url) }.getOrNull() ?: return null
-            val host = domain(uri.host ?: return null) ?: return null
-            if (!uri.scheme.equals("https", true) || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
-                uri.port !in setOf(-1, 443) || url.length > 512 || hosts.none { host == it || host.endsWith(".$it") }
-            ) return null
-            val path = URI(uri.toASCIIString()).rawPath.ifEmpty { "/" }
-            val authority = host + if (uri.port == 443) ":443" else ""
-            return BoostService(id, label, hosts, "https://$authority$path")
+            if (url.length > 512) return issue(BoostInputProblem.ADDRESS_SIZE)
+            val uri = runCatching { URI(url) }.getOrNull() ?: return issue(BoostInputProblem.ADDRESS)
+            if (!uri.scheme.equals("https", true) || uri.rawQuery != null || uri.rawFragment != null) {
+                return issue(BoostInputProblem.ADDRESS)
+            }
+            val host = authorityHost(uri) ?: return issue(BoostInputProblem.ADDRESS)
+            if (hosts.none { host == it || host.endsWith(".$it") }) return issue(BoostInputProblem.FOREIGN)
+            val path = runCatching { URI(uri.toASCIIString()).rawPath.ifEmpty { "/" } }
+                .getOrNull() ?: return issue(BoostInputProblem.ADDRESS)
+            val authority = host + if (uri.rawAuthority.endsWith(":443")) ":443" else ""
+            val address = "https://$authority$path"
+            if (address.length > 512) return issue(BoostInputProblem.ADDRESS_SIZE)
+            return BoostServiceReview(BoostService(id, label, list, address), hosts = list)
+        }
+
+        // java.net.URI.host is null for a Unicode hostname, including its user/port accessors.
+        // Validate the entire raw authority ourselves before normalizing the IDN.
+        private fun authorityHost(uri: URI): String? {
+            val authority = uri.rawAuthority?.removeSuffix(":443") ?: return null
+            if (authority.any { it in "@:%[]\\" }) return null
+            return domain(authority)
+        }
+
+        private fun pastedDomain(value: String): String? {
+            val link = runCatching { URI(value) }.getOrNull() ?: return null
+            if (!link.scheme.equals("https", true) && !link.scheme.equals("http", true)) return null
+            return authorityHost(link)
         }
 
         private fun domain(value: String): String? {
             val ascii = runCatching { IDN.toASCII(value.trimEnd('.'), IDN.USE_STD3_ASCII_RULES) }.getOrNull()
                 ?.lowercase(Locale.ROOT) ?: return null
-            return ascii.takeIf { it.length <= 253 && '.' in it && it.substringAfterLast('.').any(Char::isLetter) &&
-                it.split('.').all { part -> part.length in 1..63 && part.all { c -> c.isLetterOrDigit() || c == '-' } }
+            return ascii.takeIf {
+                it.length <= 253 &&
+                    '.' in it &&
+                    it.substringAfterLast('.').any(Char::isLetter) &&
+                    it.split('.').all { part -> part.length in 1..63 && part.all { c -> c.isLetterOrDigit() || c == '-' } }
             }
         }
     }

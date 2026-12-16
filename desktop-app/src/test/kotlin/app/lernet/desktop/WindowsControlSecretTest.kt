@@ -12,16 +12,20 @@ class WindowsControlSecretTest {
     fun `canonical Windows directory and file descriptors restrict control to system and administrators`() {
         assertTrue(ControlSecretPolicy.isProtectedDescriptor("O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", directory = true))
         assertTrue(ControlSecretPolicy.isProtectedDescriptor("O:BAG:BAD:P(A;;0x1f01ff;;;SY)(A;;0x1f01ff;;;BA)", directory = false))
-        assertTrue(ControlSecretPolicy.isProtectedDescriptor(
-            "O:S-1-5-32-544D:P(A;;FA;;;S-1-5-18)(A;;FA;;;S-1-5-32-544)", directory = false,
-        ))
+        assertTrue(
+            ControlSecretPolicy.isProtectedDescriptor(
+                "O:S-1-5-32-544D:P(A;;FA;;;S-1-5-18)(A;;FA;;;S-1-5-32-544)", directory = false,
+            )
+        )
     }
 
     @Test
     fun `individual owner cannot retain implicit control rights despite restricted dacl`() {
-        assertFalse(ControlSecretPolicy.isProtectedDescriptor(
-            "O:S-1-5-21-111-222-333-1001D:P(A;;FA;;;SY)(A;;FA;;;BA)", directory = false,
-        ))
+        assertFalse(
+            ControlSecretPolicy.isProtectedDescriptor(
+                "O:S-1-5-21-111-222-333-1001D:P(A;;FA;;;SY)(A;;FA;;;BA)", directory = false,
+            )
+        )
         assertFalse(ControlSecretPolicy.isProtectedDescriptor("O:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)", directory = false))
     }
 

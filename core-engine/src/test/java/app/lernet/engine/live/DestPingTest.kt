@@ -9,6 +9,9 @@ class DestPingTest {
         assertThat(DestPing.parseHostPort("149.154.167.91:443")).isEqualTo("149.154.167.91" to 443)
         assertThat(DestPing.parseHostPort("example.com:853")).isEqualTo("example.com" to 853)
         assertThat(DestPing.parseHostPort("no-port")).isNull()
+        assertThat(DestPing.parseHostPort("2001:db8::5")).isNull()
+        assertThat(DestPing.parseHostPort("[2001:db8::5]:443")?.second).isEqualTo(443)
+        assertThat(DestPing.parseHostPort("example.org\n:443")).isNull()
     }
 
     @Test

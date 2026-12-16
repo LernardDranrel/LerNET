@@ -1,30 +1,29 @@
 package app.lernet.ui.expert
 
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.HealthValueField
-
-import app.lernet.ui.controls.ExpertFormDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.routing.policy.PolicyHealthSettings
+import app.lernet.ui.controls.HealthValueField
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.rememberExpertDismiss
 import kotlinx.coroutines.launch
 
 @Composable
@@ -41,12 +40,13 @@ internal fun ExpertHealthEditor(
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val next = expertHealthAfterEdit(minimum, maximum, timeout, failures)
-    ExpertFormDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+    val close = rememberExpertDismiss(next != initial, busy, onDismiss)
+    InstrumentDialog(
+        onDismissRequest = close,
         title = { Text(stringResource(R.string.expert_health_title)) },
+        scroll = rememberScrollState(), viewport = Modifier.heightIn(max = 420.dp),
         text = {
             Column(
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ExpertHint(R.string.expert_health_hint)
@@ -65,13 +65,17 @@ internal fun ExpertHealthEditor(
         },
         confirmButton = {
             InstrumentCommand(
-                onClick = {
-                    val requested = requireNotNull(next)
+                onClick = save@{
+                    if (busy) return@save
+                    val requested = next ?: return@save
                     busy = true
                     error = null
                     scope.launch {
-                        error = onCommit(requested)
-                        busy = false
+                        try {
+                            error = onCommit(requested)
+                        } finally {
+                            busy = false
+                        }
                         if (error == null) onDismiss()
                     }
                 },
@@ -81,7 +85,7 @@ internal fun ExpertHealthEditor(
                 Text(stringResource(if (busy) R.string.expert_external_saving else R.string.expert_node_accept))
             }
         },
-        dismissButton = { InstrumentAuxKey(onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { InstrumentAuxKey(close, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
     )
 }
 

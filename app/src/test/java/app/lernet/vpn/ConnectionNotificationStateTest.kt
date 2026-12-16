@@ -34,8 +34,10 @@ class ConnectionNotificationStateTest {
     @Test
     fun aFailedDirectHopOrOneSilentFlowCannotInvalidateAConfirmedTunnel() {
         for (diagnostic in listOf(ChannelHealth.HOP_DOWN, ChannelHealth.HOP_LOST, ChannelHealth.PIPE_SILENT)) {
-            val snapshot = ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED,
-                channel = diagnostic, reachability = TunnelReachability.VERIFIED)
+            val snapshot = ConnectionSnapshot.idle().copy(
+                state = ConnectionState.CONNECTED,
+                channel = diagnostic, reachability = TunnelReachability.VERIFIED
+            )
             assertEquals(VpnStatus.ONLINE, notificationState(snapshot, RunMode.FULL_VPN).vpn)
         }
     }

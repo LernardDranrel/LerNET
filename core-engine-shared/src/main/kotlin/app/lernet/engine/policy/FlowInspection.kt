@@ -18,9 +18,26 @@ data class FlowInspection(
 ) {
     fun bytes(upload: Boolean): ByteArray = decode(if (upload) uploadPrefix else downloadPrefix) ?: byteArrayOf()
     fun encrypted(protocol: String?): Boolean = protocol?.lowercase() in setOf("tls", "quic", "https") ||
-        listOf(bytes(true), bytes(false)).any { it.size >= 3 && (it[0].toInt() and 255) in 20..23 && it[1] == 3.toByte() }
+        listOf(bytes(true), bytes(false)).any {
+            it.size >= 5 && (it[0].toInt() and 255) in 20..23 && it[1] == 3.toByte() &&
+                it[2].toInt() in 0..4 && (((it[3].toInt() and 255) shl 8) or (it[4].toInt() and 255)) in 1..18_432
+        }
+
+    override fun toString() = "FlowInspection(transfers=$transferCount, payloadAvailable=$payloadAvailable)"
+
+    /** A gap in observed events is unknown. A local interval is never a round trip measurement. */
+    fun intervalBefore(transfer: FlowTransfer): Long? {
+        val prior = transfers.singleOrNull { it.sequence == transfer.sequence - 1 } ?: return null
+        return (transfer.atMs - prior.atMs).takeIf { it >= 0 }
+    }
     fun text(upload: Boolean): String = bytes(upload).toString(Charsets.UTF_8).map {
-        if (it == '\n' || it == '\r' || it == '\t' || !it.isISOControl()) it else '·'
+        if (it == '\n' || it == '\r' || it == '\t' ||
+            !it.isISOControl() && it.category != CharCategory.FORMAT
+        ) {
+            it
+        } else {
+            '·'
+        }
     }.joinToString("")
     fun hex(upload: Boolean): String = bytes(upload).toList().chunked(16).joinToString("\n") { row ->
         row.joinToString(" ") { "%02x".format(it.toInt() and 255) }
@@ -35,7 +52,8 @@ data class FlowInspection(
             fun prefix(key: String): String = (row[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ?.takeIf { decode(it) != null }.orEmpty()
             val count = number("transfer_count")?.takeIf { it >= 0 } ?: return null
-            val transfers = (row["transfers"] as? JsonArray).orEmpty().takeLast(TRANSFER_LIMIT).mapNotNull { item ->
+            val available = (row["payload_available"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+            val candidates = (row["transfers"] as? JsonArray).orEmpty().takeLast(TRANSFER_LIMIT).mapNotNull { item ->
                 val entry = item as? JsonObject ?: return@mapNotNull null
                 fun value(key: String) = (entry[key] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
                 val sequence = value("sequence")?.takeIf { it in 1..count } ?: return@mapNotNull null
@@ -44,10 +62,13 @@ data class FlowInspection(
                 val upload = (entry["upload"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
                     ?: return@mapNotNull null
                 FlowTransfer(sequence, at, upload, size)
-            }.distinctBy { it.sequence }.sortedByDescending { it.sequence }
+            }
+            val occurrences = candidates.groupingBy { it.sequence }.eachCount()
+            val transfers = candidates.filter { occurrences[it.sequence] == 1 }.sortedByDescending { it.sequence }
             return FlowInspection(
-                prefix("upload_prefix"), prefix("download_prefix"), transfers, count,
-                (row["payload_available"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+                if (available) prefix("upload_prefix") else "",
+                if (available) prefix("download_prefix") else "",
+                transfers, count, available,
             )
         }
         private fun decode(value: String): ByteArray? {

@@ -1,5 +1,8 @@
 package app.lernet.routing
 
+import java.net.IDN
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -23,21 +26,40 @@ enum class ConditionKind {
     APP,
     PROCESS,
     CONNECTION_NETWORK,
+    PORT,
+    NETWORK,
 }
 
 @Serializable
-data class ConditionBlock(
+data class ConditionBlock @JvmOverloads constructor(
     val kind: ConditionKind,
     val values: List<String> = emptyList(),
     val connection: ConnectionNetworkSelector? = null,
+    /** Explicit permission for process_path. A legacy process_name list still accepts names only. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val processFiles: Boolean = false,
 ) {
+    /** Use only for a reviewed edit. Imported legacy values never silently opt in. */
+    fun withReviewedPatterns(next: List<String>) = copy(
+        values = next,
+        processFiles = kind == ConditionKind.PROCESS && next.any { RoutePatterns.processPath(PatternSign.body(it)) },
+    )
+
     fun filled() = if (kind == ConditionKind.CONNECTION_NETWORK) {
         connection?.valid() == true
     } else {
         values.any { PatternSign.body(it).isNotBlank() }
     }
 
-    fun displayValues() = if (kind == ConditionKind.CONNECTION_NETWORK) listOfNotNull(connection?.caption()) else values
+    fun displayValues() = when (kind) {
+        ConditionKind.CONNECTION_NETWORK -> listOfNotNull(connection?.caption())
+        ConditionKind.PORT -> values.map { value ->
+            DestinationPorts.parse(value)?.let { PatternSign.signed(it.display, PatternSign.negated(value)) } ?: value
+        }
+        ConditionKind.NETWORK -> values.map { it.uppercase() }
+        else -> values
+    }
 }
 
 @Serializable
@@ -47,6 +69,22 @@ data class RuleConditions(
 )
 
 object DomainPatterns {
+    private fun validLabel(part: String): Boolean = part.length in 1..63 &&
+        !part.startsWith('-') &&
+        !part.endsWith('-') &&
+        part.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }
+
+    /** A bare asterisk used to disappear in projection and turn a real branch into a catch-all. */
+    fun canonical(raw: String): String? {
+        val pattern = PatternSign.body(raw)
+        val suffix = pattern.startsWith('*')
+        val host = if (suffix) pattern.removePrefix("*").removePrefix(".") else pattern
+        if (host.isEmpty() || host.any { it in "*:!/@?#%[]" || it.isWhitespace() || it.isISOControl() }) return null
+        val ascii = runCatching { IDN.toASCII(host).lowercase().removeSuffix(".") }.getOrNull() ?: return null
+        if (ascii.length !in 1..253 || !ascii.split('.').all(::validLabel)) return null
+        return PatternSign.signed(if (suffix) "*.$ascii" else ascii, PatternSign.negated(raw))
+    }
+
     fun join(domains: List<String>, suffixes: List<String>): List<String> {
         val globs = suffixes.map { suffix ->
             val body = PatternSign.body(suffix)
@@ -150,7 +188,7 @@ object ConditionCodec {
                 ConditionKind.CIDR -> cidrs += values
                 ConditionKind.APP -> apps += values
                 ConditionKind.PROCESS -> processes += values
-                ConditionKind.CONNECTION_NETWORK -> Unit // Stored in structured blocks only.
+                ConditionKind.CONNECTION_NETWORK, ConditionKind.PORT, ConditionKind.NETWORK -> Unit // Structured blocks only.
             }
         }
         return RuleMatch(apps, domains, suffixes, cidrs, geoip, processes)

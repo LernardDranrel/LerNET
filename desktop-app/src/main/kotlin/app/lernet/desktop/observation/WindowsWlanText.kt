@@ -12,7 +12,8 @@ import app.lernet.engine.net.observation.EvidenceRow
  */
 internal object WindowsWlanText {
     const val NAME_HIDDEN =
-        "Скрыто. Windows показывает имя сети Wi-Fi только приложениям с доступом к местоположению; LerNET не определяет и не хранит местоположение"
+        "Скрыто. Windows показывает имя сети Wi-Fi только приложениям с доступом к местоположению; LerNET не определяет и не " +
+            "хранит местоположение"
 
     fun parse(text: String): List<EvidenceRow> {
         val hidden = LOCATION_HINTS.any { text.contains(it, ignoreCase = true) }
@@ -58,7 +59,9 @@ internal object WindowsWlanText {
         find { _, v -> BAND.matches(v) }?.let { fields["Частота"] = it.replace("GHz", "ГГц").replace('.', ',') }
         find { l, v -> l.lowercase() in CHANNEL && v.all(Char::isDigit) }?.let { fields["Канал"] = it }
         radio?.let { fields["Стандарт"] = "$it · ${generation(it)}" }
-        find { l, _ -> isRate(l) && RECEIVE.any { it in l.lowercase() } }?.let { fields["Скорость связи с роутером"] = "$it Мбит/с (приём)" }
+        find { l, _ ->
+            isRate(l) && RECEIVE.any { it in l.lowercase() }
+        }?.let { fields["Скорость связи с роутером"] = "$it Мбит/с (приём)" }
         find { l, _ -> isRate(l) && TRANSMIT.any { it in l.lowercase() } }?.let { fields["Скорость передачи"] = "$it Мбит/с" }
         find { l, _ -> l.lowercase() in AUTH }?.let { fields["Защита сети"] = it }
         val title = find { l, _ -> isName(l) }?.takeIf { it.isNotBlank() } ?: "Wi-Fi"

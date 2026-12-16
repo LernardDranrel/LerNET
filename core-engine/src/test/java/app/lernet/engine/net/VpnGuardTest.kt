@@ -94,7 +94,7 @@ class VpnGuardTest {
         val thrown = runCatching { VpnGuard.requireEstablished<Any>(null) }.exceptionOrNull()
         assertThat(thrown!!.javaClass).isEqualTo(Exception::class.java)
         assertThat(thrown.message).isEqualTo(VpnGuard.ESTABLISH_NULL)
-        assertThat(VpnGuard.crumbEstablishFailed()).isEqualTo("establish() FAILED → Failed")
+        assertThat(VpnGuard.ESTABLISH_FAILED_CRUMB).isEqualTo("establish() FAILED → Failed")
         val viaJni = runCatching {
             PlatformJni.call("openTun") { VpnGuard.requireEstablished<Any>(null) }
         }.exceptionOrNull()

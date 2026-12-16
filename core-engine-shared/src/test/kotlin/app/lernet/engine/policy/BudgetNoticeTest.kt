@@ -12,6 +12,9 @@ class BudgetNoticeTest {
         assertEquals(1, BudgetNotice.seconds(1_000L))
         assertEquals(2, BudgetNotice.seconds(1_001L))
         assertEquals(60, BudgetNotice.seconds(59_500L))
+        assertEquals(Int.MAX_VALUE, BudgetNotice.seconds(Long.MAX_VALUE))
+        assertEquals("Через 42\u00a0с", BudgetNotice.clock(41_501L))
+        assertEquals("Через 1\u00a0с", BudgetNotice.clock(-100L))
     }
 
     @Test

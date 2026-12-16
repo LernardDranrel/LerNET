@@ -2,11 +2,12 @@ package app.lernet.engine.policy
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /** One server and the name LerNET shows the filter in the TLS handshake (SNI): the unit the filter counts on. */
 @Serializable
@@ -23,12 +24,19 @@ data class HandshakeKey(val host: String, val port: Int, val sni: String) {
         }
 
         fun fromOutbound(obj: JsonObject): HandshakeKey? {
-            val host = obj["server"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty()
+            val server = obj["server"] as? JsonPrimitive ?: return null
+            val host = server.takeIf { it.isString }?.contentOrNull?.trim()?.lowercase().orEmpty()
             if (host.isEmpty()) return null
-            val port = obj["server_port"]?.jsonPrimitive?.intOrNull ?: 443
+            val port = when (val value = obj["server_port"]) {
+                null, JsonNull -> 443
+                else -> (value as? JsonPrimitive)?.intOrNull?.takeIf { it in 1..65535 } ?: return null
+            }
             val tls = obj["tls"] as? JsonObject
-            val sni = tls?.get("server_name")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
-                ?.takeIf { it.isNotEmpty() } ?: host
+            val sni = when (val name = tls?.get("server_name")) {
+                null, JsonNull -> host
+                else -> (name as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.lowercase()
+                    ?.ifEmpty { host } ?: return null
+            }
             return HandshakeKey(host, port, sni)
         }
     }
@@ -42,27 +50,35 @@ data class HandshakeKey(val host: String, val port: Int, val sni: String) {
  * that open a new connection, checks of backups and folder candidates, «Проверить все». Connections
  * that apps open through the running core are not ours to schedule and are not counted.
  *
- * Pure logic on a caller-supplied clock, shared by Android and Windows; thread-safe.
+ * All callers use elapsed milliseconds. Correcting a device's calendar must not change this window.
  */
 class HandshakeBudget(
     private val limit: Int = LIMIT,
     private val windowMs: Long = WINDOW_MS,
 ) {
+    init {
+        require(limit > 0 && windowMs > 0L)
+    }
+
     private val spent = HashMap<HandshakeKey, ArrayDeque<Long>>()
+    private var lastSweep: Long? = null
 
     /** Time until one more handshake fits; 0 when it fits now. */
     @Synchronized
     fun waitMs(key: HandshakeKey, nowMs: Long): Long {
         val times = trimmed(key, nowMs) ?: return 0L
         if (times.size < limit) return 0L
-        return (times.first() + windowMs - nowMs).coerceAtLeast(1L)
+        // Explicit starts can take the count above the limit. The first expiry may still
+        // leave a full window. Wait for the earliest of the last 'limit' starts instead.
+        val elapsed = (nowMs - times[times.size - limit]).coerceAtLeast(0L)
+        return (windowMs - elapsed).coerceAtLeast(1L)
     }
 
     /** Takes a slot when one is free; false means wait [waitMs] first. */
     @Synchronized
     fun tryTake(key: HandshakeKey, nowMs: Long): Boolean {
         if (waitMs(key, nowMs) > 0L) return false
-        spent.getOrPut(key) { ArrayDeque() }.addLast(nowMs)
+        remember(key, nowMs)
         return true
     }
 
@@ -70,13 +86,25 @@ class HandshakeBudget(
     @Synchronized
     fun record(key: HandshakeKey, nowMs: Long) {
         trimmed(key, nowMs)
-        spent.getOrPut(key) { ArrayDeque() }.addLast(nowMs)
+        remember(key, nowMs)
+    }
+
+    private fun remember(key: HandshakeKey, nowMs: Long) {
+        val times = spent.getOrPut(key) { ArrayDeque() }
+        // Competing callers can read the clock before taking the lock in reverse order.
+        times.addLast(maxOf(nowMs, times.lastOrNull() ?: nowMs))
     }
 
     @Synchronized
     fun used(key: HandshakeKey, nowMs: Long): Int = trimmed(key, nowMs)?.size ?: 0
 
     private fun trimmed(key: HandshakeKey, nowMs: Long): ArrayDeque<Long>? {
+        val sweep = lastSweep
+        if (sweep == null || nowMs - sweep >= windowMs) {
+            // Do not retain endpoints from old checks of an entire subscription forever.
+            spent.entries.removeAll { nowMs - it.value.last() >= windowMs }
+            lastSweep = nowMs
+        }
         val times = spent[key] ?: return null
         while (times.isNotEmpty() && nowMs - times.first() >= windowMs) times.removeFirst()
         if (times.isEmpty()) {

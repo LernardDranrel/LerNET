@@ -2,15 +2,16 @@ package app.lernet.config.parse
 
 import app.lernet.config.net.RemoteTextFetcher
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class ImportInspectionTest {
     private val source = "https://example.test/private/path?token=private#private"
     private val link = "vless://11111111-1111-4111-8111-111111111111@server.example:443#First"
 
-    @Test fun inspectionHidesTheTokenAndSavingFetchesOneResponse() {
+    @Test fun inspectionHidesTheTokenAndSavingFetchesOneResponse(): Unit = runBlocking {
         var requests = 0
-        val importer = ImportCoordinator { url ->
+        val importer = ImportCoordinator { url, _ ->
             requests++
             assertThat(url).isEqualTo(source)
             RemoteTextFetcher.Result.Ok(link + "\ninvalid line", "text/plain", mapOf("profile-update-interval" to "12"))
@@ -29,14 +30,18 @@ class ImportInspectionTest {
         assertThat(named.updateIntervalHours).isEqualTo(result.updateIntervalHours)
     }
 
-    @Test fun automaticJsonAndFailureNeverRequireASecondFetch() {
+    @Test fun automaticJsonAndFailureNeverRequireASecondFetch(): Unit = runBlocking {
         var calls = 0
-        val importer = ImportCoordinator {
+        val importer = ImportCoordinator { _, _ ->
             calls++
-            if (calls == 1) RemoteTextFetcher.Result.Ok(
-                """{"type":"vless","server":"node.example","server_port":443,"uuid":"11111111-1111-4111-8111-111111111111"}""",
-                "application/json")
-            else RemoteTextFetcher.Result.Err("Нет ответа")
+            if (calls == 1) {
+                RemoteTextFetcher.Result.Ok(
+                    """{"type":"vless","server":"node.example","server_port":443,"uuid":"11111111-1111-4111-8111-111111111111"}""",
+                    "application/json"
+                )
+            } else {
+                RemoteTextFetcher.Result.Err("Нет ответа")
+            }
         }
         val result = importer.importUrl(source) as ImportResult.Success
         assertThat(result.drafts.single().name).doesNotContain("private")

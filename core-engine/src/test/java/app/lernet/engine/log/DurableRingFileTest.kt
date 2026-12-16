@@ -7,6 +7,51 @@ import org.junit.rules.TemporaryFolder
 
 class DurableRingFileTest {
     @Test
+    fun aWindowStartingOnANewLineKeepsThatLineAtEveryUtf8Boundary() = withJournal { file ->
+        val rows = listOf("сеть\n", "получено 42\n", "📥\n", "\n", "ok\n")
+        val journal = rows.joinToString("")
+        file.writeText(journal)
+        val ring = DurableRingFile(file)
+        for (limit in 1..journal.toByteArray().size + 1) {
+            val expected = rows.indices.map { rows.drop(it).joinToString("") }
+                .firstOrNull { it.toByteArray().size <= limit }.orEmpty()
+            assertThat(ring.readText(limit)).isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun rotationKeepsTheFirstWholeRowAndNeverDropsTheLatestWhenItFitsTheCap() = withJournal { file ->
+        val ring = DurableRingFile(file)
+        file.writeText("ignored\nalpha\nbravo\n")
+        ring.applyCap(16)
+        assertThat(file.readText()).isEqualTo("alpha\nbravo\n")
+        val latest = "123456789012345\n"
+        ring.append(latest)
+        assertThat(file.readText()).isEqualTo(latest)
+        assertThat(ring.readText(16)).isEqualTo(latest)
+    }
+
+    @Test
+    fun aVeryLongRowCannotLeakAPartialLineIntoTheNextWindow() = withJournal { file ->
+        val last = "последняя\n"
+        file.writeText("x".repeat(75_000) + "\n" + last)
+        val ring = DurableRingFile(file)
+        assertThat(ring.readText(32_768)).isEqualTo(last)
+        ring.applyCap(35_000)
+        assertThat(file.readText()).isEqualTo(last)
+    }
+
+    private fun withJournal(check: (File) -> Unit) {
+        val dir = TemporaryFolder()
+        dir.create()
+        try {
+            check(File(dir.root, "session-ring.log"))
+        } finally {
+            dir.delete()
+        }
+    }
+
+    @Test
     fun readsOnlyCompleteRecentLines() {
         val dir = TemporaryFolder()
         dir.create()

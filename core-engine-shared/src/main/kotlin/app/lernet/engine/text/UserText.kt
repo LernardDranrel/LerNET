@@ -1,23 +1,27 @@
 package app.lernet.engine.text
 
+import app.lernet.config.redact.SecretRedactor
+
 /**
  * The only way an exception reaches the screen (Android and Windows alike).
  *
  * Raw exception text («Required value was null.», «connect timed out», class names) never goes to the
  * UI: the technical details are written to the journal through [logger], and the person gets a plain
- * Russian sentence. Messages that LerNET wrote itself (they are in Russian) pass through unchanged.
+ * A system or parser message can also contain Cyrillic and echo the input. Mask sensitive values first.
  */
 object UserText {
     /** Platform journal hook; set once at startup (LerNetLog on Android, the core journal on Windows). */
     @Volatile var logger: (context: String, error: Throwable) -> Unit = { _, _ -> }
 
-    /** A message LerNET wrote for people: has Cyrillic letters and no stack-trace vocabulary. */
+    /** Candidate for display after redaction, not a way to establish where a sentence came from. */
     fun isOurs(text: String?): Boolean {
         if (text.isNullOrBlank()) return false
         if (text.none { it in 'А'..'я' || it == 'ё' || it == 'Ё' }) return false
         val technical = listOf("Exception", "java.", "kotlin.", "Throwable", "null.", "at app.", "Caused by")
         return technical.none { it in text }
     }
+
+    private fun sentence(raw: String?): String? = raw?.let(SecretRedactor::redact)?.takeIf(::isOurs)
 
     /** Plain reason for well-known system failures, or null. Walks the cause chain. */
     fun reason(error: Throwable?): String? {
@@ -51,18 +55,17 @@ object UserText {
      */
     fun of(error: Throwable?, fallback: String): String {
         if (error != null) logger(fallback, error)
-        val own = error?.message?.takeIf(::isOurs)
-        if (own != null) return own
-        return reason(error)?.replaceFirstChar { it.uppercase() } ?: fallback
+        return sentence(error?.message) ?: reason(error)?.replaceFirstChar { it.uppercase() } ?: SecretRedactor.redact(fallback)
     }
 
     /** «Импорт не выполнен: время ожидания истекло» or just «Импорт не выполнен». */
     fun withReason(prefix: String, error: Throwable?): String {
         if (error != null) logger(prefix, error)
-        val detail = error?.message?.takeIf(::isOurs) ?: reason(error)
-        return if (detail == null) "$prefix." else "$prefix: ${detail.trimEnd('.')}"
+        val lead = SecretRedactor.redact(prefix)
+        val detail = sentence(error?.message) ?: reason(error)
+        return if (detail == null) "$lead." else "$lead: ${detail.trimEnd('.')}"
     }
 
     /** For strings already taken out of an exception elsewhere (probe results, core replies). */
-    fun clean(raw: String?, fallback: String): String = raw?.takeIf(::isOurs) ?: fallback
+    fun clean(raw: String?, fallback: String): String = sentence(raw) ?: SecretRedactor.redact(fallback)
 }

@@ -12,8 +12,8 @@ class CrashGuard(
     override fun uncaughtException(thread: Thread, error: Throwable) {
         runCatching {
             LerNetLog.e(TAG, "uncaught on ${thread.name}: ${error.message}", error)
-            store.writeCrash(thread, error)
         }
+        runCatching { store.writeCrash(thread, error) }
         val chained = previous
         if (chained != null && chained !== this) {
             chained.uncaughtException(thread, error)

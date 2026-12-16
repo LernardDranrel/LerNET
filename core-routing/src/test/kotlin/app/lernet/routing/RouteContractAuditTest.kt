@@ -1,12 +1,16 @@
 package app.lernet.routing
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteContractAuditTest {
     private val fallback = RuleNode("else", null, true, 100, RuleMatch(), RouteAction.PROXY)
-    private fun rule(id: String = "rule") = RuleNode(id, null, true, 0,
-        RuleMatch(domains = listOf("example.org")), RouteAction.DIRECT)
+    private fun rule(id: String = "rule") = RuleNode(
+        id, null, true, 0,
+        RuleMatch(domains = listOf("example.org")), RouteAction.DIRECT
+    )
 
     @Test fun structuredConditionsAreAuthoritativeEvenWhenLegacyFieldsAreEmptyOrStale() {
         val conditions = RuleConditions(blocks = listOf(ConditionBlock(ConditionKind.DOMAIN, listOf("work.example"))))
@@ -27,8 +31,12 @@ class RouteContractAuditTest {
     @Test fun brokenOrIncompleteBlocksCannotSilentlyChangeTheCondition() {
         val broken = ConditionCodec.decode("{broken", rule().match)
         assertFalse(RouteCompiler.compile(listOf(rule().copy(conditions = broken), fallback)).isValid)
-        val incomplete = RuleConditions(MatchJoin.AND, listOf(
-            ConditionBlock(ConditionKind.DOMAIN, listOf("example.org")), ConditionBlock(ConditionKind.CIDR)))
+        val incomplete = RuleConditions(
+            MatchJoin.AND,
+            listOf(
+                ConditionBlock(ConditionKind.DOMAIN, listOf("example.org")), ConditionBlock(ConditionKind.CIDR)
+            )
+        )
         assertFalse(RouteCompiler.compile(listOf(rule().copy(conditions = incomplete), fallback)).isValid)
     }
 
@@ -54,7 +62,10 @@ class RouteContractAuditTest {
 
     @Test fun WindowsExecutableNamesMayContainSpacesAndUnicodeButNotPaths() {
         listOf("My Browser.exe", "Браузер.exe", "!My Browser.exe").forEach { name ->
-            val compiled = RouteCompiler.compile(listOf(rule().copy(match = RuleMatch(processes = listOf(name))), fallback), RoutePlatform.WINDOWS)
+            val compiled = RouteCompiler.compile(
+                listOf(rule().copy(match = RuleMatch(processes = listOf(name))), fallback),
+                RoutePlatform.WINDOWS
+            )
             assertTrue("$name: ${compiled.errors}", compiled.isValid)
         }
         listOf("C:\\Browser.exe", "../Browser.exe", "bad|name.exe").forEach { name ->

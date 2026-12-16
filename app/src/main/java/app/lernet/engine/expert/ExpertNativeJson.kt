@@ -13,11 +13,13 @@ import kotlinx.serialization.json.longOrNull
 internal object ExpertNativeJson {
     fun objectValue(raw: String, maximumLength: Int, label: String): JsonObject {
         require(raw.length <= maximumLength) { "$label exceeds bounds" }
-        return try {
-            Json.parseToJsonElement(raw) as? JsonObject ?: throw IllegalStateException()
+        val value = try {
+            Json.parseToJsonElement(raw)
         } catch (_: Exception) {
-            throw IllegalStateException("$label is not a valid object")
+            // The parser's message and its cause may contain credentials.
+            null
         }
+        return checkNotNull(value as? JsonObject) { "$label is not a valid object" }
     }
 
     fun string(body: JsonObject, key: String): String? =

@@ -1,5 +1,8 @@
 package app.lernet.desktop
 
+import app.lernet.desktop.expert.ExpertPhase
+import app.lernet.desktop.expert.ExpertProtection
+import app.lernet.desktop.expert.ExpertUiState
 import app.lernet.desktop.protection.ProtectedBundleIdentity
 import app.lernet.desktop.protection.ProtectionAction
 import app.lernet.desktop.protection.ProtectionCondition
@@ -17,9 +20,18 @@ import app.lernet.desktop.protection.ServiceBinaryPolicy
 import app.lernet.desktop.protection.ServiceFilePolicy
 import app.lernet.desktop.protection.WfpAbi
 import app.lernet.desktop.protection.WfpSession
+import app.lernet.engine.policy.ExpertRuntimeState
+import app.lernet.engine.policy.ExpertSessionPhase
+import app.lernet.engine.policy.TunIdentity
+import app.lernet.routing.policy.NetworkPolicy
 import com.google.common.truth.Truth.assertThat
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
+import java.nio.file.Files
 import java.util.UUID
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /** No WFP/SCM API, filter engine, service, adapter or application is opened by these tests. */
 class WindowsExpertProtectionTest {
@@ -29,6 +41,185 @@ class WindowsExpertProtectionTest {
         dhcpServicePath = "C:\\Windows\\System32\\svchost.exe", acceptedDeviceCoverage = true,
     )
     private val plan get() = ProtectionPlan.build(request)
+
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun readingWindowsDoesNotChangeThePolicyAndRecoveryWaitsForConfirmedShutdown() {
+        val root = folder.newFolder().toPath()
+        val fake = FakeSession(mutableListOf())
+        val service = testProtection({ fake }, {})
+        val control = WindowsGuardControl(root, service)
+        val persistent = ProtectionPlan.build(request.copy(tunLuid = null))
+        assertThat(control.read(false).report?.state).isEqualTo(ProtectionState.OFF)
+        assertThat(runCatching { control.arm(persistent, null) }.isFailure).isTrue()
+        assertThat(fake.commits).isEqualTo(0)
+        control.arm(persistent, null, explicit = true)
+        val installed = fake.committed.toList()
+        assertThat(WindowsGuardControl(root, service).requested).isTrue()
+        val reading = control.read(false).present(ExpertProtection(), "12:04:20")
+        assertThat(reading.systemGuardEnforced).isTrue()
+        assertThat(reading.restrictsSimple).isTrue()
+        assertThat(runCatching { control.recover { false } }.isFailure).isTrue()
+        assertThat(fake.committed).containsExactlyElementsIn(installed)
+        assertThat(fake.commits).isEqualTo(1)
+        assertThat(control.requested).isTrue()
+        control.recover { true }
+        assertThat(fake.committed).isEmpty()
+        assertThat(WindowsGuardControl(root, service).requested).isFalse()
+        val off = control.read(false).present(reading, "12:04:25")
+        assertThat(off.systemGuardEnforced).isFalse()
+        assertThat(off.restrictsSimple).isFalse()
+        assertThat(off.canRecover).isFalse()
+        assertThat(off.checkedAt).isEqualTo("12:04:25")
+    }
+
+    @Test fun unsuccessfulFirstActivationOnlyRollsBackThePreferenceWhenWindowsConfirmsNoFilters() {
+        val root = folder.newFolder().toPath()
+        val fake = FakeSession(mutableListOf())
+        val service = testProtection({ fake }, { error("SCM denied") })
+        val control = WindowsGuardControl(root, service)
+        val persistent = ProtectionPlan.build(request.copy(tunLuid = null))
+        assertThat(runCatching { control.arm(persistent, null, explicit = true) }.isFailure).isTrue()
+        assertThat(WindowsGuardControl(root, service).requested).isFalse()
+        assertThat(control.requested).isFalse()
+        fake.committed += persistent.filters.first()
+        val partialFailure = runCatching { control.arm(persistent, null, explicit = true) }.exceptionOrNull()
+        assertThat(partialFailure).hasMessageThat().isEqualTo("SCM denied")
+        assertThat(control.requested).isTrue()
+        assertThat(WindowsGuardControl(root, service).requested).isTrue()
+        val partial = control.read(false).present(ExpertProtection(), "12:04:20")
+        assertThat(partial.systemGuardEnforced).isFalse()
+        assertThat(partial.observed).isEqualTo(ProtectionState.INCOMPLETE)
+        assertThat(partial.canRecover).isTrue()
+        assertThat(partial.restrictsSimple).isTrue()
+        assertThat(partial.explanation).contains("снова попробует")
+        val lost = WindowsGuardControl(root, testProtection({ error("readback unavailable") }, {})).read(false)
+        val unknown = lost.present(partial, "12:04:21")
+        assertThat(unknown.systemGuardEnforced).isFalse()
+        assertThat(unknown.observed).isNull()
+        assertThat(unknown.restrictsSimple).isTrue()
+        assertThat(unknown.explanation).contains("неизвестно")
+        assertThat(fake.commits).isEqualTo(0)
+    }
+
+    @Test fun aDamagedPreferenceIsNotPermissionToStartWithProtectionDisabled() {
+        val root = folder.newFolder().toPath()
+        val path = root.resolve("expert-guard-enabled")
+        Files.writeString(path, "enab")
+        val fake = FakeSession(mutableListOf())
+        val service = testProtection({ fake }, {})
+        val control = WindowsGuardControl(root, service)
+        val warning = control.read(false).present(ExpertProtection(), "12:04:20")
+        assertThat(warning.observed).isEqualTo(ProtectionState.OFF)
+        assertThat(warning.requested).isFalse()
+        assertThat(warning.restrictsSimple).isTrue()
+        assertThat(warning.canRecover).isTrue()
+        assertThat(warning.explanation).contains("сохранённый выбор")
+        assertThat(Files.readString(path)).isEqualTo("enab")
+        assertThat(fake.commits).isEqualTo(0)
+        Files.writeString(path, "enabled")
+        val repaired = control.read(false).present(warning, "12:04:21")
+        assertThat(repaired.requested).isTrue()
+        assertThat(repaired.explanation).doesNotContain("сохранённый выбор")
+        assertThat(fake.commits).isEqualTo(0)
+    }
+
+    @Test fun persistingConsentDoesNotReuseAnotherFileAndNeverConfusesAWriteErrorWithServiceDenial() {
+        val root = folder.newFolder().toPath()
+        val sibling = root.resolve("expert-guard-enabled.tmp")
+        Files.writeString(sibling, "unrelated")
+        val fake = FakeSession(mutableListOf())
+        val service = testProtection({ fake }, { error("SCM denied") })
+        val persistent = ProtectionPlan.build(request.copy(tunLuid = null))
+        val control = WindowsGuardControl(root, service)
+        repeat(12) {
+            fake.committed.clear()
+            val denied = runCatching { control.arm(persistent, null, explicit = true) }.exceptionOrNull()
+            assertThat(denied).hasMessageThat().isEqualTo("SCM denied")
+            assertThat(control.requested).isFalse()
+            assertThat(WindowsGuardControl(root, service).requested).isFalse()
+            fake.committed += persistent.filters.first()
+            val partial = runCatching { control.arm(persistent, null, explicit = true) }.exceptionOrNull()
+            assertThat(partial).hasMessageThat().isEqualTo("SCM denied")
+            assertThat(control.requested).isTrue()
+            assertThat(WindowsGuardControl(root, service).requested).isTrue()
+            control.recover { true }
+        }
+        assertThat(Files.readString(sibling)).isEqualTo("unrelated")
+    }
+
+    @Test fun temporarySharingFailuresAreRetriedButTheSystemOperationRunsOnlyOnce() {
+        val root = folder.newFolder().toPath()
+        val fake = FakeSession(mutableListOf())
+        var calls = 0
+        val service = testProtection({ fake }, { calls++ })
+        val stored = WindowsGuardPreference(root)
+        var reads = 0
+        var writes = 0
+        val waits = mutableListOf<Long>()
+        val preference = WindowsGuardPreference(
+            root,
+            load = { path ->
+                if (++reads == 2) throw AccessDeniedException(path.toString())
+                Files.readString(path)
+            },
+            publish = { path, value ->
+                if (++writes == 1) throw FileSystemException(path.toString())
+                stored.write(value == "enabled")
+            },
+            pause = { waits += it },
+        )
+        val guard = WindowsGuardControl(root, service, preference)
+        val persistent = ProtectionPlan.build(request.copy(tunLuid = null))
+        assertThat(guard.requested).isFalse()
+        guard.arm(persistent, null, explicit = true)
+        assertThat(calls).isEqualTo(1)
+        assertThat(writes).isEqualTo(2)
+        assertThat(waits).hasSize(2)
+        assertThat(guard.requested).isTrue()
+        assertThat(stored.read()).isTrue()
+        assertThat(fake.commits).isEqualTo(1)
+    }
+
+    @Test fun noSystemMutationWithoutAnAcknowledgedChoiceAndNoInferredOptOutOnAccessDenial() {
+        val root = folder.newFolder().toPath()
+        val fake = FakeSession(mutableListOf())
+        var calls = 0
+        val service = testProtection({ fake }, { calls++ })
+        val choice = WindowsGuardPreference(root, load = { throw AccessDeniedException("fixture") }, pause = {})
+        val guard = WindowsGuardControl(root, service, choice)
+        val persistent = ProtectionPlan.build(request.copy(tunLuid = null))
+        assertThat(guard.preferenceKnown).isFalse()
+        assertThat(runCatching { guard.arm(persistent, null) }.isFailure).isTrue()
+        assertThat(runCatching { guard.arm(persistent, null, explicit = true) }.isFailure).isTrue()
+        assertThat(calls).isEqualTo(0)
+        val presented = guard.read(false).present(ExpertProtection(), "12:04:20")
+        assertThat(presented.canRecover).isTrue()
+        assertThat(presented.restrictsSimple).isTrue()
+        assertThat(presented.evidence).isNotEqualTo(presented.copy(preferenceKnown = true).evidence)
+    }
+
+    @Test fun anOldConfirmationCannotRemoveProtectionFromANewTunnel() {
+        val link = TunIdentity("v1", "tun")
+        val policy = NetworkPolicy()
+        val live = ExpertRuntimeState(ExpertSessionPhase.RUNNING, saved = policy, desiredEnabled = true, tun = link, appliedPolicy = policy)
+        val before = ExpertUiState(
+            policy, administrator = true, nativeTunnel = link, applied = policy,
+            phase = ExpertPhase.RUNNING, desiredEnabled = true, protection = ExpertProtection(systemGuardEnforced = true)
+        )
+        val now = before.copy(protection = before.protection.copy(checkedAt = "10:02:06", changing = true))
+        assertThat(guardConsentCurrent(before, now, live)).isTrue()
+        assertThat(guardConsentCurrent(before, now, live.copy(tun = TunIdentity("v2", "tun")))).isFalse()
+        assertThat(guardConsentCurrent(before, now, live.copy(desiredEnabled = false))).isFalse()
+        assertThat(guardConsentCurrent(before, now.copy(protection = now.protection.copy(operation = 1)), live)).isFalse()
+        assertThat(
+            guardConsentCurrent(before, now.copy(protection = now.protection.copy(observed = ProtectionState.INCOMPLETE)), live)
+        ).isFalse()
+        assertThat(guardConsentCurrent(before, now.copy(phase = ExpertPhase.STOPPING), live)).isFalse()
+        assertThat(guardConsentCurrent(before, now, null)).isFalse()
+        val unopened = ExpertUiState(NetworkPolicy(), administrator = true, workspaceReady = false, workspaceError = "Сбой чтения")
+        assertThat(guardConsentCurrent(unopened, unopened, null)).isTrue()
+    }
 
     @Test fun desktopManagementSessionHasBoundedContentionAndStaticLifetime() {
         val session = WfpAbi.managementSession()
@@ -347,12 +538,85 @@ class WindowsExpertProtectionTest {
         assertThat(fake.committed).isEmpty()
     }
 
+    @Test fun anUnreadableLibraryDoesNotPreventExplicitRecoveryOrOpenAnEngine() {
+        val root = folder.newFolder().toPath()
+        val file = Files.writeString(root.resolve("state.json"), "not-json")
+        val resume = Files.writeString(root.resolve("resume-expert"), "older")
+        val preference = Files.writeString(root.resolve("expert-guard-enabled"), "enabled")
+        val fake = FakeSession(plan.filters.filter { it.persistent }.toMutableList())
+        var admin = false
+        var releases = 0
+        val recovery = LibraryGuardRecovery(
+            root,
+            testProtection(
+                { fake }, { error("must not install") },
+                releaseStopped = { releases++ }
+            )
+        ) { admin }
+        val visible = recovery.read()
+        assertThat(visible.report?.state).isEqualTo(ProtectionState.ACTIVE)
+        assertThat(runCatching { recovery.restore(visible) }.isFailure).isTrue()
+        admin = true
+        fake.committed[0] = fake.committed.first().copy(key = UUID.randomUUID().toString())
+        assertThat(visible.report?.filterCount).isEqualTo(recovery.read().report?.filterCount)
+        assertThat(runCatching { recovery.restore(visible) }.isFailure).isTrue()
+        assertThat(fake.commits).isEqualTo(0)
+        assertThat(releases).isEqualTo(0)
+        assertThat(Files.exists(resume)).isTrue()
+        Files.writeString(preference, "disabled")
+        val latest = recovery.read()
+        assertThat(latest.requested).isFalse()
+        Files.writeString(preference, "enabled")
+        assertThat(runCatching { recovery.restore(latest) }.isFailure).isTrue()
+        assertThat(releases).isEqualTo(0)
+        val accepted = recovery.read()
+        recovery.restore(accepted)
+        assertThat(recovery.read().report?.state).isEqualTo(ProtectionState.OFF)
+        assertThat(Files.readString(file)).isEqualTo("not-json")
+        assertThat(Files.readString(preference)).isEqualTo("disabled")
+        assertThat(Files.exists(resume)).isFalse()
+        assertThat(runCatching { recovery.restore(accepted) }.isFailure).isTrue()
+        assertThat(releases).isEqualTo(1)
+        assertThat(fake.commits).isEqualTo(1)
+    }
+
+    @Test fun cannotDeleteFiltersOfAnUnverifiedLiveServiceOrAnActiveLease() {
+        val persistent = plan.filters.filter { it.persistent }
+        val fake = FakeSession(persistent.toMutableList())
+        var stopped = false
+        val service = testProtection({ fake }, {}, isServiceReady = { false }, serviceStoppedOrAbsent = { stopped })
+        val keys = service.inspect().getOrThrow().persistentKeys
+        assertThat(service.recover(keys).isFailure).isTrue()
+        assertThat(fake.commits).isEqualTo(0)
+        assertThat(fake.committed).isEqualTo(persistent)
+        stopped = true
+        fake.committed += plan.filters.first { !it.persistent }
+        assertThat(service.recover(keys).isFailure).isTrue()
+        assertThat(fake.commits).isEqualTo(0)
+        assertThat(fake.aborts).isEqualTo(1)
+        fake.committed.removeAll { !it.persistent }
+        assertThat(service.recover(keys).getOrThrow().state).isEqualTo(ProtectionState.OFF)
+    }
+
+    @Test fun persistentFiltersReplacedAfterTheLastReadAreNeverDeletedByAStaleCommand() {
+        val fake = FakeSession(plan.filters.filter { it.persistent }.toMutableList())
+        val service = testProtection({ fake }, {}, releaseStopped = {
+            fake.committed[0] = fake.committed.first().copy(key = UUID.randomUUID().toString())
+        })
+        val shown = service.inspect().getOrThrow()
+        assertThat(service.recover(shown.persistentKeys).isFailure).isTrue()
+        assertThat(fake.commits).isEqualTo(0)
+        assertThat(fake.aborts).isEqualTo(1)
+        assertThat(fake.committed).hasSize(shown.filterCount)
+    }
+
     private fun testProtection(
         openSession: () -> WfpSession,
         ensureService: () -> Unit,
         isServiceReady: () -> Boolean = { true },
         isProtectedCore: (String) -> Boolean = { true },
         releaseStopped: (() -> Unit)? = null,
+        serviceStoppedOrAbsent: () -> Boolean = { false },
     ): WindowsExpertProtection {
         val guardian = object : ProtectionGuardian {
             private fun store() = (openSession() as FakeSession).committed
@@ -376,7 +640,7 @@ class WindowsExpertProtectionTest {
             }
             override fun activeKeys(): Set<String> = store().filter { !it.persistent }.map { it.key }.toSet()
         }
-        return WindowsExpertProtection(openSession, ensureService, isServiceReady, isProtectedCore, guardian)
+        return WindowsExpertProtection(openSession, ensureService, isServiceReady, isProtectedCore, guardian, serviceStoppedOrAbsent)
     }
 
     private class FakeSession(val committed: MutableList<ProtectionFilter>) : WfpSession {

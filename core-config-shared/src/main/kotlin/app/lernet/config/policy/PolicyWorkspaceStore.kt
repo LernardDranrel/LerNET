@@ -1,7 +1,7 @@
 package app.lernet.config.policy
 
-import java.io.FileOutputStream
 import app.lernet.config.store.replaceSyncedFile
+import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.Serializable

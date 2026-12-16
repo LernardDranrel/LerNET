@@ -3,9 +3,9 @@ package app.lernet.desktop.expert
 import app.lernet.engine.policy.FlowCounters
 import app.lernet.engine.policy.FlowTrafficRate
 import app.lernet.engine.policy.FlowTrafficSampler
-
-internal const val LONG_LIVED_FLOW_MS = 30_000L
-internal const val TRAFFIC_FRESHNESS_MS = 6_000L
+import app.lernet.engine.text.FlowStatus
+import java.text.DateFormat
+import java.util.Date
 
 internal typealias FlowRate = FlowTrafficRate
 
@@ -14,32 +14,34 @@ internal class FlowRateSampler {
     private val sampler = FlowTrafficSampler()
 
     fun update(flows: List<ExpertConnection>): Map<String, FlowRate> = sampler.update(
-        flows.map {
+        flows.filter { it.active == true && it.countersKnown }.map {
             FlowCounters(it.id, it.startedAtMs, it.observedAtMs, it.uploadedBytes, it.downloadedBytes)
         }
     )
 }
 
-internal fun isLongLivedFlow(flow: ExpertConnection, nowMs: Long): Boolean {
-    val started = flow.startedAtMs ?: return false
-    return flow.active == true && started > 0 && nowMs >= started && nowMs - started >= LONG_LIVED_FLOW_MS
-}
+internal fun isLongLivedFlow(flow: ExpertConnection, nowMs: Long): Boolean =
+    FlowStatus.longLived(flow.startedAtMs, flow.active, flow.observedAtMs, nowMs)
 
 internal fun freshFlowRate(flow: ExpertConnection, rate: FlowRate?, nowMs: Long): FlowRate? {
-    if (flow.active != true) return null
-    val observed = flow.observedAtMs ?: return null
-    return rate?.takeIf { nowMs >= observed && nowMs - observed <= TRAFFIC_FRESHNESS_MS }
+    if (flow.active != true || !flow.countersKnown) return null
+    return rate?.takeIf { FlowStatus.fresh(flow.observedAtMs, nowMs) }
 }
 
 internal fun flowDuration(flow: ExpertConnection, nowMs: Long): String {
-    val started = flow.startedAtMs?.takeIf { it > 0 } ?: return "Длительность неизвестна"
-    val end = flow.closedAtMs ?: if (flow.active == true) nowMs else return "Начало известно; время закрытия не передано"
-    val seconds = (end - started).coerceAtLeast(0) / 1000
+    val elapsed = FlowStatus.elapsedMs(flow.startedAtMs, flow.active, flow.observedAtMs, flow.closedAtMs, nowMs)
+        ?: return "Длительность неизвестна"
+    val seconds = elapsed / 1_000
     return when {
         seconds < 60 -> "$seconds с"
         seconds < 3600 -> "${seconds / 60} мин ${seconds % 60} с"
         else -> "${seconds / 3600} ч ${seconds / 60 % 60} мин"
     }
+}
+
+internal fun flowTimestamp(atMs: Long?): String? = atMs?.takeIf { it > 0 }?.let {
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
+        .format(Date(it))
 }
 
 internal fun flowErrorMeaning(code: String): String = when (code) {
@@ -49,7 +51,7 @@ internal fun flowErrorMeaning(code: String): String = when (code) {
     "network_error" -> "Сетевая операция завершилась ошибкой"
     "system_route_unavailable" -> "Windows не нашла прямой путь к этому адресу вне нашего туннеля"
     "system_route_ipv4_unavailable" -> "Вне туннеля нет доступного маршрута IPv4 к этому адресу"
-    "system_route_ipv6_unavailable" -> "Вне туннеля нет доступного маршрута IPv6 к этому адресу; IPv6 через VPN проверяется отдельно"
+    "system_route_ipv6_unavailable" -> "Вне туннеля нет доступного маршрута IPv6 к этому адресу. IPv6 через VPN проверяется отдельно"
     "system_route_manager_unavailable" -> "Система сейчас не даёт управлять маршрутами"
     "system_route_snapshot_failed" -> "Не удалось прочитать актуальную таблицу маршрутов Windows"
     "system_route_bind_failed" -> "Windows не разрешила привязать соединение к выбранному адаптеру"
@@ -60,8 +62,8 @@ internal fun flowErrorMeaning(code: String): String = when (code) {
     "interface_binding_invalid" -> "В настройках выхода некорректно указан адаптер"
     "interface_binding_unavailable" -> "Нужный адаптер сейчас недоступен"
     "interface_binding_identity_changed" -> "Адаптер больше не соответствует сохранённой привязке"
-    "interface_binding_owned_ingress" -> "Выход указывает на наш собственный туннель; это создало бы петлю"
-    else -> "Ядро сообщило причину: $code"
+    "interface_binding_owned_ingress" -> "Выход указывает на собственный туннель LerNET. Это создало бы петлю"
+    else -> "Причина не определена"
 }
 
 internal fun flowStageMeaning(stage: String): String = when (stage) {

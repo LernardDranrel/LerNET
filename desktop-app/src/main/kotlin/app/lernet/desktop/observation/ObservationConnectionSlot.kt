@@ -7,6 +7,7 @@ import okhttp3.Call
 /** Prevents a connection created after window disposal from escaping cleanup. */
 internal class ObservationConnectionSlot : AutoCloseable {
     private var closed = false
+
     /** Cancels the registered request: disconnect for HttpURLConnection, cancel for an OkHttp call. */
     private var connection: (() -> Unit)? = null
     private var generation = 0L
@@ -36,7 +37,9 @@ internal class ObservationConnectionSlot : AutoCloseable {
     }
 
     @Synchronized
-    fun release(request: Long) { if (request == generation) connection = null }
+    fun release(request: Long) {
+        if (request == generation) connection = null
+    }
 
     fun cancelRequest() {
         val active = synchronized(this) {

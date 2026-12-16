@@ -198,13 +198,21 @@ object SchemaEdges {
         )
     }
 
-    private fun straight(edge: SchemaEdge, from: NodeRect, to: NodeRect, vertical: Boolean,
-        inletIndex: Int, inletCount: Int): SchemaSegment {
+    private fun straight(
+        edge: SchemaEdge,
+        from: NodeRect,
+        to: NodeRect,
+        vertical: Boolean,
+        inletIndex: Int,
+        inletCount: Int
+    ): SchemaSegment {
         val start = anchor(from, if (vertical) AnchorSide.BOTTOM else AnchorSide.RIGHT)
         val end = if (vertical) {
             val inletX = to.left + (to.right - to.left) * (inletIndex + 1) / (inletCount + 1)
             inletX to to.top
-        } else anchor(to, AnchorSide.LEFT)
+        } else {
+            anchor(to, AnchorSide.LEFT)
+        }
         return SchemaSegment(
             edge,
             start.first,

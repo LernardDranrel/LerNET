@@ -1,5 +1,7 @@
 package app.lernet.engine.policy
 
+import kotlin.random.Random
+
 /** What went wrong, as both platforms see it. */
 enum class LinkFailure {
     /** Two tunnel checks in a row failed while the network was up. */
@@ -64,7 +66,7 @@ object LinkJudge {
     const val CANDIDATE_BUDGET_WAIT_MS = 20_000L
 
     /** Pause between two folder candidates while looking for a replacement: one at a time. */
-    fun candidateGapMs(random: kotlin.random.Random = kotlin.random.Random.Default): Long = random.nextLong(1_000L, 3_001L)
+    fun candidateGapMs(random: Random = Random.Default): Long = random.nextLong(1_000L, 3_001L)
 
     fun decide(
         networkUp: Boolean,

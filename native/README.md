@@ -64,6 +64,12 @@ build/v1.1.0-native/libbox-expert.aar  (arm64-v8a + x86_64, Android API 24)
 
 Building these files does not start a VPN, install a service or change routes.
 
+Run `python tools/native/check-artifacts.py` to validate fresh build outputs in the staging directory.
+For a release checkout, run `git lfs pull` and `python tools/native/check-artifacts.py --packaged`.
+The latter verifies the four binaries consumed by Gradle, both Android ABIs and the Java methods used
+by the client. It extracts the generated API into a temporary directory. Replace the corresponding
+`.sha256` files together with the binaries when promoting a new native build.
+
 ## Physical network conditions
 
 The route and DNS rule walkers accept `lernet_network`. A rule contains
@@ -87,7 +93,7 @@ command. Android publishes the measured non-VPN underlay to
 index against libbox's live default interface. A cleared sample revokes the
 previous identity.
 
-## Android Simple health probes
+## Simple health and Boost probes
 
 The pinned libbox `NewStandaloneCommandClient` has no stream handler. Its unary
 `URLTestOutbound` and `GetURLViaOutbound` calls establish and close their own RPC
@@ -96,6 +102,17 @@ on that client: `Connect` is the handler-bound streaming API and dereferences
 the missing handler. The Kotlin probe retains final `Disconnect` for context
 cleanup and still requires an actual successful L7 result. This contract also
 applies when verifying Simple recovery after failed Expert preparation.
+
+On Android the unary delay call runs in the request's gRPC context. On
+Windows the delay handler uses the HTTP request context. Both import the
+certificate store of their own running instance via `urltest.URLTestForInstance`.
+This keeps the request cancellable and lets the pinned Android core use its
+platform roots. A native error is reduced to a fixed failure description
+before it crosses either control channel. The error preserves the distinction
+between a rejected certificate, a timeout and an unavailable connection.
+A positive result means the TLS peer provided an HTTP response to HEAD.
+The application behind the site might still require a login or return an
+error. The site inspector shows the HTTP response separately.
 
 ## Runtime boundaries
 
@@ -175,20 +192,47 @@ Expert UDP NAT is capped at 256 sessions. Each pending queue holds at most
 Overflow drops the new datagram and preserves retained FIFO order. Reads and
 close release both byte accounting and actual pooled payload buffers.
 
+## Hysteria 2 certificate fingerprints
+
+The [Hysteria 2 URI](https://v2.hysteria.network/docs/developers/URI-Scheme/) field `pinSHA256`
+identifies the complete DER leaf, as checked by the
+[reference client](https://github.com/HyNetworks/hysteria/blob/master/app/cmd/client.go).
+The pinned sing-box-lx tree hashes the public key for `certificate_public_key_sha256`.
+Those two values are not interchangeable.
+
+An imported pinned outbound stores a LerNET extension named `lernet_certificate`.
+Its `sha256` string has 64 hexadecimal digits. By default the normal hostname and
+trust checks run as well. A link that explicitly requests `insecure=1` **and** a pin
+uses `pin_only=true` inside this object. The imported TLS block never receives
+`insecure=true` in this case. With either mode the per-client
+[VerifyConnection callback](https://pkg.go.dev/crypto/tls#Config) requires an exact
+leaf match, including on resumption. Conflicting verification settings are rejected.
+Do not remove the extension when exporting to a different implementation.
+
 ## Verification
 
 Run native tests from the **parent source module**, so its dependency versions
 are used for the pinned sing-tun package:
 
 ```powershell
-go test -p 2 -tags with_gvisor ./lernet/expert github.com/sagernet/sing-tun -run 'Test(Acceptance|LerNET|Connected)' -count=1
+go test -p 2 -tags with_gvisor ./lernet/expert ./common/urltest ./experimental/clashapi ./protocol/hysteria2 github.com/sagernet/sing-tun -run 'Test(Acceptance|LerNET|Connected)' -count=1
 ```
 
 Tests exercise production gate/mux/queue code, 100 concurrent TCP/UDP callers,
 deadlines, canceled startup, real provider replacement, late retired dials,
 retained streaming contexts, stale health publication, actual stack buffer
 options, UDP overflow/FIFO/drain, and connected subnet prefix splitting. Local
-TLS test trust is confined to the test process.
+TLS test trust is confined to the test process. The local delay tests send HEAD to an
+ephemeral HTTPS peer, reject the same leaf in a second store, check that
+the control reply contains no request path and cancel a call in flight.
+The Android Boost instrumentation repeats the domain switch through a
+trusted loopback TLS peer in proxy and TUN modes. A separate controller
+test exercises the refusal of an untrusted leaf with default settings.
+
+The Hysteria 2 tests establish local QUIC handshakes with an ephemeral leaf,
+compare pin-only and chain-plus-pin verification, and reject a different
+certificate issued to the same key. The Android instrumentation separately
+checks actual core acceptance and rejection of the imported fields.
 
 Actual TUN, route capture, platform process attribution, crash protection and
 Android lifecycle acceptance require isolated Windows/Android guests. Passing

@@ -1,68 +1,60 @@
 package app.lernet.desktop.expert
 
-import app.lernet.ui.controls.HealthValueField
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.lernet.routing.policy.PolicyHealthSettings
-import java.math.BigDecimal
+import app.lernet.ui.controls.ExpertLifecycleValues
+import app.lernet.ui.controls.HealthValueField
 
 /** Form units are seconds; policy and native protocol units remain exact integer milliseconds. */
-internal fun healthSecondsToMillis(raw: String): Long? {
-    val value = raw.trim()
-    if (!Regex("[0-9]{1,2}(?:[.,][0-9]{1,3})?").matches(value)) return null
-    return runCatching { BigDecimal(value.replace(',', '.')).multiply(BigDecimal(1_000)).longValueExact() }.getOrNull()
-}
-
-internal fun healthSeconds(milliseconds: Long): String =
-    BigDecimal.valueOf(milliseconds, 3).stripTrailingZeros().toPlainString()
+internal fun healthSecondsToMillis(raw: String): Long? = ExpertLifecycleValues.milliseconds(raw, 60_000)
+internal fun healthSeconds(milliseconds: Long): String = ExpertLifecycleValues.seconds(milliseconds)
 
 internal fun healthFormSettings(minimum: String, maximum: String, timeout: String, failures: String): PolicyHealthSettings? {
     val min = healthSecondsToMillis(minimum) ?: return null
     val max = healthSecondsToMillis(maximum) ?: return null
     val active = healthSecondsToMillis(timeout) ?: return null
-    val count = failures.trim().takeIf { it.matches(Regex("[0-9]{1,2}")) }?.toIntOrNull() ?: return null
+    val count = failures.trim().takeIf { it.matches(Regex("[0-9]{1,6}")) }?.toIntOrNull() ?: return null
     return PolicyHealthSettings(min, max, active, count).takeIf { it.isValid() }
 }
 
 @Composable
 internal fun ExpertHealthSettings(state: ExpertUiState, onIntent: (ExpertIntent) -> Unit, onDismiss: () -> Unit) {
-    val original = remember { state.draft.health }
+    val editor = rememberExpertEditorState(state)
+    val original = editor.draft.health
     var minimum by remember { mutableStateOf(healthSeconds(original.minimumIntervalMs)) }
     var maximum by remember { mutableStateOf(healthSeconds(original.maximumIntervalMs)) }
     var timeout by remember { mutableStateOf(healthSeconds(original.activeTimeoutMs)) }
     var failures by remember { mutableStateOf(original.failedChecksBeforeRecovery.toString()) }
     var pending by remember { mutableStateOf<ExpertDraftSubmission?>(null) }
     val settings = healthFormSettings(minimum, maximum, timeout, failures)
-    val changedElsewhere = state.draft.health != original && state.draft.health != settings
-    LaunchedEffect(state.draft, state.error, state.events.lastOrNull()?.id, pending) {
-        when (pending?.response(state)) {
-            ExpertDraftResponse.CONFIRMED -> {
-                pending = null
-                onDismiss()
-            }
-            ExpertDraftResponse.FAILED -> pending = null
-            ExpertDraftResponse.WAITING, null -> Unit
-        }
+    val changedElsewhere = state.selectedTemplateId != editor.selectedTemplateId ||
+        state.saved.revision != editor.draft.revision ||
+        state.draft.health != original &&
+        state.draft.health != settings
+    var failure by remember { mutableStateOf<String?>(null) }
+    WatchExpertWrite(pending, state) { error ->
+        pending = null
+        failure = error
+        if (error == null) onDismiss()
     }
     fun save() {
         val chosen = settings ?: return
-        val updated = state.draft.copy(health = chosen)
-        if (updated == state.draft && state.error == null) {
+        val updated = editor.draft.copy(health = chosen)
+        if (updated == state.draft && state.error == null && failure == null) {
             onDismiss()
         } else {
-            pending = ExpertDraftSubmission.capture(updated, state)
-            onIntent(ExpertIntent.EditPolicy(updated))
+            failure = null
+            val submission = ExpertDraftSubmission.capture(updated, editor)
+            pending = submission
+            onIntent(submission.intent())
         }
     }
     val readOnly = pending != null || state.busy
@@ -70,6 +62,7 @@ internal fun ExpertHealthSettings(state: ExpertUiState, onIntent: (ExpertIntent)
         "Проверки связи", onDismiss, ::save,
         canSave = settings != null && !changedElsewhere && !readOnly,
         saveText = "Сохранить в черновик",
+        modified = settings != original, pending = pending != null,
     ) {
         ExpertMessage(
             "Проверяем живой путь",
@@ -79,7 +72,7 @@ internal fun ExpertHealthSettings(state: ExpertUiState, onIntent: (ExpertIntent)
         if (pending != null) {
             ExpertMessage("Записываем черновик", "Окно закроется после подтверждения записи. Активная сеть не меняется.")
         }
-        state.error?.let { ExpertMessage("Изменение не подтверждено", it, error = true) }
+        (failure ?: state.error)?.let { ExpertMessage("Изменение не подтверждено", it, error = true) }
         if (changedElsewhere) {
             ExpertMessage(
                 "Настройки изменились вне этого окна",

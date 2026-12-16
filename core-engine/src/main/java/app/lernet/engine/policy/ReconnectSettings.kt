@@ -1,5 +1,7 @@
 package app.lernet.engine.policy
 
+import app.lernet.config.model.FolderConnection
+
 data class ReconnectSettings(
     val maxAttempts: Int = 5,
     val initialBackoffMs: Long = 1_000L,
@@ -30,5 +32,6 @@ data class ManualFailoverGroup(
     val name: String,
     val outboundIds: List<String>,
     val labels: Map<String, String> = emptyMap(),
-    val connection: app.lernet.config.model.FolderConnection = app.lernet.config.model.FolderConnection(),
+    val connection: FolderConnection = FolderConnection(),
+    val selectedAsFolder: Boolean = false,
 )

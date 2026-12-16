@@ -1,12 +1,34 @@
 package app.lernet.engine.compile
 
+import app.lernet.config.model.OutboundTls
+import app.lernet.config.model.ServerCertificate
+import app.lernet.routing.policy.PolicyDestinationAddress
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+
+enum class TransportField(val jsonKey: String) {
+    NONE(""),
+    PATH("path"),
+    SERVICE("service_name");
+
+    companion object {
+        fun forType(type: String): TransportField = when (type.lowercase()) {
+            "grpc" -> SERVICE
+            "http", "ws", "httpupgrade", "xhttp", "splithttp" -> PATH
+            else -> NONE
+        }
+    }
+}
+
+/** Match the host that validation accepted. Keep an IPv6 literal in the user's compact spelling. */
+internal fun editedHost(raw: String): String {
+    val host = raw.trim()
+    return if (':' in host) host else PolicyDestinationAddress.normalize(host) ?: host
+}
 
 data class OwnedOutbound(
     val server: String = "",
@@ -18,11 +40,28 @@ data class OwnedOutbound(
     val hasTransport: Boolean = false,
     val transportType: String = "",
     val xmuxConcurrency: String = "",
-    /** TLS outbound (uTLS fingerprint applies). */
+    /** A TLS server name is relevant even when the protocol cannot use uTLS. */
     val hasTls: Boolean = false,
     /** uTLS fingerprint written in the profile; "" = LerNET's default ([TlsHandshake.DEFAULT_FINGERPRINT]). */
     val fingerprint: String = "",
+    val protocol: String = "",
+    val certificate: ServerCertificate? = null,
+    val supportsPin: Boolean = false,
+    val utlsDisabled: Boolean = false,
+    val inactiveTls: Boolean = false,
+    val goTlsEngine: Boolean = true,
 ) {
+    fun accepts(choice: ServerCertificate?): Boolean = when {
+        choice == certificate -> true
+        !hasTls -> false
+        certificate?.check == ServerCertificate.Check.PUBLIC_KEYS || certificate?.check == ServerCertificate.Check.INVALID_KEYS -> false
+        choice == null -> true
+        else -> supportsPin && choice.sha256 != null
+    }
+
+    val transportField: TransportField get() = TransportField.forType(transportType)
+    val supportsFingerprint: Boolean get() = hasTls && goTlsEngine && OutboundTls.supportsFingerprint(protocol)
+    val canDisableUtls: Boolean get() = supportsFingerprint && reality != REALITY_PRESENT
     companion object {
         const val REALITY_PRESENT = "present"
         const val REALITY_ABSENT = "absent"
@@ -37,27 +76,35 @@ object OutboundPatch {
         val tls = root["tls"] as? JsonObject
         val transport = root["transport"] as? JsonObject
         val xmux = transport?.get("xmux") as? JsonObject
-        val reality = if (tls?.get("reality") is JsonObject) {
+        val type = transport?.let { text(it, "type") }.orEmpty()
+        val active = OutboundTls.enabled(tls)
+        val reality = if (active && OutboundTls.realityEnabled(tls)) {
             OwnedOutbound.REALITY_PRESENT
         } else {
             OwnedOutbound.REALITY_ABSENT
         }
         return OwnedOutbound(
             server = text(root, "server"),
-            port = root["server_port"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            port = text(root, "server_port"),
             sni = tls?.let { text(it, "server_name") }.orEmpty(),
-            path = transport?.let { text(it, "path") }.orEmpty(),
+            path = transport?.let { text(it, TransportField.forType(type).jsonKey) }.orEmpty(),
             mode = transport?.let { text(it, "mode") }.orEmpty(),
             reality = reality,
             hasTransport = transport != null,
-            transportType = transport?.let { text(it, "type") }.orEmpty(),
-            xmuxConcurrency = xmux?.let { text(it, "max_concurrency") }.orEmpty(),
-            hasTls = tls != null && tls["enabled"]?.jsonPrimitive?.contentOrNull != "false",
+            transportType = type,
+            xmuxConcurrency = xmux?.let { text(it, "max_connections").ifBlank { text(it, "max_concurrency") } }.orEmpty(),
+            hasTls = active,
             fingerprint = (tls?.get("utls") as? JsonObject)?.let { text(it, "fingerprint") }.orEmpty(),
+            protocol = text(root, "type"),
+            certificate = ServerCertificate.read(root),
+            supportsPin = ServerCertificate.supportsPin(root),
+            utlsDisabled = OutboundTls.disabledUtls(tls),
+            inactiveTls = tls != null && !active,
+            goTlsEngine = OutboundTls.goEngine(tls),
         )
     }
 
-    /** [fingerprint]: null keeps what the profile has, "" falls back to the default, else that uTLS fingerprint. */
+    /** A null fingerprint keeps the source, an empty one selects LerNET's default. Disabling uTLS preserves its other fields. */
     fun write(
         singBoxJson: String,
         server: String,
@@ -66,37 +113,54 @@ object OutboundPatch {
         path: String,
         mode: String,
         fingerprint: String? = null,
+        disableUtls: Boolean = false,
     ): String {
         val root = parse(singBoxJson) ?: return singBoxJson
         val next = root.toMutableMap()
-        next["server"] = JsonPrimitive(server.trim())
+        if (text(root, "server") != server) next["server"] = JsonPrimitive(editedHost(server))
         next["server_port"] = JsonPrimitive(port)
-        writeTls(root, next, sni)
-        if (fingerprint != null) writeFingerprint(next, fingerprint.trim().lowercase())
+        val tls = root["tls"] as? JsonObject
+        if (tls != null && OutboundTls.enabled(tls)) {
+            if (sni != text(tls, "server_name")) {
+                next["tls"] = JsonObject(
+                    tls.toMutableMap().apply {
+                        if (sni.isBlank()) remove("server_name") else put("server_name", JsonPrimitive(editedHost(sni)))
+                    }
+                )
+            }
+            if ((fingerprint != null || disableUtls) && OutboundTls.supportsFingerprint(text(root, "type")) && OutboundTls.goEngine(tls)) {
+                require(!disableUtls || !OutboundTls.realityEnabled(tls))
+                writeFingerprint(next, fingerprint.orEmpty().trim().lowercase(), disableUtls)
+            }
+        }
         writeTransport(root, next, path, mode)
         return JsonObject(next).toString()
     }
 
-    private fun writeTls(root: JsonObject, next: MutableMap<String, JsonElement>, sni: String) {
-        val tls = root["tls"] as? JsonObject
-        if (tls == null && sni.isBlank()) return
-        val tlsNext = (tls?.toMutableMap() ?: mutableMapOf()).apply {
-            put("server_name", JsonPrimitive(sni.trim()))
+    /** Clearing a pin restores ordinary TLS. The editor never writes insecure=true. */
+    internal fun changeCertificate(raw: String, choice: ServerCertificate?): String {
+        val root = requireNotNull(parse(raw))
+        require(read(raw).accepts(choice))
+        val tls = root.getValue("tls") as JsonObject
+        val updated = root.toMutableMap()
+        updated["tls"] = JsonObject(tls - "insecure")
+        if (choice == null) {
+            updated.remove(ServerCertificate.FIELD)
+        } else {
+            updated[ServerCertificate.FIELD] = choice.encode()
         }
-        next["tls"] = JsonObject(tlsNext)
+        return JsonObject(updated).toString()
     }
 
-    private fun writeFingerprint(next: MutableMap<String, JsonElement>, fingerprint: String) {
+    private fun writeFingerprint(next: MutableMap<String, JsonElement>, fingerprint: String, disableUtls: Boolean) {
         val tls = next["tls"] as? JsonObject ?: return
         val utls = (tls["utls"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
-        if (fingerprint.isBlank()) {
-            utls.remove("fingerprint")
-        } else {
-            utls["enabled"] = JsonPrimitive(true)
-            utls["fingerprint"] = JsonPrimitive(fingerprint)
+        utls["enabled"] = JsonPrimitive(!disableUtls)
+        if (!disableUtls) {
+            if (fingerprint.isBlank()) utls.remove("fingerprint") else utls["fingerprint"] = JsonPrimitive(fingerprint)
         }
         val tlsNext = tls.toMutableMap()
-        if (utls.isEmpty()) tlsNext.remove("utls") else tlsNext["utls"] = JsonObject(utls)
+        tlsNext["utls"] = JsonObject(utls)
         next["tls"] = JsonObject(tlsNext)
     }
 
@@ -107,9 +171,15 @@ object OutboundPatch {
         mode: String,
     ) {
         val transport = root["transport"] as? JsonObject ?: return
+        val type = text(transport, "type")
+        val field = TransportField.forType(type)
         val transportNext = transport.toMutableMap().apply {
-            put("path", JsonPrimitive(path))
-            if (mode.isBlank()) remove("mode") else put("mode", JsonPrimitive(mode))
+            if (field != TransportField.NONE && path != text(transport, field.jsonKey)) {
+                if (path.isEmpty()) remove(field.jsonKey) else put(field.jsonKey, JsonPrimitive(path))
+            }
+            if (type in setOf("xhttp", "splithttp") && mode != text(transport, "mode")) {
+                if (mode.isBlank()) remove("mode") else put("mode", JsonPrimitive(mode))
+            }
         }
         next["transport"] = JsonObject(transportNext)
     }
@@ -117,6 +187,6 @@ object OutboundPatch {
     private fun parse(raw: String): JsonObject? =
         runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
 
-    private fun text(obj: JsonObject, key: String): String =
-        obj[key]?.jsonPrimitive?.contentOrNull.orEmpty()
+    private fun text(obj: JsonObject?, key: String): String =
+        (obj?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
 }

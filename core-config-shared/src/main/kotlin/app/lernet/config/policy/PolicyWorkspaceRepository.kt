@@ -2,8 +2,12 @@ package app.lernet.config.policy
 
 import app.lernet.config.model.DnsPolicy
 import app.lernet.config.model.ProfileSource
+import app.lernet.config.transfer.TransferBoard
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.config.transfer.TransferCodec
+import app.lernet.config.transfer.detachSubscriptions
+import app.lernet.config.transfer.remapLibrary
+import app.lernet.config.transfer.subscriptionAddresses
 import app.lernet.routing.ConditionCodec
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyCanvasKeys
@@ -40,41 +44,58 @@ class PolicyWorkspaceRepository(
     fun snapshot(): PolicyWorkspace = requireNotNull(current) { "Рабочая область ещё не открыта" }
 
     @Synchronized
-    fun selectTemplate(id: String): PolicyWorkspace {
+    fun selectTemplate(id: String, expected: PolicyTemplateEditor? = null): PolicyWorkspace {
         val before = snapshot()
+        expected?.check(before)
         if (id == before.selectedTemplateId) return before
         val target = requireNotNull(before.otherTemplates.singleOrNull { it.id == id }) { "Шаблон уже удалён" }
         return activateTemplate(before, target)
     }
 
     @Synchronized
-    fun createTemplate(name: String): PolicyWorkspace {
+    fun createTemplate(name: String, expected: PolicyTemplateEditor? = null): PolicyWorkspace {
         val before = snapshot()
-        return activateTemplate(before, before.currentTemplate().copy(id = newId(), name = name.trim()))
+        expected?.check(before)
+        val id = newId()
+        require(id.isNotBlank() && before.templateChoices.none { it.id == id }) {
+            "Не удалось создать отдельную копию. Повторите ещё раз."
+        }
+        return activateTemplate(before, before.currentTemplate().copy(id = id, name = templateLabel(name)))
     }
 
     private fun activateTemplate(before: PolicyWorkspace, target: StoredPolicyTemplate): PolicyWorkspace {
         val revision = nextRevision(before.saved.revision, before.draft.revision, target.saved.revision, target.draft.revision)
-        return commit(before.copy(
-            selectedTemplateId = target.id, selectedTemplateName = target.name,
-            saved = target.saved.copy(revision = revision), draft = target.draft.copy(revision = revision),
-            otherTemplates = before.otherTemplates.filterNot { it.id == target.id } + before.currentTemplate(),
-        ))
+        return commit(
+            before.copy(
+                selectedTemplateId = target.id, selectedTemplateName = target.name,
+                saved = target.saved.copy(revision = revision), draft = target.draft.copy(revision = revision),
+                otherTemplates = before.otherTemplates.filterNot { it.id == target.id } + before.currentTemplate(),
+            )
+        )
     }
 
     @Synchronized
-    fun renameTemplate(id: String, name: String): PolicyWorkspace {
+    fun renameTemplate(id: String, name: String, expected: PolicyTemplateEditor? = null): PolicyWorkspace {
         val before = snapshot()
-        val label = name.trim()
+        expected?.check(before)
+        val label = templateLabel(name)
         if (id == before.selectedTemplateId) return commit(before.copy(selectedTemplateName = label))
         require(before.otherTemplates.any { it.id == id }) { "Шаблон уже удалён" }
         return commit(before.copy(otherTemplates = before.otherTemplates.map { if (it.id == id) it.copy(name = label) else it }))
     }
 
+    private fun templateLabel(name: String): String = name.trim().also { label ->
+        require(label.isNotBlank() && label.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }) {
+            "Введите название в одну строку без управляющих символов."
+        }
+    }
+
     @Synchronized
-    fun deleteTemplate(id: String): PolicyWorkspace {
+    fun deleteTemplate(id: String, expected: PolicyTemplateEditor? = null): PolicyWorkspace {
         val before = snapshot()
+        expected?.check(before)
         require(id != before.selectedTemplateId) { "Перед удалением выберите другой шаблон" }
+        require(before.otherTemplates.any { it.id == id }) { "Шаблон уже удалён" }
         return commit(before.copy(otherTemplates = before.otherTemplates.filterNot { it.id == id }))
     }
 
@@ -134,7 +155,8 @@ class PolicyWorkspaceRepository(
             val next = imported.copy(saved = imported.saved.copy(revision = revision), draft = imported.draft.copy(revision = revision))
             return PolicyImportPlan(before, next)
         }
-        return PolicyImportPlan(before, appendImported(before, imported))
+        val separate = imported.legacy.detachSubscriptions(before.legacy.subscriptionAddresses())
+        return PolicyImportPlan(before, appendImported(before, imported.copy(legacy = separate)))
     }
 
     /** Profile forms prepare an exact inventory transaction without publishing a partial workspace. */
@@ -154,7 +176,13 @@ class PolicyWorkspaceRepository(
         require(snapshot() == plan.before) { "Рабочая область изменилась после подготовки импорта. Повторите импорт." }
         PolicyWorkspaceCodec.validate(plan.after)
         store.savePendingImport(plan)
-        legacyCommit(plan.after.legacy)
+        try {
+            legacyCommit(plan.after.legacy)
+        } catch (conflict: ImportSourceChanged) {
+            // The platform checked inside its transaction, before the first write. Nothing to recover.
+            store.clearPendingImport()
+            throw conflict
+        }
         val next = commit(plan.after, allowPendingImport = true)
         store.clearPendingImport()
         return next
@@ -167,7 +195,8 @@ class PolicyWorkspaceRepository(
             groups = before.legacy.groups + copied.legacy.groups,
             profiles = before.legacy.profiles + copied.legacy.profiles,
             rules = before.legacy.rules + copied.legacy.rules,
-            selectedProfileId = before.legacy.selectedProfileId ?: copied.legacy.selectedProfileId.takeIf { before.legacy.profiles.isEmpty() },
+            selectedProfileId = before.legacy.selectedProfileId
+                ?: copied.legacy.selectedProfileId.takeIf { before.legacy.profiles.isEmpty() },
             selectedFolderId = before.legacy.selectedFolderId ?: copied.legacy.selectedFolderId.takeIf { before.legacy.profiles.isEmpty() },
         )
         val expanded = PolicyWorkspaceReconcile.reconcile(before, legacy).workspace
@@ -255,6 +284,11 @@ class PolicyWorkspaceRepository(
 
 data class PolicyImportPlan(val before: PolicyWorkspace, val after: PolicyWorkspace)
 
+/** Raised only when the platform refused a stale archive before mutating its store. */
+class ImportSourceChanged : IllegalStateException(
+    "Библиотека или схема изменилась. Откройте архив ещё раз и проверьте содержимое.",
+)
+
 internal fun nextRevision(vararg revisions: Long): Long {
     val last = revisions.maxOrNull() ?: 0
     require(last < Long.MAX_VALUE) { "Исчерпан счётчик версий схемы" }
@@ -269,19 +303,15 @@ object PolicyWorkspaceImport {
         val identities = bundle.rules.associate { it.id to it.id }
         val ownerRules = bundle.rules.groupBy { it.ownerId }
         val layouts = bundle.profiles.associate { profile ->
-            profile.id to
-                (
-                    profile.canvasLayout?.takeIf { it.isNotBlank() }
-                        ?: TransferCodec.layoutFromPositions(ownerRules[profile.id].orEmpty(), identities)
-                    )
+            profile.id to TransferCodec.layoutWithPositions(
+                profile.canvasLayout,
+                ownerRules[profile.id].orEmpty(), identities
+            )
         } + bundle.groups.associate { group ->
             val owner = "grp_${group.id}"
-            owner to
-                (
-                    group.canvasLayout?.takeIf { it.isNotBlank() }
-                        ?: TransferCodec.layoutFromPositions(ownerRules[owner].orEmpty(), identities)
-                    )
+            owner to TransferCodec.layoutWithPositions(group.canvasLayout, ownerRules[owner].orEmpty(), identities)
         }
+        val positions = TransferBoard.ruleIndex(layouts)
         return bundle.copy(
             profiles = bundle.profiles.map { profile ->
                 profile.copy(
@@ -294,7 +324,7 @@ object PolicyWorkspaceImport {
             rules = bundle.rules.map { rule ->
                 rule.copy(
                     blocksJson = ConditionCodec.encode(conditions.getValue(rule.id)), join = "AND",
-                    position = TransferCodec.pointInLayout(layouts[rule.ownerId], rule.id),
+                    position = positions[rule.ownerId]?.point(rule.id),
                 )
             },
         )
@@ -363,35 +393,7 @@ object PolicyWorkspaceImport {
             nodes = nodeRefs.associateWith { newId() },
             channels = channelRefs.associateWith { newId() },
         )
-        val owners = TransferCodec.remapOwnerIds(mapping.profiles, mapping.folders)
-        val rules = workspace.legacy.rules.map { rule ->
-            rule.copy(
-                id = mapping.nodes.getValue(rule.id), ownerId = owners.getValue(rule.ownerId),
-                parentId = TransferCodec.remapParentId(rule.parentId, mapping.nodes),
-            )
-        }
-        val legacy = workspace.legacy.copy(
-            scope = "all",
-            groups = workspace.legacy.groups.map { group ->
-                group.copy(
-                    id = mapping.folders.getValue(group.id), profileIds = group.profileIds.map(mapping.profiles::getValue),
-                    connection = group.connection.remap(mapping.profiles),
-                    canvasLayout = TransferCodec.remapCanvasLayout(group.canvasLayout, mapping.nodes),
-                )
-            },
-            profiles = workspace.legacy.profiles.map { profile ->
-                val outboundIds = profile.outbounds.associate { it.id to newId() }
-                profile.copy(
-                    id = mapping.profiles.getValue(profile.id),
-                    outbounds = profile.outbounds.map { it.copy(id = outboundIds.getValue(it.id)) },
-                    selectedOutboundId = outboundIds.getValue(profile.selectedOutboundId),
-                    canvasLayout = TransferCodec.remapCanvasLayout(profile.canvasLayout, mapping.nodes),
-                )
-            },
-            rules = rules,
-            selectedProfileId = workspace.legacy.selectedProfileId?.let(mapping.profiles::getValue),
-            selectedFolderId = workspace.legacy.selectedFolderId?.let(mapping.folders::getValue),
-        )
+        val legacy = workspace.legacy.remapLibrary(mapping, newId).copy(scope = "all")
         return workspace.copy(
             legacy = legacy, saved = mapping.apply(workspace.saved), draft = mapping.apply(workspace.draft),
             otherTemplates = workspace.otherTemplates.map { it.copy(saved = mapping.apply(it.saved), draft = mapping.apply(it.draft)) },

@@ -66,8 +66,10 @@ class ProfileDragTest {
         val header = DrawerDropZone("folder", DrawerZoneKind.FOLDER, Rect(0f, 0f, 300f, 50f), "folder")
         val root = DrawerDropZone("root", DrawerZoneKind.UNGROUPED, Rect(0f, 175f, 300f, 219f))
         val zones = listOf(own, next, header, root)
-        fun at(y: Int) = resolveDrawerDrop(Offset(120f, y.toFloat()), zones, zones.map { it.key }.toSet(),
-            listOf(group), group.profileIds, "a")
+        fun at(y: Int) = resolveDrawerDrop(
+            Offset(120f, y.toFloat()), zones, zones.map { it.key }.toSet(),
+            listOf(group), group.profileIds, "a"
+        )
         for (y in listOf(3, 48, 55, 81, 110, 115, 170, 230)) assertEquals("height $y", null, at(y))
         assertEquals(DrawerDrop("b", "folder", 0), at(121))
         assertEquals(DrawerDrop("b", "folder", 1, after = true), at(167))

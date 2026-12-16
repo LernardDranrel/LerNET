@@ -1,6 +1,10 @@
 package app.lernet.desktop
 
+import app.lernet.config.net.LocalProxyAccess
+import app.lernet.config.net.LocalProxyHttp
 import app.lernet.engine.compile.OutboundPatch
+import app.lernet.engine.text.ShelfCheck
+import app.lernet.engine.text.UserText
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
@@ -10,12 +14,12 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
+import kotlin.time.TimeSource
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.time.TimeSource
 
 data class ProbeResult(
     val latencyMs: Long? = null,
@@ -29,16 +33,33 @@ data class ProbeResult(
     val latencyIsEndToEnd: Boolean = false,
     /** A transport such as WireGuard can't be preflighted with a direct TCP handshake. */
     val directCheckUnavailable: Boolean = false,
+    /** Separate request with no changes to the running VPN. */
+    val diagnostic: Boolean = false,
+    /** Set only by a completed request. A skipped probe or interrupted generation is not a failure. */
+    val noResponse: Boolean = false,
+    /** Set by the measurement, independent of the localized status and diagnostic text. */
+    val pathMeasured: Boolean = tunnelLatencyMs != null || (latencyIsEndToEnd && noResponse),
+    /** Launch that answered an explicit check. Neither a diagnostic nor a direct TCP test. */
+    val liveAttempt: Long? = null,
+    val interrupted: Boolean = false,
 ) {
-    /** The path through the VPN was measured and failed — not «waiting» and not «checked on switching» (LinkCheck). */
-    val tunnelFailed: Boolean
-        get() = tunnelLatencyMs == null && !checking && tunnelMessage.isNotBlank() && tunnelMessage != WAITING &&
-            tunnelMessage != app.lernet.engine.policy.LinkCheck.notMeasured(app.lernet.engine.policy.LinkCheck.FullPath.ON_SWITCH) &&
-            tunnelMessage != app.lernet.engine.policy.LinkCheck.notMeasured(app.lernet.engine.policy.LinkCheck.FullPath.ON_CONNECT)
+    val tunnelFailed: Boolean get() = pathMeasured && tunnelLatencyMs == null && !checking
 
     companion object {
         const val WAITING = "Ожидает проверки"
     }
+}
+
+internal fun ProbeResult?.shelfCheck(): ShelfCheck {
+    if (this == null) return ShelfCheck.UNMEASURED
+    val server = when {
+        latencyIsEndToEnd || directCheckUnavailable -> null
+        latencyMs != null -> true
+        noResponse -> false
+        else -> null
+    }
+    val path = if (pathMeasured) tunnelLatencyMs != null else null
+    return ShelfCheck.of(checking, server, path)
 }
 
 /** Direct TCP/TLS handshake to the endpoint; the HTTP channel is checked separately. */
@@ -69,11 +90,15 @@ object EndpointProbe {
                 if (protocol == "TLS") {
                     val context = SSLContext.getInstance("TLS")
                     // Probe only: detect a TLS response without changing sing-box certificate checks.
-                    context.init(null, arrayOf<TrustManager>(object : X509TrustManager {
-                        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
-                        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
-                    }), SecureRandom())
+                    context.init(
+                        null,
+                        arrayOf<TrustManager>(object : X509TrustManager {
+                            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+                            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                        }),
+                        SecureRandom()
+                    )
                     val sni = endpoint.sni.ifBlank { endpoint.server }
                     (context.socketFactory.createSocket(socket, endpoint.server, port, false) as SSLSocket).use { ssl ->
                         ssl.soTimeout = timeoutMs
@@ -86,11 +111,17 @@ object EndpointProbe {
                     }
                 }
             }
-            ProbeResult(latencyMs = started.elapsedNow().inWholeMilliseconds.coerceAtLeast(1),
+            ProbeResult(
+                latencyMs = started.elapsedNow().inWholeMilliseconds.coerceAtLeast(1),
                 message = if (protocol == "TLS") "TLS-рукопожатие" else "TCP до сервера",
-                serverProtocol = protocol)
+                serverProtocol = protocol
+            )
         } catch (error: Exception) {
-            ProbeResult(message = app.lernet.engine.text.UserText.of(error, "Сервер не отвечает"), serverProtocol = protocol)
+            ProbeResult(
+                message = UserText.of(error, "Сервер не отвечает"),
+                serverProtocol = protocol,
+                noResponse = true
+            )
         }
     }
 
@@ -106,7 +137,7 @@ object EndpointProbe {
      * Legacy CONNECT through the running tunnel. Not used for non-active «Проверить» any more
      * (that only proved the active path). Kept for any remaining call site that still needs it.
      */
-    fun checkThroughTunnel(profile: StoredProfile, access: app.lernet.config.net.LocalProxyAccess, timeoutMs: Int = 15_000): ProbeResult {
+    fun checkThroughTunnel(profile: StoredProfile, access: LocalProxyAccess, timeoutMs: Int = 15_000): ProbeResult {
         val protocol = protocol(profile)
         val outbound = profile.selectedOutbound ?: return ProbeResult(message = "Нет выбранного сервера")
         val endpoint = OutboundPatch.read(outbound.singBoxJson)
@@ -116,11 +147,13 @@ object EndpointProbe {
         }
         return try {
             val started = TimeSource.Monotonic.markNow()
-            app.lernet.config.net.LocalProxyHttp.connectTunnel(access, endpoint.server, port, timeoutMs)
-            ProbeResult(latencyMs = started.elapsedNow().inWholeMilliseconds.coerceAtLeast(1),
-                message = "Сервер отвечает · проверено через VPN", serverProtocol = protocol)
-        } catch (error: Exception) {
-            ProbeResult(message = "Через VPN сервер не ответил", serverProtocol = protocol)
+            LocalProxyHttp.connectTunnel(access, endpoint.server, port, timeoutMs)
+            ProbeResult(
+                latencyMs = started.elapsedNow().inWholeMilliseconds.coerceAtLeast(1),
+                message = "Сервер отвечает · проверено через VPN", serverProtocol = protocol
+            )
+        } catch (_: Exception) {
+            ProbeResult(message = "Через VPN сервер не ответил", serverProtocol = protocol, noResponse = true)
         }
     }
 }

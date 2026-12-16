@@ -6,21 +6,31 @@ package app.lernet.engine.policy
  * say «ВКЛ · 14 дн» next to «туннель выключен» or «Проверяем связь».
  */
 enum class PultStatus {
-    OFF, STARTING, CHECKING, WORKING, APPLYING,
-    /** The tunnel stays up but no exit works right now: traffic does not leak, the counter keeps going. */
+    OFF,
+    STARTING,
+    CHECKING,
+    WORKING,
+    APPLYING,
+
+    /** A fault was reported while the tunnel is up. Other independent exits may still work. */
     HOLDING,
-    PROBLEM, STOPPING,
+    PROBLEM,
+    STOPPING,
 }
 
 enum class PultPhase { STOPPED, STARTING, RUNNING, APPLYING, STOPPING, FAILED }
 
 object ExpertPult {
-    fun status(phase: PultPhase, health: ExpertTunnelHealth): PultStatus = when (phase) {
+    fun status(phase: PultPhase, health: ExpertTunnelHealth, waitingForNetwork: Boolean = false): PultStatus = when (phase) {
         PultPhase.STOPPED -> PultStatus.OFF
         PultPhase.STARTING -> PultStatus.STARTING
         PultPhase.STOPPING -> PultStatus.STOPPING
         PultPhase.FAILED -> PultStatus.PROBLEM
-        PultPhase.APPLYING -> PultStatus.APPLYING
+        PultPhase.APPLYING -> when {
+            health == ExpertTunnelHealth.ERROR -> PultStatus.HOLDING
+            waitingForNetwork -> PultStatus.CHECKING
+            else -> PultStatus.APPLYING
+        }
         PultPhase.RUNNING -> when (health) {
             ExpertTunnelHealth.HEALTHY -> PultStatus.WORKING
             ExpertTunnelHealth.ERROR -> PultStatus.HOLDING
@@ -40,6 +50,22 @@ object ExpertPult {
             }
         },
         runtime.tunnelHealth,
+        runtime.networkRecovering && runtime.networkReason != null,
+    )
+
+    /**
+     * A failed attempt can return control to the previous VPN. Desired intent and the last
+     * error remain on the expert panel. Only a live reservation can keep its controls after a failure.
+     */
+    fun controlStatus(status: PultStatus, reserved: Boolean): PultStatus? = when (status) {
+        PultStatus.OFF -> PultStatus.STOPPING.takeIf { reserved }
+        PultStatus.PROBLEM -> status.takeIf { reserved }
+        else -> status
+    }
+
+    fun controlStatus(runtime: ExpertRuntimeState?, reserved: Boolean): PultStatus? = controlStatus(
+        runtime?.let(::status) ?: PultStatus.OFF,
+        reserved || runtime?.tun != null,
     )
 
     /** Word on the lever plate. */
@@ -55,13 +81,13 @@ object ExpertPult {
     }
 
     /** Short headline under the lever, plain words, no service terms. */
-    fun headline(status: PultStatus): String = when (status) {
+    fun headline(status: PultStatus, waitingForNetwork: Boolean = false): String = when (status) {
         PultStatus.OFF -> "Выключено"
         PultStatus.STARTING -> "Включаем…"
-        PultStatus.CHECKING -> "Включено · проверяем связь"
+        PultStatus.CHECKING -> if (waitingForNetwork) "Туннель включён · ждём сеть" else "Включено · проверяем связь"
         PultStatus.WORKING -> "Работает"
         PultStatus.APPLYING -> "Меняем схему на ходу"
-        PultStatus.HOLDING -> "Туннель держим · рабочего выхода сейчас нет"
+        PultStatus.HOLDING -> "Туннель включён · есть сбой"
         PultStatus.PROBLEM -> "Не запустилось"
         PultStatus.STOPPING -> "Выключаем…"
     }
@@ -71,7 +97,9 @@ object ExpertPult {
         status == PultStatus.WORKING || status == PultStatus.APPLYING || status == PultStatus.HOLDING
 
     fun running(status: PultStatus): Boolean =
-        status == PultStatus.CHECKING || status == PultStatus.WORKING || status == PultStatus.APPLYING ||
+        status == PultStatus.CHECKING ||
+            status == PultStatus.WORKING ||
+            status == PultStatus.APPLYING ||
             status == PultStatus.HOLDING
 
     /** The one schema line; never claims the tunnel is off while it runs. */
@@ -79,6 +107,7 @@ object ExpertPult {
         unsavedDraft -> "Есть несохранённые изменения"
         !running(status) -> "Схема сохранена · заработает, когда включишь"
         unapplied -> "Есть изменения · применятся после «Применить»"
+        applied && status != PultStatus.WORKING -> "Схема применена"
         applied -> "Схема работает"
         else -> "Схема сохранена"
     }

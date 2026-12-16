@@ -17,6 +17,7 @@ internal fun routeFieldErrorText(raw: String): String {
         RouteElse.EXTRA -> stringResource(R.string.else_err_extra)
         RouteElse.BLANK -> stringResource(R.string.else_err_blank)
         RouteElse.PIPE_AND_FORK -> stringResource(R.string.else_err_pipe_fork)
+        RuleSheetGate.PIPE_REQUIRED -> stringResource(R.string.rule_channel_required)
         RuleSheetGate.EMPTY_BLOCKS -> stringResource(R.string.rule_blocks_required)
         else -> {
             val kind = RuleSheetGate.kindOfEmptyBlock(
@@ -32,6 +33,8 @@ internal fun routeFieldErrorText(raw: String): String {
                     ConditionKind.GEOIP -> stringResource(R.string.rule_block_geo)
                     ConditionKind.PRIVATE -> stringResource(R.string.rule_block_private)
                     ConditionKind.CIDR -> stringResource(R.string.rule_block_cidr)
+                    ConditionKind.PORT -> stringResource(R.string.rule_block_port)
+                    ConditionKind.NETWORK -> stringResource(R.string.rule_block_transport)
                     ConditionKind.APP -> stringResource(R.string.rule_block_app)
                     ConditionKind.PROCESS -> "Имя процесса"
                     ConditionKind.CONNECTION_NETWORK -> stringResource(R.string.rule_block_connection_network)

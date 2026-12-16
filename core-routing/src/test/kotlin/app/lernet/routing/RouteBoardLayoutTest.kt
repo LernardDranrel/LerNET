@@ -1,9 +1,25 @@
 package app.lernet.routing
 
+import app.lernet.routing.policy.PolicyCanvasPoint
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class RouteBoardLayoutTest {
+    @Test fun legacyPlacementKeepsAnOverdeepDraftAndADetachedLoopVisibleForRepair() {
+        val chain = List(10_000) { i -> RouteLayoutNode("n$i", if (i == 0) null else "n${i - 1}") }
+        val loop = chain.drop(1) + RouteLayoutNode("n0", "n9999")
+        for (compact in listOf(true, false)) {
+            for (nodes in listOf(chain, loop)) {
+                val previous = RouteBoardLayout.legacyPlacement(nodes, null, 2, compact)
+                val current = RouteBoardLayout.arrange(nodes, null, 2, compact)
+                assertThat(previous.rules.size).isEqualTo(nodes.size)
+                assertThat(previous.rules.keys).containsExactlyElementsIn(current.rules.keys)
+                assertThat(previous.plate.height.isFinite()).isTrue()
+                assertThat(previous.outputs.first().y).isGreaterThan(previous.rules.getValue("n9999").y)
+            }
+        }
+    }
+
     private val reference = listOf(
         RouteLayoutNode("office", null), RouteLayoutNode("media", null),
         RouteLayoutNode("country", null), RouteLayoutNode("otherwise", null),
@@ -54,6 +70,31 @@ class RouteBoardLayoutTest {
     }
 
     @Test
+    fun mountedPlatesUseWorldAxesAcrossPlatformsAndKeepTheirNeighboursInPlace() {
+        val raw = PolicyCanvasPoint(48f, 210f)
+        assertThat(raw.displacement(40f, 212f)).isEqualTo(BoardShift(8f, -2f))
+        assertThat(raw.displacement(40f, 212f, swapped = true)).isEqualTo(BoardShift(-2f, 8f))
+        val desktop = PolicyCanvasPoint.mounted(600f, 794f, 8f, -4f, swapped = true)
+        val android = PolicyCanvasPoint.mounted(36f, 143f, 8f, -4f)
+        assertThat(desktop.x).isEqualTo(596f)
+        assertThat(desktop.y).isEqualTo(802f)
+        assertThat(android.x).isEqualTo(44f)
+        assertThat(android.y).isEqualTo(139f)
+        for (compact in listOf(true, false)) {
+            val point = if (compact) desktop else android
+            val shift = point.displacement(341f, 432f, swapped = !compact)
+            fun board(mounts: Map<String, BoardShift>) =
+                RouteBoardLayout.withMounts(reference, null, 2, compact, mounts) { _, _ -> 100f }
+            val initial = board(emptyMap())
+            val before = initial.rules.getValue("video")
+            val moved = board(mapOf("video" to shift))
+            assertThat(moved.rules).isEqualTo(initial.rules + ("video" to before.copy(x = before.x + 8f, y = before.y - 4f)))
+            assertThat(moved.lanes).isEqualTo(initial.lanes)
+            assertThat(moved.outputs).isEqualTo(initial.outputs)
+        }
+    }
+
+    @Test
     fun `a broad and deep board keeps every part inside its bounds without overlapping`() {
         val many = (0 until 95).map { i ->
             RouteLayoutNode("node-$i", if (i < 9) null else "node-${(i - 9) / 3}")
@@ -67,10 +108,14 @@ class RouteBoardLayoutTest {
                 assertThat(part.y).isAtLeast(layout.plate.y)
                 assertThat(part.x + part.width).isAtMost(layout.plate.x + layout.plate.width)
                 assertThat(part.y + part.height).isAtMost(layout.plate.y + layout.plate.height)
-                assertThat(parts.drop(i + 1).none { other ->
-                    part.x < other.x + other.width && part.x + part.width > other.x &&
-                        part.y < other.y + other.height && part.y + part.height > other.y
-                }).isTrue()
+                assertThat(
+                    parts.drop(i + 1).none { other ->
+                        part.x < other.x + other.width &&
+                            part.x + part.width > other.x &&
+                            part.y < other.y + other.height &&
+                            part.y + part.height > other.y
+                    }
+                ).isTrue()
             }
         }
     }

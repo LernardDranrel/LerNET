@@ -4,34 +4,70 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import app.lernet.config.model.FolderBoost
+import app.lernet.config.model.FolderConnection
 import app.lernet.config.model.Group
 import app.lernet.config.model.Profile
 import app.lernet.config.model.ProfileSource
+import app.lernet.config.net.LocalProxyAccess
 import app.lernet.engine.ConnectionCause
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
+import app.lernet.engine.EngineCleanup
+import app.lernet.engine.FailoverBanner
+import app.lernet.engine.RunMode
+import app.lernet.engine.live.ChannelHealth
+import app.lernet.engine.policy.ExpertRuntimeState
+import app.lernet.engine.policy.ExpertSessionPhase
+import app.lernet.engine.policy.FailoverAttempt
+import app.lernet.engine.policy.FailoverReport
+import app.lernet.engine.policy.LinkHold
+import app.lernet.engine.policy.PultStatus
+import app.lernet.engine.policy.SessionTrail
+import app.lernet.engine.policy.TunIdentity
 import app.lernet.engine.policy.TunnelReachability
+import app.lernet.engine.policy.VpnStatus
+import app.lernet.engine.text.StatusWords
+import app.lernet.review.recordFrame
+import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.settings.AppSettings
+import app.lernet.ui.controls.ExpertControl
+import app.lernet.ui.nav.Dest
 import app.lernet.ui.nav.LocalWorkspaceStatus
 import app.lernet.ui.nav.SessionInspectorDrawer
+import app.lernet.ui.nav.StatusStrip
+import app.lernet.ui.nav.VpnSectionBar
 import app.lernet.ui.nav.stripStatus
 import app.lernet.ui.theme.LerNetTheme
 import com.google.common.truth.Truth.assertThat
@@ -75,7 +111,7 @@ class HomeStatesScreenshotTest {
 
     private fun render(name: String, state: HomeUiState) {
         var sampleTime = System.currentTimeMillis()
-        val meter = app.lernet.engine.policy.SessionTrail { sampleTime }
+        val meter = SessionTrail { sampleTime }
         rule.setContent {
             LerNetTheme {
                 val snapshot = state.snapshot
@@ -84,11 +120,17 @@ class HomeStatesScreenshotTest {
                     CompositionLocalProvider(LocalWorkspaceStatus provides stripStatus(snapshot, state.activeProfile?.name, null)) {
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
-                                HomeScreen(state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
-                                    onRefreshHop = {}, onOpenExpert = {}, onOpenRoutes = {}, onOpenNetwork = {}, sessionTrail = meter)
+                                HomeScreen(
+                                    state = state, onIntent = {}, onOpenDrawer = {}, onOpenSettings = {}, onOpenDiag = {},
+                                    onRefreshHop = {}, onOpenExpert = {}, onOpenRoutes = {}, onOpenNetwork = {}, sessionTrail = meter
+                                )
                             }
-                            if (state.profiles.isNotEmpty()) app.lernet.ui.nav.VpnSectionBar(app.lernet.ui.nav.Dest.Home,
-                                canOpenRules = homeRouteOwnerId(state) != null) {}
+                            if (state.profiles.isNotEmpty()) {
+                                VpnSectionBar(
+                                    Dest.Home,
+                                    canOpenRules = homeRouteOwnerId(state) != null
+                                ) {}
+                            }
                         }
                     }
                 }
@@ -98,10 +140,12 @@ class HomeStatesScreenshotTest {
             rule.runOnIdle {
                 sampleTime = System.currentTimeMillis() - 1_000
                 val s = state.snapshot
-                meter.record(app.lernet.engine.policy.VpnStatus.ONLINE, "nl", 1L,
-                    s.uplinkTotal - s.uplinkBps, s.downlinkTotal - s.downlinkBps)
+                meter.record(
+                    VpnStatus.ONLINE, "nl", 1L,
+                    s.uplinkTotal - s.uplinkBps, s.downlinkTotal - s.downlinkBps
+                )
                 sampleTime += 1_000
-                meter.record(app.lernet.engine.policy.VpnStatus.ONLINE, "nl", 1L, s.uplinkTotal, s.downlinkTotal)
+                meter.record(VpnStatus.ONLINE, "nl", 1L, s.uplinkTotal, s.downlinkTotal)
             }
             rule.onNodeWithTag("session_meter").assertIsDisplayed()
             if (name == "phone-connected") rule.onNodeWithText("↓ 50 КБ/с").assertIsDisplayed()
@@ -117,6 +161,7 @@ class HomeStatesScreenshotTest {
             val view = rule.activity.window.decorView
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
+            recordFrame(name, view)
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
         }
@@ -133,10 +178,96 @@ class HomeStatesScreenshotTest {
 
     private fun texts(excludeDns: Boolean = false): List<String> {
         fun flatten(node: SemanticsNode): List<SemanticsNode> =
-            if (excludeDns && node.config.getOrNull(SemanticsProperties.TestTag) == "profile_dns_plan") emptyList()
-            else listOf(node) + node.children.flatMap(::flatten)
+            if (excludeDns && node.config.getOrNull(SemanticsProperties.TestTag) == "profile_dns_plan") {
+                emptyList()
+            } else {
+                listOf(node) + node.children.flatMap(::flatten)
+            }
         return flatten(rule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
             .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h760dp-mdpi")
+    fun aConfirmedReplyOutweighsAnOldHopFailureButNeverAConfirmedTunnelOutage() {
+        val online = ConnectionSnapshot.idle().copy(
+            state = ConnectionState.CONNECTED, activeProfileId = "nl", reachability = TunnelReachability.VERIFIED
+        )
+        val snapshot = mutableStateOf(online.copy(channel = ChannelHealth.HOP_LOST))
+        var openings = 0
+        rule.setContent {
+            LerNetTheme {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
+                    HomeScreen(
+                        base(snapshot.value, good), {}, {}, {}, {}, {}, onOpenExpert = {}, onCheckSite = { openings++ }
+                    )
+                }
+            }
+        }
+        val tool = rule.onNodeWithTag("site_check_open").assertIsDisplayed()
+        val menu = rule.onNodeWithTag("home_console_menu").assertIsDisplayed()
+        assertThat(tool.fetchSemanticsNode().boundsInRoot.right).isAtMost(menu.fetchSemanticsNode().boundsInRoot.left)
+        tool.performTouchInput { click(center) }
+        assertThat(openings).isEqualTo(1)
+        for (channel in listOf(ChannelHealth.HOP_LOST, ChannelHealth.HOP_DOWN, ChannelHealth.DATA_STALLED)) {
+            rule.runOnIdle { snapshot.value = online.copy(channel = channel) }
+            rule.onAllNodesWithText(VpnStatus.ONLINE.text)[0].assertIsDisplayed()
+        }
+        save("android-home-site-320-150")
+        rule.runOnIdle { snapshot.value = online.copy(channel = ChannelHealth.TUNNEL_DEAD) }
+        rule.onAllNodesWithText(VpnStatus.NO_REPLY.text)[0].assertIsDisplayed()
+        rule.runOnIdle { snapshot.value = snapshot.value.copy(waitingForNetwork = true) }
+        rule.onAllNodesWithText(VpnStatus.WAITING_NETWORK.text)[0].assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w720dp-h360dp-land-mdpi")
+    fun aShortPhoneKeepsThePowerAndFolderInReachAtLargeType() = checkLandscapePanel("android-home-land-150")
+
+    @Test
+    @Config(qualifiers = "w600dp-h320dp-land-mdpi")
+    fun aSmallLandscapePhoneKeepsThePowerInReachAtLargeType() = checkLandscapePanel("android-home-land-600-150")
+
+    private fun checkLandscapePanel(name: String) {
+        val policy = FolderConnection(boost = FolderBoost(enabled = true))
+        val idle = base(ConnectionSnapshot.idle()).copy(
+            groups = listOf(group.copy(connection = policy), home),
+            settings = AppSettings(selectedFolderId = "work", activeProfileId = "nl")
+        )
+        val intents = mutableListOf<HomeIntent>()
+        var changes = 0
+        var checks = 0
+        rule.setContent {
+            LerNetTheme {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
+                            HomeScreen(
+                                idle, { intents.add(it) }, { changes++ }, {}, {}, {}, onOpenExpert = {},
+                                onOpenConfig = {}, onOpenNetwork = {}, onOpenRoutes = {}, onCheckSite = { checks++ }
+                            )
+                        }
+                        VpnSectionBar(Dest.Home, canOpenRules = true) {}
+                    }
+                }
+            }
+        }
+        save(name)
+        val power = rule.onNodeWithTag("console_socket", useUnmergedTree = true)
+        val bounds = power.fetchSemanticsNode().boundsInRoot
+        assertThat(bounds.width).isAtLeast(92f)
+        assertThat(bounds.height).isWithin(1f).of(bounds.width)
+        val control = rule.onNodeWithTag("console_action", true).fetchSemanticsNode()
+        assertThat(control.boundsInRoot.height).isWithin(1f).of(control.size.height.toFloat())
+        power.performTouchInput { click(center) }
+        rule.runOnIdle { assertThat(intents).containsExactly(HomeIntent.ToggleConnect) }
+        rule.onNodeWithTag("home_profile_change").performScrollTo().assertIsDisplayed().performTouchInput { click(center) }
+        rule.runOnIdle {
+            assertThat(changes).isEqualTo(1)
+            assertThat(checks).isEqualTo(0)
+        }
     }
 
     @Test
@@ -152,49 +283,64 @@ class HomeStatesScreenshotTest {
     }
 
     @Test
-    fun connecting() = render("phone-connecting",
-        base(ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTING, activeProfileId = "nl")))
+    fun connecting() = render(
+        "phone-connecting",
+        base(ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTING, activeProfileId = "nl"))
+    )
 
-    @Test fun checkingAtAtlasViewport() = renderAtlasTransition("checking", app.lernet.engine.policy.VpnStatus.CHECKING)
+    @Test fun checkingAtAtlasViewport() = renderAtlasTransition("checking", VpnStatus.CHECKING)
 
-    @Test fun timeoutAtAtlasViewport() = renderAtlasTransition("timeout", app.lernet.engine.policy.VpnStatus.NO_REPLY) {
+    @Test fun timeoutAtAtlasViewport() = renderAtlasTransition("timeout", VpnStatus.NO_REPLY) {
         it.copy(reachability = TunnelReachability.NO_REPLY)
     }
 
-    @Test fun offlineAtAtlasViewport() = renderAtlasTransition("offline", app.lernet.engine.policy.VpnStatus.WAITING_NETWORK) {
+    @Test fun offlineAtAtlasViewport() = renderAtlasTransition("offline", VpnStatus.WAITING_NETWORK) {
         it.copy(waitingForNetwork = true)
     }
 
-    @Test fun stoppingAtAtlasViewport() = renderAtlasTransition("stopping", app.lernet.engine.policy.VpnStatus.STOPPING) {
-        it.copy(cleanup = app.lernet.engine.EngineCleanup.STOPPING)
+    @Test fun stoppingAtAtlasViewport() = renderAtlasTransition("stopping", VpnStatus.STOPPING) {
+        it.copy(cleanup = EngineCleanup.STOPPING)
     }
 
-    @Test fun failedStopAtAtlasViewport() = renderAtlasTransition("stopFailed", app.lernet.engine.policy.VpnStatus.STOP_FAILED) {
-        it.copy(cleanup = app.lernet.engine.EngineCleanup.UNCONFIRMED)
+    @Test fun failedStopAtAtlasViewport() = renderAtlasTransition("stopFailed", VpnStatus.STOP_FAILED) {
+        it.copy(cleanup = EngineCleanup.UNCONFIRMED)
     }
 
-    private fun renderAtlasTransition(key: String, expected: app.lernet.engine.policy.VpnStatus,
-        change: (ConnectionSnapshot) -> ConnectionSnapshot = { it }) {
+    private fun renderAtlasTransition(
+        key: String,
+        expected: VpnStatus,
+        change: (ConnectionSnapshot) -> ConnectionSnapshot = { it }
+    ) {
         val running = ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl")
         render("atlas-profile-$key", base(change(running), good))
         rule.onAllNodesWithText(expected.text, substring = true)[0].assertIsDisplayed()
     }
 
     @Test
-    fun connected() = render("phone-connected", base(
-        ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
-            reachability = TunnelReachability.VERIFIED,
-            uplinkBps = 2048, downlinkBps = 51_200, uplinkTotal = 120_000, downlinkTotal = 2_400_000),
-        mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true)),
-    ))
+    fun connected() = render(
+        "phone-connected",
+        base(
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
+                reachability = TunnelReachability.VERIFIED,
+                uplinkBps = 2048, downlinkBps = 51_200, uplinkTotal = 120_000, downlinkTotal = 2_400_000
+            ),
+            mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true)),
+        )
+    )
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
-    fun connectedWholeScroll() = render("phone-connected-full", base(
-        ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
-            reachability = TunnelReachability.VERIFIED),
-        good,
-    ))
+    fun connectedWholeScroll() = render(
+        "phone-connected-full",
+        base(
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
+                reachability = TunnelReachability.VERIFIED
+            ),
+            good,
+        )
+    )
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
@@ -202,8 +348,10 @@ class HomeStatesScreenshotTest {
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
-    fun connectingWholeScroll() = render("phone-connecting-full",
-        base(ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTING, activeProfileId = "nl"), good))
+    fun connectingWholeScroll() = render(
+        "phone-connecting-full",
+        base(ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTING, activeProfileId = "nl"), good)
+    )
 
     @Test fun holdingOnPhone() = showFailover("phone-holding")
 
@@ -213,58 +361,204 @@ class HomeStatesScreenshotTest {
 
     private fun showFailover(name: String) {
         val now = System.currentTimeMillis()
-        val report = app.lernet.engine.policy.FailoverReport("Работа", listOf(
-            // The same attempts as the Windows pair (DesktopStatesRenderTest.holding).
-            app.lernet.engine.policy.FailoverAttempt("Нидерланды", "сервер отвечает, но трафик через него не идёт", now - 60_000),
-            app.lernet.engine.policy.FailoverAttempt("Германия", "нет ответа · время истекло", now - 30_000)), "30 с")
-        render(name, base(ConnectionSnapshot.idle().copy(state = ConnectionState.RECONNECTING,
-            activeProfileId = "nl", tried = report)).copy(skippedRules = listOf("Блокнот на работе")))
+        val report = FailoverReport(
+            "Работа",
+            listOf(
+                // The same attempts as the Windows pair (DesktopStatesRenderTest.holding).
+                FailoverAttempt("Нидерланды", "сервер отвечает, но трафик через него не идёт", now - 60_000),
+                FailoverAttempt("Германия", "нет ответа · время истекло", now - 30_000)
+            ),
+            "30 с"
+        )
+        render(
+            name,
+            base(
+                ConnectionSnapshot.idle().copy(
+                    state = ConnectionState.RECONNECTING,
+                    activeProfileId = "nl", tried = report
+                )
+            ).copy(skippedRules = listOf("Блокнот на работе"))
+        )
     }
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
-    fun jammedWholeScroll() = render("phone-hold-jammed-full", base(
-        ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
-            hold = app.lernet.engine.policy.LinkHold.JAMMED),
-        mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelChecked = true)),
-    ))
+    fun jammedWholeScroll() = render(
+        "phone-hold-jammed-full",
+        base(
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
+                hold = LinkHold.JAMMED
+            ),
+            mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelChecked = true)),
+        )
+    )
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
-    fun allSilentWholeScroll() = render("phone-hold-silent-full", base(
-        ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
-            hold = app.lernet.engine.policy.LinkHold.ALL_SILENT, nextCheckAtMs = System.currentTimeMillis() + 95_000),
-        mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelChecked = true)),
-    ))
+    fun allSilentWholeScroll() = render(
+        "phone-hold-silent-full",
+        base(
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
+                hold = LinkHold.ALL_SILENT, nextCheckAtMs = System.currentTimeMillis() + 95_000
+            ),
+            mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelChecked = true)),
+        )
+    )
+
+    @Test
+    @Config(qualifiers = "w320dp-h690dp-xhdpi")
+    fun aVerifiedReserveGetsItsOwnCountdownBeforeTheSourceChanges() {
+        val deadline = System.nanoTime() / 1_000_000L + 53_000L
+        val live = ConnectionSnapshot.idle().copy(
+            state = ConnectionState.CONNECTED, activeProfileId = "de", hold = LinkHold.JAMMED,
+            reserveNotBeforeMs = deadline
+        )
+        val ready = base(live).copy(
+            activeProfile = de, settings = AppSettings(selectedFolderId = "work", activeProfileId = "de")
+        )
+        assertThat(live.vpnStatus).isEqualTo(VpnStatus.RESERVE_WAIT)
+        assertThat(live.copy(waitingForNetwork = true).vpnStatus).isEqualTo(VpnStatus.WAITING_NETWORK)
+        render("phone-reserve-interval", ready)
+        rule.onNodeWithText("Резерв ответил").assertIsDisplayed()
+        rule.onNodeWithText("Смена через", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("console_socket", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h690dp-xhdpi")
+    fun aWorkingReplacementIsVisibleAtOnceOnAShortPhone() {
+        val live = ConnectionSnapshot.idle().copy(
+            state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
+            reachability = TunnelReachability.VERIFIED, banner = FailoverBanner("Германия", "Нидерланды", "Работа")
+        )
+        val ready = base(live, good).copy(settings = AppSettings(selectedFolderId = "work", activeProfileId = "nl"))
+        render("phone-reserve-active", ready)
+        rule.onNodeWithText("Работает резерв").assertIsDisplayed()
+        rule.onNodeWithTag("console_socket", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("home_reserve").performTouchInput { click(center) }
+        rule.onNodeWithText("Резерв отвечает").assertIsDisplayed()
+        rule.onNodeWithTag("home_failover_dismiss").assertIsDisplayed()
+        save("phone-reserve-details")
+    }
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
-    fun budgetWaitWholeScroll() = render("phone-budget-wait-full", base(
-        ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38),
-        mapOf("nl" to ProfileProbe(running = true, tcpMs = 38, reachable = true, budgetWaitMs = 42_000)),
-    ))
+    fun budgetWaitWholeScroll() = render(
+        "phone-budget-wait-full",
+        base(
+            ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38),
+            mapOf("nl" to ProfileProbe(running = true, tcpMs = 38, reachable = true, budgetWaitMs = 42_000)),
+        )
+    )
+
+    @Test
+    @Config(qualifiers = "w320dp-h596dp-xhdpi")
+    fun theVpnTabOpensTheActualOwnerWhileKeepingTheCassetteInspectable() {
+        val policy = FolderConnection(boost = FolderBoost(enabled = true))
+        val idle = base(ConnectionSnapshot.idle()).copy(
+            groups = listOf(group.copy(connection = policy), home),
+            settings = AppSettings(selectedFolderId = "work", activeProfileId = "nl")
+        )
+        val state = mutableStateOf(idle)
+        val intents = mutableListOf<HomeIntent>()
+        var opened = 0
+        val owner = mutableStateOf<ExpertControl?>(
+            ExpertControl(PultStatus.WORKING, false, 17) { opened++ }
+        )
+        rule.setContent {
+            LerNetTheme {
+                val density = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalDensity provides
+                        Density(density.density, 1.5f)
+                ) {
+                    HomeScreen(
+                        state.value, { intents.add(it) }, {}, {}, {}, {}, onOpenExpert = {}, expertControl = owner.value,
+                        onOpenConfig = {}, onOpenNetwork = {}, onOpenRoutes = {}
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Своя схема работает").assertIsDisplayed()
+        rule.onNodeWithTag("home_profile_change").assertDoesNotExist()
+        rule.onNodeWithTag("console_socket").assertDoesNotExist()
+        save("android-home-expert-owner-320")
+        rule.onNodeWithTag("open-expert-console").performScrollTo().performClick()
+        rule.runOnIdle { assertThat(opened).isEqualTo(1) }
+        rule.onNodeWithText("Boost · не запущен").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("home_profile_details").performScrollTo().performClick()
+        rule.onNodeWithText("Обычный режим · не запущен").assertIsDisplayed()
+        rule.onNodeWithTag("cassette_close").performClick()
+        rule.runOnIdle {
+            assertThat(intents).isEmpty()
+            state.value = idle.copy(activeProfile = null, profiles = emptyList(), groups = emptyList())
+        }
+        rule.onNodeWithTag("home_no_configs").assertExists()
+        rule.onNodeWithTag("open-expert-console").performScrollTo().performClick()
+        save("android-empty-expert-owner-320")
+        rule.runOnIdle {
+            assertThat(opened).isEqualTo(2)
+            owner.value = null
+            state.value = idle
+        }
+        rule.onNodeWithTag("open-expert-console").assertDoesNotExist()
+        rule.onNodeWithTag("console_socket").assertExists()
+        rule.onNodeWithTag("home_profile_change").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Boost · при старте").performScrollTo().assertIsDisplayed()
+        rule.runOnIdle { assertThat(intents).isEmpty() }
+    }
+
+    @Test fun aRestoredSimpleSessionSupersedesTheFailedStartUnlessTheExpertTunStillExists() {
+        val session = ConnectionSnapshot.idle().copy(
+            state = ConnectionState.CONNECTED, activeProfileId = "nl",
+            reachability = TunnelReachability.VERIFIED
+        )
+        val failed = ExpertRuntimeState(
+            saved = NetworkPolicy(),
+            phase = ExpertSessionPhase.FAILED,
+            desiredEnabled = true,
+        )
+        rule.setContent {
+            LerNetTheme {
+                val restored = stripStatus(session, nl.name, failed)
+                val unconfirmed = stripStatus(session, nl.name, failed.copy(tun = TunIdentity("held")))
+                Text("${restored.tone} · ${restored.text} / ${unconfirmed.tone}")
+            }
+        }
+        val normal = StatusWords.connected(nl.name, session.dnsOk)
+        rule.onNodeWithText("OK · $normal / BAD").assertIsDisplayed()
+    }
 
     /** The strip above every secondary screen in the hold states added by the resilience branch. */
     @Test
     fun holdStrips() {
         val snapshots = listOf(
             ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", dnsOk = true),
-            ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl",
-                hold = app.lernet.engine.policy.LinkHold.JAMMED),
-            ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl",
-                hold = app.lernet.engine.policy.LinkHold.ALL_SILENT),
-            ConnectionSnapshot.idle().copy(state = ConnectionState.RECONNECTING, activeProfileId = "nl",
-                tried = app.lernet.engine.policy.FailoverReport("Работа", emptyList(), "30 с")),
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.CONNECTED, activeProfileId = "nl",
+                hold = LinkHold.JAMMED
+            ),
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.CONNECTED, activeProfileId = "nl",
+                hold = LinkHold.ALL_SILENT
+            ),
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.RECONNECTING, activeProfileId = "nl",
+                tried = FailoverReport("Работа", emptyList(), "30 с")
+            ),
         )
         rule.setContent {
             LerNetTheme {
-                androidx.compose.material3.Surface(androidx.compose.ui.Modifier.fillMaxSize()) {
-                    androidx.compose.foundation.layout.Column(
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(
-                            androidx.compose.ui.unit.Dp(12f)),
+                Surface(Modifier.fillMaxSize()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(
+                            Dp(12f)
+                        ),
                     ) {
                         snapshots.forEach { snap ->
-                            app.lernet.ui.nav.StatusStrip(app.lernet.ui.nav.stripStatus(snap, "Нидерланды", null), onClick = {})
+                            StatusStrip(stripStatus(snap, "Нидерланды", null), onClick = {})
                         }
                     }
                 }
@@ -273,22 +567,34 @@ class HomeStatesScreenshotTest {
         save("phone-strips-hold")
         val texts = texts()
         assertThat(texts).contains("Ответы задерживаются · держим подключение")
-        assertThat(texts).contains("Серверы не отвечают · VPN держим")
-        assertThat(texts).contains("Нет связи · VPN держим")
+        assertThat(texts).contains("Серверы не отвечают · проверим снова")
+        assertThat(texts).contains("Нет связи · ищем выход")
     }
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
-    fun failedWholeScroll() = render("phone-error-full", base(ConnectionSnapshot.idle().copy(
-        state = ConnectionState.FAILED, activeProfileId = "nl",
-        cause = ConnectionCause.DialFailure("dial tcp 203.0.113.5:443: connect: connection refused")),
-        // The same checks as the Windows pair (win-error-wide): the server answered the last check.
-        mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true))))
+    fun failedWholeScroll() = render(
+        "phone-error-full",
+        base(
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.FAILED, activeProfileId = "nl",
+                cause = ConnectionCause.DialFailure("dial tcp 203.0.113.5:443: connect: connection refused")
+            ),
+            // The same checks as the Windows pair (win-error-wide): the server answered the last check.
+            mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true))
+        )
+    )
 
     @Test
     fun failedTimeout() {
-        render("phone-error-timeout", base(ConnectionSnapshot.idle().copy(
-            state = ConnectionState.FAILED, activeProfileId = "nl", cause = ConnectionCause.DialTimeout(15))))
+        render(
+            "phone-error-timeout",
+            base(
+                ConnectionSnapshot.idle().copy(
+                    state = ConnectionState.FAILED, activeProfileId = "nl", cause = ConnectionCause.DialTimeout(15)
+                )
+            )
+        )
         rule.onNodeWithTag("home_problem").performTouchInput { click(center) }
         rule.onNodeWithText("Повторить").assertIsDisplayed()
         save("phone-error-explained")
@@ -296,12 +602,19 @@ class HomeStatesScreenshotTest {
 
     @Test
     @Config(qualifiers = "w390dp-h2000dp-xxhdpi")
-    fun proxyConnectedWholeScroll() = render("phone-proxy-connected-full", base(
-        ConnectionSnapshot.idle().copy(state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
-            mode = app.lernet.engine.RunMode.PROXY),
-        mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true)),
-    ).copy(settings = app.lernet.settings.AppSettings(mode = app.lernet.engine.RunMode.PROXY),
-        proxyAccess = app.lernet.config.net.LocalProxyAccess(2080, "lernet-a1b2", "Xk29-fixture-password-7")))
+    fun proxyConnectedWholeScroll() = render(
+        "phone-proxy-connected-full",
+        base(
+            ConnectionSnapshot.idle().copy(
+                state = ConnectionState.CONNECTED, activeProfileId = "nl", serverTcpMs = 38,
+                mode = RunMode.PROXY
+            ),
+            mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true)),
+        ).copy(
+            settings = AppSettings(mode = RunMode.PROXY),
+            proxyAccess = LocalProxyAccess(2080, "lernet-a1b2", "Xk29-fixture-password-7")
+        )
+    )
 
     @Test
     fun noConfigs() = render("phone-no-configs", HomeUiState(engineAvailable = true, loading = false))
@@ -317,11 +630,15 @@ class HomeStatesScreenshotTest {
                         ConfigDrawer(
                             // The same configs, folders and checks as the Windows column (DesktopStatesRenderTest.goodProbes).
                             profiles = listOf(nl, de, fi, solo), groups = listOf(group, home), activeProfileId = "nl",
-                            probes = mapOf("nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true),
+                            probes = mapOf(
+                                "nl" to ProfileProbe(tcpMs = 38, reachable = true, tunnelMs = 142, tunnelChecked = true),
                                 "de" to ProfileProbe(tcpMs = 51, reachable = true),
-                                "fi" to ProfileProbe(tcpMs = null, reachable = false)),
-                            actions = DrawerActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
-                                { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }),
+                                "fi" to ProfileProbe(tcpMs = null, reachable = false)
+                            ),
+                            actions = DrawerActions(
+                                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
+                                { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }
+                            ),
                         )
                     }
                 }
@@ -356,8 +673,10 @@ class HomeStatesScreenshotTest {
                                 "sg" to ProfileProbe(tcpMs = 64, reachable = true),
                                 "jp" to ProfileProbe(tcpMs = 91, reachable = true),
                             ),
-                            actions = DrawerActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
-                                { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }),
+                            actions = DrawerActions(
+                                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {},
+                                { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }
+                            ),
                         )
                     }
                 }

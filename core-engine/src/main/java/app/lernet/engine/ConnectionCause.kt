@@ -1,168 +1,129 @@
 package app.lernet.engine
 
-sealed class ConnectionCause {
-    data object UserDisconnected : ConnectionCause()
+import app.lernet.config.redact.SecretRedactor
+import app.lernet.engine.policy.BlockingDetector
+import app.lernet.engine.policy.BlockingSign
 
-    data object NoActiveProfile : ConnectionCause()
+/** Each cause owns the stable journal code, display text and decision to retry. */
+sealed class ConnectionCause(
+    private val title: String,
+    internal val stopTag: String,
+    private val retryable: Boolean = false,
+    private val description: String? = null,
+) {
+    data object UserDisconnected : ConnectionCause("Отключено", "user")
 
-    data class InvalidRouteTree(val details: List<String>) : ConnectionCause()
+    data object NoActiveProfile : ConnectionCause("Конфиг не выбран", "no-profile")
 
-    data class InvalidConfig(val details: List<String>) : ConnectionCause()
+    data class InvalidRouteTree(val details: List<String>) :
+        ConnectionCause("Ошибка в правилах", "invalid-route", description = problems(details))
 
-    data object EngineUnavailable : ConnectionCause()
+    data class InvalidConfig(val details: List<String>) :
+        ConnectionCause("Ошибка в конфиге", "invalid-config", description = problems(details))
 
-    data object VpnPermissionDenied : ConnectionCause()
+    data object EngineUnavailable :
+        ConnectionCause("Модуль VPN не загрузился", "engine-unavailable", description = "Для запуска VPN нужен модуль libbox")
 
-    data class EngineStartFailed(val detail: String) : ConnectionCause()
+    data object VpnPermissionDenied : ConnectionCause("Нет разрешения на VPN", "vpn-permission")
 
-    data class TlsFailure(val detail: String) : ConnectionCause()
+    data class EngineStartFailed(val detail: String) :
+        ConnectionCause("VPN не запустился", "engine-start", description = detail)
 
-    data class HandshakeFailure(val detail: String) : ConnectionCause()
+    data class TlsFailure(val detail: String) :
+        ConnectionCause("Защищённое соединение не установилось", "tls", retryable = true, description = detail)
 
-    data class ConnectionReset(val detail: String) : ConnectionCause()
+    data class HandshakeFailure(val detail: String) :
+        ConnectionCause("Сервер не принял подключение", "handshake", retryable = true, description = detail)
 
-    data class DialFailure(val detail: String) : ConnectionCause()
+    data class ConnectionReset(val detail: String) :
+        ConnectionCause("Соединение прервалось", "reset", retryable = true, description = detail)
 
-    data class DialTimeout(val timeoutSeconds: Int) : ConnectionCause()
+    data class DialFailure(val detail: String) :
+        ConnectionCause("Сервер не принимает подключение", "dial", retryable = true, description = detail)
 
-    data class WatchdogTimeout(val silentForSeconds: Int) : ConnectionCause()
+    data class DialTimeout(val timeoutSeconds: Int) :
+        ConnectionCause("Сервер не ответил вовремя", "dial-timeout", retryable = true, description = "Ждали $timeoutSeconds с")
 
-    data class TunnelHealthFailed(val detail: String) : ConnectionCause()
+    data class WatchdogTimeout(val silentForSeconds: Int) :
+        ConnectionCause(
+            "Данные не идут",
+            "watchdog",
+            retryable = true,
+            description = "$silentForSeconds с без прироста трафика и успешных ответов DNS",
+        )
+
+    data class TunnelHealthFailed(val detail: String) :
+        ConnectionCause("Интернет через VPN не открывается", "tunnel-health", retryable = true, description = detail)
 
     /** The passive detector saw a known filter pattern on ordinary traffic. */
-    data class BlockingSuspected(val sign: app.lernet.engine.policy.BlockingSign) : ConnectionCause()
+    data class BlockingSuspected(val sign: BlockingSign) :
+        ConnectionCause(
+            "Похоже на блокировку",
+            "blocking-" + sign.name.lowercase(),
+            retryable = true,
+            description = BlockingDetector.message(sign),
+        )
 
-    data class DnsStalled(val silentForSeconds: Int) : ConnectionCause()
+    data class DnsStalled(val silentForSeconds: Int) :
+        ConnectionCause(
+            "Адреса сайтов не находятся",
+            "dns",
+            retryable = true,
+            description = "За $silentForSeconds с нет успешных ответов DNS. Нужен перезапуск модуля VPN",
+        )
 
-    data class DnsUnreachable(val silentForSeconds: Int) : ConnectionCause()
+    data class DnsUnreachable(val silentForSeconds: Int) :
+        ConnectionCause(
+            "Адреса сайтов не находятся",
+            "dns",
+            retryable = true,
+            description = "За $silentForSeconds с после перезапуска модуля VPN нет успешных ответов DNS",
+        )
 
-    data class ConnectTimeout(val timeoutSeconds: Int) : ConnectionCause()
+    data class ConnectTimeout(val timeoutSeconds: Int) :
+        ConnectionCause(
+            "Подключение заняло слишком много времени",
+            "connect-timeout",
+            retryable = true,
+            description = "Не удалось установить соединение за $timeoutSeconds с",
+        )
 
-    data class OutboundUnreachable(val detail: String) : ConnectionCause()
+    data class OutboundUnreachable(val detail: String) :
+        ConnectionCause("Сервер недоступен", "outbound", retryable = true, description = detail)
 
-    data class ReconnectExhausted(val attempts: Int, val last: ConnectionCause) : ConnectionCause()
+    data class ReconnectExhausted(val attempts: Int, val last: ConnectionCause) :
+        ConnectionCause(
+            "Переподключиться не удалось",
+            "reconnect-exhausted",
+            description = "$attempts ${attemptsWord(attempts)}. ${last.labelRu()}",
+        )
 
-    data class FailoverExhausted(val groupName: String) : ConnectionCause()
+    data class FailoverExhausted(val groupName: String) :
+        ConnectionCause(
+            "Не удалось подобрать резерв",
+            "failover-exhausted",
+            description = groupName.trim().takeIf { it.isNotEmpty() && it != "?" }?.let { "Папка «$it»" },
+        )
 
-    data object ServiceRevoked : ConnectionCause()
+    data object ServiceRevoked : ConnectionCause("Система отозвала VPN", "revoked")
 
-    fun titleRu(): String = CauseTitles.ru(this)
+    fun titleRu(): String = title
 
-    fun technicalDetail(): String? = CauseDetails.ru(this)
+    fun technicalDetail(): String? = description?.takeIf { it.isNotBlank() }?.let(SecretRedactor::redact)
 
-    fun labelRu(): String {
-        val detail = technicalDetail()
-        return if (detail.isNullOrBlank()) titleRu() else "${titleRu()}: $detail"
-    }
+    fun labelRu(): String = technicalDetail()?.let { "$title: $it" } ?: title
 
-    fun isRetryable(): Boolean =
-        when (this) {
-            is TlsFailure,
-            is HandshakeFailure,
-            is ConnectionReset,
-            is DialFailure,
-            is DialTimeout,
-            is WatchdogTimeout,
-            is TunnelHealthFailed,
-            is BlockingSuspected,
-            is DnsStalled,
-            is DnsUnreachable,
-            is ConnectTimeout,
-            is OutboundUnreachable,
-            -> true
-            is UserDisconnected,
-            is NoActiveProfile,
-            is InvalidRouteTree,
-            is InvalidConfig,
-            is EngineUnavailable,
-            is VpnPermissionDenied,
-            is EngineStartFailed,
-            is ReconnectExhausted,
-            is FailoverExhausted,
-            is ServiceRevoked,
-            -> false
-        }
+    fun isRetryable(): Boolean = retryable
+
+    // A snapshot or event may be logged indirectly. Never interpolate a raw exception or profile here.
+    final override fun toString(): String = "ConnectionCause($stopTag)"
 }
 
-private object CauseTitles {
-    fun ru(cause: ConnectionCause): String =
-        sessionTitle(cause) ?: runtimeTitle(cause)
+private fun problems(details: List<String>) = details.filter { it.isNotBlank() }.joinToString("\n")
 
-    private fun sessionTitle(cause: ConnectionCause): String? =
-        when (cause) {
-            ConnectionCause.UserDisconnected -> "Отключено"
-            ConnectionCause.NoActiveProfile -> "Конфиг не выбран"
-            is ConnectionCause.InvalidRouteTree -> "Ошибка в правилах"
-            is ConnectionCause.InvalidConfig -> "Ошибка в конфиге"
-            ConnectionCause.EngineUnavailable -> "Модуль VPN не загрузился"
-            ConnectionCause.VpnPermissionDenied -> "Нет разрешения на VPN"
-            ConnectionCause.ServiceRevoked -> "Система отозвала VPN"
-            else -> null
-        }
-
-    private fun runtimeTitle(cause: ConnectionCause): String =
-        when (cause) {
-            is ConnectionCause.EngineStartFailed -> "VPN не запустился"
-            is ConnectionCause.TlsFailure -> "Защищённое соединение не установилось"
-            is ConnectionCause.HandshakeFailure -> "Сервер не принял подключение"
-            is ConnectionCause.ConnectionReset -> "Соединение прервалось"
-            is ConnectionCause.DialFailure -> "Сервер не принимает подключение"
-            is ConnectionCause.DialTimeout -> "Сервер не ответил вовремя"
-            is ConnectionCause.WatchdogTimeout -> "Данные не идут"
-            is ConnectionCause.TunnelHealthFailed -> "Интернет через VPN не открывается"
-            is ConnectionCause.BlockingSuspected -> "Похоже на блокировку"
-            is ConnectionCause.DnsStalled -> "Адреса сайтов не находятся"
-            is ConnectionCause.DnsUnreachable -> "Адреса сайтов не находятся"
-            is ConnectionCause.ConnectTimeout -> "Подключение заняло слишком много времени"
-            is ConnectionCause.OutboundUnreachable -> "Сервер недоступен"
-            is ConnectionCause.ReconnectExhausted -> "Переподключиться не удалось"
-            is ConnectionCause.FailoverExhausted -> "В папке нет рабочих конфигов"
-            else -> error("unhandled cause title: $cause")
-        }
-}
-
-private object CauseDetails {
-    fun ru(cause: ConnectionCause): String? =
-        if (silentSession(cause)) null else sessionDetail(cause) ?: runtimeDetail(cause)
-
-    private fun silentSession(cause: ConnectionCause): Boolean =
-        cause is ConnectionCause.UserDisconnected ||
-            cause is ConnectionCause.NoActiveProfile ||
-            cause is ConnectionCause.VpnPermissionDenied ||
-            cause is ConnectionCause.ServiceRevoked
-
-    private fun sessionDetail(cause: ConnectionCause): String? =
-        when (cause) {
-            ConnectionCause.EngineUnavailable -> "Ядро libbox не подключено — VPN не поднимался"
-            is ConnectionCause.InvalidRouteTree -> cause.details.filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
-            is ConnectionCause.InvalidConfig -> cause.details.filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
-            else -> null
-        }
-
-    private fun runtimeDetail(cause: ConnectionCause): String? =
-        when (cause) {
-            is ConnectionCause.EngineStartFailed -> cause.detail.ifBlank { null }
-            is ConnectionCause.TlsFailure -> cause.detail.ifBlank { null }
-            is ConnectionCause.HandshakeFailure -> cause.detail.ifBlank { null }
-            is ConnectionCause.ConnectionReset -> cause.detail.ifBlank { null }
-            is ConnectionCause.DialFailure -> cause.detail.ifBlank { null }
-            is ConnectionCause.DialTimeout -> "${cause.timeoutSeconds} с"
-            is ConnectionCause.WatchdogTimeout ->
-                "${cause.silentForSeconds} с без прироста байт и без dns query ok"
-            is ConnectionCause.TunnelHealthFailed -> cause.detail.ifBlank { null }
-            is ConnectionCause.BlockingSuspected -> app.lernet.engine.policy.BlockingDetector.message(cause.sign)
-            is ConnectionCause.DnsStalled ->
-                "нет dns query ok ${cause.silentForSeconds} с — перезапуск ядра"
-            is ConnectionCause.DnsUnreachable ->
-                "нет dns query ok ${cause.silentForSeconds} с после перезапуска"
-            is ConnectionCause.ConnectTimeout ->
-                "Не вышли из Connecting за ${cause.timeoutSeconds} с"
-            is ConnectionCause.OutboundUnreachable -> cause.detail.ifBlank { null }
-            is ConnectionCause.ReconnectExhausted -> {
-                val last = cause.last.labelRu()
-                "${cause.attempts} попыток. Последняя ошибка: $last"
-            }
-            is ConnectionCause.FailoverExhausted -> "Группа «${cause.groupName}»"
-            else -> error("unhandled cause detail: $cause")
-        }
+private fun attemptsWord(count: Int) = when {
+    count % 100 in 11..14 -> "попыток"
+    count % 10 == 1 -> "попытка"
+    count % 10 in 2..4 -> "попытки"
+    else -> "попыток"
 }

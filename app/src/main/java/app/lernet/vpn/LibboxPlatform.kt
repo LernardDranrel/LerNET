@@ -195,17 +195,15 @@ class LibboxPlatform(
     }
 
     private fun collectInterfaces(): List<LibboxNetworkInterface> {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val javaIfaces = JavaNetworkInterface.getNetworkInterfaces().toList()
         val result = mutableListOf<LibboxNetworkInterface>()
-        connectivity.allNetworks.forEach { network ->
-            val link = connectivity.getLinkProperties(network) ?: return@forEach
-            val caps = connectivity.getNetworkCapabilities(network) ?: return@forEach
+        DefaultNetworkMonitor.physicalInterfaces().forEach { (_, caps, link) ->
             val name = link.interfaceName ?: return@forEach
             val vpnTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
             if (!UnderlyingNetworkPolicy.shouldExposeToLibbox(name, myTunName, vpnTransport)) {
                 return@forEach
             }
+            if (result.any { it.name == name }) return@forEach
             val javaIface = javaIfaces.firstOrNull { it.name == name } ?: return@forEach
             result += toLibboxInterface(name, javaIface, link, caps)
         }

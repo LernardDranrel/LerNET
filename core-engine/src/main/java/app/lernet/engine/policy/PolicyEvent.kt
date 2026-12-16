@@ -11,7 +11,9 @@ sealed class PolicyEvent {
         val compiledJson: String,
         /** Journal reason of the start ([PolicyCommand.REASON_START], switch, resume). */
         val reason: String = PolicyCommand.REASON_START,
-    ) : PolicyEvent()
+    ) : PolicyEvent() {
+        override fun toString(): String = "StartRequested(mode=$mode)"
+    }
 
     data object EngineStarted : PolicyEvent()
 
@@ -51,11 +53,12 @@ sealed class PolicyEvent {
 
     /**
      * A round of real checks of folder configs ended. [checkedOutboundIds] are the ones that were
-     * actually checked (empty = every requested one); the checked ones that did not answer rest.
+     * actually checked (null = legacy result for the entire group). Skipped exits never rest.
      */
     data class ProbeCompleted(
         val aliveOutboundIds: Set<String>,
-        val checkedOutboundIds: Set<String> = emptySet(),
+        val checkedOutboundIds: Set<String>? = null,
+        val withdrawn: Boolean = false,
     ) : PolicyEvent()
 
     data object PermissionDenied : PolicyEvent()
@@ -67,7 +70,7 @@ sealed class PolicyEvent {
      * The checked folder config could not be started (its profile disappeared meanwhile). The VPN stays:
      * the session returns to [backToOutboundId] and looks again after a pause.
      */
-    data class SwitchFailed(val backToOutboundId: String) : PolicyEvent()
+    data class SwitchFailed(val backToOutboundId: String, val withdrawn: Boolean = false) : PolicyEvent()
 }
 
 sealed class PolicyCommand {

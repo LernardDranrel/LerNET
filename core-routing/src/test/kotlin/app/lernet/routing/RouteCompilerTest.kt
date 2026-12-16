@@ -241,8 +241,10 @@ class RouteCompilerTest {
         assertThat(rules[2]["action"]!!.jsonPrimitive.content).isEqualTo("reject")
         assertThat(RouteCompiler.compile(nodes.filterNot { it.id == terminal.id }).errors.map { it.message })
             .contains(RouteElse.MISSING)
-        assertThat(RouteCompiler.compile(nodes.map { if (it.id == innerElse.id) it.copy(enabled = false) else it })
-            .errors.map { it.message }).contains(RouteElse.DISABLED)
+        assertThat(
+            RouteCompiler.compile(nodes.map { if (it.id == innerElse.id) it.copy(enabled = false) else it })
+                .errors.map { it.message }
+        ).contains(RouteElse.DISABLED)
     }
 
     private fun compile(nodes: List<RuleNode>): CompiledRoute =

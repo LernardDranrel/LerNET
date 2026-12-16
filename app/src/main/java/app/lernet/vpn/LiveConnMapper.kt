@@ -3,13 +3,15 @@ package app.lernet.vpn
 import app.lernet.engine.live.LiveConn
 import app.lernet.engine.live.LiveConnStatus
 import app.lernet.engine.live.LiveVia
+import app.lernet.engine.site.RequestEndpoint
 import io.nekohasekai.libbox.Connection
 import io.nekohasekai.libbox.StringIterator
 
 object LiveConnMapper {
     fun from(connection: Connection): LiveConn {
-        val destRaw = connection.displayDestination().orEmpty().ifBlank { connection.destination.orEmpty() }
-        val parsed = parseDest(destRaw)
+        // displayDestination() substitutes the domain for an IP. Keep the two facts separately.
+        val destRaw = connection.destination.orEmpty().ifBlank { connection.displayDestination().orEmpty() }
+        val parsed = RequestEndpoint.fromCore(destRaw)
         val process = runCatching { connection.processInfo }.getOrNull()
         val packages = process?.let { names(it.packageNames()) }.orEmpty()
         val pid = runCatching { process?.processID }.getOrNull()?.takeIf { it > 0L }
@@ -21,10 +23,10 @@ object LiveConnMapper {
         val status = LiveConnStatus.of(connection.closedAt > 0L, uplink, downlink)
         return LiveConn(
             id = connection.id.orEmpty().ifBlank { destRaw },
-            app = packages.firstOrNull().orEmpty().ifBlank { process?.processPath.orEmpty().ifBlank { "?" } },
+            app = ownerHint(packages, process?.processPath),
             uid = uid,
-            destHost = parsed.first,
-            destPort = parsed.second,
+            destHost = parsed.host,
+            destPort = parsed.port,
             domain = connection.domain?.takeIf { it.isNotBlank() },
             outbound = outbound,
             via = LiveVia.of(outbound, type),
@@ -50,13 +52,9 @@ object LiveConnMapper {
         else -> null
     }
 
-    private fun parseDest(raw: String): Pair<String, Int> {
-        val colon = raw.lastIndexOf(':')
-        if (colon <= 0) return raw.ifBlank { "?" } to 0
-        val host = raw.substring(0, colon).trim().trim('[', ']')
-        val port = raw.substring(colon + 1).toIntOrNull() ?: 0
-        return (host.ifBlank { "?" }) to port
-    }
+    /** Android returns every package of a UID. The order cannot identify the app that sent the request. */
+    internal fun ownerHint(packages: List<String>, process: String?): String =
+        packages.distinct().singleOrNull()?.takeIf { it.isNotBlank() } ?: process.orEmpty().ifBlank { "?" }
 
     private fun names(iterator: StringIterator?): List<String> {
         if (iterator == null) return emptyList()

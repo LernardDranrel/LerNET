@@ -18,6 +18,79 @@ class SiteCheckTest {
     private val timedOut = SiteReading(SiteProbeOutcome.TIMEOUT)
     private val reply = SiteReading(SiteProbeOutcome.REPLY, 35, 403)
 
+    @Test fun twoExitTagsWithEqualNamesAreStillAmbiguousAndOneRepeatedTagIsNot() {
+        val names = SiteExitNames(1, "primary", "Главный", mapOf("a" to "Запас", "b" to "Запас"))
+        val entry = observation(video).copy(exit = null, outboundTags = listOf("a", "external", "b"))
+        assertNull(names.apply(entry).exit)
+        assertNull(names.apply(entry.copy(exit = "primary", outboundTags = listOf("a", "primary", "b"))).exit)
+        assertEquals("Запас", names.apply(entry.copy(outboundTags = listOf("b", "external", "b"))).exit)
+        assertEquals("В момент запроса", names.apply(entry.copy(observedExit = "В момент запроса")).exit)
+    }
+
+    @Test fun changingTheUnderlyingNetworkDoesNotRepeatOnUnseenExits() = runTest {
+        val old = Session()
+        val instrument = SiteCheck(this, observation(video))
+        instrument.useSession(old)
+        instrument.start()
+        runCurrent()
+        old.release("main", timedOut)
+        old.release("spare", reply)
+        advanceUntilIdle()
+        val previous = instrument.state.value.measured
+        val current = Session(launch = 2L)
+        instrument.useSession(current)
+        instrument.start()
+        runCurrent()
+        assertTrue(current.requests.isEmpty())
+        assertEquals(previous, instrument.state.value.measured)
+        assertTrue(instrument.state.value.pastMeasurement)
+        instrument.useCurrentExits()
+        assertNull(instrument.state.value.measured)
+        assertFalse(instrument.state.value.pastMeasurement)
+        instrument.start()
+        runCurrent()
+        assertEquals(listOf("main" to video), current.requests)
+        instrument.stop()
+    }
+
+    @Test fun anExplicitlyEmptyReserveSlotSurvivesATemporaryNetworkLoss() = runTest {
+        val instrument = SiteCheck(this, observation(video))
+        instrument.useSession(Session())
+        instrument.chooseReserve(null)
+        instrument.useSession(null)
+        val current = Session(launch = 2L)
+        instrument.useSession(current)
+        assertNull(instrument.state.value.reserve)
+        instrument.start()
+        current.release("main", timedOut)
+        advanceUntilIdle()
+        assertEquals(listOf("main" to video), current.requests)
+    }
+
+    @Test fun returningFromEditedAddressCannotDiscardAnObservedProhibitionWithoutConfirmation() = runTest {
+        val session = Session()
+        val source = observation(video).copy(route = SiteRoute.BLOCK)
+        val instrument = SiteCheck(this, source)
+        instrument.useSession(session)
+        instrument.edit("video.exampl")
+        instrument.edit("video.example")
+        instrument.start()
+        runCurrent()
+        assertTrue(session.requests.isEmpty())
+        assertTrue(instrument.applyAddress())
+        assertEquals(SiteCheckUnavailable.BLOCK, instrument.state.value.restriction)
+        assertEquals(source, instrument.state.value.observation)
+        instrument.edit("other.example")
+        instrument.applyAddress()
+        assertNull(instrument.state.value.observation)
+    }
+
+    @Test fun bracketsAreReservedForIpLiterals() {
+        assertNull(SiteAddress.parse("[video.example]"))
+        assertNull(SiteAddress.parse("[127.0.0.1]"))
+        assertTrue(SiteAddress.parse("[2001:db8::1]") != null)
+    }
+
     @Test fun anIndependentlyCancelledProbeLeavesNoPhantomMeasurement() = runTest {
         val source = Session()
         val instrument = SiteCheck(this, observation(video))
@@ -56,6 +129,34 @@ class SiteCheckTest {
         instrument.useSession(Session(launch = 2L))
         assertEquals(receipt, instrument.state.value.measured)
         assertFalse(receipt.context == instrument.state.value.session?.context)
+    }
+
+    @Test fun refreshingOneObservationRetainsTheCompletedReadingButAReusedIdStartsANewView() = runTest {
+        val original = observation(video).copy(open = true, port = 443, transport = "TCP")
+        val closed = original.copy(download = 105, open = false)
+        val session = Session()
+        val check = SiteCheck(this, original)
+        check.useSession(session)
+        check.chooseReserve(null)
+        check.start()
+        runCurrent()
+        session.release("main", reply)
+        advanceUntilIdle()
+        val reading = requireNotNull(check.state.value.measured)
+        check.chooseObservation(closed)
+        assertEquals(closed, check.state.value.observation)
+        assertEquals(reading, check.state.value.measured)
+        assertEquals(listOf("main" to video), session.requests)
+        assertFalse(original.updates(closed))
+        assertFalse(closed.copy(port = 8443).updates(original))
+        assertFalse(closed.copy(transport = "UDP").updates(original))
+        assertFalse(closed.copy(startedAtMs = null).updates(original.copy(startedAtMs = null)))
+        val newer = closed.copy(startedAtMs = 57L)
+        assertFalse(newer.updates(closed))
+        check.chooseObservation(newer)
+        assertNull(check.state.value.measured)
+        assertEquals(newer, check.state.value.observation)
+        assertEquals(listOf("main" to video), session.requests)
     }
 
     @Test fun oldResultsCannotMakeItIntoANewAddressOrSession() = runTest {
@@ -147,8 +248,10 @@ class SiteCheckTest {
     @Test fun malformedInputIsNeverForwardedAndIdnIsNormalized() {
         val address = checkNotNull(SiteAddress.parse("HTTP://ПРИМЕР.РФ:80/path#fragment"))
         assertEquals("https://xn--e1afmkfd.xn--p1ai/", address.httpsUrl)
-        for (invalid in listOf("user@example.org", "https://user:pass@example.org/", "ftp://example.org", "example.org:8080",
-            "https://example.org%2fother", "example.org\nother.org", "https://evil\\@example.org")) {
+        for (invalid in listOf(
+            "user@example.org", "https://user:pass@example.org/", "ftp://example.org", "example.org:8080",
+            "https://example.org%2fother", "example.org\nother.org", "https://evil\\@example.org"
+        )) {
             assertNull(invalid, SiteAddress.parse(invalid))
         }
         for (local in listOf("127.0.0.1", "[2001:db8::1]", "host.local", "device.home.arpa", "intranet")) {
@@ -172,8 +275,14 @@ class SiteCheckTest {
             listeners[exitId] = onStage
             return responses.getValue(exitId).await()
         }
-        fun stage(id: String, stage: SiteProbeStage) { listeners.getValue(id)(stage) }
-        fun cancel(id: String) { responses.getValue(id).cancel() }
-        fun release(id: String, reading: SiteReading) { responses.getValue(id).complete(reading) }
+        fun stage(id: String, stage: SiteProbeStage) {
+            listeners.getValue(id)(stage)
+        }
+        fun cancel(id: String) {
+            responses.getValue(id).cancel()
+        }
+        fun release(id: String, reading: SiteReading) {
+            responses.getValue(id).complete(reading)
+        }
     }
 }

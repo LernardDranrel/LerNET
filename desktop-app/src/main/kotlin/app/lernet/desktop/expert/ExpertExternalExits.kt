@@ -1,23 +1,25 @@
 package app.lernet.desktop.expert
 
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentField
-import app.lernet.ui.controls.InstrumentKey
-
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -26,9 +28,19 @@ import app.lernet.config.policy.ExternalExitKind
 import app.lernet.config.policy.ExternalExitProfiles
 import app.lernet.config.policy.ExternalExitRequest
 import app.lernet.config.policy.VerifiedInterfaceBinding
+import app.lernet.config.subscription.SubscriptionFolders
+import app.lernet.engine.text.ExpertWords
+import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentJackRow
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentNumberField
+import app.lernet.ui.controls.NetworkHostField
 import java.util.UUID
+import kotlinx.coroutines.delay
 
 internal fun externalKindName(kind: ExternalExitKind): String = when (kind) {
     ExternalExitKind.SOCKS5 -> "SOCKS5-прокси"
@@ -36,36 +48,58 @@ internal fun externalKindName(kind: ExternalExitKind): String = when (kind) {
     ExternalExitKind.CORPORATE_INTERFACE -> "Системный VPN / интерфейс"
 }
 
-private fun externalEndpoint(request: ExternalExitRequest): String =
-    "${if (':' in request.host) "[${request.host}]" else request.host}:${request.port}"
+private fun ExpertUiState.subscriptionOwns(id: String) =
+    SubscriptionFolders.owned(profiles.firstOrNull { it.id == id }?.subscriptionUrl)
 
-internal data class ExpertExternalReference(val scope: PolicyScope, val title: String)
+internal data class ExpertDraftReference(val scope: PolicyScope, val title: String)
 
-internal fun externalProfileReferences(state: ExpertUiState, profileId: String): List<ExpertExternalReference> = buildList {
-    (listOf(state.draft.device) + state.draft.trees).forEach { tree ->
-        if ((tree.defaultTarget as? PolicyTarget.Profile)?.id == profileId) {
-            add(ExpertExternalReference(tree.scope, "Путь по умолчанию"))
-        }
-        tree.nodes.filter { (it.target as? PolicyTarget.Profile)?.id == profileId }.forEach { node ->
-            add(ExpertExternalReference(tree.scope, node.title.ifBlank { "Без названия" }))
+internal fun externalProfileReferences(state: ExpertUiState, profileId: String): List<ExpertDraftReference> =
+    draftReferences(state.draft, includeChannels = true) { (it as? PolicyTarget.Profile)?.id == profileId }
+
+/** Links in the editable scheme, not proof that any matching branch carried traffic. */
+internal fun liveExitReferences(draft: NetworkPolicy, exit: ExpertExit): List<ExpertDraftReference> =
+    draftReferences(draft, includeChannels = exit.channelId != null) { target ->
+        when {
+            exit.channelId != null -> target is PolicyTarget.Channel && target.id == exit.channelId
+            exit.folderId != null -> target is PolicyTarget.Folder && target.id == exit.folderId
+            else -> target is PolicyTarget.Profile && target.id == exit.profileId
         }
     }
-    state.draft.channels.filter { (it.target as? PolicyTarget.Profile)?.id == profileId }.forEach { channel ->
-        add(ExpertExternalReference(channel.owner, "Канал: ${channel.name}"))
+
+private fun draftReferences(
+    draft: NetworkPolicy,
+    includeChannels: Boolean,
+    matches: (PolicyTarget) -> Boolean,
+): List<ExpertDraftReference> = buildList {
+    (listOf(draft.device) + draft.trees).forEach { tree ->
+        if (matches(tree.defaultTarget)) add(ExpertDraftReference(tree.scope, "Путь по умолчанию"))
+        tree.nodes.forEach { node ->
+            if (matches(node.target)) add(ExpertDraftReference(tree.scope, node.title.ifBlank { "Без названия" }))
+        }
+    }
+    if (includeChannels) {
+        draft.channels.forEach { channel ->
+            if (matches(channel.target)) add(ExpertDraftReference(channel.owner, "Канал: ${channel.name}"))
+        }
     }
 }
 
 /** Immutable profile definitions are listed separately from observed running exits. */
+@OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.externalProfileDefinitions(
     state: ExpertUiState,
     details: (ExpertExternalProfile) -> Unit,
     edit: (ExpertExternalProfile) -> Unit,
     importedInterfaceDetails: (ExpertProfile) -> Unit = {},
+    copyProfile: ((String) -> Unit)? = null,
+    visibleIds: Set<String>? = null,
 ) {
+    val configured = state.externalProfiles.filter { visibleIds == null || it.id in visibleIds }
+    val configuredIds = configured.mapTo(hashSetOf()) { it.id }
     val importedInterfaces = state.profiles.filter { profile ->
-        profile.interfaceBinding != null && state.externalProfiles.none { it.id == profile.id }
+        profile.interfaceBinding != null && profile.id !in configuredIds && (visibleIds == null || profile.id in visibleIds)
     }
-    if (state.externalProfiles.isNotEmpty() || importedInterfaces.isNotEmpty()) {
+    if (configured.isNotEmpty() || importedInterfaces.isNotEmpty()) {
         item {
             Text("Настроенные внешние выходы", color = ExpertColors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(
@@ -74,7 +108,7 @@ internal fun LazyListScope.externalProfileDefinitions(
             )
         }
     }
-    items(state.externalProfiles, key = { "external:${it.id}" }) { profile ->
+    items(configured, key = { "external:${it.id}" }) { profile ->
         ExpertPanel(profile.request.name, trailing = { ExpertTag(externalKindName(profile.request.kind)) }) {
             if (profile.request.kind == ExternalExitKind.CORPORATE_INTERFACE) {
                 Text("Привязка: ${profile.request.binding?.name ?: "не передана"}", color = ExpertColors.muted)
@@ -88,19 +122,34 @@ internal fun LazyListScope.externalProfileDefinitions(
                     )
                 }
             } else {
-                Text(externalEndpoint(profile.request), color = ExpertColors.muted)
+                Text(profile.request.serverAddress, color = ExpertColors.muted)
                 Text(
                     if (profile.request.username.isEmpty()) "Без авторизации" else "Авторизация настроена",
                     color = ExpertColors.muted, fontSize = 12.sp
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InstrumentAuxKey(onClick = { details(profile) }) { Text("Сведения и привязки") }
-                InstrumentKey(
-                    onClick = { edit(profile) },
-                    enabled = !state.busy &&
-                        state.externalSavePending == null
-                ) { Text("Изменить конфиг") }
+            val owned = state.subscriptionOwns(profile.id)
+            if (owned) {
+                Text(
+                    "Оригинал обновляется по подписке. Для изменений создайте отдельную копию.",
+                    color = ExpertColors.muted, fontSize = 12.sp
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InstrumentAuxKey({ details(profile) }, Modifier.testTag("external_details:" + profile.id)) {
+                    Text("Сведения и привязки")
+                }
+                if (!owned) {
+                    InstrumentKey(
+                        onClick = { edit(profile) }, modifier = Modifier.testTag("external_edit:" + profile.id),
+                        enabled = !state.busy && state.externalSavePending == null,
+                    ) { Text("Изменить конфиг") }
+                } else if (copyProfile != null) {
+                    InstrumentKey(
+                        { copyProfile(profile.id) },
+                        Modifier.testTag("external_copy:" + profile.id), enabled = !state.busy
+                    ) { Text("Скопировать себе") }
+                }
             }
         }
     }
@@ -135,12 +184,13 @@ internal fun ExpertExternalExitEditor(
                 ?: if (initialKind == ExternalExitKind.HTTP) "8080" else "1080"
         )
     }
+    var portEdited by remember { mutableStateOf(false) }
     var auth by remember { mutableStateOf(!initial?.username.isNullOrEmpty() || !initial?.password.isNullOrEmpty()) }
     var username by remember { mutableStateOf(initial?.username.orEmpty()) }
     var password by remember { mutableStateOf(initial?.password.orEmpty()) }
     var revealPassword by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(revealPassword, auth) {
-        if (revealPassword && auth) kotlinx.coroutines.delay(12_000)
+    LaunchedEffect(revealPassword, auth) {
+        if (revealPassword && auth) delay(12_000)
         revealPassword = false
     }
     var tls by remember { mutableStateOf(initial?.tls ?: false) }
@@ -148,6 +198,14 @@ internal fun ExpertExternalExitEditor(
     var dns by remember { mutableStateOf(initial?.dnsServer.orEmpty()) }
     var pendingToken by remember { mutableStateOf<String?>(null) }
     var localFailure by remember { mutableStateOf<String?>(null) }
+    var delayed by remember(pendingToken) { mutableStateOf(false) }
+    LaunchedEffect(pendingToken) {
+        if (pendingToken != null) {
+            revealPassword = false
+            delay(12_000)
+            delayed = true
+        }
+    }
     val corporate = kind == ExternalExitKind.CORPORATE_INTERFACE
     val editable = pendingToken == null && state.externalSavePending == null
     LaunchedEffect(corporate) {
@@ -161,8 +219,13 @@ internal fun ExpertExternalExitEditor(
     )
     val selectedInterface = state.interfaces.firstOrNull { sameBinding(it.binding, binding) }
     val retainedBinding = original != null && sameBinding(initial?.binding, binding)
-    val errors = ExternalExitProfiles.validate(request) + buildList {
-        if (auth && !corporate && username.isEmpty()) add("Для авторизации укажи имя пользователя.")
+    val errors = ExternalExitProfiles.validateEditor(request, auth) + buildList {
+        if (original != null && original !in state.externalProfiles) {
+            add(
+                "Конфиг изменился или удалён. Откройте свежие данные в библиотеке."
+            )
+        }
+        if (original != null && state.subscriptionOwns(original.id)) add("Редактировать можно только копию конфига подписки.")
         if (corporate && selectedInterface?.eligible != true && !retainedBinding) {
             add("Обнови список и выбери доступный подтверждённый интерфейс Windows.")
         }
@@ -176,26 +239,48 @@ internal fun ExpertExternalExitEditor(
             onDismiss()
         }
     }
-    ExpertModal(if (original == null) app.lernet.engine.text.ExpertWords.EXTERNAL_ADD else app.lernet.engine.text.ExpertWords.EXTERNAL_EDIT, onDismiss, {
-        val token = UUID.randomUUID().toString()
-        pendingToken = token
-        localFailure = null
-        onIntent(ExpertIntent.SaveExternalExit(original?.id, request, token, original?.fingerprint))
-    }, errors.isEmpty() && editable && !state.busy, "Сохранить конфиг") {
+    val modified = kind != (initial?.kind ?: initialKind) ||
+        name != initial?.name.orEmpty() ||
+        host != initial?.host.orEmpty() ||
+        port != (
+            initial?.port?.takeIf { it > 0 }?.toString()
+                ?: if (initialKind == ExternalExitKind.HTTP) "8080" else "1080"
+            ) ||
+        auth != (!initial?.username.isNullOrEmpty() || !initial?.password.isNullOrEmpty()) ||
+        username != initial?.username.orEmpty() ||
+        password != initial?.password.orEmpty() ||
+        tls != (initial?.tls ?: false) ||
+        binding != initial?.binding ||
+        dns != initial?.dnsServer.orEmpty()
+    ExpertModal(
+        if (original == null) ExpertWords.EXTERNAL_ADD else ExpertWords.EXTERNAL_EDIT, onDismiss, {
+            if (original != null && (original !in state.externalProfiles || state.subscriptionOwns(original.id))) return@ExpertModal
+            if (pendingToken != null || state.externalSavePending != null) return@ExpertModal
+            val token = UUID.randomUUID().toString()
+            pendingToken = token
+            localFailure = null
+            onIntent(ExpertIntent.SaveExternalExit(original?.id, request, token, original?.fingerprint))
+        }, errors.isEmpty() && editable && !state.busy, "Сохранить конфиг", modified = modified && !delayed,
+        pending = pendingToken != null && !delayed
+    ) {
         if (pendingToken != null) {
             ExpertMessage(
-                "Записываем конфиг",
-                "Окно закроется после подтверждения. Если закрыть его сейчас, начатая запись продолжится."
+                if (delayed) "Сохранение пока не подтверждено" else "Записываем конфиг",
+                if (delayed) {
+                    "Можно закрыть окно. Запись может завершиться позже. Проверьте библиотеку перед повтором."
+                } else {
+                    "Окно закроется после подтверждения."
+                },
             )
         }
         localFailure?.let { ExpertMessage("Запись не завершена", it, error = true) }
         InstrumentField(
-            name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Название конфига") },
+            name, { name = it }, Modifier.fillMaxWidth().testTag("external_name"), label = { Text("Название конфига") },
             singleLine = true, enabled = editable
         )
-        if (original == null && editable) {
-            ExpertSelect("Тип выхода", ExternalExitKind.entries.map { it to externalKindName(it) }, kind) {
-                if (port in setOf("1080", "8080")) port = if (it == ExternalExitKind.HTTP) "8080" else "1080"
+        if (original == null) {
+            ExpertSelect("Тип выхода", ExternalExitKind.entries.map { it to externalKindName(it) }, kind, enabled = editable) {
+                if (!portEdited && it != ExternalExitKind.CORPORATE_INTERFACE) port = if (it == ExternalExitKind.HTTP) "8080" else "1080"
                 kind = it
             }
         } else {
@@ -230,14 +315,10 @@ internal fun ExpertExternalExitEditor(
                     options.add(retained to "${retained.name} · сохранённая привязка, сейчас недоступна")
                 }
             }
-            if (editable) {
-                ExpertSelect<VerifiedInterfaceBinding?>(
-                    "Подтверждённый адаптер",
-                    listOf(null to "Выбери адаптер") + options, binding
-                ) { binding = it }
-            } else {
-                Text("Подтверждённый адаптер: ${binding?.name ?: "не выбран"}", color = ExpertColors.muted)
-            }
+            ExpertSelect<VerifiedInterfaceBinding?>(
+                "Подтверждённый адаптер", listOf(null to "Выбери адаптер") + options, binding,
+                enabled = editable && !state.interfacesLoading,
+            ) { binding = it }
             selectedInterface?.let { selected ->
                 selected.reason?.let { ExpertMessage("Что известно об адаптере", it, warning = !selected.eligible) }
             }
@@ -249,17 +330,14 @@ internal fun ExpertExternalExitEditor(
                     warning = true
                 )
             }
-            InstrumentField(
-                dns, { dns = it }, Modifier.fillMaxWidth(), label = {
-                    Text("DNS корпоративной сети, если нужен")
-                }, singleLine = true,
-                enabled = editable,
-                supportingText = {
-                    Text(
-                        "IPv4 или IPv6. Пустое поле задаёт 1.1.1.1 через этот выход. " +
-                            "Для внутренних имён укажи DNS компании."
-                    )
-                }
+            val dnsLabel = "DNS корпоративной сети"
+            NetworkHostField(
+                dnsLabel, dns, { dns = it },
+                numericOnly = true, emptyHint = "1.1.1.1 через этот выход", enabled = editable
+            )
+            Text(
+                "Укажите IPv4 или IPv6 для внутренних имён. Если оставить поле пустым, запросы пойдут на 1.1.1.1 через этот выход.",
+                style = MaterialTheme.typography.bodySmall, color = ExpertColors.muted
             )
             ExpertMessage(
                 "Идентичность проверяется при подключении",
@@ -268,39 +346,37 @@ internal fun ExpertExternalExitEditor(
                     "Дальше действует выбранное в ветке правило отказа."
             )
         } else {
-            if (editable) app.lernet.ui.controls.NetworkHostField("Сервер или IP", host, { host = it })
-            else InstrumentField(
-                host, { host = it }, Modifier.fillMaxWidth(), label = { Text("Сервер или IP") }, singleLine = true,
-                enabled = editable,
-                supportingText = { Text("Имя без https://, порта и пути. Для локального прокси можно указать 127.0.0.1.") }
+            NetworkHostField("Сервер или IP", host, { host = it }, enabled = editable)
+            InstrumentNumberField(
+                "Порт", port, {
+                    portEdited = true
+                    port = it
+                }, 1..65535,
+                enabled = editable, initial = if (kind == ExternalExitKind.HTTP) 8080 else 1080
             )
-            if (editable) app.lernet.ui.controls.InstrumentNumberField("Порт", port, { port = it }, 1..65535)
-            else InstrumentField(
-                port, { port = it }, Modifier.fillMaxWidth(), label = { Text("Порт") }, singleLine = true, enabled = editable,
-                isError = port.toIntOrNull()?.let { it in 1..65535 } != true
-            )
-            if (kind == ExternalExitKind.HTTP && editable) {
-                ExpertToggle("TLS к HTTP-прокси", "Проверка сертификата сервера остаётся включённой.", tls) { tls = it }
+            if (kind == ExternalExitKind.HTTP) {
+                ExpertToggle("TLS к HTTP-прокси", "Проверка сертификата сервера остаётся включённой.", tls, editable) { tls = it }
             }
-            if (editable) {
-                ExpertToggle(
-                    "Нужна авторизация",
-                    "Учётные данные сохраняются в локальном конфиге и попадают в его явный экспорт.", auth
-                ) { auth = it }
-            }
+            ExpertToggle(
+                "Нужна авторизация",
+                "Учётные данные сохраняются в локальном конфиге и попадают в его явный экспорт.", auth, editable
+            ) { auth = it }
             if (auth) {
                 InstrumentField(
-                    username, { username = it }, Modifier.fillMaxWidth(), label = {
+                    username, { username = it }, Modifier.fillMaxWidth().testTag("external_username"), label = {
                         Text("Имя пользователя")
                     }, singleLine = true,
                     enabled = editable
                 )
                 InstrumentField(
-                    password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Пароль") },
+                    password, { password = it }, Modifier.fillMaxWidth().testTag("external_password"), label = { Text("Пароль") },
                     singleLine = true, enabled = editable,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password
+                    ),
                     visualTransformation = if (revealPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
-                        InstrumentAuxKey(onClick = { revealPassword = !revealPassword }) {
+                        InstrumentAuxKey(onClick = { revealPassword = !revealPassword }, enabled = editable) {
                             Text(if (revealPassword) "Скрыть" else "Показать")
                         }
                     }
@@ -323,8 +399,13 @@ internal fun ExpertExternalExitDetails(
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     openScope: (PolicyScope) -> Unit = {},
+    copyProfile: ((String) -> Unit)? = null,
 ) {
     ExpertModal(profile.request.name, onDismiss, onDismiss, true, "Закрыть", showCancel = false) {
+        if (profile !in state.externalProfiles) {
+            ExpertMessage("Конфиг изменился или удалён", "Вернитесь в библиотеку и откройте актуальные сведения.", warning = true)
+            return@ExpertModal
+        }
         ExpertTag(externalKindName(profile.request.kind))
         val request = profile.request
         if (request.kind == ExternalExitKind.CORPORATE_INTERFACE) {
@@ -338,16 +419,16 @@ internal fun ExpertExternalExitDetails(
                     "и остаётся недоступной; ветка не получает обычный прямой выход автоматически."
             )
         } else {
-            Text("Сервер: ${externalEndpoint(request)}", color = ExpertColors.text)
+            Text("Сервер: ${request.serverAddress}", color = ExpertColors.text)
             Text(
                 if (request.username.isEmpty()) {
                     "Авторизация не используется"
                 } else {
-                    "Имя пользователя: ${request.username}"
+                    "Авторизация настроена"
                 },
                 color = ExpertColors.muted
             )
-            if (request.password.isNotEmpty()) Text("Пароль сохранён; посмотреть его можно в редакторе.", color = ExpertColors.muted)
+            if (request.password.isNotEmpty()) Text("Пароль сохранён в конфиге.", color = ExpertColors.muted)
             if (request.kind == ExternalExitKind.HTTP) {
                 Text(
                     if (
@@ -362,7 +443,23 @@ internal fun ExpertExternalExitDetails(
             }
         }
         ExternalReferenceLinks(profile.id, state, openScope)
-        InstrumentKey(onClick = onEdit, enabled = !state.busy) { Text("Изменить конфиг") }
+        if (state.subscriptionOwns(profile.id)) {
+            Text("Оригинал обновляется по подписке. Изменения можно внести в отдельную копию.", color = ExpertColors.muted)
+            if (copyProfile != null) {
+                InstrumentKey(
+                    {
+                        copyProfile(profile.id)
+                        onDismiss()
+                    },
+                    Modifier.testTag("external_details_copy"), enabled = !state.busy
+                ) { Text("Скопировать себе") }
+            }
+        } else {
+            InstrumentKey(
+                onClick = onEdit, enabled = !state.busy && state.externalSavePending == null,
+                modifier = Modifier.testTag("external_details_edit")
+            ) { Text("Изменить конфиг") }
+        }
     }
 }
 
@@ -404,16 +501,37 @@ internal fun ExpertImportedInterfaceDetails(
 
 @Composable
 private fun ExternalReferenceLinks(profileId: String, state: ExpertUiState, openScope: (PolicyScope) -> Unit) {
-    val references = externalProfileReferences(state, profileId)
+    val references = remember(state.draft, profileId) { externalProfileReferences(state, profileId) }
+    DraftReferenceLinks(references, state, openScope)
+}
+
+@Composable
+internal fun DraftReferenceLinks(
+    references: List<ExpertDraftReference>,
+    state: ExpertUiState,
+    openScope: (PolicyScope) -> Unit,
+) {
     Text("Пути черновика с этой целью", color = ExpertColors.text, fontWeight = FontWeight.SemiBold)
     if (references.isEmpty()) {
-        Text(
-            "Прямых ссылок пока нет. Конфиг также может использоваться через папку или канал.", color = ExpertColors.muted
+        Text("Прямых ссылок в черновике пока нет.", color = ExpertColors.muted)
+        return
+    }
+    var limit by remember(references) { mutableIntStateOf(6) }
+    for (index in 0 until minOf(limit, references.size)) {
+        val reference = references[index]
+        val present = when (val scope = reference.scope) {
+            PolicyScope.Device -> true
+            is PolicyScope.Profile -> state.profiles.any { it.id == scope.id }
+            is PolicyScope.Folder -> state.folders.any { it.id == scope.id }
+        }
+        InstrumentJackRow(
+            reference.title, ExpertPolicyEditing.scopeName(reference.scope, state), if (present) "К схеме" else "",
+            { openScope(reference.scope) }, Modifier.testTag("exit_reference_$index"), enabled = present,
         )
     }
-    references.forEach { reference ->
-        InstrumentAuxKey(onClick = { openScope(reference.scope) }) {
-            Text("${ExpertPolicyEditing.scopeName(reference.scope, state)} → ${reference.title}")
+    if (limit < references.size) {
+        InstrumentAuxKey({ limit += 6 }, Modifier.testTag("exit_references_more")) {
+            Text("Ещё ${minOf(6, references.size - limit)} из ${references.size - limit}")
         }
     }
 }

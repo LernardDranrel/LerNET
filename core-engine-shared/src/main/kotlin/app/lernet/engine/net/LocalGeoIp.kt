@@ -1,8 +1,8 @@
 package app.lernet.engine.net
 
+import app.lernet.ui.routes.publicTraceAddressBytes
 import java.io.IOException
 import java.io.InputStream
-import java.net.InetAddress
 
 /** Reverse lookup built from the same bundled SagerNet country sets used by routing. */
 class LocalGeoIp(private val openIndex: () -> InputStream) {
@@ -12,8 +12,7 @@ class LocalGeoIp(private val openIndex: () -> InputStream) {
 
     /** Only IP literals are accepted; this method never resolves a hostname. */
     fun country(ip: String): String? {
-        if (IpScope.isSkipped(ip) && !ip.contains(':')) return null
-        val address = literal(ip) ?: return null
+        val address = publicTraceAddressBytes(ip) ?: return null
         val bytes = index
         val v4Count = number(bytes, 4)
         val v6Count = number(bytes, 8)
@@ -33,21 +32,6 @@ class LocalGeoIp(private val openIndex: () -> InputStream) {
             }
         }
         return null
-    }
-
-    private fun literal(value: String): ByteArray? {
-        if (value.contains(':')) {
-            if (value.any { it !in "0123456789abcdefABCDEF:." }) return null
-            return runCatching { InetAddress.getByName(value).address }
-                .getOrNull()?.takeIf { it.size == IPV6_BYTES }
-        }
-        val parts = value.split('.')
-        if (parts.size != IPV4_BYTES) return null
-        val octets = parts.map { part ->
-            part.toIntOrNull()?.takeIf { it in 0..255 && part == it.toString() }
-        }
-        if (octets.any { it == null }) return null
-        return octets.map { it!!.toByte() }.toByteArray()
     }
 
     private fun validate(bytes: ByteArray) {

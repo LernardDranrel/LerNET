@@ -1,5 +1,8 @@
 package app.lernet.engine.site
 
+import java.time.LocalDateTime
+import java.time.ZoneId
+
 /** Terminal tags emitted by the compiler. User labels may themselves contain "direct" or "block". */
 private val blockedBoost = Regex("""boost-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-block""")
 
@@ -14,12 +17,13 @@ fun observedRoute(tags: List<String>, outbound: String = "", known: SiteRoute = 
     }
 }
 
-enum class TransferMark { RECEIVED, OPEN, SILENT, BLOCKED, EMPTY }
+enum class TransferMark { RECEIVED, OPEN, SILENT, BLOCKED, EMPTY, UNOBSERVED }
 
-fun transferMark(route: SiteRoute, open: Boolean, sent: Long, received: Long): TransferMark = when {
+fun transferMark(route: SiteRoute, open: Boolean?, sent: Long, received: Long): TransferMark = when {
     route == SiteRoute.BLOCK -> TransferMark.BLOCKED
     received > 0L -> TransferMark.RECEIVED
-    open -> TransferMark.OPEN
+    open == true -> TransferMark.OPEN
+    open == null -> TransferMark.UNOBSERVED
     sent > 0L && received == 0L -> TransferMark.SILENT
     else -> TransferMark.EMPTY
 }
@@ -52,8 +56,11 @@ class ConnectionTape private constructor(val entries: List<SiteObservation>, val
         for (i in at downTo 0) {
             val item = peers[i]
             if (i > 0 && item.startedAtMs == peers[i - 1].startedAtMs) return 0
-            if (item.mark == TransferMark.SILENT) count++
-            else if (i != at) break
+            if (item.mark == TransferMark.SILENT) {
+                count++
+            } else if (i != at) {
+                break
+            }
         }
         return count
     }
@@ -87,8 +94,8 @@ class ConnectionTape private constructor(val entries: List<SiteObservation>, val
 
         /** Reserved example names. The demo has no network command or connection to user data. */
         fun demonstration(): ConnectionTape {
-            val base = java.time.LocalDateTime.of(2026, 12, 1, 18, 42, 0)
-                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val base = LocalDateTime.of(2026, 12, 1, 18, 42, 0)
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             val frames = (0 until 48).map { i ->
                 val radio = i in listOf(4, 12, 20, 23, 26, 29, 34, 41, 46)
                 val route = when {
@@ -114,13 +121,16 @@ class ConnectionTape private constructor(val entries: List<SiteObservation>, val
                     SiteRoute.BLOCK -> "Реклама"
                     else -> if (radio) "Музыка" else "Иначе"
                 }
-                SiteObservation("demo-$i", requireNotNull(SiteAddress.parse(host)), route, exit, rule,
+                SiteObservation(
+                    "demo-$i", requireNotNull(SiteAddress.parse(host)), route, exit, rule,
                     base + i * 1000L, if (route == SiteRoute.BLOCK) 0 else 178L + (i * 193 % 1600),
                     when {
                         i in listOf(23, 26, 29, 47) || route == SiteRoute.BLOCK -> 0L
                         radio -> 187_412L + i * 265
                         else -> listOf(4800L, 521L, 122_430L, 8132L, 339L, 69_810L, 380L)[i % 7]
-                    }, open = i >= 46, port = 443, transport = "TCP")
+                    },
+                    open = i >= 46, port = 443, transport = "TCP"
+                )
             }
             return ConnectionTape(frames, true)
         }

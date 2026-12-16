@@ -8,7 +8,9 @@ data class FolderView(
     val name: String,
     val profileIds: List<String>,
     val subscriptionUrl: String? = null,
-)
+) {
+    override fun toString(): String = "FolderView(profiles=${profileIds.size})"
+}
 
 /**
  * Where the configs of one subscription belong.
@@ -38,8 +40,11 @@ object SubscriptionFolders {
         requestedMembers: List<String>,
         profileOwned: (String) -> Boolean,
     ): List<String> =
-        if (owned(folderSubscriptionUrl)) currentMembers
-        else requestedMembers.filterNot(profileOwned)
+        if (owned(folderSubscriptionUrl)) {
+            currentMembers
+        } else {
+            requestedMembers.filterNot(profileOwned)
+        }
 
     /** Visible folder name. Only the host is used: the rest of the address is an access secret. */
     fun folderName(url: String): String {

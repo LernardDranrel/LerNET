@@ -23,10 +23,12 @@ class WindowsExpertProtection internal constructor(
     private val isServiceReady: () -> Boolean = { true },
     private val isProtectedCore: (String) -> Boolean = { true },
     private val guardian: ProtectionGuardian,
+    private val serviceStoppedOrAbsent: () -> Boolean = { false },
 ) {
     constructor() : this(
         { JnaWfpSession.open() }, { WindowsProtectionService.ensureInstalled() },
-        { WindowsProtectionService.isReady() }, { WindowsProtectionService.isProtectedCore(it) }, WindowsProtectionService
+        { WindowsProtectionService.isReady() }, { WindowsProtectionService.isProtectedCore(it) }, WindowsProtectionService,
+        { WindowsProtectionService.stoppedOrAbsent() },
     )
 
     companion object {
@@ -78,10 +80,26 @@ class WindowsExpertProtection internal constructor(
 
     /** Explicit user stop/recovery only. This is deliberately not a close/finally/shutdown action. */
     @Synchronized
-    fun recover(): Result<ProtectionReport> = runCatching {
-        if (isServiceReady()) guardian.releaseStopped()
+    fun recover(approvedKeys: Set<String>? = null): Result<ProtectionReport> = runCatching {
+        val ready = isServiceReady()
+        if (ready) {
+            guardian.releaseStopped()
+        } else {
+            check(serviceStoppedOrAbsent()) {
+                "Не удалось подтвердить остановку службы защиты. Проверь другие запущенные версии LerNET."
+            }
+        }
         openSession().use { session ->
-            session.transaction { owned(session.filters()).forEach { session.delete(it.key) } }
+            session.transaction {
+                val current = owned(session.filters())
+                check(current.all { it.persistent }) {
+                    "Туннель ещё удерживает разрешение Windows. Останови его и повтори проверку."
+                }
+                check(approvedKeys == null || persistentKeys(current) == approvedKeys) {
+                    "Набор фильтров LerNET изменился. Проверь защиту ещё раз."
+                }
+                current.forEach { session.delete(it.key) }
+            }
             report(null, owned(session.filters()))
         }.also { check(it.state == ProtectionState.OFF) { "Не все фильтры LerNET удалось удалить" } }
     }
@@ -92,6 +110,9 @@ class WindowsExpertProtection internal constructor(
     private fun owned(filters: List<ProtectionFilter>): List<ProtectionFilter> = filters.filter {
         it.providerKey == ProtectionPlan.PROVIDER_KEY && it.sublayerKey == ProtectionPlan.SUBLAYER_KEY
     }
+
+    private fun persistentKeys(filters: List<ProtectionFilter>) =
+        filters.asSequence().filter { it.persistent }.map { it.key.lowercase() }.toSet()
 
     private fun report(plan: ProtectionPlan?, filters: List<ProtectionFilter>): ProtectionReport {
         val serviceKeys = if (filters.any { !it.persistent }) guardian.activeKeys() else emptySet()
@@ -108,6 +129,6 @@ class WindowsExpertProtection internal constructor(
                 plan.filters.map { it.key to Triple(it.layer, it.action, it.persistent) }.toMap() -> ProtectionState.INCOMPLETE
             else -> ProtectionState.ACTIVE
         }
-        return ProtectionReport(state, filters.size, plan?.scope, plan?.limitations.orEmpty())
+        return ProtectionReport(state, filters.size, plan?.scope, plan?.limitations.orEmpty(), persistentKeys(filters))
     }
 }

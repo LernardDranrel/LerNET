@@ -1,24 +1,27 @@
 package app.lernet.desktop
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import app.lernet.routing.RouteBoardLayout
 import app.lernet.routing.RouteLayoutNode
 import app.lernet.ui.controls.PcbBranchKey
 import app.lernet.ui.controls.branchFrame
 import app.lernet.ui.controls.constrainPcbCamera
 import app.lernet.ui.controls.fitPcbCamera
+import app.lernet.ui.controls.openingPcbCamera
 import app.lernet.ui.controls.pcbRect
+import app.lernet.ui.controls.pcbZoomLabel
+import app.lernet.ui.controls.readablePcbCamera
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -53,10 +56,49 @@ class RouteCanvasTransformTest {
         val fitted = RouteCanvasTransform.fit(bounds, viewport, 1.25f)
         val topLeft = fitted.project(bounds.topLeft, 1.25f)
         val bottomRight = fitted.project(bounds.bottomRight, 1.25f)
-        assertThat(topLeft.x).isAtLeast(29.99f)
-        assertThat(topLeft.y).isAtLeast(29.99f)
-        assertThat(bottomRight.x).isAtMost(970.01f)
-        assertThat(bottomRight.y).isAtMost(670.01f)
+        val margin = 13f * 1.25f
+        assertThat(topLeft.x).isAtLeast(margin - .01f)
+        assertThat(topLeft.y).isAtLeast(margin - .01f)
+        assertThat(bottomRight.x).isAtMost(viewport.width - margin + .01f)
+        assertThat(bottomRight.y).isAtMost(viewport.height - 64f * 1.25f - margin + .01f)
+        val actual = fitPcbCamera(bounds, null, Size(1000f, 700f), 1.25f, fitHeight = true)
+        assertThat(fitted).isEqualTo(RouteCanvasTransform(actual.scale, actual.offset))
+    }
+
+    @Test
+    fun fullBoardLeavesTheLowestOutletAboveTheControlsAndNeverReadsZeroPercent() {
+        for (density in listOf(1f, 1.25f, 2.5f)) {
+            for (width in listOf(320f, 800f)) {
+                for (height in listOf(198f, 540f, 1080f)) {
+                    val view = Size(width * density, height * density)
+                    for (b in listOf(Rect(-20f, -300f, 320f, 684f), Rect(10f, 18f, 150000f, 940f))) {
+                        val frame = fitPcbCamera(b, null, view, density, fitHeight = true)
+                        val margin = 13f * density
+                        val top = b.topLeft * (frame.scale * density) + frame.offset
+                        val bottom = b.bottomRight * (frame.scale * density) + frame.offset
+                        assertThat(top.x).isAtLeast(margin - .02f)
+                        assertThat(top.y).isAtLeast(margin - .02f)
+                        assertThat(bottom.x).isAtMost(view.width - margin + .02f)
+                        assertThat(bottom.y).isAtMost(view.height - 64f * density - margin + .02f)
+                        assertThat((top.y + bottom.y) / 2).isWithin(.025f).of((view.height - 64f * density) / 2f)
+                        assertThat(constrainPcbCamera(frame, b, view, density, true)).isEqualTo(frame)
+                        if (frame.scale < .01f) assertThat(pcbZoomLabel(frame.scale)).isEqualTo("<1%")
+                    }
+                }
+            }
+        }
+        assertThat(pcbZoomLabel(1.06f)).isEqualTo("106%")
+    }
+
+    @Test
+    fun openedCardWhoseHeadingFitsButItsDetailsWouldHideUnderTheToolbarIsReframed() {
+        val board = Rect(0f, 0f, 1000f, 1300f)
+        val view = Size(390f, 356f)
+        val lane = Rect(500f, 100f, 844f, 1210f)
+        val part = Rect(508f, 312f, 832f, 454f)
+        val entry = openingPcbCamera(board, lane, part, view, 1f)
+        assertThat(entry.offset.y + part.top * entry.scale).isGreaterThan(0f)
+        assertThat(entry.offset.y + part.bottom * entry.scale).isAtMost(view.height - 64f)
     }
 
     @Test
@@ -79,6 +121,32 @@ class RouteCanvasTransformTest {
         assertThat(layout.input.y * fitted.scale + fitted.offset.y).isAtLeast(13f)
         val outputBottom = layout.outputs.last().let { it.y + it.height }
         assertThat(outputBottom * fitted.scale + fitted.offset.y).isAtMost(viewport.height - 13f)
+    }
+
+    @Test
+    fun readingADeepPlateAndAnOutletKeepsThemClearOfTheInstrumentKeys() {
+        for (density in listOf(1f, 1.5f, 2.75f)) {
+            val board = Rect(3f, 3f, 29200f, 8750f)
+            val viewport = Size(320f * density, 470f * density)
+            val lane = Rect(18360f, 90f, 18712f, 8600f)
+            val part = Rect(18392f, 8390f, 18688f, 8580f)
+            val all = fitPcbCamera(board, null, viewport, density, true)
+            assertThat(all.scale).isLessThan(.02f)
+            val reading = openingPcbCamera(board, lane, part, viewport, density)
+            assertThat(reading.scale).isAtLeast(.9f)
+            assertThat(
+                (part.center * (density * reading.scale) + reading.offset - Offset(160f, 203f) * density)
+                    .getDistance()
+            ).isLessThan(.01f)
+            val tall = Rect(18390f, 300f, 18698f, 2400f)
+            val top = readablePcbCamera(board, tall, viewport, density)
+            assertThat(tall.top * top.scale * density + top.offset.y).isWithin(.01f).of(12f * density)
+            val last = Rect(29048f, 8672f, 29184f, 8731f)
+            val bottom = readablePcbCamera(board, last, viewport, density)
+            assertThat(last.bottom * bottom.scale * density + bottom.offset.y).isLessThan(viewport.height - 64f * density)
+            val dragged = constrainPcbCamera(bottom, board, viewport, density, clearControls = true)
+            assertThat(dragged).isEqualTo(bottom)
+        }
     }
 
     @Test
@@ -122,17 +190,24 @@ class RouteCanvasTransformTest {
         val layout = twoShortBranches()
         var transform = RouteCanvasTransform()
         val selections = mutableListOf<String>()
-        val overview = RouteMapOverview(emptyMap(), emptyList(), "", false, layout,
+        val overview = RouteMapOverview(
+            emptyMap(), emptyList(), "", false, layout,
             listOf(PcbBranchKey("media", "Медиа", "1"), PcbBranchKey("office", "Офис", "2")),
-            "media", null, null, selections::add)
+            "media", null, null, selections::add
+        )
         val scene = ImageComposeScene(390, 430, Density(1f)) {
             MaterialTheme(colorScheme = desktopColors) {
-                RouteEditorCanvas("route-camera", layout.plate.pcbRect(), Modifier.fillMaxSize(),
-                    overview = overview, connections = {}) { transform = it }
+                RouteEditorCanvas(
+                    "route-camera", layout.plate.pcbRect(), Modifier.fillMaxSize(),
+                    overview = overview, connections = {}
+                ) { transform = it }
             }
         }
         var time = 0L
-        fun render() { time += 25; scene.render(time * 1_000_000L).close() }
+        fun render() {
+            time += 25
+            scene.render(time * 1_000_000L).close()
+        }
         fun pointer(event: PointerEventType, at: Offset, pressed: Boolean) {
             scene.sendPointerEvent(event, at, timeMillis = time, buttons = PointerButtons(isPrimaryPressed = pressed))
             render()

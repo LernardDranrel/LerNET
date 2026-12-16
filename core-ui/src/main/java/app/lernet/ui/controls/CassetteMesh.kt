@@ -7,8 +7,9 @@ import androidx.compose.ui.graphics.toArgb
 import java.io.DataInputStream
 import java.io.InputStream
 import java.util.zip.GZIPInputStream
-import kotlin.math.cos
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sin
@@ -20,8 +21,13 @@ private data class Vertex3(val x: Float, val y: Float, val z: Float) {
 private data class MeshTriangle(val a: Vertex3, val b: Vertex3, val c: Vertex3, val normal: Vertex3, val pigment: Color)
 
 internal data class ProjectedFace(
-    val a: Offset, val b: Offset, val c: Offset,
-    val az: Float, val bz: Float, val cz: Float, val color: Color,
+    val a: Offset,
+    val b: Offset,
+    val c: Offset,
+    val az: Float,
+    val bz: Float,
+    val cz: Float,
+    val color: Color,
 ) {
     val depth get() = (az + bz + cz) / 3f
 }
@@ -49,8 +55,10 @@ internal class CassetteMesh private constructor(private val parts: List<List<Mes
                 val light = .61f + .49f * max(0f, -.36f * normal.x + .55f * normal.y + .75f * normal.z)
                 val sheen = .17f * max(0f, normal.z * normal.z * normal.z)
                 val raw = triangle.pigment
-                val shade = Color((raw.red * light + sheen).coerceAtMost(1f), (raw.green * light + sheen).coerceAtMost(1f),
-                    (raw.blue * light + sheen * .92f).coerceAtMost(1f))
+                val shade = Color(
+                    (raw.red * light + sheen).coerceAtMost(1f), (raw.green * light + sheen).coerceAtMost(1f),
+                    (raw.blue * light + sheen * .92f).coerceAtMost(1f)
+                )
                 projected += ProjectedFace(pixel(a), pixel(b), pixel(cPoint), a.z, b.z, cPoint.z, shade)
             }
         }
@@ -69,7 +77,7 @@ internal class CassetteMesh private constructor(private val parts: List<List<Mes
         for (face in view(yaw, pitch, spread, Size(width.toFloat(), height.toFloat()))) {
             val (a, b, c) = face
             val determinant = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
-            if (kotlin.math.abs(determinant) < .001f) continue
+            if (abs(determinant) < .001f) continue
             val left = floor(minOf(a.x, b.x, c.x)).toInt().coerceAtLeast(0)
             val right = ceil(maxOf(a.x, b.x, c.x)).toInt().coerceAtMost(width - 1)
             val top = floor(minOf(a.y, b.y, c.y)).toInt().coerceAtLeast(0)
@@ -122,14 +130,16 @@ internal class CassetteMesh private constructor(private val parts: List<List<Mes
         fun read(source: InputStream): CassetteMesh = DataInputStream(GZIPInputStream(source).buffered()).use { input ->
             require(input.readInt() == 0x4c4e4d31) { "Invalid cassette mesh" }
             fun vertex() = Vertex3(input.readShort() / 4096f, input.readShort() / 4096f, input.readShort() / 4096f)
-            CassetteMesh(List(3) {
-                buildList {
-                    repeat(input.readUnsignedShort()) {
-                        val color = Color(input.readUnsignedByte(), input.readUnsignedByte(), input.readUnsignedByte())
-                        repeat(input.readInt()) { add(MeshTriangle(vertex(), vertex(), vertex(), vertex(), color)) }
+            CassetteMesh(
+                List(3) {
+                    buildList {
+                        repeat(input.readUnsignedShort()) {
+                            val color = Color(input.readUnsignedByte(), input.readUnsignedByte(), input.readUnsignedByte())
+                            repeat(input.readInt()) { add(MeshTriangle(vertex(), vertex(), vertex(), vertex(), color)) }
+                        }
                     }
                 }
-            })
+            )
         }
     }
 }

@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -267,5 +268,13 @@ class PolicySecurityTest {
         ids.forEach { id ->
             assertEquals(positions[PolicyCanvasKeys.node(id)], remapped.device.positions[PolicyCanvasKeys.node(mapping.getValue(id))])
         }
+    }
+
+    @Test fun importRefusesTwoPositionsThatWouldReplaceEachOther() {
+        val positions = mapOf("n" to PolicyCanvasPoint(11f, 20f), "node:n" to PolicyCanvasPoint(22f, 50f))
+        val tree = PolicyTree(PolicyScope.Device, listOf(PolicyNode("n")), positions = positions)
+        val mapping = PolicyIdRemap(emptyMap(), emptyMap(), mapOf("n" to "copy"), emptyMap())
+        assertThrows(IllegalArgumentException::class.java) { mapping.apply(NetworkPolicy(device = tree)) }
+        assertEquals(2, tree.positions.size)
     }
 }

@@ -1,7 +1,10 @@
 package app.lernet.routing.policy
 
+import app.lernet.routing.BoardShift
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.RuleConditions
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -42,9 +45,10 @@ data class PolicyDnsSettings(
 
         fun validIpv4(value: String, unicastOnly: Boolean = false): Boolean {
             val parts = value.split('.')
-            return parts.size == 4 && parts.withIndex().all { (index, part) ->
-                serverPartIssue(part, first = unicastOnly && index == 0) == null
-            }
+            return parts.size == 4 &&
+                parts.withIndex().all { (index, part) ->
+                    serverPartIssue(part, first = unicastOnly && index == 0) == null
+                }
         }
 
         fun serverPartIssue(part: String, first: Boolean): DnsIpv4PartIssue? {
@@ -83,14 +87,34 @@ data class PolicyTree(
 )
 
 @Serializable
-data class PolicyCanvasPoint(val x: Float, val y: Float) {
+data class PolicyCanvasPoint @JvmOverloads constructor(
+    val x: Float,
+    val y: Float,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val shift: BoardShift? = null,
+) {
+    // Older Android and Windows boards used different origins and axes. Keep x/y for
+    // old readers, but a new pin follows its part across reordering and device changes.
+    fun displacement(anchorX: Float, anchorY: Float, swapped: Boolean = false): BoardShift =
+        shift ?: if (swapped) BoardShift(y - anchorY, x - anchorX) else BoardShift(x - anchorX, y - anchorY)
+
     fun isValid(): Boolean = x.isFinite() &&
         y.isFinite() &&
         x in -MAX_COORDINATE..MAX_COORDINATE &&
-        y in -MAX_COORDINATE..MAX_COORDINATE
+        y in -MAX_COORDINATE..MAX_COORDINATE &&
+        (shift == null || (shift.x in -MAX_COORDINATE..MAX_COORDINATE && shift.y in -MAX_COORDINATE..MAX_COORDINATE))
 
     companion object {
         const val MAX_COORDINATE = 1_000_000f
+
+        fun mounted(anchorX: Float, anchorY: Float, dx: Float, dy: Float, swapped: Boolean = false): PolicyCanvasPoint {
+            fun coordinate(value: Float) = value.coerceIn(-MAX_COORDINATE, MAX_COORDINATE)
+            return PolicyCanvasPoint(
+                coordinate(anchorX + if (swapped) dy else dx),
+                coordinate(anchorY + if (swapped) dx else dy), BoardShift(coordinate(dx), coordinate(dy))
+            )
+        }
     }
 }
 
@@ -177,29 +201,31 @@ data class DestinationRedirect(val address: String? = null, val port: Int? = nul
 }
 
 @Serializable
-enum class FolderSelection {
+enum class FolderSelection(internal val migrateToStable: Boolean = false) {
     /** The chosen profile while it works; neighbours only on failure. */
     PREFERRED,
+
     /**
      * Kept only so old saved policies still load. «Самый быстрый» is removed (ТСПУ / «только мёртвый»):
      * [normalized] maps it to [STABLE].
      */
     @Deprecated("Removed: use STABLE. Old files migrate via FolderSelection.normalized.")
-    LOWEST_LATENCY,
+    LOWEST_LATENCY(migrateToStable = true),
+
     /** «Самый стабильный»: keep a working exit; after a failure take the one with the cleanest record. */
     STABLE,
+
     /** Compare confirmed replies when a choice is required. A healthy selected exit stays in place. */
     LATENCY_AT_SELECTION,
 }
 
 /** «Самый быстрый» → «Самый стабильный»; other values unchanged. */
-fun FolderSelection.normalized(): FolderSelection = when (this) {
-    FolderSelection.LOWEST_LATENCY -> FolderSelection.STABLE
-    else -> this
-}
+fun FolderSelection.normalized(): FolderSelection = if (migrateToStable) FolderSelection.STABLE else this
 
-fun FolderPolicy.normalized(): FolderPolicy =
-    if (selection == FolderSelection.LOWEST_LATENCY) copy(selection = FolderSelection.STABLE) else this
+fun FolderPolicy.normalized(): FolderPolicy {
+    val current = selection.normalized()
+    return if (current == selection) this else copy(selection = current)
+}
 
 fun NetworkPolicy.normalizedFolderSelections(): NetworkPolicy =
     copy(folderPolicies = folderPolicies.map { it.normalized() })
@@ -215,7 +241,7 @@ data class FolderPolicy(
     val lifecycle: ExitLifecyclePolicy = ExitLifecyclePolicy(),
 )
 
-/** Standalone profile lifecycle. A folder or named channel can explicitly override it. */
+/** Applies only to standalone exits. Folders and final channels each own their lifecycle. */
 @Serializable
 data class ProfileExitPolicy(
     val profileId: String,

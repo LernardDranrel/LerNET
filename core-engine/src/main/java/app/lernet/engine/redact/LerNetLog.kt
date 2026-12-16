@@ -49,7 +49,11 @@ object LerNetLog {
         }
         when {
             error == null -> Log.println(androidLevel, tag, safe)
-            else -> Log.println(androidLevel, tag, "$safe\n${DiagnosticJournal.process.text(DiagnosticLevels.current, error.stackTraceToString(), false, now)}")
+            else -> Log.println(
+                androidLevel,
+                tag,
+                "$safe\n${DiagnosticJournal.process.text(DiagnosticLevels.current, error.stackTraceToString(), false, now)}"
+            )
         }
     }
 }

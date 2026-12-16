@@ -12,11 +12,11 @@ val ExpertRuntimeState.tunnelHealth: ExpertTunnelHealth
         phase != ExpertSessionPhase.RUNNING -> ExpertTunnelHealth.PENDING
         networkReason != null && networkRecovering -> ExpertTunnelHealth.PENDING
         networkReason != null -> ExpertTunnelHealth.ERROR
-        exits.any { it.phase == ExitPhase.FAILED || it.phase == ExitPhase.DEGRADED } ->
+        exits.any { it.faulted && !evidence.coveredBySelection(it.key) } ->
             ExpertTunnelHealth.ERROR
         tun == null || appliedRevision == null || applying -> ExpertTunnelHealth.PENDING
-        appliedPolicy?.device?.defaultTarget == PolicyTarget.Direct &&
+        (evidence.defaultPath?.target ?: appliedPolicy?.device?.defaultTarget) == PolicyTarget.Direct &&
             directNetwork?.ipv4 == DirectFamilyAvailability.UNAVAILABLE &&
-            directNetwork?.ipv6 == DirectFamilyAvailability.UNAVAILABLE -> ExpertTunnelHealth.ERROR
+            directNetwork.ipv6 == DirectFamilyAvailability.UNAVAILABLE -> ExpertTunnelHealth.ERROR
         else -> ExpertTunnelHealth.HEALTHY
     }

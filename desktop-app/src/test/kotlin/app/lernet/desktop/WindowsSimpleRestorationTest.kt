@@ -64,6 +64,38 @@ class WindowsSimpleRestorationTest {
     }
 
     @Test
+    fun onlyAChangedExecutableRuleForTheRunningOwnerCanPromptAndStopsInvalidateTheQuestion() {
+        val outbound = StoredOutbound("out", "proxy", "socks", """{"type":"socks","server":"127.0.0.1","server_port":1080}""")
+        val profile = saved.profiles.single().copy(groupId = "work", outbounds = listOf(outbound))
+        val root = StoredRule("r", "grp_work", sortIndex = 0, domains = listOf("private.example"), action = "BLOCK")
+        val otherwise = StoredRule("rest", "grp_work", sortIndex = 1)
+        val before = saved.copy(
+            profiles = listOf(profile), groups = listOf(StoredGroup("work", "Офис")),
+            selectedFolderId = "work", rules = listOf(root, otherwise)
+        )
+        val conn = WindowsSimpleConnection(launch, profile.id, RunMode.FULL_VPN, before, 12, 1)
+        fun offer(after: StoredState) = WindowsRouteApply.offer(conn, after, root.profileId)
+        assertThat(offer(before.copy(rules = listOf(root.copy(title = "Название"), otherwise)))).isNull()
+        val inactive = StoredRule("android", root.profileId, sortIndex = 2, apps = listOf("org.other"), action = "BLOCK")
+        assertThat(offer(before.copy(rules = before.rules + inactive))).isNull()
+        val after = before.copy(rules = listOf(root.copy(enabled = false), otherwise), interfaceScale = 115)
+        assertThat(WindowsRouteApply.offer(conn, after, profile.id)).isNull()
+        val intent = requireNotNull(offer(after))
+        assertThat(intent.ready).isTrue()
+        assertThat(intent.canApply(conn, launch, 12, true, after)).isTrue()
+        assertThat(intent.canApply(conn, launch, 13, true, after)).isFalse()
+        assertThat(intent.canApply(conn, null, 12, true, after)).isFalse()
+        assertThat(intent.canApply(conn, launch, 12, false, after)).isFalse()
+        assertThat(intent.canApply(conn, launch, 12, true, before)).isFalse()
+        assertThat(intent.canApply(conn, launch, 12, true, after.copy(mode = "PROXY"))).isFalse()
+        val pending = after.copy(healthUrl = "https://check.example/path")
+        val deferred = requireNotNull(offer(pending))
+        assertThat(deferred.ready).isFalse()
+        assertThat(deferred.canApply(conn, launch, 12, true, pending)).isFalse()
+        assertThat(intent.toString()).doesNotContain("private.example")
+    }
+
+    @Test
     fun systemExpertProtectionRejectsSimpleConnectBeforeAnyEngineStarts() {
         val controller = DesktopController(DesktopStore(Files.createTempDirectory("lernet-restriction-test")))
         try {
@@ -121,6 +153,32 @@ class WindowsSimpleRestorationTest {
             assertThat(journal).doesNotContain(id)
             assertThat(journal).doesNotContain("long-private-password")
             assertThat(journal).doesNotContain("private-key")
+        } finally {
+            fake.exit()
+            tunnel.stop(waitForExit = true)
+        }
+    }
+
+    @Test fun multilineNativeSecretsNeverReachTheListenerTheDisplayOrTheSessionFile() {
+        val raw = "before\n-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-PAYLOAD\n-----END PRIVATE KEY-----\n" +
+            "\"credentials\": [\n\"PRIVATE-ARRAY\"\n]\n\"proxyPassword\":\n\"PRIVATE-PASSWORD\"\nafter\n"
+        val fake = FakeProcess(logInput = raw)
+        val directory = Files.createTempDirectory("lernet-stream-test")
+        val tunnel = WindowsBoxProcess(
+            directory, { _, _ -> fake },
+            { _, args -> if (args.first() == "version") WindowsBoxProcess.PINNED_CORE_VERSION else "" }, 0,
+        )
+        val delivered = mutableListOf<String>()
+        tunnel.lineListener = { delivered += it }
+        try {
+            tunnel.start(launch)
+            check(fake.logReadCompleted.await(10, TimeUnit.SECONDS))
+            val journal = Files.readString(directory.resolve("session.log"))
+            for (text in listOf(delivered.joinToString(), tunnel.state.value.logs.joinToString(), journal)) {
+                assertThat(text).contains("before")
+                assertThat(text).contains("after")
+                assertThat(text).doesNotContain("PRIVATE-")
+            }
         } finally {
             fake.exit()
             tunnel.stop(waitForExit = true)
@@ -244,7 +302,11 @@ class WindowsSimpleRestorationTest {
         { _, _ -> fake }, { _, args -> if (args.first() == "version") WindowsBoxProcess.PINNED_CORE_VERSION else "" }, 0
     )
 
-    internal class FakeProcess(private val terminateOnDestroy: Boolean = true, private val logInput: String = "") : Process() {
+    internal class FakeProcess(
+        private val terminateOnDestroy: Boolean = true,
+        private val logInput: String = "",
+        private val allowStop: CountDownLatch? = null,
+    ) : Process() {
         private val closed = CountDownLatch(1)
         val logReadCompleted = CountDownLatch(1)
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
@@ -259,7 +321,10 @@ class WindowsSimpleRestorationTest {
             closed.await()
             return 0
         }
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !isAlive
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            allowStop?.await(timeout, unit)
+            return !isAlive
+        }
         override fun exitValue(): Int {
             check(!isAlive)
             return 0

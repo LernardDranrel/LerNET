@@ -16,5 +16,6 @@ val LerNetErrorContainer = LightGuide.errorContainer
 val LerNetOnErrorContainer = LightGuide.onErrorContainer
 val LerNetWarn = LightGuide.warning
 val LerNetOk = LightGuide.success
+
 /** Amber «держим»: the tunnel is held while no config works. Used only for that state. */
 val LerNetHold = LightGuide.hold

@@ -1,6 +1,7 @@
 package app.lernet.engine
 
 import app.lernet.engine.boost.BoostProbe
+import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.live.LiveConn
 import app.lernet.engine.policy.PolicyControlCapabilities
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +26,10 @@ sealed class EngineEvent {
     /** DoH/DNS exchange finished with answers. Status counters often omit hijack bytes. */
     data class DnsAlive(val answers: Int) : EngineEvent()
 
+    /** Lost observation, not a tunnel failure. A new complete snapshot will follow. */
+    data object ConnectionFeedLost : EngineEvent()
+    data object StatusFeedLost : EngineEvent()
+
     data class Connections(
         val reset: Boolean,
         val rows: List<LiveConn>,
@@ -40,6 +45,9 @@ interface BoxEngine {
 
     val isNativeAvailable: Boolean
 
+    /** A capable core must never use aggregate traffic as proof of a reply through the selected exit. */
+    val reportsIndividualConnections: Boolean get() = false
+
     val engineVersion: String
 
     val events: Flow<EngineSignal>
@@ -47,7 +55,15 @@ interface BoxEngine {
     suspend fun start(compiledJson: String, mode: RunMode, intent: Long)
 
     suspend fun probeOutbound(tag: String, url: String, timeoutMs: Int): Result<Int> =
-        Result.success(0)
+        Result.failure(UnsupportedOperationException("Проверка выхода недоступна"))
+
+    /** Null means that another service owns the core or the request was superseded. */
+    suspend fun probeIdle(
+        config: ConfigAssembler.Diagnostic,
+        url: String,
+        timeoutMs: Int,
+        stillCurrent: () -> Boolean,
+    ): Result<Int>? = null
 
     suspend fun probeBoost(tag: String, url: String, timeoutMs: Int): BoostProbe? = null
 

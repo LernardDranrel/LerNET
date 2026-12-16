@@ -2,7 +2,13 @@ package app.lernet.engine.policy
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.transformLatest
 
 enum class EdgeLink { INACTIVE, CHECKING, LOST, HEALTHY }
 
@@ -42,25 +48,30 @@ private sealed interface EdgePhase {
 fun edgeLights(links: Flow<EdgeLink>, reducedMotion: Flow<Boolean>, nowMs: () -> Long): Flow<EdgeLight> {
     val phases = flow {
         var lit = false
-        emitAll(links.distinctUntilChanged().transformLatest<EdgeLink, EdgePhase> { link ->
-            when (link) {
-                EdgeLink.LOST -> {
-                    if (!lit) delay(LOSS_DELAY_MS)
-                    lit = true
-                    emit(EdgePhase.Lit)
-                }
-                EdgeLink.HEALTHY -> {
-                    if (lit) {
-                        emit(EdgePhase.Recovery(nowMs()))
-                        delay(RECOVERY_MS)
+        emitAll(
+            links.distinctUntilChanged().transformLatest<EdgeLink, EdgePhase> { link ->
+                when (link) {
+                    EdgeLink.LOST -> {
+                        if (!lit) delay(LOSS_DELAY_MS)
+                        lit = true
+                        emit(EdgePhase.Lit)
                     }
-                    lit = false
-                    emit(EdgePhase.Hidden)
+                    EdgeLink.HEALTHY -> {
+                        if (lit) {
+                            emit(EdgePhase.Recovery(nowMs()))
+                            delay(RECOVERY_MS)
+                        }
+                        lit = false
+                        emit(EdgePhase.Hidden)
+                    }
+                    EdgeLink.INACTIVE -> {
+                        lit = false
+                        emit(EdgePhase.Hidden)
+                    }
+                    EdgeLink.CHECKING -> emit(if (lit) EdgePhase.Lit else EdgePhase.Hidden)
                 }
-                EdgeLink.INACTIVE -> { lit = false; emit(EdgePhase.Hidden) }
-                EdgeLink.CHECKING -> emit(if (lit) EdgePhase.Lit else EdgePhase.Hidden)
-            }
-        }.onStart { emit(EdgePhase.Hidden) })
+            }.onStart { emit(EdgePhase.Hidden) }
+        )
     }
     return phases.combine(reducedMotion.distinctUntilChanged()) { phase, reduced -> phase to reduced }
         .transformLatest { (phase, reduced) ->
@@ -70,7 +81,10 @@ fun edgeLights(links: Flow<EdgeLink>, reducedMotion: Flow<Boolean>, nowMs: () ->
                 is EdgePhase.Recovery -> {
                     while (true) {
                         val elapsed = (nowMs() - phase.since).coerceIn(0L, RECOVERY_MS)
-                        if (elapsed == RECOVERY_MS) { emit(EdgeLight.Hidden); break }
+                        if (elapsed == RECOVERY_MS) {
+                            emit(EdgeLight.Hidden)
+                            break
+                        }
                         val t = elapsed.toFloat() / RECOVERY_MS
                         emit(EdgeLight(if (reduced) .7f else (1f - t * t * (3f - 2f * t)).coerceAtLeast(.02f), recovering = true))
                         if (reduced) break

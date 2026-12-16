@@ -1,5 +1,6 @@
 package app.lernet.routing.policy
 
+import app.lernet.routing.FieldError
 import app.lernet.routing.RuleConditions
 import java.util.UUID
 
@@ -7,13 +8,13 @@ import java.util.UUID
 object PolicyOtherwise {
     fun isOtherwise(node: PolicyNode): Boolean = node.otherwise
 
-    fun errors(tree: PolicyTree): List<app.lernet.routing.FieldError> = buildList {
+    fun errors(tree: PolicyTree): List<FieldError> = buildList {
         tree.nodes.filterNot { it.detached }.groupBy { it.parentId }.values.forEach { siblings ->
             val ordered = siblings.sortedWith(nodeOrder)
             val fallback = ordered.filter { it.otherwise }
             fallback.forEach { node ->
                 fun issue(message: String) {
-                    add(app.lernet.routing.FieldError(node.id, "otherwise", message))
+                    add(FieldError(node.id, "otherwise", message))
                 }
                 if (fallback.size > 1) issue("На одном уровне может быть только одна ветка «ИНАЧЕ».")
                 if (ordered.lastOrNull()?.id != node.id) issue("Ветка «ИНАЧЕ» должна быть последней на своём уровне.")
@@ -54,66 +55,68 @@ object PolicyBranchEditing {
     }
 
     fun putNode(tree: PolicyTree, node: PolicyNode): PolicyTree {
-        var updated = displayTree(tree)
-        val previous = updated.nodes.firstOrNull { it.id == node.id }
-        // Opening the first child must retain the terminal's former exit for all remaining traffic.
-        val parent = node.parentId?.let { id -> updated.nodes.firstOrNull { it.id == id } }
-        if (parent != null && updated.nodes.none { it.parentId == parent.id && it.enabled && !it.detached }) {
-            val physical =
-                parent.target is PolicyTarget.Profile || parent.target is PolicyTarget.Folder || parent.target is PolicyTarget.Channel
-            val structural = if (inheritedProtection(updated, parent.id)) {
-                PolicyTarget.Block
-            } else if (tree.scope == PolicyScope.Device) {
-                PolicyTarget.Direct
-            } else {
-                PolicyTarget.CurrentExit
-            }
-            if (physical) updated = updated.copy(nodes = updated.nodes.map { if (it.id == parent.id) it.copy(target = structural) else it })
-            updated = appendOtherwise(updated, parent.id, UUID.randomUUID().toString(), parent.target)
-        }
+        val displayed = displayTree(tree)
+        val previous = displayed.nodes.firstOrNull { it.id == node.id }
+        // Resolve an immutable otherwise before doing any work on a proposed parent.
         val replacement = if (previous?.otherwise == true) {
             node.copy(otherwise = true, conditions = RuleConditions(), parentId = previous.parentId, enabled = true, detached = false)
         } else {
             node
         }
+        val parent = replacement.parentId?.let { id -> displayed.nodes.firstOrNull { it.id == id } }
+        val updated = prepareFork(displayed, replacement, parent)
         val without = updated.nodes.filterNot { it.id == replacement.id }
-        var siblings = without.filter { it.parentId == replacement.parentId }.sortedWith(nodeOrder).toMutableList()
+        val siblings = without.filter { it.parentId == replacement.parentId }.sortedWith(nodeOrder).toMutableList()
         val previousIndex = updated.nodes.filter { it.parentId == replacement.parentId }.sortedWith(nodeOrder)
             .indexOfFirst { it.id == replacement.id }
-        val firstCatchAll = siblings.indexOfFirst { it.otherwise || it.conditions.blocks.isEmpty() }
-        val index = if (replacement.otherwise) {
-            siblings.size
-        } else if (previous != null && previous.parentId == replacement.parentId) {
-            minOf(
-                previousIndex.takeIf { it >= 0 } ?: siblings.size,
-                siblings.indexOfFirst { it.otherwise }.takeIf { it >= 0 } ?: siblings.size
-            )
-        } else {
-            firstCatchAll.takeIf { it >= 0 } ?: siblings.size
-        }
-        siblings.add(index, replacement)
-        if (siblings.none { it.otherwise && !it.detached } && parent != null && inheritedProtection(updated, parent.id)) {
+        siblings.add(insertionIndex(replacement, siblings, previousIndex), replacement)
+        if (needsRemainder(updated, replacement, parent, siblings)) {
             // Legacy unprotected forks may continue to later outer siblings. Do not intercept
             // that continuation with a new terminal default just because a child was edited.
             siblings += otherwise(UUID.randomUUID().toString(), replacement.parentId, PolicyTarget.Block)
         }
         // Detached nodes retain their data but must not displace the executable last branch.
-        siblings = siblings.sortedBy { if (it.otherwise && !it.detached) 1 else 0 }.toMutableList()
-        val normalized = siblings.mapIndexed { position, item -> item.copy(sortIndex = position) }.associateBy { it.id }
-        val existingIds = without.map { it.id }.toSet()
-        updated = updated.copy(
-            nodes = (without + replacement).map { normalized[it.id] ?: it } +
-                normalized.values.filter { item -> item.id !in existingIds && item.id != replacement.id }
-        )
-        return synchronizeDefault(updated)
+        val normalized = siblings.sortedBy { if (it.otherwise && !it.detached) 1 else 0 }
+            .mapIndexed { position, item -> item.copy(sortIndex = position) }.associateBy { it.id }
+        val existingIds = without.mapTo(mutableSetOf()) { it.id }
+        val nodes = (without + replacement).map { normalized[it.id] ?: it } +
+            normalized.values.filter { item -> item.id !in existingIds && item.id != replacement.id }
+        return synchronizeDefault(updated.copy(nodes = nodes))
+    }
+
+    private fun insertionIndex(node: PolicyNode, siblings: List<PolicyNode>, previousIndex: Int): Int {
+        if (node.otherwise) return siblings.size
+        val firstCatchAll = siblings.indexOfFirst { it.enabled && !it.detached && (it.otherwise || it.conditions.blocks.isEmpty()) }
+        if (previousIndex < 0) return firstCatchAll.takeIf { it >= 0 } ?: siblings.size
+        return minOf(previousIndex, siblings.indexOfFirst { it.otherwise }.takeIf { it >= 0 } ?: siblings.size)
+    }
+
+    /** The first executable child retains the former terminal for unmatched traffic. */
+    private fun prepareFork(tree: PolicyTree, child: PolicyNode, parent: PolicyNode?): PolicyTree {
+        if (parent == null || !child.enabled || child.detached || child.otherwise) return tree
+        if (tree.nodes.any { it.parentId == parent.id && it.enabled && !it.detached }) return tree
+        val fork = when (parent.target) {
+            is PolicyTarget.Profile, is PolicyTarget.Folder, is PolicyTarget.Channel -> {
+                val structural = initialChildTarget(tree, parent.id)
+                tree.copy(nodes = tree.nodes.map { if (it.id == parent.id) it.copy(target = structural) else it })
+            }
+            else -> tree
+        }
+        return appendOtherwise(fork, parent.id, UUID.randomUUID().toString(), parent.target)
+    }
+
+    private fun needsRemainder(tree: PolicyTree, child: PolicyNode, parent: PolicyNode?, siblings: List<PolicyNode>): Boolean {
+        if (!child.enabled || child.detached || parent == null) return false
+        return siblings.none { it.otherwise && !it.detached } && inheritedProtection(tree, parent.id)
     }
 
     /** Keep the compatibility default aligned with the explicit final path, including nested ELSE. */
     fun synchronizeDefault(tree: PolicyTree): PolicyTree {
         var node = tree.nodes.firstOrNull { it.parentId == null && it.otherwise && it.enabled && !it.detached } ?: return tree
+        val byParent = tree.nodes.filter { it.enabled && !it.detached }.groupBy { it.parentId }
         val visited = mutableSetOf<String>()
         while (visited.add(node.id)) {
-            val children = tree.nodes.filter { it.parentId == node.id && it.enabled && !it.detached }.sortedWith(nodeOrder)
+            val children = byParent[node.id].orEmpty().sortedWith(nodeOrder)
             if (children.isEmpty()) return tree.copy(defaultTarget = node.target)
             node = children.lastOrNull()?.takeIf { it.conditions.blocks.isEmpty() } ?: return tree
         }
@@ -168,10 +171,12 @@ object PolicyBranchEditing {
     /** Checks this ancestor and its parents; editors pass the edited node's parentId. */
     fun inheritedProtection(tree: PolicyTree, id: String?): Boolean {
         val visited = mutableSetOf<String>()
-        var cursor = tree.nodes.firstOrNull { it.id == id }
+        if (id == null) return false
+        val byId = tree.nodes.asReversed().associateBy { it.id }
+        var cursor = byId[id]
         while (cursor != null && visited.add(cursor.id)) {
             if (cursor.protected) return true
-            cursor = cursor.parentId?.let { parentId -> tree.nodes.firstOrNull { it.id == parentId } }
+            cursor = byId[cursor.parentId]
         }
         return false
     }

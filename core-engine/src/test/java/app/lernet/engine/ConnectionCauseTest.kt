@@ -4,6 +4,15 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class ConnectionCauseTest {
+    @Test fun connectionErrorsKeepTheCauseButDoNotExposeUserSecretsInTheClipboardOrQuickPanel() {
+        val raw = "connection refused at example.test:443\nAuthorization: Bearer private-token\npassword=unshared"
+        for (cause in listOf(ConnectionCause.DialFailure(raw), ConnectionCause.InvalidConfig(listOf(raw)))) {
+            assertThat(cause.technicalDetail()).contains("connection refused at example.test:443")
+            assertThat(cause.labelRu()).doesNotContain("private-token")
+            assertThat(cause.technicalDetail()).doesNotContain("unshared")
+        }
+    }
+
     @Test
     fun onlyRuntimeNetworkCausesAreRetryable() {
         assertThat(ConnectionCause.TlsFailure("hang").isRetryable()).isTrue()
@@ -71,5 +80,35 @@ class ConnectionCauseTest {
         assertThat(dead.titleRu()).isEqualTo("Адреса сайтов не находятся")
         assertThat(dead.technicalDetail()).contains("после перезапуска")
         assertThat(dead.isRetryable()).isTrue()
+    }
+
+    @Test
+    fun accidentalLoggingOfAnEventDoesNotFallBackToTheRawException() {
+        val raw = "read timeout\nAuthorization: Bearer private-token\npassword=unshared"
+        val nested = ConnectionCause.ReconnectExhausted(2, ConnectionCause.TlsFailure(raw))
+        for (cause in listOf(nested, nested.last, ConnectionCause.InvalidRouteTree(listOf(raw)))) {
+            assertThat("state -> $cause").doesNotContain("private-token")
+            assertThat("state -> $cause").doesNotContain("unshared")
+            assertThat(cause.technicalDetail()).contains("read timeout")
+            assertThat(cause.labelRu()).doesNotContain("private-token")
+        }
+    }
+
+    @Test
+    fun explainsWhatWasObservedWithoutInternalStateNamesOrPlaceholderFolders() {
+        assertThat(ConnectionCause.DnsStalled(9).labelRu()).contains("9 с")
+        assertThat(ConnectionCause.DnsUnreachable(9).labelRu()).doesNotContain("dns query ok")
+        assertThat(ConnectionCause.WatchdogTimeout(19).labelRu()).doesNotContain("dns query ok")
+        assertThat(ConnectionCause.ConnectTimeout(15).labelRu()).doesNotContain("Connecting")
+        for (name in listOf("", "  ", "?")) {
+            assertThat(ConnectionCause.FailoverExhausted(name).technicalDetail()).isNull()
+        }
+        assertThat(ConnectionCause.FailoverExhausted("База").titleRu()).isEqualTo("Не удалось подобрать резерв")
+        assertThat(ConnectionCause.FailoverExhausted("База").technicalDetail()).isEqualTo("Папка «База»")
+        val first = ConnectionCause.ReconnectExhausted(1, ConnectionCause.DialTimeout(5))
+        assertThat(first.technicalDetail()).contains("1 попытка")
+        assertThat(first.copy(attempts = 2).technicalDetail()).contains("2 попытки")
+        assertThat(first.copy(attempts = 11).technicalDetail()).contains("11 попыток")
+        assertThat(first.copy(attempts = 21).technicalDetail()).contains("21 попытка")
     }
 }

@@ -3,6 +3,8 @@ package app.lernet.ui.importcfg
 import android.content.ContentResolver
 import android.graphics.BitmapFactory
 import android.net.Uri
+import app.lernet.config.parse.ImportText
+import app.lernet.ui.isPickedDocument
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -11,6 +13,7 @@ import com.google.zxing.NotFoundException
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
+import kotlinx.coroutines.CancellationException
 
 /**
  * Audit N16: a config can come from a file or from a picture with a QR code.
@@ -19,49 +22,59 @@ import com.google.zxing.common.HybridBinarizer
  */
 internal object ImportSources {
     /** Config files are text; a larger file is almost surely the wrong one. */
-    const val MAX_FILE_BYTES = 2 * 1024 * 1024
+    const val MAX_FILE_BYTES = ImportText.CONFIG_LIMIT
 
     sealed interface Result {
-        data class Text(val value: String) : Result
+        class Text(val value: String) : Result
         data object TooLarge : Result
+        data object PictureTooLarge : Result
         data object Unreadable : Result
         data object NoQr : Result
     }
 
-    fun readText(resolver: ContentResolver, uri: Uri): Result = runCatching {
-        resolver.openInputStream(uri)?.use { input ->
-            val bytes = input.readNBytesCompat(MAX_FILE_BYTES + 1)
-            if (bytes.size > MAX_FILE_BYTES) return Result.TooLarge
-            val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
-            if (text.isEmpty() || text.any { it == '\u0000' }) Result.Unreadable else Result.Text(text)
-        } ?: Result.Unreadable
-    }.getOrDefault(Result.Unreadable)
+    fun readText(resolver: ContentResolver, uri: Uri, checkActive: () -> Unit = {}): Result = try {
+        require(uri.isPickedDocument())
+        resolver.openInputStream(uri)?.use { Result.Text(ImportText.read(it, MAX_FILE_BYTES, checkActive)) } ?: Result.Unreadable
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: ImportText.TooLarge) {
+        Result.TooLarge
+    } catch (_: Exception) {
+        Result.Unreadable
+    }
 
-    fun readQr(resolver: ContentResolver, uri: Uri): Result = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return Result.Unreadable
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
-        val bitmap = resolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: return Result.Unreadable
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        val text = QrDecoder.decode(pixels, bitmap.width, bitmap.height)
-        bitmap.recycle()
-        if (text.isNullOrBlank()) Result.NoQr else Result.Text(text.trim())
-    }.getOrDefault(Result.Unreadable)
-
-    private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(16 * 1024)
-        while (out.size() < limit) {
-            val n = read(buffer, 0, minOf(buffer.size, limit - out.size()))
-            if (n < 0) break
-            out.write(buffer, 0, n)
+    fun readQr(resolver: ContentResolver, uri: Uri, checkActive: () -> Unit = {}): Result {
+        if (!uri.isPickedDocument()) return Result.Unreadable
+        return try {
+            // Content providers can yield a different stream on the next open. Read only once.
+            val bytes = resolver.openInputStream(uri)?.use { ImportText.readBytes(it, ImportText.QR_LIMIT, checkActive) }
+                ?: return Result.Unreadable
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = ImportText.qrSample(bounds.outWidth, bounds.outHeight)
+            }
+            checkActive()
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return Result.Unreadable
+            try {
+                val w = bitmap.width
+                val h = bitmap.height
+                if (w !in 1..ImportText.QR_SIDE || h !in 1..ImportText.QR_SIDE) return Result.Unreadable
+                val pixels = IntArray(w * h)
+                bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+                checkActive()
+                val text = QrDecoder.decode(pixels, w, h)
+                if (text.isNullOrBlank()) Result.NoQr else Result.Text(text.trim())
+            } finally {
+                bitmap.recycle()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: ImportText.TooLarge) {
+            Result.PictureTooLarge
+        } catch (_: Exception) {
+            Result.Unreadable
         }
-        return out.toByteArray()
     }
 }
 

@@ -1,38 +1,41 @@
 package app.lernet.engine.expert
 
-import android.os.SystemClock
-
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import app.lernet.BuildConfig
 import app.lernet.R
+import app.lernet.config.net.AppTraffic
 import app.lernet.config.policy.PolicyWorkspace
 import app.lernet.config.redact.SecretRedactor
 import app.lernet.engine.ConnectionController
-import app.lernet.engine.ConnectionState
 import app.lernet.engine.LibboxBoxEngine
-import app.lernet.engine.RunMode
+import app.lernet.engine.SimpleModeOrigin
 import app.lernet.engine.SimpleModeRestorePoint
-import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.compile.EnginePlatform
+import app.lernet.engine.compile.GeoRuleSetStore
 import app.lernet.engine.policy.ExpertBackendEvent
-import app.lernet.engine.policy.ExpertConnectionObservation
+import app.lernet.engine.policy.ExpertExitCommand
 import app.lernet.engine.policy.ExpertExitKey
 import app.lernet.engine.policy.ExpertExitState
+import app.lernet.engine.policy.ExpertFlowSnapshot
+import app.lernet.engine.policy.ExpertFolderIndex
 import app.lernet.engine.policy.ExpertNativeStatusEvidence as SharedNativeStatusEvidence
 import app.lernet.engine.policy.ExpertProbeResult
 import app.lernet.engine.policy.ExpertRuntimeBackend
+import app.lernet.engine.policy.ExpertServiceReport
 import app.lernet.engine.policy.ExpertStateUncertainException
+import app.lernet.engine.policy.ExpertStatusDiagnostics
 import app.lernet.engine.policy.ExpertTunnelAck
-import app.lernet.engine.policy.FlowInspection
+import app.lernet.engine.policy.PolicyAssembledConfig
 import app.lernet.engine.policy.PolicyConfigAssembler
 import app.lernet.engine.policy.PolicyControlCapabilities
 import app.lernet.engine.policy.TunIdentity
+import app.lernet.engine.policy.directNetworkFacts
 import app.lernet.engine.policy.expertNativeFailureExplanation
 import app.lernet.engine.redact.LerNetLog
 import app.lernet.routing.policy.ExitLifecyclePolicy
@@ -44,7 +47,6 @@ import app.lernet.vpn.LibboxNative
 import app.lernet.vpn.LibboxPlatformRegistry
 import app.lernet.vpn.VpnRuntime
 import app.lernet.vpn.expert.AndroidExpertEnvironment
-import app.lernet.vpn.expert.ExpertVpnNotification
 import app.lernet.vpn.expert.ExpertVpnSession
 import app.lernet.vpn.expert.ExpertVpnToken
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -77,28 +79,35 @@ import kotlinx.serialization.json.JsonObject
 
 /** Android owns one VpnService; native generations only replace policy and independent exit resources. */
 @Singleton
-class ExpertAndroidEngine @Inject constructor(
-    @ApplicationContext private val context: Context,
+class ExpertAndroidEngine internal constructor(
+    private val context: Context,
     private val simpleEngine: LibboxBoxEngine,
     private val simpleController: ConnectionController,
     private val environment: AndroidExpertEnvironment,
     private val settings: SettingsStore,
     private val scope: CoroutineScope,
+    private val bridge: ExpertSessionProvider,
 ) : ExpertRuntimeBackend {
-    fun connectedSimpleVpnProfileId(): String? {
-        val connection = simpleController.snapshot.value
-        val profile = workspace.get()?.legacy?.profiles?.firstOrNull { it.id == connection.activeProfileId }
-        return profile?.id?.takeIf {
-            connection.state == ConnectionState.CONNECTED &&
-                connection.mode == RunMode.FULL_VPN &&
-                connection.activeOutboundId == profile.selectedOutboundId
-        }
-    }
+    @Inject constructor(
+        @ApplicationContext context: Context,
+        simpleEngine: LibboxBoxEngine,
+        simpleController: ConnectionController,
+        environment: AndroidExpertEnvironment,
+        settings: SettingsStore,
+        scope: CoroutineScope,
+    ) : this(context, simpleEngine, simpleController, environment, settings, scope, ExpertNativeBridge())
+
+    fun simpleOrigin() = simpleController.modeSwitchSource()
 
     private val mutex = Mutex()
-    private val bridge = ExpertNativeBridge()
     private val workspace = AtomicReference<PolicyWorkspace?>(null)
-    private val automaticStart = AtomicBoolean(false)
+    private class StartPermit(
+        val automatic: Boolean,
+        val source: SimpleModeOrigin,
+        val arm: () -> Boolean,
+        val current: () -> Boolean,
+    )
+    private val permit = AtomicReference<StartPermit?>(null)
     private val restartJournal = ExpertRestartJournal(ExpertRestartFileStorage(context.filesDir.resolve("expert-restart.json")))
     private val mutableRestoreWarning = MutableStateFlow<String?>(null)
     val restoreWarning = mutableRestoreWarning.asStateFlow()
@@ -119,10 +128,10 @@ class ExpertAndroidEngine @Inject constructor(
     private var exitTags: Map<ExpertExitKey, String> = emptyMap()
     private val tagBindings = mutableMapOf<String, ExpertExitKey>()
     private var observedNetworkEpoch: Long? = null
-    private val statusDiagnostics = app.lernet.engine.policy.ExpertStatusDiagnostics()
-    private val trackedFlows = mutableMapOf<String, ExpertExitKey>()
-    private val exitGenerations = mutableMapOf<ExpertExitKey, Long>()
-    private val lossReported = AtomicBoolean(false)
+    private val statusDiagnostics = ExpertStatusDiagnostics()
+
+    @Volatile
+    private var serviceLoss = ExpertServiceLoss()
     private val underlayResetPending = AtomicBoolean(false)
     private val operationEpoch = AtomicLong(0)
     private val modeIntentEpoch = AtomicLong(0)
@@ -130,19 +139,17 @@ class ExpertAndroidEngine @Inject constructor(
     @Volatile
     private var stopping = false
 
-    @Volatile
-    private var serviceFailure: String? = null
-
     override val capabilities: PolicyControlCapabilities get() = bridge.capabilities
     override val events: Flow<ExpertBackendEvent> = mutableEvents.asSharedFlow()
 
     init {
         scope.launch(Dispatchers.IO) {
             DefaultNetworkMonitor.changes.drop(1).collect {
-                val snapshot = appliedSnapshot ?: return@collect
-                if (stopping || serviceFailure != null) return@collect
-                // Polling serializes refresh with status/apply and retries transient failures.
+                val loss = serviceLoss
+                if (appliedSnapshot == null || stopping || loss.failed || serviceLoss !== loss) return@collect
+                // Hold app requests immediately. A poll begun before this callback cannot resume them.
                 underlayResetPending.set(true)
+                loss.handover.pause()
             }
         }
     }
@@ -153,9 +160,18 @@ class ExpertAndroidEngine @Inject constructor(
 
     internal fun restoreCandidate(editor: PolicyWorkspace): PolicyWorkspace? = restartJournal.restoreCandidate(editor)
 
-    /** The coordinator distinguishes a system restart from an explicit user authorization. */
-    fun authorizeStart(automatic: Boolean) {
-        automaticStart.set(automatic)
+    /** Single-use authorization. A rejected compilation must not authorize a later start. */
+    internal fun authorizeStart(
+        automatic: Boolean,
+        source: SimpleModeOrigin,
+        arm: () -> Boolean,
+        current: () -> Boolean,
+    ) {
+        permit.set(StartPermit(automatic, source, arm, current))
+    }
+
+    internal fun clearStartPermit() {
+        permit.set(null)
     }
 
     /** Called synchronously at a UI mode/connection intent, before coroutine dispatch. */
@@ -164,30 +180,41 @@ class ExpertAndroidEngine @Inject constructor(
         operationEpoch.incrementAndGet()
     }
 
+    private fun verifyVpnAccess() {
+        environment.inspect().vpn.startBlock?.let { error(context.getString(it)) }
+        check(VpnService.prepare(context) == null) { context.getString(R.string.expert_platform_missing_permission) }
+    }
+
     override suspend fun start(program: PolicyProgram): ExpertTunnelAck = mutex.withLock {
         check(native == null && token == null) { "Expert session is already running" }
-        val restoring = automaticStart.getAndSet(false)
+        val granted = checkNotNull(permit.getAndSet(null)) { "No pending Expert authorization" }
+        val restoring = granted.automatic
+        check(granted.current() && granted.source == simpleOrigin() && (!restoring || granted.source.idle)) {
+            context.getString(R.string.expert_start_changed)
+        }
         val epoch = operationEpoch.incrementAndGet()
         val modeEpoch = modeIntentEpoch.get()
-        serviceFailure = null
+        fun current() = operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch && granted.current()
+        fun suspended() = current() && simpleController.intentEpoch == granted.source.epoch + 1
+        val loss = ExpertServiceLoss()
+        serviceLoss = loss
         stopping = false
-        lossReported.set(false)
         val supported = capabilities
         check(supported.preservesTun && supported.atomicRules && supported.independentExits) {
             context.getString(R.string.expert_platform_native_missing)
         }
-        check(VpnService.prepare(context) == null) { context.getString(R.string.expert_platform_missing_permission) }
-        check(!environment.inspect().anotherVpnVisible) { context.getString(R.string.expert_platform_other_vpn) }
+        verifyVpnAccess()
         val source = workspace.get() ?: error("Expert workspace has not been initialized")
         require(source.saved.revision == program.revision) { "Expert workspace revision changed before start" }
         require(AndroidProtectedRuleGate.supports(program, Build.VERSION.SDK_INT)) {
             context.getString(R.string.expert_platform_package_protection_unavailable)
         }
-        val defaults = settings.settings.first().engineDefaults
+        val preferences = settings.settings.first()
+        val defaults = preferences.engineDefaults
         val assembled = withContext(Dispatchers.Default) {
             PolicyConfigAssembler.assemble(
                 source, program, EnginePlatform.ANDROID, defaults = defaults, ruleSetDirectory = simpleController.ruleSetDirectoryPath,
-                probeUrl = ConfigAssembler.ANDROID_PROBE_URL,
+                probeUrl = preferences.healthUrl,
             )
         }
         require(assembled.isValid) { assembled.errors.joinToString("; ") }
@@ -197,30 +224,37 @@ class ExpertAndroidEngine @Inject constructor(
             mutableRestoreWarning.value = explanation
             throw IllegalStateException(explanation)
         }
-        check(operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch) {
+        // Compilation can outlive an Android permission or a handover to another VPN.
+        // Leave the Simple controller untouched until ownership has been checked again.
+        verifyVpnAccess()
+        check(current() && simpleOrigin() == granted.source) {
             "Expert start was cancelled during policy preparation"
         }
         invalidateRestartEligibility()
+        // A crash before this point must not make the last stopped template eligible again.
+        check(current() && withContext(Dispatchers.IO) { granted.arm() }) {
+            context.getString(if (current()) R.string.expert_resume_write_failed else R.string.expert_start_changed)
+        }
         mutableRestoreWarning.value = null
         var previousSimple: SimpleModeRestorePoint? = null
+        var cleanupConfirmed = false
+        loss.handover.begin()
         try {
-            previousSimple = simpleController.suspendForModeSwitch {
-                operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch
-            }
-            check(operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch) {
+            previousSimple = simpleController.suspendForModeSwitch(granted.source, ::current)
+            check(suspended()) {
                 "Expert start was cancelled before service reservation"
             }
             // Capture the acquired lease even if the caller is cancelled as the draining
             // coroutine returns; withContext otherwise discards its result on cancellation.
             withContext(NonCancellable) {
                 token = simpleEngine.reserveExpert(
-                    stillDesired = { operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch },
+                    stillDesired = ::suspended,
                 ) { _, reason ->
-                    serviceFailure = reason
-                    scope.launch { signalLost(reason) }
+                    loss.mark()
+                    scope.launch { signalLost(loss, reason) }
                 }
             }
-            check(operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch) {
+            check(suspended()) {
                 "Expert start was cancelled before foreground service activation"
             }
             ContextCompat.startForegroundService(
@@ -233,21 +267,21 @@ class ExpertAndroidEngine @Inject constructor(
             val root = File(context.filesDir, "libbox")
             val working = File(root, "working").apply { mkdirs() }
             val temporary = File(root, "temp").apply { mkdirs() }
-            withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 LibboxNative.bootstrap(context, root.absolutePath, working.absolutePath, temporary.absolutePath)
-                check(operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch) {
+                check(suspended()) {
                     "Expert start was cancelled before native preparation"
                 }
                 val session = bridge.create(assembled.ingressJson, platform).also { native = it }
-                check(operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch) {
+                check(suspended()) {
                     "Expert start was cancelled before TUN activation"
                 }
                 val actual = session.start(program.revision, assembled.policyJson, assembled.exitManifestJson)
-                check(operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch) {
+                check(suspended()) {
                     "Expert start finished after stop was requested"
                 }
                 check(actual.revision == program.revision) { "Native Expert start acknowledged a different revision" }
-                check(serviceFailure == null) { "Expert VPN service was stopped during start" }
+                check(!loss.failed) { "Expert VPN service was stopped during start" }
                 val owned = ExpertVpnSession.identity ?: error("Android did not establish an owned Expert TUN")
                 serviceTun = owned
                 nativeAck = actual
@@ -255,13 +289,28 @@ class ExpertAndroidEngine @Inject constructor(
                 assembled.notes.forEach { LerNetLog.i(TAG, "Схема применена: $it") }
                 exitTags = assembled.exitTags
                 tagBindings.putAll(exitTags.entries.associate { it.value to it.key })
-                appliedSnapshot = NativeAppliedSnapshot(session, actual, tun!!, owned, assembled.exitTags)
+                appliedSnapshot = NativeAppliedSnapshot(
+                    session,
+                    actual,
+                    tun!!,
+                    owned,
+                    assembled.exitTags,
+                    ExpertFolderIndex(assembled),
+                    assembled.probeUrl
+                )
                 promoteRestartEligibility(fingerprint, actual.revision, source.selectedTemplateId)
-                startPolling()
+                requireOwnedTun()
+                startPolling(loss)
                 ExpertTunnelAck(tun!!, actual.revision)
             }
+            check(suspended() && !stopping && !loss.failed) { "Expert start was superseded before publication" }
+            if (DefaultNetworkMonitor.underlyingNetwork() == null || underlayResetPending.get()) {
+                loss.handover.pause()
+            }
+            loss.handover.ready()
+            result
         } catch (failure: Throwable) {
-            var cleanupConfirmed = false
+            loss.handover.interrupt()
             try {
                 if (token != null || native != null) withContext(NonCancellable) { cleanup() }
                 cleanupConfirmed = true
@@ -275,14 +324,14 @@ class ExpertAndroidEngine @Inject constructor(
             if (mayRollback &&
                 previous != null &&
                 cleanupConfirmed &&
-                operationEpoch.get() == epoch &&
-                modeIntentEpoch.get() == modeEpoch
+                current() &&
+                simpleController.intentEpoch == granted.source.epoch + 1
             ) {
                 rollbackAttempted = true
                 try {
                     restored = withContext(NonCancellable) {
                         simpleController.restoreAfterModeSwitch(previous, {
-                            operationEpoch.get() == epoch && modeIntentEpoch.get() == modeEpoch && !ExpertVpnSession.isOwned
+                            current() && !ExpertVpnSession.isOwned
                         })
                     }
                 } catch (restoreFailure: Exception) {
@@ -301,6 +350,9 @@ class ExpertAndroidEngine @Inject constructor(
                 else -> R.string.expert_platform_start_failed
             }
             throw IllegalStateException(context.getString(message), failure)
+        } finally {
+            // Keep requests paused until rollback has a path, even if the native cleanup returned earlier.
+            if (cleanupConfirmed) loss.handover.finish()
         }
     }
 
@@ -312,11 +364,12 @@ class ExpertAndroidEngine @Inject constructor(
         require(AndroidProtectedRuleGate.supports(program, Build.VERSION.SDK_INT)) {
             context.getString(R.string.expert_platform_package_protection_unavailable)
         }
-        val defaults = settings.settings.first().engineDefaults
+        val preferences = settings.settings.first()
+        val defaults = preferences.engineDefaults
         val assembled = withContext(Dispatchers.Default) {
             PolicyConfigAssembler.assemble(
                 source, program, EnginePlatform.ANDROID, defaults = defaults, ruleSetDirectory = simpleController.ruleSetDirectoryPath,
-                probeUrl = ConfigAssembler.ANDROID_PROBE_URL,
+                probeUrl = preferences.healthUrl,
             )
         }
         require(assembled.isValid) { assembled.errors.joinToString("; ") }
@@ -344,23 +397,35 @@ class ExpertAndroidEngine @Inject constructor(
             ) {
                 observed
             } else {
+                serviceLoss.handover.interrupt()
                 throw ExpertStateUncertainException(context.getString(R.string.expert_platform_apply_uncertain), failure)
             }
         }
         requireOwnedTun()
         if (actual.instanceId != previous.instanceId || actual.interfaceId != previous.interfaceId) {
-            scope.launch { signalLost("native_interface_changed") }
+            val loss = serviceLoss
+            loss.mark()
+            scope.launch { signalLost(loss, "native_interface_changed") }
             throw ExpertStateUncertainException(context.getString(R.string.expert_platform_apply_uncertain))
         }
         if (actual.revision != program.revision) {
+            serviceLoss.handover.interrupt()
             throw ExpertStateUncertainException(context.getString(R.string.expert_platform_apply_uncertain))
         }
         nativeAck = actual
         assembled.notes.forEach { LerNetLog.i(TAG, "Схема применена: $it") }
         exitTags = assembled.exitTags
         tagBindings.putAll(exitTags.entries.associate { it.value to it.key })
-        exitGenerations.clear()
-        appliedSnapshot = NativeAppliedSnapshot(session, actual, expected, serviceTun!!, assembled.exitTags)
+        appliedSnapshot = NativeAppliedSnapshot(
+            session,
+            actual,
+            expected,
+            serviceTun!!,
+            assembled.exitTags,
+            ExpertFolderIndex(assembled),
+            assembled.probeUrl
+        )
+        serviceLoss.handover.revised()
         promoteRestartEligibility(fingerprint, actual.revision, source.selectedTemplateId)
         ExpertTunnelAck(expected, actual.revision)
     }
@@ -368,14 +433,15 @@ class ExpertAndroidEngine @Inject constructor(
     private suspend fun restartFingerprint(
         source: PolicyWorkspace,
         defaults: EngineDefaults,
-        assembled: app.lernet.engine.policy.PolicyAssembledConfig,
+        assembled: PolicyAssembledConfig,
     ): String = withContext(Dispatchers.IO) {
+        GeoRuleSetStore.install(context)
         ExpertRestartFingerprint.calculate(
             source,
             defaults,
             listOf(
                 BuildConfig.VERSION_NAME, LibboxNative.PINNED_VERSION, Build.VERSION.SDK_INT.toString(),
-                ConfigAssembler.ANDROID_PROBE_URL, assembled.ingressJson, assembled.policyJson, assembled.exitManifestJson,
+                assembled.probeUrl, assembled.ingressJson, assembled.policyJson, assembled.exitManifestJson,
             ),
             ExpertRestartFingerprint.ruleSetDigests(simpleController.ruleSetDirectoryPath),
         )
@@ -403,9 +469,10 @@ class ExpertAndroidEngine @Inject constructor(
     }
 
     override suspend fun stop(expected: TunIdentity?) {
-        if (expected != null && tun != null && tun != expected) return
+        if (expected != null && tun != expected) return
         operationEpoch.incrementAndGet()
         stopping = true
+        serviceLoss.handover.interrupt()
         appliedSnapshot = null
         // Native close cancels its session context. Do not wait for a long preparation/probe
         // under the Kotlin operation mutex before issuing that cancellation.
@@ -416,53 +483,62 @@ class ExpertAndroidEngine @Inject constructor(
             failure = closeFailure
         }
         try {
-            mutex.withLock { withContext(NonCancellable) { cleanup() } }
+            mutex.withLock {
+                withContext(NonCancellable) {
+                    cleanup()
+                    serviceLoss.handover.finish()
+                }
+            }
         } catch (cleanupFailure: Throwable) {
             if (failure == null) failure = cleanupFailure else failure.addSuppressed(cleanupFailure)
         }
         failure?.let { throw IllegalStateException(context.getString(R.string.expert_platform_close_uncertain), it) }
     }
 
-    override suspend fun wakeExit(key: ExpertExitKey, generation: Long, lifecycle: ExitLifecyclePolicy) = mutex.withLock {
+    private fun commands(): NativeExitCommands {
         requireOwnedTun()
-        if (generation < (exitGenerations[key] ?: Long.MIN_VALUE)) return@withLock
-        exitGenerations[key] = generation
-        val tag = exitTags[key] ?: error("Expert exit is absent from the applied native manifest")
-        val ack = nativeAck ?: error("Expert native session has no acknowledgement")
-        withContext(Dispatchers.IO) { (native ?: error("Expert session is not running")).wakeExit(ack, tag) }
+        return checkNotNull(appliedSnapshot).commands
     }
 
-    override suspend fun sleepExit(key: ExpertExitKey, generation: Long) = mutex.withLock {
-        requireOwnedTun()
-        if (generation < (exitGenerations[key] ?: Long.MIN_VALUE)) return@withLock
-        exitGenerations[key] = generation
-        val tag = exitTags[key] ?: return@withLock
-        val ack = nativeAck ?: error("Expert native session has no acknowledgement")
-        withContext(Dispatchers.IO) { (native ?: error("Expert session is not running")).sleepExit(ack, tag) }
+    override suspend fun wakeExit(key: ExpertExitKey, command: ExpertExitCommand, lifecycle: ExitLifecyclePolicy) = mutex.withLock {
+        val active = commands()
+        withContext(Dispatchers.IO) { active.wake(key, command) }
     }
 
-    override suspend fun recoverExit(key: ExpertExitKey, generation: Long, lifecycle: ExitLifecyclePolicy) = mutex.withLock {
+    override suspend fun clearClosed(expected: TunIdentity, revision: Long, ids: Set<String>) = mutex.withLock {
         requireOwnedTun()
-        if (generation < (exitGenerations[key] ?: Long.MIN_VALUE)) return@withLock
-        exitGenerations[key] = generation
-        val tag = exitTags[key] ?: error("Expert exit is absent from the applied native manifest")
         val ack = nativeAck ?: error("Expert native session has no acknowledgement")
-        withContext(Dispatchers.IO) { (native ?: error("Expert session is not running")).recoverExit(ack, tag) }
+        check(tun == expected && ack.revision == revision)
+        val rows = SharedNativeStatusEvidence.nativeFlowIds(ids)
+        withContext(Dispatchers.IO) { (native ?: error("Expert session is not running")).clearHistory(ack, rows) }
+    }
+
+    override suspend fun sleepExit(key: ExpertExitKey, command: ExpertExitCommand) = mutex.withLock {
+        val active = commands()
+        withContext(Dispatchers.IO) { active.sleep(key, command) }
+    }
+
+    override suspend fun recoverExit(key: ExpertExitKey, command: ExpertExitCommand, lifecycle: ExitLifecyclePolicy) = mutex.withLock {
+        val active = commands()
+        withContext(Dispatchers.IO) { active.recover(key, command) }
         // Native rebuilds only this protocol gate. A subsequent native HTTPS result confirms
         // recovery; neither a Ready flag nor a server TCP ping proves tunnel health.
     }
 
-    override suspend fun probeExit(key: ExpertExitKey, timeoutMs: Long): ExpertProbeResult {
+    override suspend fun probeExit(key: ExpertExitKey, timeoutMs: Long, expected: ExpertTunnelAck): ExpertProbeResult {
         require(timeoutMs > 0) { "Expert probe requires a positive timeout" }
         val snapshot = appliedSnapshot ?: error(context.getString(R.string.expert_platform_native_stopped))
-        check(!stopping && serviceFailure == null && snapshot.serviceIdentity == ExpertVpnSession.identity) {
+        if (snapshot.identity != expected.identity || snapshot.ack.revision != expected.revision) {
+            return ExpertProbeResult(null, context.getString(R.string.expert_platform_probe_stale))
+        }
+        check(!stopping && !serviceLoss.failed && snapshot.serviceIdentity == ExpertVpnSession.identity) {
             context.getString(R.string.expert_platform_tunnel_lost)
         }
         val tag = snapshot.tags[key] ?: return ExpertProbeResult(null, context.getString(R.string.expert_platform_exit_missing))
         val raw = withContext(Dispatchers.IO) {
-            snapshot.session.probeExit(snapshot.ack, tag, ConfigAssembler.ANDROID_PROBE_URL, timeoutMs.coerceAtMost(PROBE_TIMEOUT_MS))
+            snapshot.session.probeExit(snapshot.ack, tag, snapshot.probeUrl, timeoutMs.coerceAtMost(PROBE_TIMEOUT_MS))
         }
-        if (appliedSnapshot !== snapshot || stopping || serviceFailure != null || snapshot.serviceIdentity != ExpertVpnSession.identity) {
+        if (appliedSnapshot !== snapshot || stopping || serviceLoss.failed || snapshot.serviceIdentity != ExpertVpnSession.identity) {
             return ExpertProbeResult(null, context.getString(R.string.expert_platform_probe_stale))
         }
         val body = ExpertNativeJson.objectValue(raw, 8_192, "Native Expert probe response")
@@ -473,7 +549,8 @@ class ExpertAndroidEngine @Inject constructor(
     }
 
     private fun requireOwnedTun() {
-        check(serviceFailure == null && serviceTun != null && serviceTun == ExpertVpnSession.identity) {
+        check(!serviceLoss.failed && serviceTun != null && serviceTun == ExpertVpnSession.identity) {
+            serviceLoss.handover.interrupt()
             context.getString(R.string.expert_platform_tunnel_lost)
         }
     }
@@ -513,7 +590,7 @@ class ExpertAndroidEngine @Inject constructor(
                     }
                 }
             } catch (serviceCloseFailure: Throwable) {
-                if (failure == null) failure = serviceCloseFailure else failure?.addSuppressed(serviceCloseFailure)
+                if (failure == null) failure = serviceCloseFailure else failure.addSuppressed(serviceCloseFailure)
             }
             failure?.let { throw IllegalStateException(context.getString(R.string.expert_platform_close_uncertain), it) }
             native = null
@@ -521,54 +598,61 @@ class ExpertAndroidEngine @Inject constructor(
             nativeAck = null
             tun = null
             serviceTun = null
-            trackedFlows.clear()
             exitTags = emptyMap()
             tagBindings.clear()
             observedNetworkEpoch = null
-            exitGenerations.clear()
         }
     }
 
-    private fun startPolling() {
+    private fun startPolling(loss: ExpertServiceLoss) {
         polling?.cancel()
         polling = scope.launch(Dispatchers.IO) {
-            while (true) {
+            while (loss === serviceLoss && !loss.reported && !stopping) {
                 delay(1_000L)
+                val route = loss.handover.observe()
                 try {
                     mutex.withLock {
+                        if (loss !== serviceLoss || stopping) return@launch
                         val session = native ?: return@launch
                         requireOwnedTun()
-                        // Keep the pending reset while offline; there is no physical path to rebuild yet.
-                        // Native status is still read, so a stopped or unconfirmed core stays visible.
-                        if (DefaultNetworkMonitor.underlyingNetwork() != null && underlayResetPending.getAndSet(false)) {
-                            try {
-                                session.networkChanged()
-                            } catch (failure: Exception) {
-                                underlayResetPending.set(true)
-                                throw failure
-                            }
-                        }
-                        receiveStatus(session.status())
+                        if (route == null) return@withLock
+                        refreshNetwork(session)
+                        receiveStatus(session.status(), loss, route)
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (failure: Exception) {
-                    if (failure is CancellationException) throw failure
+                    if (loss !== serviceLoss || stopping) return@launch
                     val identity = tun
                     val ack = nativeAck
-                    if (stopping || identity == null || ack == null || serviceFailure != null) {
-                        signalLost(SecretRedactor.redact(failure.message.orEmpty()))
+                    if (identity == null || ack == null || loss.failed || serviceTun != ExpertVpnSession.identity) {
+                        signalLost(loss, failure.message.orEmpty())
                         return@launch
                     }
-                    // An unconfirmed status is red, but does not discard the owned VPN lease.
-                    // The next valid response clears this transient reason.
-                    mutableEvents.emit(ExpertBackendEvent.NetworkStatus(
-                        identity, ack.revision, nativeReason("expert_status_unavailable"),
-                    ))
+                    route?.resolve(false)
+                    // A missing or malformed response does not prove a stop. The next valid poll clears the warning.
+                    mutableEvents.emit(
+                        ExpertBackendEvent.NetworkStatus(
+                            identity, ack.revision, nativeReason("expert_status_unavailable"),
+                        )
+                    )
                 }
             }
         }
     }
 
-    private suspend fun receiveStatus(raw: String) {
+    private fun refreshNetwork(session: ExpertNativeSession) {
+        // Keep the pending reset while offline. Read status even without a path to rebuild.
+        if (DefaultNetworkMonitor.underlyingNetwork() == null || !underlayResetPending.getAndSet(false)) return
+        try {
+            session.networkChanged()
+        } catch (failure: Exception) {
+            underlayResetPending.set(true)
+            throw failure
+        }
+    }
+
+    private suspend fun receiveStatus(raw: String, loss: ExpertServiceLoss, route: AppTraffic.Handover.Check) {
         val body = ExpertNativeJson.objectValue(raw, 2_000_000, "Native Expert status")
         val previous = nativeAck ?: return
         val actual = ExpertNativeAck.decode(
@@ -581,41 +665,44 @@ class ExpertAndroidEngine @Inject constructor(
         check(actual.instanceId == previous.instanceId && actual.interfaceId == previous.interfaceId) {
             "Native Expert status reports a changed TUN"
         }
+        val owner = tun ?: return
+        val report = ExpertServiceReport.read(body, observedNetworkEpoch)
+        if (report.state == ExpertServiceReport.State.OUTDATED) return
+        check(actual.revision == previous.revision) {
+            "Native Expert reports an unacknowledged policy revision"
+        }
         val underlayMissing = DefaultNetworkMonitor.underlyingNetwork() == null
         statusDiagnostics.update(body, !underlayMissing, SystemClock.elapsedRealtime())?.let {
             LerNetLog.i("LerNet.Expert", it)
         }
-        check(ExpertNativeJson.boolean(body, "running") == true) {
-            ExpertNativeJson.string(body, "stop_reason")?.let(::nativeReason)
+        if (report.state == ExpertServiceReport.State.STOPPED) {
+            val reason = ExpertNativeJson.string(body, "stop_reason")?.let(::nativeReason)
                 ?: context.getString(R.string.expert_platform_native_stopped)
+            signalLost(loss, reason)
+            return
         }
-        check(actual.revision == previous.revision) {
-            "Native Expert reports an unacknowledged policy revision"
-        }
+        check(report.state == ExpertServiceReport.State.RUNNING) { "Native Expert status is unconfirmed" }
+        requireOwnedTun()
+        val networkCode = if (underlayMissing) "expert_underlay_unavailable" else report.networkFailure
+        if (!route.resolve(networkCode == null && !underlayResetPending.get(), report.networkChanged)) return
         tun?.let {
             mutableEvents.emit(
                 ExpertBackendEvent.RetiredCleanupSnapshot(
-                    app.lernet.engine.policy.ExpertNativeStatusEvidence.retiredCleanupFailures(body), it, actual.revision,
+                    SharedNativeStatusEvidence.retiredCleanupFailures(body), it, actual.revision,
                 )
             )
         }
         tun?.let {
-            mutableEvents.emit(ExpertBackendEvent.NetworkStatus(
-                it, actual.revision,
-                if (underlayMissing) {
-                    nativeReason("expert_underlay_unavailable")
-                } else null,
-                recovering = underlayMissing,
-            ))
+            mutableEvents.emit(
+                ExpertBackendEvent.NetworkStatus(
+                    it, actual.revision, networkCode?.let(::nativeReason),
+                    recovering = networkCode == "expert_underlay_unavailable",
+                )
+            )
         }
-        val networkEpoch = ExpertNativeJson.long(body, "network_epoch")?.takeIf { it >= 0 }
-        if (networkEpoch != null) {
-            val before = observedNetworkEpoch
-            if (before != null && networkEpoch < before) return
-            if (before == null || networkEpoch > before) observedNetworkEpoch = networkEpoch
-            if (before != null && networkEpoch > before) {
-                tun?.let { mutableEvents.emit(ExpertBackendEvent.NetworkChanged(it, actual.revision, networkEpoch)) }
-            }
+        observedNetworkEpoch = report.networkEpoch
+        if (report.networkChanged) {
+            mutableEvents.emit(ExpertBackendEvent.NetworkChanged(owner, actual.revision, requireNotNull(report.networkEpoch)))
         }
         val exits = body["exits"] as? JsonArray ?: JsonArray(emptyList())
         require(exits.size <= 10_000) { "Native Expert returned too many physical exits" }
@@ -626,7 +713,11 @@ class ExpertAndroidEngine @Inject constructor(
         val presentTags = buildSet {
             addAll(exitTags.values)
             exits.mapNotNullTo(this) { (it as? JsonObject)?.let { row -> ExpertNativeJson.string(row, "tag") } }
-            flows.mapNotNullTo(this) { (it as? JsonObject)?.let { row -> ExpertNativeJson.string(row, "outbound") } }
+            flows.mapNotNullTo(this) {
+                (it as? JsonObject)?.let { row ->
+                    ExpertNativeJson.string(row, "selected_outbound") ?: ExpertNativeJson.string(row, "outbound")
+                }
+            }
         }
         tagBindings.keys.retainAll(presentTags)
         val byTag = tagBindings.toMap()
@@ -637,105 +728,35 @@ class ExpertAndroidEngine @Inject constructor(
             val phase = ExpertNativeStatusEvidence.exitPhase(
                 ExpertNativeJson.string(exit, "phase"), ExpertNativeJson.string(exit, "health"),
             )
+            val active = ExpertNativeJson.int(exit, "active_flows")?.coerceAtLeast(0) ?: 0
             exitStates += ExpertExitState(
                 key = key,
                 phase = phase,
                 latencyMs = ExpertNativeJson.long(exit, "latency_ms")?.takeIf { it > 0 },
                 reason = ExpertNativeJson.string(exit, "reason")?.let(::nativeReason),
-                activeFlows = ExpertNativeJson.int(exit, "active_flows")?.coerceAtLeast(0) ?: 0,
+                activeFlows = active,
+                drainingFlows = SharedNativeStatusEvidence.drainingFlows(exit, active),
                 pendingFlows = ExpertNativeJson.int(exit, "pending_flows")?.coerceAtLeast(0) ?: 0,
                 lastCheckMs = ExpertNativeJson.long(exit, "last_check_ms")?.takeIf { it > 0 },
             )
         }
-        mutableEvents.emit(ExpertBackendEvent.ExitsSnapshot(exitStates, identity = tun, revision = actual.revision))
-        val folders = body["folders"] as? JsonArray ?: JsonArray(emptyList())
-        require(folders.size <= 10_000) { "Native Expert returned too many folder gates" }
-        val selectedFolders = buildMap {
-            for (entry in folders) {
-                val folder = entry as? JsonObject ?: continue
-                val tag = ExpertNativeJson.string(folder, "tag") ?: continue
-                val selected = ExpertNativeJson.string(folder, "selected_tag")?.let(byTag::get) ?: continue
-                put(tag, selected)
-            }
-        }
-        mutableEvents.emit(ExpertBackendEvent.FolderSelectionsSnapshot(selectedFolders, identity = tun, revision = actual.revision))
-        val visibleIds = flows.mapNotNull { (it as? JsonObject)?.let(SharedNativeStatusEvidence::flowId) }.toSet()
-        val observedAtMs = System.currentTimeMillis()
-        app.lernet.engine.policy.directNetworkFacts(body, observedAtMs)?.let { facts ->
-            tun?.let { mutableEvents.emit(ExpertBackendEvent.DirectNetworkSnapshot(facts, it, actual.revision)) }
-        }
+        val selected = appliedSnapshot?.takeIf { it.ack == actual }?.folders?.selected(body).orEmpty()
         mutableEvents.emit(
-            ExpertBackendEvent.ObservationHistory(
-                droppedCount = ExpertNativeJson.long(body, "flow_dropped_count") ?: 0,
-                limit = ExpertNativeJson.int(body, "flow_history_limit") ?: 500,
-                identity = tun,
-                visibleFlowIds = visibleIds,
-            ),
-        )
-        trackedFlows.keys.retainAll(visibleIds)
-        for (entry in flows) {
-            val flow = entry as? JsonObject ?: continue
-            val id = SharedNativeStatusEvidence.flowId(flow) ?: continue
-            val destination = ExpertNativeJson.string(flow, "destination") ?: continue
-            val key = ExpertNativeJson.string(flow, "outbound")?.let(byTag::get)
-            val closedValue = ExpertNativeJson.boolean(flow, "closed")
-            val closed = closedValue == true
-            val state = ExpertNativeJson.string(flow, "state")
-            val rule = ExpertNativeJson.string(flow, "rule")
-            val reason = ExpertNativeJson.string(flow, "reason")?.let(::nativeReason)
-            val packages = ExpertNativeJson.strings(flow["packages"], 128).filter(String::isNotBlank).distinct()
-            val application = ExpertNativeJson.string(flow, "process")?.takeIf(String::isNotBlank)
-                ?: packages.takeIf { it.isNotEmpty() }?.joinToString(" / ")
-            if (key != null && closedValue == false && !trackedFlows.containsKey(id)) {
-                trackedFlows[id] = key
-                mutableEvents.emit(ExpertBackendEvent.UserTraffic(key, id, identity = tun))
-            }
-            if (closed) trackedFlows.remove(id)?.let { mutableEvents.emit(ExpertBackendEvent.FlowClosed(it, id, identity = tun)) }
-            mutableEvents.emit(
-                ExpertBackendEvent.Observation(
-                    ExpertConnectionObservation(
-                        id = id,
-                        application = application,
-                        destination = destination,
-                        protocol = ExpertNativeJson.string(flow, "network") ?: "",
-                        nodeIds = ExpertNativeJson.strings(flow["node_ids"], 256),
-                        exit = key,
-                        decision = listOfNotNull(rule, state, reason).filter { it.isNotBlank() }.joinToString(" · "),
-                        uploadedBytes = ExpertNativeJson.long(flow, "upload_bytes")?.coerceAtLeast(0) ?: 0,
-                        downloadedBytes = ExpertNativeJson.long(flow, "download_bytes")?.coerceAtLeast(0) ?: 0,
-                        active = closedValue?.not(),
-                        startedAtMs = ExpertNativeJson.long(flow, "started_ms")?.takeIf { it > 0 },
-                        policyRevision = ExpertNativeJson.long(flow, "revision")?.takeIf { it >= 0 },
-                        sourceIp = ExpertNativeJson.string(flow, "source_ip"),
-                        sourcePort = ExpertNativeJson.int(flow, "source_port")?.takeIf { it in 1..65535 },
-                        destinationIp = ExpertNativeJson.string(flow, "destination_ip"),
-                        destinationPort = ExpertNativeJson.int(flow, "destination_port")?.takeIf { it in 1..65535 },
-                        domain = ExpertNativeJson.string(flow, "domain"),
-                        processName = ExpertNativeJson.string(flow, "process_name"),
-                        network = ExpertNativeJson.string(flow, "network"),
-                        sniffedProtocol = ExpertNativeJson.string(flow, "protocol"),
-                        inspection = FlowInspection.fromNative(flow),
-                        geoCountry = ExpertNativeJson.string(flow, "geo_country"),
-                        physicalNetwork = app.lernet.routing.ConnectionNetworkFacts.fromNative(flow["physical_network"]),
-                        observedAtMs = observedAtMs,
-                        lastUpdateAtMs = ExpertNativeJson.long(flow, "updated_ms")?.takeIf { it > 0 },
-                        closedAtMs = ExpertNativeJson.long(flow, "closed_ms")?.takeIf { it > 0 },
-                        state = state,
-                        errorReason = ExpertNativeJson.string(flow, "error_reason"),
-                        errorStage = ExpertNativeJson.string(flow, "error_stage"),
-                        closeReason = ExpertNativeJson.string(flow, "close_reason"),
-                        packageNames = packages,
-                    ),
-                    identity = tun,
-                ),
+            ExpertBackendEvent.ExitsSnapshot(
+                exitStates, identity = tun, revision = actual.revision,
+                selections = selected
             )
+        )
+        val observedAtMs = System.currentTimeMillis()
+        directNetworkFacts(body, observedAtMs)?.let { facts ->
+            mutableEvents.emit(ExpertBackendEvent.DirectNetworkSnapshot(facts, owner, actual.revision))
         }
+        mutableEvents.emit(ExpertFlowSnapshot.read(body, byTag, owner, actual.revision, observedAtMs))
     }
 
-    private suspend fun signalLost(reason: String) {
-        if (stopping) return
-        val identity = tun ?: return
-        if (!lossReported.compareAndSet(false, true)) return
+    private suspend fun signalLost(loss: ExpertServiceLoss, reason: String) {
+        loss.mark()
+        val identity = loss.claim(tun, serviceLoss, stopping) ?: return
         val safe = SecretRedactor.redact(reason)
         LerNetLog.w(TAG, "Expert native session lost: $safe")
         mutableEvents.emit(ExpertBackendEvent.TunnelLost(identity, context.getString(R.string.expert_platform_tunnel_lost)))
@@ -764,7 +785,11 @@ class ExpertAndroidEngine @Inject constructor(
         val identity: TunIdentity,
         val serviceIdentity: TunIdentity,
         val tags: Map<ExpertExitKey, String>,
-    )
+        val folders: ExpertFolderIndex,
+        val probeUrl: String,
+    ) {
+        val commands = NativeExitCommands(session, ack, identity, tags)
+    }
 
     companion object {
         private const val TAG = "LerNet.Expert"

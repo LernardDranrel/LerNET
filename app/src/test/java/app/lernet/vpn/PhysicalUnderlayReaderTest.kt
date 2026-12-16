@@ -7,14 +7,16 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.NetworkInfo
 import android.net.TelephonyNetworkSpecifier
 import android.net.wifi.WifiInfo
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.telephony.SubscriptionManager
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,7 +25,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
-import org.robolectric.shadows.ShadowNetworkInfo
 import org.robolectric.shadows.ShadowSubscriptionManager
 
 @RunWith(RobolectricTestRunner::class)
@@ -33,7 +34,7 @@ class PhysicalUnderlayReaderTest {
     private fun capabilities(transport: Int) = ShadowNetworkCapabilities.newInstance().also { shadowOf(it).addTransportType(transport) }
 
     @Test fun wifiIdentityIsBoundToCurrentCallbackAndPermissionAndTunnelIsNeverTheUnderlay() {
-        val reader = AndroidConnectionNetworks(app, Handler(Looper.getMainLooper())) {}
+        val reader = AndroidConnectionNetworks(app, Handler(Looper.getMainLooper()), { false }) {}
         val network = ShadowNetwork.newInstance(21)
         val caps = capabilities(NetworkCapabilities.TRANSPORT_WIFI)
         val office = WifiInfo.Builder().setSsid("CompanyOffice".toByteArray()).build()
@@ -61,7 +62,7 @@ class PhysicalUnderlayReaderTest {
     }
 
     @Test fun ethernetUsesThePhysicalInterfaceNameAndCellularWithoutPermissionHasNoSimFacts() {
-        val reader = AndroidConnectionNetworks(app, Handler(Looper.getMainLooper())) {}
+        val reader = AndroidConnectionNetworks(app, Handler(Looper.getMainLooper()), { false }) {}
         val network = ShadowNetwork.newInstance(8)
         val ethernet = reader.read(network, capabilities(NetworkCapabilities.TRANSPORT_ETHERNET), "eth1", false)
         assertEquals("eth1", ethernet.current.adapter)
@@ -84,17 +85,24 @@ class PhysicalUnderlayReaderTest {
             .setId(id).setSimSlotIndex(slot).setDisplayName(name).setIsEmbedded(embedded).buildSubscriptionInfo()
         subscriptions.setActiveSubscriptionInfos(sim(3, 0, "Личная", false), sim(10, 1, "Рабочая", true))
 
-        val manager = shadowOf(app.getSystemService(ConnectivityManager::class.java))
-        manager.clearAllNetworks()
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val manager = shadowOf(connectivity)
+        val handler = Handler(Looper.getMainLooper())
+        val original = manager.networkCallbacks.toSet()
+        var changes = 0
+        val physical = PhysicalLinks { changes++ }
+        physical.start(connectivity, handler)
+        physical.start(connectivity, handler)
+        val callback = (manager.networkCallbacks - original).single()
         val caps = capabilities(NetworkCapabilities.TRANSPORT_CELLULAR)
         shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
         fun attach(handle: Int) = ShadowNetwork.newInstance(handle).also {
-            manager.addNetwork(it, ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED, ConnectivityManager.TYPE_MOBILE, 0, true, true))
-            manager.setNetworkCapabilities(it, caps)
+            callback.onAvailable(it)
+            callback.onCapabilitiesChanged(it, caps)
         }
         val selected = attach(10)
-        val reader = AndroidConnectionNetworks(app, Handler(Looper.getMainLooper())) {}
+        val reader = AndroidConnectionNetworks(app, handler, physical::isOnlyCellular) {}
         fun read() = reader.read(selected, caps, "rmnet2", true)
         ShadowSubscriptionManager.setActiveDataSubscriptionId(10)
         val work = read()
@@ -109,10 +117,19 @@ class PhysicalUnderlayReaderTest {
         subscriptions.setActiveSubscriptionInfos(sim(3, 0, "Личная", false), sim(10, 1, "Рабочая", true))
         ShadowSubscriptionManager.setActiveDataSubscriptionId(3)
         assertEquals(1, read().current.simSlot)
-        attach(11)
+        val other = attach(11)
+        assertEquals(2, changes)
         assertEquals("", read().current.subscription)
         shadowOf(caps).setNetworkSpecifier(TelephonyNetworkSpecifier.Builder().setSubscriptionId(10).build())
         assertEquals(work.current.subscription, read().current.subscription)
+        callback.onLost(other)
+        assertEquals(3, changes)
+        assertTrue(physical.isOnlyCellular(selected))
+        callback.onCapabilitiesChanged(other, caps)
+        assertTrue(physical.isOnlyCellular(selected))
+        callback.onLost(selected)
+        assertFalse(physical.isOnlyCellular(selected))
+        connectivity.unregisterNetworkCallback(callback)
         val mixed = capabilities(NetworkCapabilities.TRANSPORT_CELLULAR)
         shadowOf(mixed).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
         assertEquals("", reader.read(selected, mixed, "rmnet2", true).current.transport)

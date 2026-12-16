@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -15,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import app.lernet.review.recordFrame
 import app.lernet.ui.controls.CassetteMechanismButton
 import app.lernet.ui.controls.CassetteMesh
 import app.lernet.ui.controls.InstrumentAuxKey
@@ -25,7 +27,10 @@ import app.lernet.ui.controls.mappedLegs
 import app.lernet.ui.routes.RouteMapHop
 import java.io.File
 import org.jetbrains.skia.EncodedImageFormat
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -51,7 +56,7 @@ class SvetovodRenderTest {
         val camera = RouteMapCamera.fit(hops).zoomBy(1.7f)
         val p = camera.project(small).pixel(point)
         assertTrue(p.x.isFinite() && p.y.isFinite())
-        val moved = camera.pan(androidx.compose.ui.geometry.Offset(20f, 0f), camera.project(small).world)
+        val moved = camera.pan(Offset(20f, 0f), camera.project(small).world)
         assertTrue(moved.project(small).pixel(point).x >= p.x)
     }
 
@@ -89,11 +94,13 @@ class SvetovodRenderTest {
     fun dialogKeysShareTheTallestLabelAtLargeType() {
         val scene = ImageComposeScene(320, 570, Density(1f, 1.5f)) {
             MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
-                InstrumentDialog({}, title = { Text("Журнал") },
+                InstrumentDialog(
+                    {}, title = { Text("Журнал") },
                     dismissButton = { InstrumentAuxKey({}, Modifier.testTag("dialog_close")) { Text("Закрыть") } },
                     confirmButton = {
                         InstrumentAuxKey({}, Modifier.testTag("dialog_save")) { Text("Сохранить последний журнал") }
-                    })
+                    }
+                )
             }
         }
         try {
@@ -152,7 +159,9 @@ class SvetovodRenderTest {
             if (controls["cassette_mesh"]?.boundsInRoot?.isEmpty == false &&
                 controls[selected]?.config?.getOrNull(SemanticsProperties.Selected) == true &&
                 controls["cassette_explode_${!split}"]?.config?.getOrNull(SemanticsProperties.Selected) == false
-            ) return now
+            ) {
+                return now
+            }
         }
         error("Cassette mechanism did not reach $selected within 30 frames")
     }
@@ -175,6 +184,7 @@ class SvetovodRenderTest {
                 val file = File("build/reports/ui/svetovod/$name.png")
                 file.parentFile?.mkdirs()
                 file.writeBytes(data.bytes)
+                recordFrame(file.name, scene)
             }
         }
     }

@@ -7,10 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.engine.RunMode
+import app.lernet.review.recordFrame
 import app.lernet.settings.AppSettings
 import app.lernet.ui.theme.LerNetTheme
 import java.io.File
@@ -52,6 +53,7 @@ class SettingsProxyScreenshotTest {
             val view = rule.activity.window.decorView
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
+            recordFrame(file.name, view)
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
         }

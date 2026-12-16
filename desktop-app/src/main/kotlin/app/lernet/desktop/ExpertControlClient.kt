@@ -5,7 +5,8 @@ import app.lernet.engine.policy.expertNativeFailureExplanation
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
-import java.net.URL
+import java.net.Proxy
+import java.net.URI
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -51,7 +52,8 @@ internal class ExpertControlClient(
     fun request(operation: String, payload: JsonObject? = null, timeoutMs: Int = 45_000): JsonObject {
         require(operation in OPERATIONS) { "Неизвестная операция управления ядром" }
         require(timeoutMs in 1..60_000)
-        val connection = URL("$baseUrl/$operation").openConnection() as HttpURLConnection
+        // A custom system selector must never see local control operations or carry the per-launch bearer.
+        val connection = URI.create("$baseUrl/$operation").toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
         connection.instanceFollowRedirects = false
         connection.connectTimeout = connectTimeoutMs.coerceAtMost(timeoutMs)
         connection.readTimeout = timeoutMs
@@ -123,7 +125,7 @@ internal class ExpertControlClient(
     private companion object {
         const val MAX_REQUEST_BYTES = 20_000_000
         val OPERATIONS = setOf(
-            "capabilities", "start", "apply", "stop", "status", "probe", "wake", "recover", "sleep", "network_changed",
+            "capabilities", "start", "apply", "stop", "status", "probe", "wake", "recover", "sleep", "network_changed", "clear_history",
         )
     }
 }

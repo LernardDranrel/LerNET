@@ -4,8 +4,15 @@ import app.lernet.config.redact.DiagEvent
 import app.lernet.config.redact.DiagKind
 import app.lernet.config.redact.DiagnosticJournal
 import app.lernet.config.redact.DiagnosticLevels
+import app.lernet.config.redact.JournalArchive
+import app.lernet.config.redact.JournalRedactor
 import app.lernet.config.redact.SecretRedactor
 import app.lernet.engine.policy.PolicyControlCapabilities
+import app.lernet.engine.policy.QuickAttempt
+import app.lernet.engine.text.CoreFailureWords
+import app.lernet.engine.text.UserText
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -39,7 +46,9 @@ interface TunnelLifecycle {
 
 /** Exact launch inputs stay in memory; default identity-based toString never exposes the configuration. */
 internal class WindowsLaunchSnapshot(
-    val executable: Path, val config: String, val quick: app.lernet.engine.policy.QuickAttempt? = null,
+    val executable: Path,
+    val config: String,
+    val quick: QuickAttempt? = null,
 )
 
 /** The Windows executable owns TUN, routes and DNS; the desktop UI never handles packets. */
@@ -69,6 +78,34 @@ class WindowsBoxProcess internal constructor(
     private var runningLaunch: WindowsLaunchSnapshot? = null
 
     @Volatile var journalMaxMb: Int = 100
+        private set
+    private val missedRecords = MutableStateFlow(false)
+    val journalIncomplete: StateFlow<Boolean> = missedRecords
+
+    fun setJournalLimit(megabytes: Int) {
+        val next = megabytes.coerceIn(1, 500)
+        journalMaxMb = next
+        // Shrinking a journal can copy many megabytes. Keep that work off the UI thread.
+        thread(name = "lernet-journal-limit", isDaemon = true) {
+            keepJournal {
+                synchronized(journalLock) {
+                    if (journalMaxMb != next) return@synchronized
+                    val limit = next.toLong() * 1024 * 1024 / 2
+                    retainTail(directory.resolve("session.log"), limit)
+                    retainTail(directory.resolve("session.log.1"), limit)
+                }
+            }
+        }
+    }
+
+    private inline fun keepJournal(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Exception) {
+            // Do not try to log the failure through the same writer.
+            missedRecords.value = true
+        }
+    }
 
     /** Told when a core (re)start is up and when the tunnel gives up for good. */
     @Volatile var lifecycle: TunnelLifecycle? = null
@@ -137,12 +174,14 @@ class WindowsBoxProcess internal constructor(
                 }
                 val logReader = thread(name = "lernet-windows-log", isDaemon = true) {
                     running.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { line ->
+                        val redactor = JournalRedactor()
+                        lines.forEach { raw ->
+                            val line = redactor.record(raw)
                             if (line.contains("FATAL", ignoreCase = true)) lastFatal.set(line)
                             if (generation.get() == ticket) runCatching { lineListener?.invoke(line) }
-                            val safeLine = SecretRedactor.redact(line)
+                            val safeLine = DiagnosticLevels.safeText(line).take(8192)
                             mutable.update { if (it.attemptId == ticket) it.copy(logs = (it.logs + safeLine).takeLast(400)) else it }
-                            runCatching { appendJournal(safeLine) }
+                            keepJournal { appendJournal(line) }
                         }
                     }
                 }
@@ -150,8 +189,10 @@ class WindowsBoxProcess internal constructor(
                 synchronized(processLock) {
                     if (running.isAlive && desired && generation.get() == ticket && process === running) {
                         mutable.update {
-                            it.copy(status = TunnelStatus.RUNNING, message = "Ядро запущено",
-                                runningSinceEpochMs = System.currentTimeMillis())
+                            it.copy(
+                                status = TunnelStatus.RUNNING, message = "Ядро запущено",
+                                runningSinceEpochMs = System.currentTimeMillis()
+                            )
                         }
                         lifecycle?.let { listener -> runCatching { listener.coreRunning() } }
                     }
@@ -191,8 +232,10 @@ class WindowsBoxProcess internal constructor(
                         "run" to runId, "session" to ticket.toString(),
                     )
                     // Plain words as on the phone; the raw core line and exit code stay in the technical journal.
-                    val reason = lastFatal.get()?.let { " · " + app.lernet.engine.text.CoreFailureWords.title(it) }.orEmpty()
-                    logDiagnostic("core exited (code $code)" + lastFatal.get()?.let { ": " + SecretRedactor.redact(it).take(180) }.orEmpty())
+                    val reason = lastFatal.get()?.let { " · " + CoreFailureWords.title(it) }.orEmpty()
+                    logDiagnostic(
+                        "core exited (code $code)" + lastFatal.get()?.let { ": " + SecretRedactor.redact(it).take(180) }.orEmpty()
+                    )
                     desired = false
                     mutable.update {
                         it.copy(status = TunnelStatus.FAILED, message = "Ядро завершило работу$reason")
@@ -204,12 +247,14 @@ class WindowsBoxProcess internal constructor(
                     if (generation.get() == ticket) {
                         desired = false
                         logDiagnostic("Ошибка запуска ядра: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
-                        admit(DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "failed", "stage" to "core",
-                            "session" to ticket.toString(), "code" to error.javaClass.simpleName)
+                        admit(
+                            DiagEvent.START_RESULT, DiagKind.EDGE, "outcome" to "failed", "stage" to "core",
+                            "session" to ticket.toString(), "code" to error.javaClass.simpleName
+                        )
                         mutable.update {
                             it.copy(
                                 status = TunnelStatus.FAILED,
-                                message = app.lernet.engine.text.UserText.of(error, "VPN не запустился. Подробности — в журнале.")
+                                message = UserText.of(error, "VPN не запустился. Подробности — в журнале.")
                             )
                         }
                         reportLaunchFailure(launch)
@@ -307,65 +352,74 @@ class WindowsBoxProcess internal constructor(
     /** Keep failed preflight details alongside the regular core journal and in the diagnostics tab. */
     fun logDiagnostic(message: String, keepAddress: Boolean = false) {
         val safeMessage = SecretRedactor.redact(message).replace('\r', ' ').replace('\n', ' ').take(2048)
-        val line = "${OffsetDateTime.now()} [preflight] $safeMessage"
+        val visible = if (keepAddress) safeMessage else DiagnosticLevels.safeText(safeMessage)
+        val line = "${OffsetDateTime.now()} [preflight] $visible"
         mutable.update { it.copy(logs = (it.logs + line).takeLast(400)) }
-        runCatching { appendJournal(safeMessage, keepAddress) }
+        keepJournal { appendJournal(safeMessage, keepAddress) }
     }
 
     /**
      * «Сохранить журнал»: the previous and the current segment, oldest first, with secrets removed once more
      * (lines are already redacted on write). [header] goes on top: version and system, no personal data.
      */
-    fun journalText(header: String, maxBytes: Long = 20L * 1024 * 1024): String = synchronized(journalLock) {
-        val parts = listOf(directory.resolve("session.log.1"), directory.resolve("session.log"))
-            .filter(Files::exists)
-            .map { path ->
-                val size = Files.size(path)
-                Files.newInputStream(path).use { input ->
-                    if (size > maxBytes) input.skipNBytes(size - maxBytes)
-                    String(input.readAllBytes(), Charsets.UTF_8)
-                }
+    fun writeJournal(header: String, output: OutputStream, maxBytes: Long = Long.MAX_VALUE) {
+        val frozen = synchronized(journalLock) {
+            JournalArchive.open(listOf("session.log.1", "session.log").map { directory.resolve(it).toFile() })
+        }
+        frozen.use { snapshot ->
+            val partial = missedRecords.value
+            output.write((header.trimEnd() + "\n\n").toByteArray())
+            if (partial) output.write((JournalArchive.GAPS + "\n\n").toByteArray())
+            if (snapshot.writeTo(output, maxBytes) == 0L) {
+                val empty = if (partial) "Нет доступных записей." else "Журнал пуст. Сохранённых записей пока нет."
+                output.write((empty + "\n").toByteArray())
             }
-        val body = parts.joinToString("").takeLast(maxBytes.toInt())
-        header.trimEnd() + "\n\n" + SecretRedactor.redact(body.ifBlank { "Журнал пуст: подключений в этой установке ещё не было.\n" })
+        }
     }
+
+    internal fun journalText(header: String, maxBytes: Long = 20L * 1024 * 1024): String =
+        ByteArrayOutputStream().also { writeJournal(header, it, maxBytes) }.toString(Charsets.UTF_8)
 
     private fun admit(event: DiagEvent, kind: DiagKind, vararg fields: Pair<String, String?>) {
         // A locked or full journal must never prevent cleanup or a terminal state.
-        runCatching { appendJournal(DiagnosticJournal.wire(event, kind, *fields), keepAddress = false) }
+        keepJournal { appendJournal(DiagnosticJournal.wire(event, kind, *fields), keepAddress = false) }
     }
 
     private fun appendJournal(line: String, keepAddress: Boolean = false) {
         synchronized(journalLock) {
-        Files.createDirectories(directory)
-        val current = directory.resolve("session.log")
-        val previous = directory.resolve("session.log.1")
-        val limit = journalMaxMb.coerceIn(1, 500).toLong() * 1024 * 1024
-        val segmentLimit = limit / 2
-        val now = System.currentTimeMillis()
-        val stored = when {
-            line.startsWith("LERNET_DIAG ") || line.startsWith("LERNET_NETWORK ") ->
-                sessionJournal.incoming(line, now) ?: return@synchronized
-            else -> sessionJournal.text(DiagnosticLevels.current, line, keepAddress, now)
-        }
-        val bytes = (stored.take(8192) + "\n").toByteArray(Charsets.UTF_8)
-        retainTail(current, segmentLimit)
-        retainTail(previous, segmentLimit)
-        if (Files.exists(current) && Files.size(current) + bytes.size > segmentLimit) {
-            Files.move(current, previous, StandardCopyOption.REPLACE_EXISTING)
-        }
-        Files.write(current, bytes, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+            Files.createDirectories(directory)
+            val current = directory.resolve("session.log")
+            val previous = directory.resolve("session.log.1")
+            val limit = journalMaxMb.coerceIn(1, 500).toLong() * 1024 * 1024
+            val segmentLimit = limit / 2
+            val now = System.currentTimeMillis()
+            val stored = when {
+                line.startsWith("LERNET_DIAG ") || line.startsWith("LERNET_NETWORK ") ->
+                    sessionJournal.incoming(line, now) ?: return@synchronized
+                else -> sessionJournal.text(DiagnosticLevels.current, line, keepAddress, now)
+            }
+            val bytes = (stored.take(8192) + "\n").toByteArray(Charsets.UTF_8)
+            retainTail(current, segmentLimit)
+            retainTail(previous, segmentLimit)
+            if (Files.exists(current) && Files.size(current) + bytes.size > segmentLimit) {
+                Files.move(current, previous, StandardCopyOption.REPLACE_EXISTING)
+            }
+            Files.write(current, bytes, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
         }
     }
 
     private fun retainTail(path: Path, maxBytes: Long) {
         if (!Files.exists(path) || Files.size(path) <= maxBytes) return
-        val temp = path.resolveSibling(path.fileName.toString() + ".trim")
-        Files.newInputStream(path).use { input ->
-            input.skipNBytes(Files.size(path) - maxBytes)
-            Files.newOutputStream(temp).use { output -> input.copyTo(output) }
+        writeSelectedFile(path) { output ->
+            Files.newInputStream(path).buffered().use { input ->
+                input.skipNBytes(Files.size(path) - maxBytes - 1L)
+                while (true) {
+                    val byte = input.read()
+                    if (byte < 0 || byte == 10) break
+                }
+                input.copyTo(output)
+            }
         }
-        Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING)
     }
 
     private fun commandOutput(executable: Path, vararg args: String): String {

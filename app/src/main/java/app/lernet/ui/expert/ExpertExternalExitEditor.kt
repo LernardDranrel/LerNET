@@ -1,29 +1,23 @@
 package app.lernet.ui.expert
 
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentChoice
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.InstrumentField
-
-import app.lernet.ui.controls.ExpertFormDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,7 +28,14 @@ import app.lernet.config.policy.ExternalExitProfiles
 import app.lernet.config.policy.ExternalExitRequest
 import app.lernet.config.transfer.TransferProfile
 import app.lernet.routing.RoutePlatform
-import kotlinx.coroutines.launch
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentNumberField
+import app.lernet.ui.controls.NetworkHostField
+import app.lernet.ui.controls.rememberExpertDismiss
 
 @Composable
 internal fun ExpertExternalExitEditor(
@@ -44,29 +45,48 @@ internal fun ExpertExternalExitEditor(
     onSave: suspend (ExternalExitRequest, TransferProfile?) -> String?,
 ) {
     val initial = remember(existing) { existing?.let(ExternalExitProfiles::describe) }
-    var kind by rememberSaveable(existing?.id) { mutableStateOf(initial?.kind ?: ExternalExitKind.SOCKS5) }
-    var name by rememberSaveable(existing?.id) { mutableStateOf(initial?.name.orEmpty()) }
-    var host by rememberSaveable(existing?.id) { mutableStateOf(initial?.host.orEmpty()) }
-    var port by rememberSaveable(existing?.id) { mutableStateOf(initial?.port?.takeIf { it > 0 }?.toString() ?: "1080") }
-    var authenticated by rememberSaveable(existing?.id) { mutableStateOf(initial?.username?.isNotEmpty() == true) }
-    var username by rememberSaveable(existing?.id) { mutableStateOf(initial?.username.orEmpty()) }
-    var password by remember(existing?.id) { formMemory.passwords.getOrPut(existing?.id ?: "new") { mutableStateOf(initial?.password.orEmpty()) } }
-    var tls by rememberSaveable(existing?.id) { mutableStateOf(initial?.tls == true) }
-    var busy by remember { mutableStateOf(false) }
-    var saveError by remember { mutableStateOf<String?>(null) }
+    var kind by formMemory.rememberField(existing?.id) { initial?.kind ?: ExternalExitKind.SOCKS5 }
+    var name by formMemory.rememberField(existing?.id) { initial?.name.orEmpty() }
+    var host by formMemory.rememberField(existing?.id) { initial?.host.orEmpty() }
+    var port by formMemory.rememberField(existing?.id) { initial?.port?.takeIf { it > 0 }?.toString() ?: "1080" }
+    var portEdited by formMemory.rememberField(existing?.id) { false }
+    var authenticated by formMemory.rememberField(existing?.id) { initial?.username?.isNotEmpty() == true }
+    var username by formMemory.rememberField(existing?.id) { initial?.username.orEmpty() }
+    var password by remember(existing?.id) {
+        formMemory.passwords.getOrPut(existing?.id ?: "new") { mutableStateOf(initial?.password.orEmpty()) }
+    }
+    var tls by formMemory.rememberField(existing?.id) { initial?.tls == true }
+    val writing by formMemory.externalWrite
+    val busy = writing != null
+    var saveError by formMemory.rememberField<String?>(existing?.id) { null }
     val scope = rememberCoroutineScope()
+    val dismiss by rememberUpdatedState(onDismiss)
+    LaunchedEffect(writing) {
+        val pending = writing ?: return@LaunchedEffect
+        val error = pending.await()
+        if (formMemory.externalWrite.value === pending) {
+            formMemory.externalWrite.value = null
+            saveError = error
+            if (error == null) dismiss()
+        }
+    }
     val request = ExternalExitRequest(
         kind = kind, name = name, host = host.trim(), port = port.toIntOrNull() ?: 0,
         username = if (authenticated) username else "", password = if (authenticated) password else "",
         tls = kind == ExternalExitKind.HTTP && tls,
     )
-    val errors = ExternalExitProfiles.validate(request)
-    ExpertFormDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+    val errors = ExternalExitProfiles.validateEditor(request, authenticated)
+    val dirty = kind != (initial?.kind ?: ExternalExitKind.SOCKS5) || name != initial?.name.orEmpty() ||
+        host != initial?.host.orEmpty() || port != (initial?.port?.takeIf { it > 0 }?.toString() ?: "1080") ||
+        authenticated != (initial?.username?.isNotEmpty() == true) || username != initial?.username.orEmpty() ||
+        password != initial?.password.orEmpty() || tls != (initial?.tls == true)
+    val close = rememberExpertDismiss(dirty, busy, onDismiss)
+    InstrumentDialog(
+        onDismissRequest = close,
         title = { Text(stringResource(if (existing == null) R.string.expert_external_add else R.string.expert_external_edit)) },
+        scroll = rememberScrollState(), viewport = Modifier.heightIn(max = 500.dp),
         text = {
             Column(
-                Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ExpertHint(R.string.expert_external_hint)
@@ -87,9 +107,10 @@ internal fun ExpertExternalExitEditor(
                         InstrumentChoice(
                             selected = kind == choice,
                             onClick = {
+                                if (!portEdited) port = if (choice == ExternalExitKind.HTTP) "8080" else "1080"
                                 kind = choice
                                 saveError = null
-                            }, enabled = !busy,
+                            }, enabled = !busy, modifier = Modifier.testTag("external_kind_" + choice.name),
                             label = {
                                 Text(
                                     stringResource(
@@ -109,37 +130,28 @@ internal fun ExpertExternalExitEditor(
                         name = it
                         saveError = null
                     }, label = { Text(stringResource(R.string.expert_external_name)) },
-                    enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("external_name")
                 )
-                if (!busy) app.lernet.ui.controls.NetworkHostField(stringResource(R.string.expert_external_host), host, {
+                NetworkHostField(stringResource(R.string.expert_external_host), host, {
                     host = it
                     saveError = null
-                })
-                else InstrumentField(
-                    host, {
-                        host = it
-                        saveError = null
-                    }, label = { Text(stringResource(R.string.expert_external_host)) },
-                    enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (!busy) app.lernet.ui.controls.InstrumentNumberField(stringResource(R.string.expert_external_port), port, {
+                }, enabled = !busy)
+                InstrumentNumberField(stringResource(R.string.expert_external_port), port, {
                     port = it
+                    portEdited = true
                     saveError = null
-                }, 1..65535)
-                else InstrumentField(
-                    port, {
-                        port = it
-                        saveError = null
-                    }, label = { Text(stringResource(R.string.expert_external_port)) },
-                    enabled = !busy, singleLine = true, isError = port.toIntOrNull()?.let { it in 1..65535 } != true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()
-                )
+                }, 1..65535, enabled = !busy, initial = if (kind == ExternalExitKind.HTTP) 8080 else 1080)
                 if (kind == ExternalExitKind.HTTP) {
-                    ExpertCheckRow(R.string.expert_external_tls, tls) { if (!busy) tls = it }
+                    ExpertCheckRow(R.string.expert_external_tls, tls, !busy) {
+                        tls = it
+                        saveError = null
+                    }
                     ExpertHint(R.string.expert_external_http_hint)
                 }
-                ExpertCheckRow(R.string.expert_external_auth, authenticated) { if (!busy) authenticated = it }
+                ExpertCheckRow(R.string.expert_external_auth, authenticated, !busy) {
+                    authenticated = it
+                    saveError = null
+                }
                 if (authenticated) {
                     InstrumentField(
                         username, {
@@ -147,7 +159,8 @@ internal fun ExpertExternalExitEditor(
                             saveError = null
                         },
                         label = { Text(stringResource(R.string.expert_external_username)) }, enabled = !busy, singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("external_username"),
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false)
                     )
                     InstrumentField(
                         password, {
@@ -156,7 +169,14 @@ internal fun ExpertExternalExitEditor(
                         },
                         label = { Text(stringResource(R.string.expert_external_password)) }, enabled = !busy, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth()
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("external_password")
+                    )
+                }
+                if (authenticated) {
+                    Text(
+                        "Учётные данные сохранятся в конфиге и войдут в его экспорт.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (name.isNotBlank() && host.isNotBlank()) errors.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -167,21 +187,14 @@ internal fun ExpertExternalExitEditor(
         confirmButton = {
             InstrumentCommand(
                 onClick = {
-                    busy = true
-                    scope.launch {
-                        try {
-                            saveError = onSave(request, existing)
-                            if (saveError == null) onDismiss()
-                        } finally {
-                            busy = false
-                        }
-                    }
+                    saveError = null
+                    formMemory.saveExternal(scope) { onSave(request, existing) }
                 },
                 enabled = !busy && errors.isEmpty() && kind != ExternalExitKind.CORPORATE_INTERFACE,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("external_save"),
             ) { Text(stringResource(if (busy) R.string.expert_external_saving else R.string.expert_node_accept)) }
         },
-        dismissButton = { InstrumentAuxKey(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { InstrumentAuxKey(onClick = close, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -196,9 +209,9 @@ internal fun ExpertExternalExitDetails(profile: TransferProfile, onDismiss: () -
     InstrumentDialog(
         onDismissRequest = onDismiss,
         title = { Text(profile.name) },
+        scroll = rememberScrollState(), viewport = Modifier.heightIn(max = 400.dp),
         text = {
             Column(
-                Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (corporate) {
@@ -215,7 +228,7 @@ internal fun ExpertExternalExitDetails(profile: TransferProfile, onDismiss: () -
                             }
                         )
                     )
-                    Text("${description.host}:${description.port}", style = MaterialTheme.typography.titleMedium)
+                    Text(description.serverAddress, style = MaterialTheme.typography.titleMedium)
                     Text(
                         stringResource(
                             if (description.username.isEmpty()) {

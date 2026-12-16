@@ -2,8 +2,13 @@
 <resources>
     <string name="expert_edit_conflict">Схема уже изменена. Открой свойства заново, чтобы сохранить свои изменения.</string>
     <string name="expert_cancel_start">Отменить запуск</string>
-    <string name="expert_notification_waiting">Нет исходной сети. Туннель включён; ожидаем восстановление.</string>
-    <string name="expert_notification_recovering">Восстанавливаем работу туннеля. Проверь состояние в приложении.</string>
+    <string name="expert_notification_waiting">Нет сети. Туннель включён и ждёт восстановления связи.</string>
+    <string name="expert_notification_recovering">Сеть появилась. Проверяем выходы схемы.</string>
     <string name="expert_notification_stopping">Останавливаем туннель…</string>
-    <string name="expert_notification_failed">Туннелю нужна проверка. Открой LerNET.</string>
+    <string name="expert_notification_failed">Сбой туннеля. Откройте пульт LerNET.</string>
+    <string name="expert_notification_checking">Проверяем работу схемы…</string>
+    <string name="expert_notification_applying">Применяем изменения схемы…</string>
+    <string name="expert_notification_attention">В схеме есть сбой. Откройте пульт для проверки.</string>
+    <string name="expert_notification_status">Статус</string>
+    <string name="expert_notification_exits">Выходы схемы</string>
 </resources>

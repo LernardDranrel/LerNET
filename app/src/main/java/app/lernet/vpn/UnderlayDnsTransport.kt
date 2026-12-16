@@ -11,8 +11,14 @@ import androidx.annotation.RequiresApi
 import io.nekohasekai.libbox.ExchangeContext
 import io.nekohasekai.libbox.Func
 import io.nekohasekai.libbox.LocalDNSTransport
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -34,7 +40,7 @@ internal class UnderlayDnsTransport(context: Context) : LocalDNSTransport {
         // Android 8–9 exposes only IP lookup on a selected Network. Do not use the
         // process-wide resolver, which would send the request back into our VPN.
         val selected = underlyingNetwork()
-        val lookup = legacyLookups.submit<Array<java.net.InetAddress>> { selected.getAllByName(domain) }
+        val lookup = legacyLookups.submit<Array<InetAddress>> { selected.getAllByName(domain) }
         ctx.onCancel(object : Func {
             override fun invoke() {
                 lookup.cancel(true)
@@ -61,10 +67,10 @@ internal class UnderlayDnsTransport(context: Context) : LocalDNSTransport {
     companion object {
         // Legacy blocking APIs cannot cancel the OS lookup itself. Keep both workers
         // and queued work finite, and never occupy a native caller beyond its budget.
-        private val legacyLookups = java.util.concurrent.ThreadPoolExecutor(
-            2, 2, 30, TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(16),
-            java.util.concurrent.ThreadFactory { task -> Thread(task, "lernet-underlay-dns").apply { isDaemon = true } },
-            java.util.concurrent.ThreadPoolExecutor.AbortPolicy(),
+        private val legacyLookups = ThreadPoolExecutor(
+            2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),
+            ThreadFactory { task -> Thread(task, "lernet-underlay-dns").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
         )
     }
 
@@ -78,7 +84,7 @@ internal class UnderlayDnsTransport(context: Context) : LocalDNSTransport {
         ctx.onCancel(object : Func {
             override fun invoke() {
                 if (finished.compareAndSet(false, true)) {
-                    failure = java.util.concurrent.CancellationException("DNS query cancelled")
+                    failure = CancellationException("DNS query cancelled")
                     cancel.cancel()
                     done.countDown()
                 }
@@ -102,7 +108,7 @@ internal class UnderlayDnsTransport(context: Context) : LocalDNSTransport {
                     }
                 },
             )
-            if (!done.await(30, TimeUnit.SECONDS)) throw java.net.SocketTimeoutException("DNS исходной сети: ожидание 30 секунд")
+            if (!done.await(30, TimeUnit.SECONDS)) throw SocketTimeoutException("DNS исходной сети: ожидание 30 секунд")
             failure?.let { throw it }
             ctx.rawSuccess(requireNotNull(answer) { "DNS исходной сети не вернул ответ" })
         } finally {

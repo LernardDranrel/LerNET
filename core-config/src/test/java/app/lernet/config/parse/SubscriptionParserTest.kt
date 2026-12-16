@@ -45,5 +45,5 @@ class SubscriptionParserTest {
     }
 
     private fun fixture(name: String): String =
-        checkNotNull(javaClass.classLoader.getResourceAsStream("fixtures/$name")).bufferedReader().readText()
+        checkNotNull(javaClass.getResourceAsStream("/fixtures/$name")).bufferedReader().use { it.readText() }
 }

@@ -19,7 +19,12 @@ class WindowsRouteInspectorTest {
 
     @Test
     fun uniqueLocalIpv6PeerIsCheckedWithoutDns() {
-        val address = InetAddress.getByAddress(ByteArray(16).also { it[0] = 0xfd.toByte(); it[15] = 1 })
+        val address = InetAddress.getByAddress(
+            ByteArray(16).also {
+                it[0] = 0xfd.toByte()
+                it[15] = 1
+            }
+        )
         val sample = WindowsRouteInspector.connectedSample(address, 64, setOf(address.address.toList()))
         assertThat(sample?.address?.last()).isEqualTo(2.toByte())
         assertThat(sample?.address?.first()).isEqualTo(0xfd.toByte())
@@ -42,8 +47,10 @@ class WindowsRouteInspectorTest {
 
     @Test
     fun expertCheckIncludesIpv6DespiteCorrectIpv4() {
-        val result = WindowsRouteInspector.inspectExpertRoutes(listOf(ipv4, ipv6), 42, 100L,
-            { if (it == ipv4) 42 else 7 }, { 100L }, { "Foreign VPN" })
+        val result = WindowsRouteInspector.inspectExpertRoutes(
+            listOf(ipv4, ipv6), 42, 100L,
+            { if (it == ipv4) 42 else 7 }, { 100L }, { "Foreign VPN" }
+        )
         assertThat(result).contains(ipv6.hostAddress)
     }
 

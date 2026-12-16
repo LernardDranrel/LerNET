@@ -1,177 +1,90 @@
 package app.lernet.ui.routes
 
-import app.lernet.ui.controls.PriorityArrows
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentIconKey
-
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import app.lernet.R
-import app.lernet.config.repo.RuleNodeRecord
-import app.lernet.ui.icons.LerNetSymbols
+import app.lernet.ui.controls.DetachedBranches
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.PriorityArrows
+import app.lernet.ui.controls.RouteParent
 import app.lernet.ui.theme.LerNetDimens
 import app.lernet.ui.theme.lernetButton
-import kotlinx.coroutines.flow.drop
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OrphanHotbar(
-    state: RouteEditorUiState, parentId: String?,
+    state: RouteEditorUiState,
+    parentId: String?,
     onIntent: (RouteEditorIntent) -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val orphansOpen by rememberUpdatedState(state.orphansOpen)
-    LaunchedEffect(state.orphansOpen) {
-        if (state.orphansOpen) {
-            if (drawerState.isClosed) drawerState.open()
-        } else if (drawerState.isOpen) {
-            drawerState.close()
-        }
-    }
-    val drawerOpen = remember(drawerState) {
-        snapshotFlow { drawerState.currentValue == DrawerValue.Open }.drop(1)
-    }
-    LaunchedEffect(drawerOpen) {
-        drawerOpen.collect { open ->
-            if (open != orphansOpen) onIntent(RouteEditorIntent.SetOrphansOpen(open))
-        }
-    }
+    val waiting = remember(state.nodes) { state.nodes.count { it.parentId == RouteFolders.ORPHAN } }
     Column(modifier) {
-        // «Без папки (0)» was shown on every screen; Windows has no such line. Only when there is something to place.
-        val orphans = RouteFolders.orphans(state.nodes).size
-        if (orphans > 0 || orphansOpen) InstrumentAuxKey(
-            onClick = { onIntent(RouteEditorIntent.SetOrphansOpen(true)) },
-            modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding).lernetButton(),
-        ) {
-            Text(stringResource(R.string.route_orphans, orphans))
-        }
-        ModalNavigationDrawer(
-            modifier = Modifier.weight(1f),
-            drawerState = drawerState,
-            gesturesEnabled = false,
-            drawerContent = {
-                ModalDrawerSheet {
-                    OrphanDrawer(state, parentId, onIntent)
-                }
-            },
-        ) {
-            content()
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun OrphanDrawer(state: RouteEditorUiState, parentId: String?, onIntent: (RouteEditorIntent) -> Unit) {
-    val orphans = RouteFolders.orphans(state.nodes)
-    Column(
-        Modifier
-            .fillMaxHeight()
-            .padding(LerNetDimens.contentPadding),
-        verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(R.string.route_orphans_title),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-            )
-            InstrumentIconKey(onClick = { onIntent(RouteEditorIntent.SetOrphansOpen(false)) }) {
-                Icon(LerNetSymbols.close(), contentDescription = stringResource(R.string.close))
+        if (waiting > 0) {
+            InstrumentAuxKey(
+                { onIntent(RouteEditorIntent.SetOrphansOpen(true)) },
+                Modifier.padding(horizontal = LerNetDimens.screenPadding).testTag("detached_open").lernetButton()
+            ) {
+                Text(stringResource(R.string.route_orphans, waiting))
             }
         }
-        Text(
-            stringResource(R.string.route_orphans_help),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (orphans.isEmpty()) {
-            Text(stringResource(R.string.route_orphans_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap), modifier = Modifier.weight(1f)) {
-            items(orphans, key = { it.id }) { node ->
-                ListItem(
-                    modifier = Modifier.combinedClickable(
-                        onClick = { onIntent(RouteEditorIntent.PlaceOrphan(node.id, parentId)) },
-                        onLongClick = { onIntent(RouteEditorIntent.PlaceOrphan(node.id, parentId)) },
-                    ),
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-                    headlineContent = {
-                        Column {
-                            Text(ruleHeadline(node), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            RuleSupport(node, misplaced = false, branching = false)
-                        }
-                    },
+        Box(Modifier.weight(1f)) { content() }
+    }
+    if (state.orphansOpen) {
+        val otherwise = stringResource(R.string.rule_else_name)
+        val fallback = stringResource(R.string.rule_fallback_name)
+        val rows = remember(state.nodes, otherwise, fallback) {
+            state.nodes.map { rule ->
+                val conditions = rule.shownConditions()
+                val name = RulePreview.displayTitle(
+                    rule.title, rule.isElseRule(), otherwise, fallback,
+                    RulePreview.firstToken(conditions)?.second
                 )
+                RouteParent(rule.id, rule.parentId, rule.sortIndex, name, rule.isElseRule(), conditions, enabled = rule.enabled)
             }
         }
-    }
-}
-
-@Composable
-private fun RuleSupport(node: RuleNodeRecord, misplaced: Boolean, branching: Boolean) {
-    Column {
-        if (node.isElseRule() && node.title.isNotBlank()) {
-            Text(
-                node.title.trim(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (misplaced) {
-            Text(
-                stringResource(R.string.route_terminal),
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            RulePreviewLines(node, MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                outcomeCaption(node.action, node.pipeName, branching),
-                color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        val byId = remember(state.nodes) { state.nodes.associateBy { it.id } }
+        val branches = remember(state.nodes) { state.nodes.mapNotNullTo(mutableSetOf()) { it.parentId } }
+        fun close() = onIntent(RouteEditorIntent.SetOrphansOpen(false))
+        DetachedBranches(
+            rows, parentId, outcome = { id ->
+                val item = byId.getValue(id)
+                when {
+                    id in branches -> "Вложенные правила"
+                    item.action.equals("block", true) -> "Запрет"
+                    item.action.equals("direct", true) -> "Напрямую"
+                    else -> item.pipeName.ifBlank { "Основной VPN" }
+                }
+            }, attach = { id, parent, replace ->
+                close()
+                onIntent(RouteEditorIntent.PlaceOrphan(id, parent, replace))
+            }, edit = { id ->
+                close()
+                onIntent(RouteEditorIntent.Edit(id))
+            },
+            remove = { id ->
+                close()
+                onIntent(RouteEditorIntent.RequestDelete(id))
+            }, close = ::close
+        )
     }
 }
 
@@ -183,8 +96,6 @@ internal fun PriorityControls(
     onIntent: (RouteEditorIntent) -> Unit,
     locked: Boolean = false,
 ) {
-    val up = stringResource(R.string.move_up)
-    val down = stringResource(R.string.move_down)
     val title = if (locked) {
         stringResource(R.string.rule_else_name)
     } else {
@@ -198,12 +109,13 @@ internal fun PriorityControls(
             title,
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
             modifier = Modifier.weight(1f),
         )
         if (!locked) {
-            PriorityArrows(rank > 1, rank < maxRank,
-                { onIntent(RouteEditorIntent.Move(nodeId, -1)) }, { onIntent(RouteEditorIntent.Move(nodeId, 1)) })
+            PriorityArrows(
+                rank > 1, rank < maxRank,
+                { onIntent(RouteEditorIntent.Move(nodeId, -1)) }, { onIntent(RouteEditorIntent.Move(nodeId, 1)) }
+            )
         }
     }
 }
@@ -216,8 +128,16 @@ internal fun ElseRepairNotice(
 ) {
     val canvasErrors = errors.filterNot(RuleSheetGate::isSheetOnlyError)
     if (canvasErrors.isEmpty()) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-        canvasErrors.forEach { Text(routeFieldErrorText(it), color = MaterialTheme.colorScheme.error) }
+    Column(
+        modifier.heightIn(max = 106.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)
+    ) {
+        canvasErrors.distinct().forEach {
+            Text(
+                routeFieldErrorText(it), color = LightGuide.problem,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
         if (RouteFolders.elseNeedsRepair(canvasErrors)) {
             InstrumentCommand(
                 onClick = { onIntent(RouteEditorIntent.RepairElse) },

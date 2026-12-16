@@ -39,6 +39,15 @@ class LiveTrafficValuesTest {
     }
 
     @Test
+    fun aStoppedFeedCannotKeepAnOldFlowGrowingOnTheScreen() {
+        val row = flow(6_900, 1)
+        assertFalse(isLongLivedFlow(row, 60_000))
+        assertEquals("5 с", flowDuration(row, 60_000))
+        assertEquals("Длительность неизвестна", flowDuration(row.copy(active = false, closedAtMs = 10L), 60_000))
+        assertEquals("Длительность неизвестна", flowDuration(row.copy(startedAtMs = 0), 60_000))
+    }
+
+    @Test
     fun staleCountersHaveNoCurrentRate() {
         val row = flow(2_000, 1)
         assertEquals(FlowRate(1, 2), freshFlowRate(row, FlowRate(1, 2), 3_000))

@@ -1,5 +1,7 @@
 package app.lernet.engine
 
+import app.lernet.engine.text.TrafficUnits
+
 data class TrafficView(
     val uplinkRate: String,
     val downlinkRate: String,
@@ -45,8 +47,8 @@ object TrafficDisplay {
         )
     }
 
-    fun formatRate(bytesPerSecond: Long): String = app.lernet.engine.text.TrafficUnits.rate(bytesPerSecond)
+    fun formatRate(bytesPerSecond: Long): String = TrafficUnits.rate(bytesPerSecond)
 
-    /** Same units as the Windows app (shared [app.lernet.engine.text.TrafficUnits]): Б, КБ, МБ, ГБ. */
-    fun formatBytes(bytes: Long): String = app.lernet.engine.text.TrafficUnits.bytes(bytes)
+    /** Same units as the Windows app (shared [TrafficUnits]): Б, КБ, МБ, ГБ. */
+    fun formatBytes(bytes: Long): String = TrafficUnits.bytes(bytes)
 }

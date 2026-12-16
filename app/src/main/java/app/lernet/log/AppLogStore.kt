@@ -2,12 +2,13 @@ package app.lernet.log
 
 import android.content.Context
 import android.os.Looper
-import app.lernet.config.redact.SecretRedactor
 import app.lernet.config.redact.DiagEvent
 import app.lernet.config.redact.DiagFact
 import app.lernet.config.redact.DiagKind
 import app.lernet.config.redact.DiagnosticJournal
 import app.lernet.config.redact.DiagnosticLevels
+import app.lernet.config.redact.JournalArchive
+import app.lernet.config.redact.SecretRedactor
 import app.lernet.engine.log.CrashFailureSink
 import app.lernet.engine.log.CrashReport
 import app.lernet.engine.log.CrashTrail
@@ -19,20 +20,25 @@ import app.lernet.engine.log.JournalCeiling
 import app.lernet.engine.log.LastCrumbPolicy
 import app.lernet.engine.log.SessionHealth
 import app.lernet.engine.redact.LerNetLog
+import app.lernet.engine.redact.LogPersist
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.file.NoSuchFileException
 import java.time.Instant
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionHandler
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class AppLogStore(
     private val dir: File,
     private val filesDir: File = dir.parentFile ?: dir,
-    private val publicDir: File? = null,
     private val appContext: Context? = null,
 ) {
     private val sessionFile: File get() = File(dir, SESSION_NAME)
@@ -44,28 +50,28 @@ class AppLogStore(
     private val seenFile: File get() = File(dir, SEEN_NAME)
     val crashLastFile: File get() = File(filesDir, CRASH_LAST_NAME)
     private var ringCeilingBytes: Int = JournalCeiling.bytes(JournalCeiling.DEFAULT_MB)
-    private var ring = DurableRingFile(ringFile, ringCeilingBytes)
+    private val ring = DurableRingFile(ringFile, ringCeilingBytes)
     private val engineWindow = EngineLogWindow()
     private val persistLines = AtomicInteger()
+    private val lost = MutableStateFlow(false)
+
+    /** Sticky for this process. A later successful append cannot restore a missed diagnostic. */
+    val incomplete = lost.asStateFlow()
+    private val skipped = AtomicInteger()
     private val journalWriter = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(2_048),
         { runnable -> Thread(runnable, "lernet-journal").apply { isDaemon = true } },
         RejectedExecutionHandler { runnable, executor ->
-            ThreadPoolExecutor.DiscardOldestPolicy().rejectedExecution(runnable, executor)
-            val line = DiagnosticJournal.process.admit(
-                DiagnosticLevels.current,
-                DiagFact(DiagEvent.WRITER_FAIL, DiagKind.STATE, code = "queue"),
-                System.currentTimeMillis(),
-            )
-            if (line != null) ring.append(line, sync = false)
+            // Never recurse into execute() or fall back to writing on the UI thread when saturated.
+            lost.value = true
+            skipped.incrementAndGet()
+            if (!executor.isShutdown) {
+                executor.queue.poll()
+                executor.queue.offer(runnable)
+            }
         },
     )
-    private val downloadMirror = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "lernet-crumb-mirror").apply { isDaemon = true }
-    }
-    private val mirrorLock = Any()
-    private var mirrorDirty = false
-    private var mirrorQueued = false
+    private val serviceOwners = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
 
     @Volatile
     var previousUnclean: Boolean = false
@@ -78,10 +84,35 @@ class AppLogStore(
     @Volatile
     private var freezeLastCrumb: Boolean = false
 
+    private inline fun bestEffort(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Exception) {
+            // Reporting a journal failure via LerNetLog would re-enter the same failing writer.
+            lost.value = true
+        }
+    }
+
+    private fun enqueue(write: () -> Unit) = bestEffort {
+        journalWriter.execute {
+            if (skipped.getAndSet(0) > 0) {
+                bestEffort {
+                    DiagnosticJournal.process.admit(
+                        DiagnosticLevels.current,
+                        DiagFact(DiagEvent.WRITER_FAIL, DiagKind.STATE, code = "queue"),
+                        System.currentTimeMillis(),
+                    )?.let { ring.append(it, sync = false) }
+                }
+            }
+            bestEffort(write)
+        }
+    }
+
+    private fun store(file: File, text: String) = bestEffort { DurableFile.write(file, text) }
+
     fun install() {
-        dir.mkdirs()
-        filesDir.mkdirs()
-        publicDir?.mkdirs()
+        bestEffort { dir.mkdirs() }
+        bestEffort { filesDir.mkdirs() }
         val previous = readMarker()
         previousUnclean = SessionHealth.previousUnclean(previous)
         offerBanner = SessionHealth.shouldOffer(
@@ -89,33 +120,27 @@ class AppLogStore(
             pendingExists = pendingFile.exists(),
             ringBytes = ringFile.takeIf { it.exists() }?.length() ?: 0L,
             crashLastModifiedMs = crashLastFile.takeIf { it.exists() && it.length() > 0 }?.lastModified(),
-            seenCrashModifiedMs = runCatching { seenFile.takeIf { it.exists() }?.readText()?.toLong() }.getOrNull(),
+            seenCrashModifiedMs = runCatching { seenFile.takeIf { it.exists() }?.let(DurableFile::read)?.toLong() }.getOrNull(),
             acknowledged = ackFile.exists(),
+            exit = lastProcessExit(appContext, stateFile.lastModified()),
         )
         if (offerBanner) {
-            DurableFile.write(pendingFile, "1")
-            downloadMirror.execute { mirrorExistingSurvivors() }
+            store(pendingFile, "1")
         }
         freezeLastCrumb = offerBanner
-        DurableFile.write(stateFile, SessionHealth.MARKER_RUNNING)
+        store(stateFile, SessionHealth.MARKER_IDLE)
         LerNetLog.persist = LogPersistToFile()
         CrashTrail.persistCrumb = CrashTrailSink { step ->
-            journalWriter.execute {
-                ring.append("${Instant.now()} $step")
-                mirrorRingAsync()
-            }
+            val safe = DiagnosticLevels.safeText(step)
+            enqueue { ring.append("${Instant.now()} $safe") }
             val overwrite = LastCrumbPolicy.overwriteLastFile(freezeLastCrumb, step)
             freezeLastCrumb = LastCrumbPolicy.nextFrozen(freezeLastCrumb, step)
-            if (overwrite) {
-                DurableFile.write(crumbFile, step)
-                downloadMirror.execute { PublicCrashMirror.writeFile(publicDir, CRUMB_NAME, step) }
-                mirrorDownloads(PublicCrashMirror.DOWNLOAD_CRUMB, step)
-            }
+            if (overwrite) store(crumbFile, safe)
         }
         CrashTrail.persistFailure = CrashFailureSink { site, error ->
-            journalWriter.execute { writeCaughtFailure(site, error) }
+            enqueue { writeCaughtFailure(site, error) }
         }
-        downloadMirror.execute { flushSession() }
+        enqueue { flushSession() }
         CrashTrail.mark(
             "log store ready unclean=$previousUnclean offer=$offerBanner " +
                 "crashLast=${crashLastFile.exists()} ring=${ringFile.length()}",
@@ -124,87 +149,108 @@ class AppLogStore(
 
     @Synchronized
     fun flushSession(): File {
-        dir.mkdirs()
-        DurableFile.write(sessionFile, LerNetLog.buffer.snapshot())
+        store(sessionFile, LerNetLog.buffer.snapshot())
         return sessionFile
     }
 
-    fun flushShareBundle(): File {
-        val crumb = readOrEmpty(crumbFile)
-        val crashLast = readOrEmpty(crashLastFile)
-        val session = flushSession().readText()
-        val bundle = File(dir, SHARE_NAME)
-        FileOutputStream(bundle).use { output ->
-            fun write(text: String) = output.write(text.toByteArray(Charsets.UTF_8))
-            write("=== CRASH-LAST ===\n${crashLast.ifBlank { "no crash-last" }}\n\n")
-            write("=== LAST CRUMB ===\n${crumb.ifBlank { "no crumb" }}\n\n")
+    /** The caller supplies an explicitly selected destination. No public mirror or persistent staging file. */
+    internal fun writeShareBundle(output: OutputStream): JournalExport {
+        val sources = JournalSources()
+        val crumb = sources.text(crumbFile)
+        val primary = sources.text(crashLastFile)
+        val crash = primary.ifBlank { sources.text(File(dir, CRASH_LAST_NAME)) }
+        val session = SecretRedactor.redact(LerNetLog.buffer.snapshot())
+        val recent = SecretRedactor.redact(engineWindow.snapshot())
+        val frozen = sources.read(ringFile) { synchronized(ring) { JournalArchive.open(listOf(ringFile)) } }
+        fun write(text: String) = output.write(text.toByteArray(Charsets.UTF_8))
+        return frozen.use { snapshot ->
+            val gaps = lost.value
+            val result = when {
+                sources.unavailable || primary.isBlank() && crash.isNotBlank() -> JournalExport.PARTIAL
+                gaps -> JournalExport.GAPS
+                else -> JournalExport.SAVED
+            }
+            if (result == JournalExport.PARTIAL) write("Часть файлов журнала недоступна. Ниже только прочитанные данные.\n\n")
+            if (gaps) write(JournalArchive.GAPS + "\n\n")
+            val body = crash.replace("\r\n", "\n").removePrefix("=== CRASH-LAST ===\n").trimEnd()
+            val last = "\n=== LAST CRUMB ===\n"
+            write("=== CRASH-LAST ===\n")
+            if (primary.isBlank() && crash.isNotBlank()) write("Резервная копия\n")
+            write("${body.ifBlank { "no crash-last" }}\n\n")
+            if (last !in body) {
+                write("=== LAST CRUMB ===\n${crumb.ifBlank { "no crumb" }}\n\n")
+            } else if (crumb.isNotBlank() && crumb.trimEnd() != body.substringAfterLast(last)) {
+                write("=== CURRENT CRUMB ===\n$crumb\n\n")
+            }
             write("=== SESSION-RING ===\n")
-            if (ringBytes() == 0L) write("no session-ring\n") else ring.copyTo(output)
-            write("\n\n=== ENGINE-TAIL 5MIN ===\n${engineWindow.snapshot().ifBlank { "no engine tail" }}\n\n")
+            if (snapshot == null || snapshot.writeTo(output) == 0L) write("no session-ring\n")
+            write("\n\n=== ENGINE-TAIL 5MIN ===\n${recent.ifBlank { "no engine tail" }}\n\n")
             write("=== SESSION ===\n$session")
-            output.fd.sync()
+            result
         }
-        return bundle
+    }
+
+    private fun safeThread(thread: Thread): String =
+        DiagnosticLevels.safeText(thread.name.replace('\r', ' ').replace('\n', ' '))
+
+    private fun safeStack(error: Throwable): String {
+        // A message can contain newlines and fake "at ..." lines. Only keep known stack frames verbatim.
+        val chain = generateSequence(error) { it.cause }.take(16).toList()
+        val frames = chain.asSequence().flatMap { it.stackTrace.asSequence() }.take(2048).mapTo(hashSetOf()) { "at $it" }
+        val type = error.javaClass.name
+        val rendered = error.stackTraceToString()
+        val summary = if (rendered.startsWith(type)) rendered.drop(type.lastIndexOf('.') + 1) else rendered
+        return SecretRedactor.redact(summary).lineSequence().joinToString("\n") { line ->
+            if (line.trimStart() in frames) line else DiagnosticLevels.safeText(line)
+        }
+    }
+
+    private fun recordFailure(event: String, threadName: String, error: Throwable) = bestEffort {
+        val type = error.javaClass.name.substringAfterLast('.')
+        ring.append(DiagnosticLevels.safeText("${Instant.now()} $event thread=$threadName $type: ${error.message}"))
     }
 
     fun writeCrash(thread: Thread, error: Throwable, pending: Boolean = true) {
-        dir.mkdirs()
-        val stack = SecretRedactor.redact(error.stackTraceToString())
-        val crumb = readOrEmpty(crumbFile)
+        // Commit the tiny marker first. Rendering a crash may itself run out of memory or disk.
+        bestEffort { ackFile.delete() }
+        if (pending) store(pendingFile, "1")
+        val stack = safeStack(error)
+        val threadName = safeThread(thread)
+        val crumb = SecretRedactor.redact(readOrEmpty(crumbFile))
         val last = CrashReport.renderLast(
             timestamp = Instant.now().toString(),
-            threadName = thread.name,
+            threadName = threadName,
             stack = stack,
             crumb = crumb,
         )
-        DurableFile.write(crashLastFile, last)
-        DurableFile.write(File(dir, CRASH_LAST_NAME), last)
-        ring.append("${Instant.now()} CRASH thread=${thread.name} ${error.javaClass.name}: ${error.message}")
-        val ringText = ring.readText()
-        PublicCrashMirror.writeFile(publicDir, CRASH_LAST_NAME, last)
-        PublicCrashMirror.writeFile(publicDir, RING_NAME, ringText)
-        mirrorDownloads(PublicCrashMirror.DOWNLOAD_CRASH_LAST, last)
-        mirrorDownloads(PublicCrashMirror.DOWNLOAD_RING, ringText)
+        store(crashLastFile, last)
+        store(File(dir, CRASH_LAST_NAME), last)
+        recordFailure("CRASH", threadName, error)
         val report = buildString {
             append(last)
             appendLine()
             append(
                 CrashReport.render(
-                    threadName = thread.name,
+                    threadName = threadName,
                     stack = stack,
                     logs = LerNetLog.buffer.snapshot(),
                 ),
             )
         }
-        DurableFile.write(crashFile, report)
-        PublicCrashMirror.writeFile(publicDir, CRASH_NAME, report)
-        PublicCrashMirror.writeFile(publicDir, CRUMB_NAME, crumb.ifBlank { "no crumb" })
-        mirrorDownloads(PublicCrashMirror.DOWNLOAD_CRASH, report)
-        mirrorDownloads(PublicCrashMirror.DOWNLOAD_CRUMB, crumb.ifBlank { "no crumb" })
-        ackFile.delete()
-        if (pending) {
-            DurableFile.write(pendingFile, "1")
-        }
+        store(crashFile, report)
         flushSession()
     }
 
     fun writeCaughtFailure(site: String, error: Throwable) {
-        dir.mkdirs()
-        val stack = SecretRedactor.redact(error.stackTraceToString())
-        ring.append(
-            "${Instant.now()} CAUGHT $site thread=${Thread.currentThread().name} " +
-                "${error.javaClass.name}: ${error.message}",
-        )
-        val ringText = ring.readText()
-        PublicCrashMirror.writeFile(publicDir, RING_NAME, ringText)
-        mirrorDownloads(PublicCrashMirror.DOWNLOAD_RING, ringText)
+        val stack = safeStack(error)
+        val threadName = safeThread(Thread.currentThread())
+        recordFailure("CAUGHT $site", threadName, error)
         val report = CrashReport.render(
-            threadName = Thread.currentThread().name,
+            threadName = threadName,
             stack = stack,
             logs = LerNetLog.buffer.snapshot(),
         )
-        DurableFile.write(crashFile, report)
-        PublicCrashMirror.writeFile(publicDir, CRASH_NAME, report)
+        store(crashFile, report)
         flushSession()
     }
 
@@ -214,29 +260,38 @@ class AppLogStore(
 
     fun applyJournalCap(maxBytes: Int) {
         ringCeilingBytes = maxBytes
-        ring.applyCap(maxBytes)
+        bestEffort { ring.applyCap(maxBytes) }
     }
 
     fun clearPending() {
         offerBanner = false
-        pendingFile.delete()
+        bestEffort { pendingFile.delete() }
         val modified = crashLastFile.takeIf { it.exists() }?.lastModified()
         if (modified != null) {
-            DurableFile.write(seenFile, modified.toString())
+            store(seenFile, modified.toString())
         }
-        dir.mkdirs()
-        DurableFile.write(ackFile, "1")
+        store(ackFile, "1")
     }
 
-    /** Next process death after Connect is a new episode, even if Close already acked the previous one. */
-    fun armCrashWatch() {
-        ackFile.delete()
+    /** A UI-only process is reclaimable. Track both simple and Expert service lifetimes, including replacements. */
+    @Synchronized
+    fun watchService(owner: Any) {
+        if (serviceOwners.add(owner) && serviceOwners.size == 1) {
+            bestEffort { ackFile.delete() }
+            store(stateFile, SessionHealth.MARKER_RUNNING)
+        }
     }
 
+    @Synchronized
+    fun serviceStopped(owner: Any) {
+        if (serviceOwners.remove(owner) && serviceOwners.isEmpty()) markClean()
+    }
+
+    @Synchronized
     fun markClean() {
-        dir.mkdirs()
-        DurableFile.write(stateFile, SessionHealth.MARKER_CLEAN)
-        ackFile.delete()
+        if (serviceOwners.isNotEmpty()) return
+        store(stateFile, SessionHealth.MARKER_CLEAN)
+        bestEffort { ackFile.delete() }
         freezeLastCrumb = false
         CrashTrail.mark(LastCrumbPolicy.CLEAN_MARKER)
     }
@@ -244,76 +299,18 @@ class AppLogStore(
     private val ackFile: File get() = File(dir, ACK_NAME)
 
     private fun readMarker(): String? =
-        runCatching { stateFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
-
-    private fun mirrorExistingSurvivors() {
-        val crashLast = readOrEmpty(crashLastFile)
-        if (crashLast.isNotBlank()) {
-            PublicCrashMirror.writeFile(publicDir, CRASH_LAST_NAME, crashLast)
-            mirrorDownloads(PublicCrashMirror.DOWNLOAD_CRASH_LAST, crashLast)
-        }
-        val ringText = ring.readText()
-        if (ringText.isNotBlank()) {
-            PublicCrashMirror.writeFile(publicDir, RING_NAME, ringText)
-            mirrorDownloads(PublicCrashMirror.DOWNLOAD_RING, ringText)
-        }
-        val crumb = readOrEmpty(crumbFile)
-        if (crumb.isNotBlank()) {
-            PublicCrashMirror.writeFile(publicDir, CRUMB_NAME, crumb)
-            mirrorDownloads(PublicCrashMirror.DOWNLOAD_CRUMB, crumb)
-        }
-    }
-
-    private fun mirrorDownloads(name: String, text: String) {
-        val ctx = appContext ?: return
-        downloadMirror.execute {
-            PublicCrashMirror.upsertDownload(ctx, name, text)
-        }
-    }
-
-    private fun mirrorRingAsync() {
-        if (publicDir == null && appContext == null) return
-        val enqueue = synchronized(mirrorLock) {
-            mirrorDirty = true
-            if (mirrorQueued) {
-                false
-            } else {
-                mirrorQueued = true
-                true
-            }
-        }
-        if (!enqueue) return
-        downloadMirror.execute {
-            var more: Boolean
-            do {
-                synchronized(mirrorLock) { mirrorDirty = false }
-                runCatching {
-                    val text = ring.readText()
-                    PublicCrashMirror.writeFile(publicDir, RING_NAME, text)
-                    appContext?.let { PublicCrashMirror.upsertDownload(it, PublicCrashMirror.DOWNLOAD_RING, text) }
-                }.onFailure { error -> LerNetLog.w("LerNet.CrashMirror", "ring mirror failed: ${error.message}") }
-                more = synchronized(mirrorLock) {
-                    if (mirrorDirty) {
-                        true
-                    } else {
-                        mirrorQueued = false
-                        false
-                    }
-                }
-            } while (more)
-        }
-    }
+        runCatching { stateFile.takeIf { it.exists() }?.let(DurableFile::read)?.trim() }.getOrNull()
 
     private fun readOrEmpty(file: File): String =
-        runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull().orEmpty()
+        runCatching { file.takeIf { it.exists() }?.let(DurableFile::read) }.getOrNull().orEmpty()
 
-    private inner class LogPersistToFile : app.lernet.engine.redact.LogPersist {
+    private inner class LogPersistToFile : LogPersist {
         override fun onLine(line: String) {
             engineWindow.add(line)
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                journalWriter.execute { persistLine(line) }
+                enqueue { persistLine(line) }
             } else {
-                persistLine(line)
+                bestEffort { persistLine(line) }
             }
         }
     }
@@ -336,6 +333,26 @@ class AppLogStore(
         const val STATE_NAME = "session-state"
         const val SEEN_NAME = "crash-last-seen"
         const val ACK_NAME = "crash-ack"
-        const val SHARE_NAME = "lernet-share.txt"
+    }
+}
+
+/** Missing files are normal on first launch. A failed read must keep the previous crash available for retry. */
+private class JournalSources {
+    var unavailable = false
+        private set
+
+    fun text(file: File): String = SecretRedactor.redact(read(file) { DurableFile.read(file) }.orEmpty())
+
+    fun <T> read(file: File, block: () -> T): T? = try {
+        if (file.isDirectory || file.parentFile?.isFile == true) throw IOException("Недоступен файл журнала")
+        block()
+    } catch (_: NoSuchFileException) {
+        null
+    } catch (_: IOException) {
+        unavailable = true
+        null
+    } catch (_: SecurityException) {
+        unavailable = true
+        null
     }
 }

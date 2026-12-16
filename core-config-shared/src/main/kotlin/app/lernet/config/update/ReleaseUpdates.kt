@@ -1,15 +1,25 @@
 package app.lernet.config.update
 
-import kotlinx.serialization.json.*
 import app.lernet.config.net.AppTraffic
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 data class ReleaseAsset(val name: String, val url: String, val size: Long, val sha256: String?)
 data class ClientRelease(val version: String, val pageUrl: String, val notes: String, val assets: List<ReleaseAsset>) {
-    fun windowsInstaller() = assets.firstOrNull { it.name == "LerNET-$version-install.exe" && it.sha256 != null }
+    fun windowsInstaller() = assets.singleOrNull { it.name == "LerNET-$version-install.exe" }
+        ?.takeIf { ReleaseUpdates.installerAllowed(version, it) }
 }
 
 /** Shared release contract for both clients; no credentials or device report are sent. */
@@ -17,7 +27,11 @@ object ReleaseUpdates {
     const val RELEASES = "https://github.com/LernardDranrel/LerNET/releases"
     const val API = "https://api.github.com/repos/LernardDranrel/LerNET/releases/latest"
     private val json = Json { ignoreUnknownKeys = true }
-    private val http = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
+    class RateLimited : IOException()
+    private val sha = Regex("[a-fA-F0-9]{64}")
+    private val safeName = Regex("[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*")
+    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
 
     fun versionParts(version: String): List<Int>? = version.removePrefix("v")
@@ -31,12 +45,22 @@ object ReleaseUpdates {
         return false
     }
 
+    fun installerAllowed(version: String, asset: ReleaseAsset): Boolean =
+        versionParts(version) != null &&
+            !version.startsWith("v") &&
+            asset.name == "LerNET-$version-install.exe" &&
+            asset.url == "$RELEASES/download/v$version/${asset.name}" &&
+            asset.size in 1L..600_000_000L &&
+            asset.sha256?.matches(sha) == true
+
     fun parse(payload: String): ClientRelease {
         val root = json.parseToJsonElement(payload).jsonObject
-        require(root["draft"]?.jsonPrimitive?.booleanOrNull == false &&
-            root["prerelease"]?.jsonPrimitive?.booleanOrNull == false) { "Релиз ещё не опубликован или является предварительным" }
+        require(
+            root["draft"] == JsonPrimitive(false) &&
+                root["prerelease"] == JsonPrimitive(false)
+        ) { "Релиз ещё не опубликован или является предварительным" }
         val tag = root["tag_name"]?.jsonPrimitive?.content.orEmpty()
-        require(tag.startsWith('v') && versionParts(tag) != null) { "Неизвестный формат версии релиза" }
+        require(tag.length <= 34 && tag.startsWith('v') && versionParts(tag) != null) { "Неизвестный формат версии релиза" }
         val version = tag.removePrefix("v")
         val page = "$RELEASES/tag/$tag"
         require(root["html_url"]?.jsonPrimitive?.content == page) { "Неожиданный адрес релиза" }
@@ -46,32 +70,44 @@ object ReleaseUpdates {
             val name = item["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
             val url = item["browser_download_url"]?.jsonPrimitive?.content ?: return@mapNotNull null
             val size = item["size"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-            if (url != prefix + name || '/' in name || '\\' in name || size !in 1..600_000_000 ||
-                item["state"]?.jsonPrimitive?.content != "uploaded") return@mapNotNull null
-            val digest = item["digest"]?.jsonPrimitive?.contentOrNull?.removePrefix("sha256:")
-                ?.takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) }?.lowercase()
+            if (name.length > 200 ||
+                !safeName.matches(name) ||
+                url != prefix + name ||
+                size !in 1..600_000_000 ||
+                item["state"]?.jsonPrimitive?.content != "uploaded"
+            ) {
+                return@mapNotNull null
+            }
+            val digest = item["digest"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("sha256:") }
+                ?.removePrefix("sha256:")?.takeIf { it.matches(sha) }?.lowercase()
             ReleaseAsset(name, url, size, digest)
         }
         return ClientRelease(version, page, root["body"]?.jsonPrimitive?.contentOrNull.orEmpty().take(6000), assets)
     }
 
-    fun latest(): ClientRelease {
+    suspend fun latest(binding: AppTraffic.Binding = AppTraffic.bind()): ClientRelease {
         val request = Request.Builder().url(API).header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2026-03-10").header("User-Agent", "LerNET-update-check").build()
-        return AppTraffic.client(http).newCall(request).execute().use { response ->
-            check(response.isSuccessful) { when (response.code) {
-                403, 429 -> "GitHub ограничил частоту проверок. Попробуйте позже."
-                else -> "GitHub ответил HTTP ${response.code}. Попробуйте позже."
-            } }
-            val body = response.body ?: error("GitHub не передал данные релиза")
-            body.byteStream().use { parse(readBounded(it, 1_000_000).toString(Charsets.UTF_8)) }
-        }
+        return execute(binding.client(http).newCall(request), binding)
     }
 
-    internal fun readBounded(input: InputStream, limit: Int): ByteArray {
-        val output = java.io.ByteArrayOutputStream()
+    internal suspend fun execute(call: Call, binding: AppTraffic.Binding): ClientRelease =
+        binding.read(call) { response ->
+            if (response.code == 403 || response.code == 429) throw RateLimited()
+            check(response.code == 200) { "Не удалось получить релиз" }
+            val body = requireNotNull(response.body) { "GitHub не передал данные релиза" }
+            val payload = body.byteStream().use { stream ->
+                readBounded(stream, 1_000_000, binding::requireCurrent).toString(Charsets.UTF_8)
+            }
+            binding.requireCurrent()
+            parse(payload)
+        }
+
+    internal fun readBounded(input: InputStream, limit: Int, checkPath: () -> Unit = {}): ByteArray {
+        val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         while (true) {
+            checkPath()
             val count = input.read(buffer)
             if (count < 0) break
             check(output.size() + count <= limit) { "Ответ GitHub слишком большой" }

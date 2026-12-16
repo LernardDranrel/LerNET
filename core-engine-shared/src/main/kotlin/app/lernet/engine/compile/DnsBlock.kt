@@ -16,12 +16,16 @@ import kotlinx.serialization.json.put
 data class PreparedDns(
     val dns: JsonObject,
     val notes: List<String>,
-)
+) {
+    override fun toString(): String = "PreparedDns(…)"
+}
 
 data class StampedConfig(
     val json: String,
     val notes: List<String>,
-)
+) {
+    override fun toString(): String = "StampedConfig(…)"
+}
 
 object DnsBlock {
     const val STRATEGY_IPV4_ONLY = "ipv4_only"
@@ -35,6 +39,7 @@ object DnsBlock {
     const val TUNNEL_TCP_TAG = "dns-tunnel-tcp"
     const val TUNNEL_DOH_TAG = "dns-tunnel-doh"
     const val TUNNEL_CRUMB_PREFIX = "tunnel dns final"
+
     /** First xhttp/Reality stream can take up to ~15 s to open; the 10 s core default gave up before it. */
     const val TUNNEL_TIMEOUT = "20s"
     private const val PROFILE_REMOTE_TAG = "remote"
@@ -67,6 +72,7 @@ object DnsBlock {
         compiledJson: String,
         proxyTag: String,
         policy: DnsPolicy = DnsPolicy.DEFAULT,
+        directServer: String = DIRECT_SERVER,
     ): StampedConfig {
         val root = parseObject(compiledJson)
         val dns = root?.get("dns") as? JsonObject
@@ -74,9 +80,17 @@ object DnsBlock {
             val why = if (root == null) "compiled JSON is not an object" else "dns block missing"
             return StampedConfig(compiledJson, listOf("$UNDERLAY_CRUMB_PREFIX skipped: $why"))
         }
-        val prepared = prepare(dns.toString(), proxyTag, policy)
-        val next = JsonObject(root.toMutableMap().apply { put("dns", prepared.dns) })
-        return StampedConfig(next.toString(), prepared.notes)
+        val prepared = prepare(dns.toString(), proxyTag, policy, directServer)
+        // The source DNS policy is applied before the explicit network branches are joined.
+        // On older saved launches both are already in one list. Only keep an exception when
+        // the recorded routing tree independently produces that very same direct decision.
+        val nextDns = if (policy == DnsPolicy.TUNNEL) {
+            ConnectionNetworkDns.restoreDirectBranches(root, dns, prepared.dns)
+        } else {
+            prepared.dns
+        }
+        val next = if (nextDns == dns) compiledJson else JsonObject(root + ("dns" to nextDns)).toString()
+        return StampedConfig(next, prepared.notes)
     }
 
     fun normalize(dnsJson: String?, directServer: String = DIRECT_SERVER): JsonObject {
@@ -215,7 +229,9 @@ object DnsBlock {
         val kept = DnsDependency.dnsServers(prepared.dns).filter { server ->
             val tag = DnsDependency.tagOf(server)
             if (tag in TUNNEL_TAGS) return@filter false
-            if (isUnderlayServer(server)) true else {
+            if (isUnderlayServer(server)) {
+                true
+            } else {
                 dropped += tag ?: server["type"]?.jsonPrimitive?.contentOrNull ?: "?"
                 false
             }
@@ -228,23 +244,33 @@ object DnsBlock {
         kept += buildJsonObject {
             put("type", "group")
             put("tag", TUNNEL_TAG)
-            put("servers", buildJsonArray { add(JsonPrimitive(TUNNEL_TCP_TAG)); add(JsonPrimitive(TUNNEL_DOH_TAG)) })
+            put(
+                "servers",
+                buildJsonArray {
+                    add(JsonPrimitive(TUNNEL_TCP_TAG))
+                    add(JsonPrimitive(TUNNEL_DOH_TAG))
+                }
+            )
             put("mode", "stable")
         }
-        val keptTags = kept.mapNotNull { DnsDependency.tagOf(it) }.filter { it.isNotBlank() }.toSet()
+        // Kept direct/local servers are for bootstrapping the VPN endpoint. A profile rule for a
+        // site must not select any of them unless the user chose DNS from the profile.
+        val originalRules = prepared.dns["rules"] as? JsonArray
+        val rules = originalRules?.let { retargetDnsRules(it, setOf(TUNNEL_TAG), TUNNEL_TAG) }
+        if (rules != originalRules) notes += SITE_RULES_TUNNEL
         notes += "$TUNNEL_CRUMB_PREFIX tag=$TUNNEL_TAG server=$resolver detour=$proxyTag (tcp+doh)"
         val dns = JsonObject(
             prepared.dns.toMutableMap().apply {
                 put("servers", JsonArray(kept))
                 put("final", JsonPrimitive(TUNNEL_TAG))
                 put("timeout", JsonPrimitive(TUNNEL_TIMEOUT))
-                val rules = this["rules"] as? JsonArray
-                if (rules != null) put("rules", retargetDnsRules(rules, keptTags, TUNNEL_TAG))
+                if (rules != null) put("rules", rules)
             },
         )
         return PreparedDns(dns, notes)
     }
 
+    internal const val SITE_RULES_TUNNEL = "dns profile rule targets moved to tunnel"
     private val TUNNEL_TAGS = setOf(TUNNEL_TAG, TUNNEL_TCP_TAG, TUNNEL_DOH_TAG)
 
     private fun tunnelServer(type: String, tag: String, resolver: String, proxyTag: String): JsonObject =

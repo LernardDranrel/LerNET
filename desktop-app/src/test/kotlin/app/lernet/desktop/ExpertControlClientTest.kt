@@ -2,8 +2,13 @@ package app.lernet.desktop
 
 import app.lernet.engine.policy.PolicyControlCapabilities
 import com.sun.net.httpserver.HttpServer
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -20,6 +25,32 @@ class ExpertControlClientTest {
     fun `control refuses a non loopback address before sending credentials`() {
         assertThrows(IllegalArgumentException::class.java) {
             ExpertControlClient(InetSocketAddress("192.0.2.1", 9000), token)
+        }
+    }
+
+    @Test
+    fun loopbackControlBypassesEvenACustomSelectorForBothReadsAndUpdates() {
+        withServer("""{"ok":true}""") { server ->
+            val previous = ProxySelector.getDefault()
+            val consultations = AtomicInteger()
+            val recording = object : ProxySelector() {
+                override fun select(uri: URI): List<Proxy> {
+                    if (uri.port == server.address.port) consultations.incrementAndGet()
+                    return listOf(Proxy.NO_PROXY)
+                }
+
+                override fun connectFailed(uri: URI, address: SocketAddress, failure: IOException) = Unit
+            }
+            try {
+                ProxySelector.setDefault(recording)
+                val control = client(server)
+                val expected = Json.parseToJsonElement("""{"ok":true}""").jsonObject
+                assertEquals(expected, control.request("status"))
+                assertEquals(expected, control.request("apply", expected))
+                assertEquals(0, consultations.get())
+            } finally {
+                ProxySelector.setDefault(previous)
+            }
         }
     }
 

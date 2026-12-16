@@ -1,7 +1,7 @@
 package app.lernet.desktop
 
-import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Test
 
 class ImportMessageTest {
     @Test

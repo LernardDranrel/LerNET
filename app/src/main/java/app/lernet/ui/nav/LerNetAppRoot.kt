@@ -1,110 +1,147 @@
 package app.lernet.ui.nav
 
-import app.lernet.ui.controls.InspectorReading
-import app.lernet.ui.controls.InstrumentAppearance
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.SiteCheckWorkspace
-
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.runtime.CompositionLocalProvider
-
+import android.Manifest
 import android.app.Activity
-import androidx.activity.compose.LocalActivity
 import android.net.VpnService
-import android.widget.Toast
+import android.os.Build
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.compose.runtime.saveable.rememberSaveable
-import app.lernet.ui.expert.ExpertSection
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import app.lernet.BuildConfig
 import app.lernet.LerNetApp
 import app.lernet.R
+import app.lernet.config.model.Profile
 import app.lernet.config.repo.RouteOwners
+import app.lernet.config.subscription.SubscriptionFolders
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.log.CrashTrail
-import app.lernet.engine.site.SiteObservation
+import app.lernet.engine.policy.ExpertPult
+import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.site.SiteCheck
-import app.lernet.log.LogShare
+import app.lernet.engine.site.SiteObservation
+import app.lernet.log.rememberJournalExport
+import app.lernet.ui.components.InstrumentMessages
+import app.lernet.ui.config.ConfigEditorIntent
 import app.lernet.ui.config.ConfigEditorScreen
 import app.lernet.ui.config.ConfigEditorViewModel
-import app.lernet.ui.expert.ExpertRoute
-import app.lernet.ui.expert.ExpertViewModel
-import app.lernet.engine.policy.ExpertSessionPhase
+import app.lernet.ui.controls.ArchiveExportDialog
+import app.lernet.ui.controls.ArchiveReviewDialog
+import app.lernet.ui.controls.BoostLaunch
+import app.lernet.ui.controls.ExpertControl
+import app.lernet.ui.controls.InspectorReading
+import app.lernet.ui.controls.InstrumentAction
+import app.lernet.ui.controls.InstrumentActions
+import app.lernet.ui.controls.InstrumentAppearance
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.LibraryCopyStrip
+import app.lernet.ui.controls.LibraryUndoStrip
+import app.lernet.ui.controls.SiteCheckWorkspace
+import app.lernet.ui.controls.SubscriptionReviewHost
 import app.lernet.ui.diag.DiagScreen
-import app.lernet.ui.network.NetworkObservationRoute
 import app.lernet.ui.diag.DiagViewModel
 import app.lernet.ui.diag.siteObservation
+import app.lernet.ui.expert.ExpertBottomMenu
+import app.lernet.ui.expert.ExpertRoute
+import app.lernet.ui.expert.ExpertSection
+import app.lernet.ui.expert.ExpertViewModel
 import app.lernet.ui.home.ConfigDrawer
 import app.lernet.ui.home.DrawerActions
+import app.lernet.ui.home.HomeActivationDialogs
 import app.lernet.ui.home.HomeEvent
 import app.lernet.ui.home.HomeIntent
 import app.lernet.ui.home.HomeScreen
 import app.lernet.ui.home.HomeUiState
 import app.lernet.ui.home.HomeViewModel
+import app.lernet.ui.home.LibraryExportOffer
+import app.lernet.ui.home.LibraryOpening
 import app.lernet.ui.home.homeRouteOwnerId
 import app.lernet.ui.home.selectedPathEvidence
+import app.lernet.ui.importcfg.ArchiveStage
+import app.lernet.ui.importcfg.ImportIntent
 import app.lernet.ui.importcfg.ImportScreen
 import app.lernet.ui.importcfg.ImportViewModel
+import app.lernet.ui.launchSystemActivity
 import app.lernet.ui.motion.motionTween
 import app.lernet.ui.motion.rememberReduceMotion
+import app.lernet.ui.motion.rememberSystemMotionReduced
+import app.lernet.ui.network.NetworkObservationRoute
 import app.lernet.ui.routes.RouteEditorEvent
 import app.lernet.ui.routes.RouteEditorScreen
-import app.lernet.ui.routes.RouteOwnerChoice
 import app.lernet.ui.routes.RouteEditorViewModel
+import app.lernet.ui.routes.RouteOwnerChoice
+import app.lernet.ui.settings.AndroidUpdatePrompt
+import app.lernet.ui.settings.AppsThroughVpnScreen
+import app.lernet.ui.settings.SettingField
+import app.lernet.ui.settings.SettingsIntent
 import app.lernet.ui.settings.SettingsScreen
 import app.lernet.ui.settings.SettingsViewModel
-import app.lernet.ui.settings.AppsThroughVpnScreen
+import app.lernet.ui.settings.SettingsWriteNotice
+import app.lernet.ui.status.TraceScreen
+import app.lernet.vpn.expert.ExpertVpnSession
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private data class ExportRequest(val groupId: String?, val fileName: String)
-
 @Composable
 fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
-    app.lernet.ui.settings.AndroidUpdatePrompt()
+    val homeViewModel: HomeViewModel = hiltViewModel()
+    val homeState by homeViewModel.state.collectAsStateWithLifecycle()
+    ObserveVpnPermission(homeViewModel)
+    ReportDrawnWhen { !homeState.loading || homeState.libraryIssue != null }
+    if (homeState.loading) {
+        InstrumentAppearance(homeState.settings.interfaceScale, true) {
+            LibraryOpening(homeState.libraryIssue, homeViewModel::retryLibrary, recovery = homeViewModel.recovery)
+        }
+        return
+    }
     val navController = rememberNavController()
     val entry by navController.currentBackStackEntryAsState()
+    val visits = rememberWorkspaceVisits(navController, entry)
     var expertContext by rememberSaveable { mutableStateOf(false) }
     val expertMode = when (entry?.destination?.route) {
         Dest.Expert.route -> true
@@ -114,17 +151,23 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
     // Audit N4: ☰ always opens the configs and folders, in both modes; Expert sections live in its bottom menu.
     // Audit G3: the Expert section is remembered for the whole session, a mode change does not reset it.
     var expertSection by rememberSaveable { mutableStateOf(ExpertSection.OVERVIEW) }
+    val expertViewModel: ExpertViewModel = hiltViewModel()
+    val expertState by expertViewModel.state.collectAsStateWithLifecycle()
+    val reserved by ExpertVpnSession.ownership.collectAsStateWithLifecycle()
+    val runtime = expertState.runtime
+    val control = ExpertPult.controlStatus(runtime, reserved)?.let { status ->
+        ExpertControl(status, runtime?.networkRecovering == true && runtime.networkReason != null, runtime?.appliedRevision) {
+            visits.open(Dest.Expert.route) { expertSection = ExpertSection.OVERVIEW }
+        }
+    }
     LaunchedEffect(openExits, entry != null) {
         if (openExits && entry != null) {
-            expertSection = ExpertSection.EXITS
-            navController.navigate(Dest.Expert.route) { launchSingleTop = true }
+            visits.open(Dest.Expert.route) { expertSection = ExpertSection.EXITS }
             handled()
         }
     }
     LaunchedEffect(expertMode) { expertContext = expertMode }
-    val expertNow = androidx.compose.runtime.rememberUpdatedState(expertMode)
-    val homeViewModel: HomeViewModel = hiltViewModel()
-    val homeState by homeViewModel.state.collectAsStateWithLifecycle()
+    val expertNow = rememberUpdatedState(expertMode)
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     DismissInputOnDrawerOpen(drawerState)
     var choosingSource by rememberSaveable { mutableStateOf(false) }
@@ -138,190 +181,226 @@ fun LerNetAppRoot(openExits: Boolean = false, handled: () -> Unit = {}) {
         choosingSource = true
         scope.launch { drawerState.open() }
     }
-    LaunchedEffect(drawerState.currentValue, drawerState.targetValue) {
-        if (drawerState.isClosed && drawerState.targetValue == DrawerValue.Closed) choosingSource = false
+    LaunchedEffect(drawerState.currentValue, drawerState.targetValue, control != null) {
+        if (control != null || drawerState.isClosed && drawerState.targetValue == DrawerValue.Closed) choosingSource = false
     }
     fun openAppPage(route: String) {
         scope.launch { drawerState.close() }
-        navController.navigate(route) { launchSingleTop = true }
+        visits.open(route)
     }
     val snackbar = remember { SnackbarHostState() }
-    val context = LocalContext.current
-    val saveFailed = stringResource(R.string.logs_save_failed)
-    var pendingImportGroupId by remember { mutableStateOf<String?>(null) }
-    var exportRequest by remember { mutableStateOf<ExportRequest?>(null) }
-    var activeExportGroupId by remember { mutableStateOf<String?>(null) }
+    val librarySnackbar = remember { SnackbarHostState() }
+    (LocalContext.current.applicationContext as? LerNetApp)?.settingsWriter?.let { writer ->
+        val writes by writer.status.collectAsStateWithLifecycle()
+        val issue = writes.issues.lastOrNull()
+        val route = entry?.destination?.route
+        val inline = route == Dest.Settings.route || (route == Dest.Apps.route && issue?.field == SettingField.APPS)
+        val drawer = drawerState.targetValue == DrawerValue.Open
+        SettingsWriteNotice(issue, inline && !drawer, if (drawer) librarySnackbar else snackbar) {
+            openAppPage(Dest.Settings.route)
+        }
+    }
+    val pickerMissing = stringResource(R.string.expert_picker_missing)
+    var exportRequest by remember { mutableStateOf<LibraryExportOffer?>(null) }
     val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) homeViewModel.exportTransfer(uri, activeExportGroupId)
-        activeExportGroupId = null
+        homeViewModel.finishExport(uri)
     }
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) homeViewModel.importTransfer(uri)
     }
-    val saveJournal = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) {
-            runCatching {
-                val store = (context.applicationContext as LerNetApp).logStore
-                LogShare.saveSession(context, store, uri)
-            }.onFailure {
-                Toast.makeText(context, saveFailed, Toast.LENGTH_SHORT).show()
-            }
+    fun restoreArchive() {
+        if (!launchSystemActivity { importFile.launch(arrayOf("*/*")) }) {
+            val host = if (drawerState.targetValue == DrawerValue.Open) librarySnackbar else snackbar
+            scope.launch { host.showSnackbar(pickerMissing) }
         }
     }
+    val saveJournal = rememberJournalExport { homeViewModel.onIntent(HomeIntent.DismissLastLogs) }
     LaunchedEffect(homeViewModel) {
-        homeViewModel.transferMessages.collect { snackbar.showSnackbar(it) }
+        homeViewModel.transferMessages.collect { message ->
+            val host = if (drawerState.targetValue == DrawerValue.Open) librarySnackbar else snackbar
+            host.showSnackbar(message)
+        }
     }
-    exportRequest?.let { request ->
-        InstrumentDialog(
-            onDismissRequest = { exportRequest = null },
-            title = { Text(stringResource(R.string.transfer_warning_title)) },
-            text = { Text(stringResource(R.string.transfer_warning_body)) },
-            confirmButton = { InstrumentAuxKey(onClick = {
-                activeExportGroupId = request.groupId
-                exportRequest = null
-                exportFile.launch(request.fileName)
-            }) { Text(stringResource(R.string.transfer_save)) } },
-            dismissButton = { InstrumentAuxKey(onClick = { exportRequest = null }) { Text(stringResource(R.string.cancel)) } },
+    val archiveStage by homeViewModel.archive.collectAsStateWithLifecycle()
+    val systemReduced = rememberSystemMotionReduced()
+    InstrumentAppearance(homeState.settings.interfaceScale, homeState.settings.reduceMotion || systemReduced) {
+        val panelRoute = entry?.destination?.route
+        val atPanel = panelRoute == Dest.Home.route || panelRoute == Dest.Expert.route && expertSection == ExpertSection.OVERVIEW
+        AndroidUpdatePrompt(
+            available = atPanel &&
+                drawerState.isClosed &&
+                drawerState.targetValue == DrawerValue.Closed &&
+                LocalWindowInfo.current.isWindowFocused,
         )
-    }
-    val shareLogs: () -> Unit = { saveJournal.launch(LogShare.SUGGESTED_NAME) }
-    var crashDeferred by rememberSaveable { mutableStateOf(false) }
-    val acknowledgeCrash = { homeViewModel.onIntent(HomeIntent.DismissLastLogs) }
-    PendingCrashDialog(
-        visible = homeState.offerLastLogs && !crashDeferred,
-        onSave = {
-            shareLogs()
-            acknowledgeCrash()
-        },
-        onClose = acknowledgeCrash,
-        onDismissRequest = { crashDeferred = true },
-    )
-    ObserveVpnPermission(homeViewModel)
-    ObserveDeleteUndo(homeViewModel, snackbar)
-    DebugNavBootstrap(navController)
-    InstrumentAppearance(homeState.settings.interfaceScale, homeState.settings.reduceMotion) {
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = !drawerDragActive,
-        drawerContent = {
-            ConfigDrawer(
-                visible = drawerState.targetValue == DrawerValue.Open,
-                choosingSource = choosingSource,
-                onClose = { scope.launch { drawerState.close() } },
-                profiles = homeState.profiles,
-                groups = homeState.groups,
-                activeProfileId = homeState.activeProfile?.id,
-                probes = homeState.probes,
-                onDragActiveChange = { drawerDragActive = it },
-                activeFolderId = homeState.settings.selectedFolderId,
-                actions = drawerActions(
-                    homeViewModel,
-                    navController,
-                    onImport = {
-                        pendingImportGroupId = null
-                        navController.navigate(Dest.Import.route)
+        visits.Confirmation()
+        when (val offer = archiveStage) {
+            is ArchiveStage.Reviewing -> ArchiveReviewDialog(offer.review, offer.expert, {
+                homeViewModel.dismissArchive(offer)
+            }) { links, replace ->
+                homeViewModel.acceptArchive(offer, links, replace)
+            }
+            is ArchiveStage.Reading, ArchiveStage.Saving -> {
+                val reading = offer is ArchiveStage.Reading
+                InstrumentDialog(
+                    onDismissRequest = { homeViewModel.dismissArchive(offer) },
+                    title = { Text(stringResource(if (reading) R.string.archive_reading else R.string.archive_saving)) },
+                    text = { LinearProgressIndicator() },
+                    confirmButton = {
+                        if (reading) InstrumentAuxKey({ homeViewModel.dismissArchive(offer) }) { Text(stringResource(R.string.cancel)) }
                     },
-                    onImportIntoGroup = { groupId ->
-                        pendingImportGroupId = groupId
-                        navController.navigate(Dest.Import.route)
-                    },
-                    onImportArchive = { importFile.launch(arrayOf("*/*")) },
-                    onExportAll = { exportRequest = ExportRequest(null, "LerNET-all.lernet.json") },
-                    onExportGroup = { groupId ->
-                        val name = homeState.groups.firstOrNull { it.id == groupId }?.name.orEmpty()
-                            .replace(Regex("[\\\\/:*?\"<>|]"), "_").take(40)
-                        exportRequest = ExportRequest(groupId, "LerNET-$name.lernet.json")
-                    },
-                    close = { scope.launch { drawerState.close() } },
-                ).copy(managementOnly = expertMode),
-            )
-        },
-    ) {
-        val route = entry?.destination?.route
-        val secondary = route != null && route != Dest.Home.route && route != Dest.Expert.route
-        val expertViewModel: ExpertViewModel = hiltViewModel()
-        val expertState by expertViewModel.state.collectAsStateWithLifecycle()
-        val snapshot = homeState.snapshot
-        val readings = buildList {
-            if (expertMode) {
-                val runtime = expertState.runtime
-                add(InspectorReading("Ревизия схемы", runtime?.appliedRevision?.toString() ?: "Применение не подтверждено"))
-                add(InspectorReading("Библиотека", "${homeState.profiles.size} конфигов"))
-            } else {
-                addAll(homeState.selectedPathEvidence().readings(snapshot.waitingForNetwork))
+                )
+            }
+            null -> Unit
+        }
+        exportRequest?.let { offer ->
+            ArchiveExportDialog(offer.contents, { exportRequest = null }) { options ->
+                exportRequest = null
+                homeViewModel.beginExport(offer, options) { name -> exportFile.launch(name) }
             }
         }
-        SessionInspectorDrawer(if (expertMode) "Эксперт" else "Проверка пути", readings, if (expertMode) ({ openAppPage(Dest.Network.route) }) else null,
-            onJournal = { openAppPage(Dest.Diag.route) },
-            onTrace = if (!expertMode && homeState.activeProfile != null) ({ openAppPage(Dest.Trace.route) }) else null) {
-        CompositionLocalProvider(LocalWorkspaceStatus provides stripStatus(homeState.snapshot, homeState.activeProfile?.name, expertState.runtime)) {
-        val showSections = !expertMode && homeState.profiles.isNotEmpty()
-        WorkspaceFrame(secondary, showSections, header = {
-            WorkspaceToolbar(expertMode, ::openLibrary, if (expertMode || !showSections) ({ openAppPage(Dest.Diag.route) }) else null,
-                { openAppPage(Dest.Settings.route) }, { openAppPage(Dest.Home.route) }, { openAppPage(Dest.Expert.route) })
-        }, footer = {
-          if (showSections) entry?.let { VpnSections(navController, it, homeState) }
-          if (secondary && expertMode) app.lernet.ui.expert.ExpertBottomMenu(expertSection) { section ->
-              expertSection = section
-              openAppPage(Dest.Expert.route)
-          }
-        }) {
-            CompositionLocalProvider(LocalAppSnackbar provides snackbar) {
-            AppNavHost(
-                navController = navController,
-                homeViewModel = homeViewModel,
-                homeState = homeState,
-                onOpenDrawer = ::openLibrary,
-                onChooseSource = ::chooseSource,
-                expertSection = expertSection, onExpertSection = { expertSection = it },
-                isExpert = { expertNow.value },
-                onShareLogs = shareLogs,
-                onImported = { ids ->
-                    pendingImportGroupId?.let { homeViewModel.assignImportedToGroup(it, ids) }
-                    pendingImportGroupId = null
+        val shareLogs: () -> Unit = { saveJournal(false) }
+        var crashDeferred by rememberSaveable { mutableStateOf(false) }
+        val acknowledgeCrash = { homeViewModel.onIntent(HomeIntent.DismissLastLogs) }
+        PendingCrashDialog(
+            visible = homeState.offerLastLogs && !crashDeferred,
+            onSave = { saveJournal(true) },
+            onClose = acknowledgeCrash,
+            onDismissRequest = { crashDeferred = true },
+        )
+        // The library is also reachable from diagnostics, routes and settings.
+        HomeActivationDialogs(homeState, homeViewModel::onIntent)
+        SubscriptionReviewHost(homeViewModel.subscriptionApproval)
+        Box(Modifier.fillMaxSize()) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = !drawerDragActive,
+                drawerContent = {
+                    ConfigDrawer(
+                        drawerState = drawerState,
+                        visible = drawerState.targetValue == DrawerValue.Open,
+                        footer = {
+                            // Private to the shelf so an old import receipt never covers the next tap.
+                            InstrumentMessages(librarySnackbar)
+                            if (drawerState.targetValue == DrawerValue.Open) {
+                                LibraryReceipts(homeViewModel, homeState.profiles, ::openAppPage)
+                            }
+                        },
+                        choosingSource = choosingSource && control == null,
+                        onClose = { scope.launch { drawerState.close() } },
+                        profiles = homeState.profiles,
+                        personalRules = homeState.personalRules,
+                        groups = homeState.groups,
+                        activeProfileId = homeState.activeProfile?.id,
+                        probes = homeState.probes,
+                        onDragActiveChange = { drawerDragActive = it },
+                        activeFolderId = homeState.settings.selectedFolderId,
+                        folderReadings = homeViewModel::folderReadings,
+                        liveProfileId = homeState.snapshot.activeProfileId.takeIf {
+                            homeState.snapshot.state == ConnectionState.CONNECTED
+                        },
+                        vpnStatus = homeState.snapshot.vpnStatus,
+                        actions = drawerActions(
+                            homeViewModel,
+                            shown = homeState,
+                            visits = visits,
+                            onImport = { visits.open(Dest.Import.of()) },
+                            onImportIntoGroup = { groupId -> visits.open(Dest.Import.of(groupId)) },
+                            onImportArchive = ::restoreArchive,
+                            onExportAll = { exportRequest = homeViewModel.offerExport(null, homeState) },
+                            onExportGroup = { groupId -> exportRequest = homeViewModel.offerExport(groupId, homeState) },
+                            close = { scope.launch { drawerState.close() } },
+                        ).copy(managementOnly = expertMode || control != null, expertActive = control != null),
+                    )
                 },
-                showCrashBanner = homeState.offerLastLogs && crashDeferred,
-                onRestore = { importFile.launch(arrayOf("*/*")) },
-                onAddConfig = {
-                    pendingImportGroupId = homeState.groups.firstOrNull { it.id == homeState.settings.selectedFolderId && it.subscriptionUrl == null }?.id
-                        ?: homeState.groups.singleOrNull { it.subscriptionUrl == null }?.id
-                    navController.navigate(Dest.Import.route)
-                },
-            )
+            ) {
+                val route = entry?.destination?.route
+                val secondary = route != null && route != Dest.Home.route && route != Dest.Expert.route
+                val snapshot = homeState.snapshot
+                val showExpert = control != null || expertMode && snapshot.vpnStatus == VpnStatus.OFF
+                val readings = buildList {
+                    if (showExpert) {
+                        if (control != null) {
+                            addAll(control.readings())
+                        } else {
+                            add(InspectorReading("Сеанс", "Эксперт выключен"))
+                        }
+                        add(InspectorReading("Библиотека", "${homeState.profiles.size} конфигов"))
+                    } else {
+                        addAll(homeState.selectedPathEvidence().readings(snapshot.waitingForNetwork))
+                    }
+                }
+                SessionInspectorDrawer(
+                    if (showExpert) "Эксперт" else "Проверка пути", readings,
+                    if (showExpert) ({ openAppPage(Dest.Network.route) }) else null,
+                    onJournal = { openAppPage(Dest.Diag.route) },
+                    onTrace = if (!showExpert && homeState.activeProfile != null) ({ openAppPage(Dest.Trace.route) }) else null
+                ) {
+                    CompositionLocalProvider(
+                        LocalWorkspaceStatus provides stripStatus(snapshot, homeState.activeProfile?.name, runtime, reserved)
+                    ) {
+                        val showSections = !expertMode && homeState.profiles.isNotEmpty()
+                        WorkspaceFrame(secondary, showSections || (secondary && expertMode), header = {
+                            WorkspaceToolbar(
+                                expertMode, ::openLibrary, if (expertMode || !showSections) ({ openAppPage(Dest.Diag.route) }) else null,
+                                { openAppPage(Dest.Settings.route) }, { openAppPage(Dest.Home.route) }, { openAppPage(Dest.Expert.route) }
+                            )
+                        }, footer = {
+                            if (showSections) entry?.let { VpnSections(navController, it, homeState, visits) }
+                            if (secondary && expertMode) {
+                                ExpertBottomMenu(expertSection) { section ->
+                                    visits.open(Dest.Expert.route) { expertSection = section }
+                                }
+                            }
+                        }) {
+                            CompositionLocalProvider(LocalAppSnackbar provides snackbar) {
+                                AppNavHost(
+                                    navController = navController,
+                                    homeViewModel = homeViewModel,
+                                    homeState = homeState,
+                                    expertControl = control,
+                                    onOpenDrawer = ::openLibrary,
+                                    onChooseSource = ::chooseSource,
+                                    expertSection = expertSection, onExpertSection = { expertSection = it },
+                                    isExpert = { expertNow.value },
+                                    onShareLogs = shareLogs,
+                                    showCrashBanner = homeState.offerLastLogs && crashDeferred,
+                                    onRestore = ::restoreArchive,
+                                    onAddConfig = {
+                                        val destination = homeState.groups.firstOrNull {
+                                            it.id == homeState.settings.selectedFolderId && it.subscriptionUrl == null
+                                        }?.id
+                                            ?: homeState.groups.singleOrNull { it.subscriptionUrl == null }?.id
+                                        navController.navigate(Dest.Import.of(destination))
+                                    },
+                                )
+                            }
+                            // Audit G6: one snackbar queue for the whole app. Expert shows it above its bottom menu itself.
+                            if (route != Dest.Expert.route) {
+                                InstrumentMessages(
+                                    hostState = snackbar,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(bottom = 16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            // Audit G6: one snackbar queue for the whole app. Expert shows it above its bottom menu itself.
-            if (route != Dest.Expert.route) SnackbarHost(
-                hostState = snackbar,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 16.dp),
-            )
+            if (drawerState.targetValue != DrawerValue.Open) {
+                LibraryReceipts(
+                    homeViewModel, homeState.profiles, ::openAppPage,
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(10.dp)
+                )
+            }
         }
-        }
-        }
-    }
+        homeState.libraryIssue?.let { LibraryOpening(it, homeViewModel::retryLibrary, overlay = true, recovery = homeViewModel.recovery) }
     }
 }
 
-/** Debug-only: `am start … --es lernet_nav routes/<profileId>` for soft-emu screenshots. */
 @Composable
-private fun DebugNavBootstrap(navController: NavHostController) {
-    if (!BuildConfig.DEBUG) return
-    val activity = LocalActivity.current ?: return
-    val route = activity.intent?.getStringExtra(DEBUG_NAV_EXTRA)?.takeIf { it.isNotBlank() } ?: return
-    LaunchedEffect(route) {
-        delay(800)
-        navController.navigate(route) {
-            launchSingleTop = true
-        }
-    }
-}
-
-private const val DEBUG_NAV_EXTRA = "lernet_nav"
-
-@Composable
-private fun PendingCrashDialog(
+internal fun PendingCrashDialog(
     visible: Boolean,
     onSave: () -> Unit,
     onClose: () -> Unit,
@@ -331,12 +410,15 @@ private fun PendingCrashDialog(
     InstrumentDialog(
         onDismissRequest = onDismissRequest,
         title = { Text(stringResource(R.string.crash_title)) },
+        scroll = rememberScrollState(),
         text = { Text(stringResource(R.string.crash_body)) },
         confirmButton = {
-            InstrumentAuxKey(onClick = onSave) { Text(stringResource(R.string.share_last_log)) }
-        },
-        dismissButton = {
-            InstrumentAuxKey(onClick = onClose) { Text(stringResource(R.string.dismiss_crash)) }
+            InstrumentActions(
+                listOf(
+                    InstrumentAction(stringResource(R.string.share_last_log), onSave, tag = "crash_save", primary = true),
+                    InstrumentAction(stringResource(R.string.dismiss_crash), onClose, tag = "crash_dismiss"),
+                )
+            )
         },
     )
 }
@@ -358,67 +440,75 @@ internal fun ObserveVpnPermission(homeViewModel: HomeViewModel) {
     LaunchedEffect(homeViewModel) {
         homeViewModel.events.collect { event ->
             when (event) {
-                HomeEvent.RequestVpnPermission -> {
-                    CrashTrail.mark("ui before VpnService.prepare")
-                    val prepare = VpnService.prepare(context)
-                    CrashTrail.mark("ui after VpnService.prepare needed=${prepare != null}")
-                    if (prepare == null) {
-                        homeViewModel.onVpnPermissionResult(true)
-                    } else {
-                        vpnLauncher.launch(prepare)
-                    }
-                }
-                HomeEvent.RequestQuickVpnPermission -> {
-                    val prepare = VpnService.prepare(context)
-                    if (prepare == null) homeViewModel.onQuickVpnPermissionResult(true)
-                    else try { quickVpnLauncher.launch(prepare) } catch (_: android.content.ActivityNotFoundException) {
-                        homeViewModel.onQuickVpnPermissionResult(false)
+                HomeEvent.RequestVpnPermission, HomeEvent.RequestQuickVpnPermission -> {
+                    val quick = event == HomeEvent.RequestQuickVpnPermission
+                    val deliver = if (quick) homeViewModel::onQuickVpnPermissionResult else homeViewModel::onVpnPermissionResult
+                    try {
+                        val prepare = VpnService.prepare(context)
+                        CrashTrail.mark("ui vpn permission needed=${prepare != null}")
+                        if (prepare == null) {
+                            deliver(true)
+                        } else if (quick) {
+                            quickVpnLauncher.launch(prepare)
+                        } else {
+                            vpnLauncher.launch(prepare)
+                        }
+                    } catch (_: RuntimeException) {
+                        deliver(false)
                     }
                 }
                 HomeEvent.RequestNotificationPermission -> {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                        notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        try {
+                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } catch (_: RuntimeException) {
+                            homeViewModel.onNotificationPermissionResult(false)
+                        }
                     } else {
                         homeViewModel.onNotificationPermissionResult(true)
                     }
                 }
-                is HomeEvent.ProfileDeleted -> Unit
             }
         }
     }
 }
 
 @Composable
-private fun ObserveDeleteUndo(homeViewModel: HomeViewModel, snackbar: SnackbarHostState) {
-    val deleted = stringResource(R.string.profile_deleted)
-    val undo = stringResource(R.string.undo)
-    LaunchedEffect(homeViewModel) {
-        homeViewModel.events.collect { event ->
-            when (event) {
-                is HomeEvent.ProfileDeleted -> {
-                    val timeout = launch {
-                        delay(5_000)
-                        snackbar.currentSnackbarData?.dismiss()
-                    }
-                    val result = snackbar.showSnackbar(
-                        message = deleted.format(event.name),
-                        actionLabel = undo,
-                        duration = SnackbarDuration.Indefinite,
-                    )
-                    timeout.cancel()
-                    if (result == SnackbarResult.ActionPerformed) {
-                        homeViewModel.onIntent(HomeIntent.UndoDelete)
-                    }
-                }
-                HomeEvent.RequestVpnPermission, HomeEvent.RequestQuickVpnPermission, HomeEvent.RequestNotificationPermission -> Unit
+private fun LibraryReceipts(
+    home: HomeViewModel,
+    profiles: List<Profile>,
+    visit: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val copied by home.libraryCopy.collectAsStateWithLifecycle()
+    copied?.let { id ->
+        val profile = profiles.singleOrNull { it.id == id && it.subscriptionUrl.isNullOrBlank() }
+        LibraryCopyStrip(id, profile?.name, home::consumeCopy, { visit(Dest.Config.of(it)) }, modifier)
+        return
+    }
+    val undo by home.libraryUndo.collectAsStateWithLifecycle()
+    if (undo == null) return
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        undo?.let { offer ->
+            val accessibility = LocalAccessibilityManager.current
+            LaunchedEffect(offer) {
+                delay(
+                    accessibility?.calculateRecommendedTimeoutMillis(
+                        12_000L, containsIcons = true,
+                        containsText = true, containsControls = true
+                    ) ?: 12_000L
+                )
+                home.dismissUndo(offer)
             }
+            LibraryUndoStrip(offer.message, { home.undo(offer) }, { home.dismissUndo(offer) })
         }
     }
 }
 
 private fun drawerActions(
     homeViewModel: HomeViewModel,
-    navController: NavHostController,
+    shown: HomeUiState,
+    visits: WorkspaceVisits,
     onImport: () -> Unit,
     onImportIntoGroup: (String) -> Unit,
     onImportArchive: () -> Unit,
@@ -427,8 +517,21 @@ private fun drawerActions(
     close: () -> Unit,
 ): DrawerActions = DrawerActions(
     boostRuntime = homeViewModel.boostRuntime,
-    onSelectFolder = { id -> homeViewModel.onIntent(HomeIntent.SelectFolder(id)); close() },
-    onFolderSettings = { id, swap, policy -> homeViewModel.onIntent(HomeIntent.SetFolderConnection(id, swap, policy)) },
+    boostLaunch = BoostLaunch(shown.snapshot.counterGeneration, shown.intentEpoch),
+    onSelectFolder = { id ->
+        homeViewModel.onIntent(HomeIntent.SelectFolder(id))
+        close()
+    },
+    onFolderSettings = { id, swap, policy -> homeViewModel.onIntent(HomeIntent.SetFolderConnection(shown, id, swap, policy)) },
+    onChooseBoost = { id, swap, policy ->
+        close()
+        visits.open(Dest.Home.route, tab = true) {
+            homeViewModel.onIntent(HomeIntent.ChooseBoostFolder(shown, id, swap, policy))
+        }
+    },
+    onApplyFolder = { id, swap, policy ->
+        homeViewModel.onIntent(HomeIntent.SetFolderConnection(shown, id, swap, policy, reconnect = true))
+    },
     onSelect = {
         homeViewModel.onIntent(HomeIntent.SelectProfile(it))
         close()
@@ -441,21 +544,30 @@ private fun drawerActions(
         close()
         onImportIntoGroup(groupId)
     },
-    onImportArchive = { close(); onImportArchive() },
-    onExportAll = { close(); onExportAll() },
-    onExportGroup = { id -> close(); onExportGroup(id) },
+    onImportArchive = {
+        close()
+        onImportArchive()
+    },
+    onExportAll = {
+        close()
+        onExportAll()
+    },
+    onExportGroup = { id ->
+        close()
+        onExportGroup(id)
+    },
     onCreateGroup = { name -> homeViewModel.onIntent(HomeIntent.CreateGroup(name)) },
     onGroupRoutes = { groupId ->
         close()
-        navController.navigate(Dest.Routes.of(RouteOwners.group(groupId)))
+        visits.open(Dest.Routes.of(RouteOwners.group(groupId)))
     },
     onRoutes = { profileId ->
         close()
-        navController.navigate(Dest.Routes.of(profileId))
+        visits.open(Dest.Routes.of(profileId))
     },
     onConfig = { profileId ->
         close()
-        navController.navigate(Dest.Config.of(profileId))
+        visits.open(Dest.Config.of(profileId))
     },
     onDelete = { homeViewModel.onIntent(HomeIntent.DeleteProfile(it)) },
     onDuplicate = { homeViewModel.onIntent(HomeIntent.DuplicateProfile(it)) },
@@ -469,6 +581,9 @@ private fun drawerActions(
     onReorderUngrouped = { id, beforeId -> homeViewModel.onIntent(HomeIntent.ReorderUngrouped(id, beforeId)) },
     onRefreshSubscription = { homeViewModel.onIntent(HomeIntent.RefreshSubscription(it)) },
     subscriptionEntry = homeViewModel::subscriptionEntry,
+    subscriptionNotices = homeViewModel.subscriptionNotices,
+    scheduleSubscription = homeViewModel::scheduleSubscription,
+    waitForConnection = homeViewModel::waitForSubscriptionConnection,
 )
 
 @Composable
@@ -476,10 +591,10 @@ private fun AppNavHost(
     navController: NavHostController,
     homeViewModel: HomeViewModel,
     homeState: HomeUiState,
+    expertControl: ExpertControl?,
     onOpenDrawer: () -> Unit,
     onChooseSource: () -> Unit,
     onShareLogs: () -> Unit,
-    onImported: (List<String>) -> Unit,
     showCrashBanner: Boolean,
     onAddConfig: () -> Unit = {},
     onRestore: () -> Unit,
@@ -488,7 +603,6 @@ private fun AppNavHost(
     isExpert: () -> Boolean = { false },
 ) {
     val reduceMotion = rememberReduceMotion()
-    val expertViewModel: ExpertViewModel = hiltViewModel()
     var pendingInput by remember { mutableStateOf("") }
     val siteScope = rememberCoroutineScope()
     var siteCheck by remember { mutableStateOf<SiteCheck?>(null) }
@@ -497,7 +611,6 @@ private fun AppNavHost(
         siteCheck = SiteCheck(siteScope, observation?.let { homeViewModel.siteExitNames()?.apply(it) ?: it })
         navController.navigate(Dest.SiteCheck.route) { launchSingleTop = true }
     }
-    val expertState by expertViewModel.state.collectAsStateWithLifecycle()
     val enter = if (reduceMotion) {
         fadeIn(motionTween(true, 0))
     } else {
@@ -519,17 +632,17 @@ private fun AppNavHost(
         popExitTransition = { popExit },
     ) {
         composable(Dest.Home.route) {
-            val expertActive = expertState.runtime?.phase in setOf(ExpertSessionPhase.RUNNING, ExpertSessionPhase.STARTING, ExpertSessionPhase.STOPPING)
+            val reading by homeViewModel.pathReading.collectAsStateWithLifecycle()
             HomeScreen(
                 state = homeState,
                 sessionTrail = homeViewModel.sessionTrail,
-                onIntent = { intent ->
-                    if (expertActive && intent == HomeIntent.ToggleConnect) {
-                        navController.navigate(Dest.Expert.route) { launchSingleTop = true }
-                    } else {
-                        homeViewModel.onIntent(intent)
-                    }
+                pathReading = reading,
+                boostRuntime = homeViewModel.boostRuntime,
+                onJournalAt = { at ->
+                    navController.navigate(Dest.Diag.route)
+                    navController.currentBackStackEntry?.savedStateHandle?.set("journal_moment", at)
                 },
+                onIntent = homeViewModel::onIntent,
                 onOpenDrawer = onOpenDrawer,
                 onChooseSource = onChooseSource,
                 onOpenSettings = { navController.navigate(Dest.Settings.route) },
@@ -542,26 +655,41 @@ private fun AppNavHost(
                 onOpenNetwork = { navController.navigate(Dest.Network.route) { launchSingleTop = true } },
                 onOpenExpert = { navController.navigate(Dest.Expert.route) { launchSingleTop = true } },
                 onCheckSite = { openSite() },
-                expertActive = expertActive,
+                expertControl = expertControl,
                 showCrashBanner = showCrashBanner,
                 onAddConfig = onAddConfig,
-                onFirstImport = { pendingInput = it; onAddConfig() }, onRestore = onRestore,
+                onFirstImport = {
+                    pendingInput = it
+                    onAddConfig()
+                }, onRestore = onRestore,
             )
         }
         composable(Dest.Expert.route) {
             ExpertRoute(
+                reviewArchive = { homeViewModel.importTransfer(it, expert = true) },
                 section = expertSection, onSectionChange = onExpertSection, onOpenDrawer = onOpenDrawer,
                 onSettings = { navController.navigate(Dest.Settings.route) { launchSingleTop = true } },
                 onOpenDiag = { navController.navigate(Dest.Diag.route) { launchSingleTop = true } },
                 onNetwork = { navController.navigate(Dest.Network.route) { launchSingleTop = true } },
-                onVpn = { navController.navigate(Dest.Home.route) { popUpTo(Dest.Home.route) { inclusive = true }; launchSingleTop = true } },
-                simpleActive = homeState.snapshot.state in setOf(ConnectionState.CONNECTED, ConnectionState.CONNECTING, ConnectionState.RECONNECTING),
+                onVpn = {
+                    navController.navigate(Dest.Home.route) {
+                        popUpTo(Dest.Home.route) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
+                simpleActive = homeState.snapshot.state in setOf(
+                    ConnectionState.CONNECTED,
+                    ConnectionState.CONNECTING,
+                    ConnectionState.RECONNECTING
+                ),
             )
         }
         composable(Dest.Trace.route) {
-            app.lernet.ui.status.TraceScreen(homeState, homeViewModel::refreshHop, homeViewModel::cancelHop,
+            TraceScreen(
+                homeState, homeViewModel::refreshHop, homeViewModel::cancelHop,
                 onBack = { navController.popBackStack() },
-                onJournal = { navController.navigate(Dest.Diag.route) { launchSingleTop = true } })
+                onJournal = { navController.navigate(Dest.Diag.route) { launchSingleTop = true } }
+            )
         }
         composable(Dest.SiteCheck.route) {
             val rows by homeViewModel.siteRows.collectAsStateWithLifecycle()
@@ -570,18 +698,26 @@ private fun AppNavHost(
                 rows.asReversed().mapNotNull { it.siteObservation()?.let { entry -> labels?.apply(entry) ?: entry } }
             }
             val owner = homeRouteOwnerId(homeState)
-            SiteCheckWorkspace(null, recent, homeViewModel::siteContext, homeViewModel::siteProbeSession,
+            SiteCheckWorkspace(
+                null, recent, homeViewModel::siteContext, homeViewModel::siteProbeSession,
                 retainedCheck = siteCheck,
                 onBack = { navController.popBackStack() }, sourceVersion = homeState.profiles to homeState.groups,
                 onOpenJournal = {
-                    if (navController.previousBackStackEntry?.destination?.route == Dest.Diag.route) navController.popBackStack()
-                    else navController.navigate(Dest.Diag.route) { launchSingleTop = true }
-                }, onOpenRules = owner?.let { routeOwner ->
+                    if (navController.previousBackStackEntry?.destination?.route == Dest.Diag.route) {
+                        navController.popBackStack()
+                    } else {
+                        navController.navigate(Dest.Diag.route) { launchSingleTop = true }
+                    }
+                },
+                onOpenRules = owner?.let { routeOwner ->
                     { navController.navigate(Dest.Routes.of(routeOwner)) { launchSingleTop = true } }
-                })
+                }
+            )
         }
-        secondaryDestinations(navController, homeViewModel, onShareLogs, onImported, isExpert,
-            takeInput = { pendingInput.also { pendingInput = "" } }, onCheckSite = { openSite(it) })
+        secondaryDestinations(
+            navController, homeViewModel, onShareLogs, isExpert,
+            takeInput = { pendingInput.also { pendingInput = "" } }, onCheckSite = { openSite(it) }
+        )
     }
 }
 
@@ -589,24 +725,41 @@ private fun NavGraphBuilder.secondaryDestinations(
     navController: NavHostController,
     homeViewModel: HomeViewModel,
     onShareLogs: () -> Unit,
-    onImported: (List<String>) -> Unit,
     isExpert: () -> Boolean,
     takeInput: () -> String,
     onCheckSite: (SiteObservation) -> Unit,
 ) {
-    composable(Dest.Import.route) {
+    composable(
+        Dest.Import.route,
+        arguments = listOf(
+            navArgument(Dest.Import.FOLDER) {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            }
+        )
+    ) {
+        val library by homeViewModel.state.collectAsStateWithLifecycle()
         val vm: ImportViewModel = hiltViewModel()
         LaunchedEffect(vm) {
-            takeInput().takeIf(String::isNotBlank)?.let { vm.onIntent(app.lernet.ui.importcfg.ImportIntent.SetInput(it)) }
+            takeInput().takeIf(String::isNotBlank)?.let { vm.onIntent(ImportIntent.SetInput(it, conceal = true)) }
         }
         val state by vm.state.collectAsStateWithLifecycle()
         ImportScreen(
             state = state,
             onIntent = vm::onIntent,
             onBack = { navController.popBackStack() },
-            events = vm.events,
-            onOpenRoutes = { navController.navigate(Dest.Routes.of(it)) },
-            onSaved = onImported,
+            folders = library.groups.filter { it.subscriptionUrl.isNullOrBlank() }.map { it.id to it.name },
+            dnsPolicy = library.settings.defaultDnsPolicy,
+            onOpenRoutes = { id ->
+                val latest = homeViewModel.state.value
+                if (latest.profiles.any { it.id == id }) {
+                    val owner = latest.groups.firstOrNull { id in it.profileIds }?.let {
+                        RouteOwners.group(it.id)
+                    } ?: id
+                    navController.navigate(Dest.Routes.of(owner))
+                }
+            },
         )
     }
     composable(Dest.Settings.route) {
@@ -626,14 +779,20 @@ private fun NavGraphBuilder.secondaryDestinations(
     composable(Dest.Apps.route) {
         val vm: SettingsViewModel = hiltViewModel()
         val state by vm.state.collectAsStateWithLifecycle()
+        val saved = state.settings.engineDefaults.bypassApps
+        val shown = (state.writes.pendingApps?.merge(saved) ?: saved).toSet()
         AppsThroughVpnScreen(
-            bypass = state.settings.engineDefaults.bypassApps.toSet(),
-            onChange = { vm.onIntent(app.lernet.ui.settings.SettingsIntent.SetBypassApps(it)) },
+            bypass = shown, failure = state.writes.issues.lastOrNull { it.field == SettingField.APPS },
+            saving = state.writes.pendingApps != null,
+            onChange = { vm.onIntent(SettingsIntent.SetBypassApps(shown, it)) },
             onBack = { navController.popBackStack() },
         )
     }
-    composable(Dest.Diag.route) {
+    composable(Dest.Diag.route) { entry ->
         val vm: DiagViewModel = hiltViewModel()
+        LaunchedEffect(entry) {
+            entry.savedStateHandle.remove<Long>("journal_moment")?.let(vm.tape::focus)
+        }
         val state by vm.state.collectAsStateWithLifecycle()
         DiagScreen(
             state = state,
@@ -654,40 +813,45 @@ private fun NavGraphBuilder.secondaryDestinations(
     composable(
         Dest.Routes.route,
         arguments = listOf(navArgument("profileId") { type = NavType.StringType }),
-    ) {
+    ) { routeEntry ->
         val vm: RouteEditorViewModel = hiltViewModel()
         val state by vm.state.collectAsStateWithLifecycle()
         LaunchedEffect(vm) {
             vm.events.collect { event ->
+                if (navController.currentBackStackEntry !== routeEntry) return@collect
                 when (event) {
-                    RouteEditorEvent.Leave -> {
-                        navController.popBackStack()
-                    }
-                    is RouteEditorEvent.OpenGroupRoutes -> {
-                        navController.navigate(
-                            Dest.Routes.of(RouteOwners.group(event.groupId)),
-                        ) {
-                            popUpTo(Dest.Routes.route) { inclusive = true }
-                        }
+                    RouteEditorEvent.Leave -> navController.popBackStack()
+                    is RouteEditorEvent.OpenOwner -> navController.navigate(Dest.Routes.of(event.owner)) {
+                        popUpTo(Dest.Routes.route) { inclusive = true }
                     }
                 }
             }
         }
-        // Audit R4: whose rules these are is chosen in the editor header, as on Windows.
         val home by homeViewModel.state.collectAsStateWithLifecycle()
-        val folderOwners = remember(home.groups) { home.groups.flatMap { group ->
-            group.profileIds.map { it to RouteOwners.group(group.id) }
-        }.toMap() }
-        val owners = home.profiles.map { RouteOwnerChoice(it.id, it.name, routingOwner = folderOwners[it.id] ?: it.id) } +
-            home.groups.map { RouteOwnerChoice(RouteOwners.group(it.id), it.name, folder = true) }
+        val owners = remember(home.profiles, home.groups) {
+            // Use the first membership in the same order as the repository for legacy data.
+            val folderOwners = buildMap {
+                home.groups.forEach { group ->
+                    group.profileIds.forEach { putIfAbsent(it, RouteOwners.group(group.id)) }
+                }
+            }
+            home.profiles.map {
+                RouteOwnerChoice(
+                    it.id, it.name, routingOwner = folderOwners[it.id] ?: it.id,
+                    editable = !SubscriptionFolders.owned(it.subscriptionUrl)
+                )
+            } +
+                home.groups.map { RouteOwnerChoice(RouteOwners.group(it.id), it.name, folder = true) }
+        }
         RouteEditorScreen(
             state = state,
             onIntent = vm::onIntent,
             onBack = { navController.popBackStack() },
             owners = owners,
+            vpnExceptions = home.settings.engineDefaults.bypassApps,
             readScheme = vm::readScheme, importScheme = vm::importScheme,
             onOwner = { owner ->
-                if (owner != state.ownerId) {
+                if (owner != state.ownerId && navController.currentBackStackEntry === routeEntry) {
                     navController.navigate(Dest.Routes.of(owner)) { popUpTo(Dest.Routes.route) { inclusive = true } }
                 }
             },
@@ -696,16 +860,32 @@ private fun NavGraphBuilder.secondaryDestinations(
     composable(
         Dest.Config.route,
         arguments = listOf(navArgument("profileId") { type = NavType.StringType }),
-    ) {
+    ) { configEntry ->
         val vm: ConfigEditorViewModel = hiltViewModel()
         val state by vm.state.collectAsStateWithLifecycle()
-        val profileId = it.arguments?.getString("profileId").orEmpty()
+        val profileId = configEntry.arguments?.getString("profileId").orEmpty()
+        var refreshRoutes by rememberSaveable(profileId) { mutableStateOf(false) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            if (refreshRoutes) {
+                refreshRoutes = false
+                vm.onIntent(ConfigEditorIntent.Reload)
+            }
+        }
         ConfigEditorScreen(
             state = state,
             onIntent = vm::onIntent,
             onBack = { navController.popBackStack() },
-            onOpenRoutes = { navController.navigate(Dest.Routes.of(profileId)) },
+            onOpenRoutes = {
+                refreshRoutes = true
+                navController.navigate(Dest.Routes.of(profileId))
+            },
             events = vm.events,
+            onOpenCopy = { copyId ->
+                if (navController.currentBackStackEntry === configEntry && vm.state.value.canUseSubscription) {
+                    // A distinct back-stack entry owns its own draft and selected outlet.
+                    navController.navigate(Dest.Config.of(copyId))
+                }
+            },
         )
     }
 }

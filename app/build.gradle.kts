@@ -27,7 +27,16 @@ val signingProperties = Properties().apply {
 
 android {
     namespace = "app.lernet"
+    sourceSets.getByName("test").java.srcDir("../test-support/src/android/kotlin")
+    sourceSets.getByName("androidTest").java.srcDir("../test-support/src/android/kotlin")
+    sourceSets.getByName("androidTest").java.srcDir("../test-support/src/main/kotlin")
+    sourceSets.getByName("test").java.srcDir("../test-support/src/layout/kotlin")
+    sourceSets.getByName("test").java.srcDir("../test-support/src/test/kotlin")
     compileSdk = 36
+    // Already compressed by page. AssetManager can seek to the selected page without inflating the entire snapshot.
+    androidResources {
+        noCompress += "hop-asn.idx"
+    }
 
     defaultConfig {
         applicationId = "app.lernet"
@@ -68,6 +77,9 @@ android {
             val cassettePreview = isolatedPreview && providers.gradleProperty("lernetPreviewChannel").orNull == "cassette"
             val tapePreview = isolatedPreview && providers.gradleProperty("lernetPreviewChannel").orNull == "tape"
             val studioPreview = isolatedPreview && providers.gradleProperty("lernetPreviewChannel").orNull == "studio"
+            // Studio is a standalone install that may hold real profiles. Keep its process
+            // closed to debuggers even though it shares the local build's signing identity.
+            if (studioPreview) isDebuggable = false
             if ((cassettePreview || tapePreview || studioPreview) && providers.gradleProperty("lernetUniversalPreview").orNull == "true") {
                 ndk.abiFilters += listOf("arm64-v8a", "x86_64")
             }
@@ -78,11 +90,13 @@ android {
                 isolatedPreview -> ".preview.network"
                 else -> ".debug"
             }
-            if (isolatedPreview) manifestPlaceholders["lernetAppLabel"] = when {
-                studioPreview -> "LerNET Студия"
-                tapePreview -> "LerNET Лента"
-                cassettePreview -> "LerNET Кассеты"
-                else -> "LerNET Preview"
+            if (isolatedPreview) {
+                manifestPlaceholders["lernetAppLabel"] = when {
+                    studioPreview -> "LerNET Студия"
+                    tapePreview -> "LerNET Лента"
+                    cassettePreview -> "LerNET Кассеты"
+                    else -> "LerNET Preview"
+                }
             }
         }
         release {
@@ -172,11 +186,17 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore.preferences)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.monitor)
+    // Generate a fresh loopback-only certificate inside the disposable test process.
+    androidTestImplementation(libs.bouncycastle.pkix)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.truth)
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.androidx.compose.bom))
-    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }

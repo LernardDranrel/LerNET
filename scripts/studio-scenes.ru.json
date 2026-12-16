@@ -1,0 +1,1854 @@
+{
+  "titles": {
+    "actions": "Действия и решения LerNET",
+    "actions-filter": "Отбор событий в журнале решений",
+    "adapter-search": "Поиск сетевого адаптера",
+    "address-families": "Какие адреса есть у основного интерфейса",
+    "address-leading-zero": "Адрес с нулями в начале числа",
+    "address-leading-zero-review": "Проверка адреса перед заменой",
+    "align": "Выравнивание узлов",
+    "apply-mode": "Переход между режимами",
+    "applying": "Применение схемы",
+    "archive-all": "Перенос библиотеки целиком",
+    "archive-all-short": "Перенос всей библиотеки",
+    "archive-before-release": "Архив ждёт решения после открытия окна из трея",
+    "archive-before-replacement": "Архив · выбор полной замены библиотеки",
+    "archive-detached": "Ветки вне схемы в архиве",
+    "archive-export-detached": "Архив без ссылок на подписки",
+    "archive-failure": "Не удалось прочитать архив",
+    "archive-folder": "Архив одной папки",
+    "archive-folder-short": "Перенос папки",
+    "archive-replace": "Подтверждение замены",
+    "archive-review": "Что войдёт в библиотеку",
+    "archive-secrets": "Что останется в архиве",
+    "archive-unavailable": "Архив недоступен",
+    "archive-workspace-detached": "Рабочая область без ссылок в архиве",
+    "background-proxy": "Прокси в фоне",
+    "background-vpn": "VPN в фоне",
+    "board-draft": "Черновик и действующая схема на плате",
+    "board-folder": "Схема папки",
+    "board-limits": "Границы платы",
+    "board-mount": "Размещение узлов на плате",
+    "board-packet-decision": "Почему пакет пошёл этим путём",
+    "board-packet-properties": "Свойства пробного пакета",
+    "board-packet-route": "Путь пробного пакета",
+    "board-versions": "Полное имя шаблона и версия в туннеле",
+    "boost-added-reserve": "Дополнительный выход в резерве",
+    "boost-address-foreign": "Boost · адрес другого домена",
+    "boost-candidates": "Какие кассеты подходят для Boost",
+    "boost-candidates-135": "Какие кассеты подходят для Boost",
+    "boost-choose-folder": "Выбор папки из настроек Boost",
+    "boost-choose-in-report": "Выбор папки из пустой статистики",
+    "boost-current": "Текущий выход и проверка домена",
+    "boost-different-primary": "Основной выход изменился",
+    "boost-discovered": "Поиск среди найденных доменов",
+    "boost-discovery": "Boost · автоматический поиск сервисов",
+    "boost-domain-duplicate": "Boost · домен уже добавлен",
+    "boost-exit-draft": "Выходы в черновике Boost",
+    "boost-extended": "Когда ответы были несколько часов назад",
+    "boost-extended-day": "Сколько минут попало в суточный график",
+    "boost-first-look": "Что делает Boost в этом сеансе",
+    "boost-fixed-interval": "Отрезок времени и ответы по выходам",
+    "boost-folder-mounted": "Папка в гнезде до подключения",
+    "boost-gap": "Перерыв в наблюдении за соединениями",
+    "boost-idn": "Boost · домен на кириллице",
+    "boost-last-exit": "Boost · поиск среди 120 выходов",
+    "boost-last-target": "Boost · последний сервис",
+    "boost-last-target-land": "Последний сервис Boost · альбомный экран",
+    "boost-limit": "Данные за время перегрузки",
+    "boost-long-heading": "Длинное имя папки",
+    "boost-minutes-day": "Сеанс по минутам",
+    "boost-minutes-gaps": "Минуты без ответа и пропуски наблюдения",
+    "boost-minutes-revisions": "Две версии кассеты в одной минуте",
+    "boost-network-expired": "Истекли замеры выбранной сети",
+    "boost-observing": "Boost · наблюдение за соединениями",
+    "boost-one-network": "Boost · сравнение в одной сети",
+    "boost-previous-endpoint": "Boost · история прежнего адреса",
+    "boost-queue": "Когда очередь проверок заполнена",
+    "boost-quiet": "Тихая минута под наблюдением",
+    "boost-reason": "Почему не ответил выход",
+    "boost-recent": "Домены за 90 секунд",
+    "boost-recent-filtered": "Домены с попытками без ответа",
+    "boost-reconnect": "Boost · папка выбрана, наблюдение ещё не началось",
+    "boost-reconnect-confirm": "Boost · подтверждение перезапуска",
+    "boost-removal-unconfirmed": "Boost · сброс не подтверждён",
+    "boost-replaced-offline": "Сравнение с сохранённой кассетой",
+    "boost-restart-expired": "Сеанс сменился до подтверждения",
+    "boost-review-change": "Подтверждение смены источника",
+    "boost-revision-held": "Снимок интервала до замены сервера",
+    "boost-revisions": "Две версии одной кассеты",
+    "boost-service-replaced": "Сервис обновился во время редактирования",
+    "boost-services": "Сравнение сервисов и выходов",
+    "boost-source-change": "Boost · смена источника",
+    "boost-table-revisions": "Отклик прежней и новой версии",
+    "boost-traffic": "Boost · график ответов",
+    "branch-actions": "Действия с веткой",
+    "branch-changed": "Ветка изменилась во время правки",
+    "branch-clean-redo": "Возврат отменённого изменения",
+    "branch-compound": "Несколько условий в ветке",
+    "branch-delete": "Удаление ветки",
+    "branch-delete-error": "Не удалось удалить ветку",
+    "branch-open-from-plate": "Переход с платы к ветке",
+    "branch-removal": "Удаление ветки с правилами",
+    "branch-search-condition": "Результаты поиска по условию ветки",
+    "branch-search-verified": "Одинаковые названия, разные адреса",
+    "branch-step-back": "Шаг назад в редакторе схемы",
+    "cassette-delete": "Подтверждение удаления кассеты",
+    "channel-candidates": "Доступные каналы",
+    "channel-catalog": "Каталог каналов",
+    "channel-chain": "Цепочка каналов",
+    "channel-filter": "Отбор каналов",
+    "channel-input": "Вход канала",
+    "channel-inputs": "Откуда поступает трафик",
+    "channel-join-confirm": "Подключение к каналу",
+    "channel-list": "Список каналов",
+    "channel-owner-search": "Поиск владельца канала",
+    "channel-source": "Источник канала",
+    "channel-spaces": "Пробелы в названии канала",
+    "channel-two-sources": "Один канал для двух веток",
+    "channel-unlink": "Отключение канала",
+    "child-fallback": "Запасной путь дочерней ветки",
+    "child-scopes": "Вложенные схемы",
+    "choice-first": "Начало списка из 175 выходов",
+    "choice-last": "Конец списка после прокрутки",
+    "choice-one": "Единственное совпадение в списке",
+    "choice-shallow-result": "Итог поиска в низком окне",
+    "choice-shallow-search": "Поиск в низком окне",
+    "clear-closed": "Очистка закрытых соединений",
+    "compact-library": "Библиотека при узком окне",
+    "compact-subscription": "Подписка при узком окне",
+    "compare-fields": "Сравнение полей кассет",
+    "confirm-compact": "Подтверждение в узком окне",
+    "confirm-stop-held": "Подтверждение остановки сеанса",
+    "confirm-wire": "Подтверждение соединения",
+    "confirmed": "Подтверждённое действие",
+    "copy-offer": "Копия кассеты готова к редактированию",
+    "copy-ready": "Переход к личной копии",
+    "copy-replaced": "Не удалось скопировать изменённую кассету",
+    "country-catalog": "Справочник стран",
+    "current-esim": "Привязка правила к текущей eSIM",
+    "current-slot": "Известен только номер слота",
+    "cutaway-lower": "Разрез гнезда · нижняя часть",
+    "cutaway-split-lower": "Разрез гнезда · две панели",
+    "decision": "Разбор решения о маршруте",
+    "decision-missing": "Для решения не хватает данных",
+    "detached-branch": "Ветка вне схемы",
+    "detached-filter-restored": "Отложенные правила после поиска",
+    "detached-filter-return": "Возврат к отложенным правилам",
+    "detached-list": "Хранилище веток",
+    "detached-placement": "Возврат ветки на плату",
+    "detached-replace-else": "Замена ветки «Иначе»",
+    "detached-review": "Проверка ветки вне схемы",
+    "discard": "Отмена правок",
+    "dns-320-address": "Адрес DNS на узком экране",
+    "dns-320-error": "Ошибка в адресе DNS на узком экране",
+    "dns-320-impact": "Что изменится при замене DNS",
+    "dns-https": "Зашифрованный DNS по HTTPS",
+    "dns-land-address": "Адрес DNS в альбомной ориентации",
+    "dns-land-error": "Проверка адреса DNS в альбомной ориентации",
+    "dns-land-impact": "Влияние DNS на правила в альбомной ориентации",
+    "dns-primary": "Основной сервер DNS",
+    "domain": "Точное имя домена",
+    "domain-exclusions": "Исключения доменов",
+    "domain-suffix": "Суффикс домена",
+    "domains-invalid": "Проверка списка доменов",
+    "draft-actions": "Действия с черновиком",
+    "draft-problems": "Ошибки черновика",
+    "drag-folder": "Папка над гнездом пульта",
+    "editor-certificate": "Проверка сертификата Hysteria 2",
+    "editor-certificate-remove": "Отмена привязки к отпечатку",
+    "editor-changed-land": "Изменённая кассета в альбомной ориентации",
+    "editor-check-inactive": "Проверка неактивного выхода",
+    "editor-confirm-policy": "Подтверждение смены режима DNS",
+    "editor-copy-ready": "Переход к личной копии",
+    "editor-discard": "Выход без сохранения правок",
+    "editor-dns-list": "Список серверов DNS",
+    "editor-dns-remove": "Удаление DNS-сервера",
+    "editor-effective-dns": "Какие DNS действуют",
+    "editor-effective-prefix": "Префикс в действующей конфигурации",
+    "editor-filter": "Фильтр выходов",
+    "editor-filter-empty": "Нет выходов по фильтру",
+    "editor-flag": "Флаг на этикетке кассеты",
+    "editor-found": "Найденное поле",
+    "editor-group": "Группа DNS-серверов",
+    "editor-group-duration": "Срок действия замера в группе DNS",
+    "editor-group-error": "Проверка времени учёта ошибки",
+    "editor-group-five-errors": "Группа DNS · список ошибок",
+    "editor-group-land": "Группа DNS на горизонтальном экране",
+    "editor-group-match": "Поиск в группе DNS",
+    "editor-group-members": "Выбор серверов группы",
+    "editor-group-precise": "Точные сроки из группы DNS",
+    "editor-group-repair": "Исправление ссылок группы DNS",
+    "editor-grpc": "Настройка gRPC",
+    "editor-json-match": "Результат поиска в JSON",
+    "editor-merge": "Проверка правок перед объединением",
+    "editor-merge-choice": "Два названия для одной кассеты",
+    "editor-missing": "Кассета недоступна",
+    "editor-native-tls": "Транспорт · обычный TLS",
+    "editor-other-exits": "Остальные выходы кассеты",
+    "editor-path-provider": "Проверка пути для выхода подписки",
+    "editor-path-provider-server": "Параметры сервера без разрыва адреса",
+    "editor-path-review": "Изменился путь подключения",
+    "editor-pin": "Отпечаток сертификата Hysteria 2",
+    "editor-pin-incomplete": "Проверка длины отпечатка",
+    "editor-property-search": "Поиск в свойствах кассеты",
+    "editor-provider-copy": "Копия кассеты из подписки",
+    "editor-provider-pending": "Ожидание обновления от поставщика",
+    "editor-provider-pin": "Сертификат кассеты подписки",
+    "editor-public-key": "Проверка ключей сервера",
+    "editor-tls-required": "Транспорт · требования Reality",
+    "editor-updated-preview": "Изменение настроек при редактировании кассеты",
+    "editor-updated-provider": "Итоговые параметры выбранного выхода подписки",
+    "editor-wait": "Завершение записи изменений",
+    "empty-expert-owner": "Своя схема при пустой библиотеке",
+    "empty-subscription": "Пустая папка подписки",
+    "error-details": "Подробности ошибки без реквизитов",
+    "exit-filter": "Поиск выходов",
+    "exit-filter-large": "Отбор выходов крупным шрифтом",
+    "exit-history": "История выхода",
+    "exit-idle": "Когда выход засыпает",
+    "exit-limits": "Ограничения выхода",
+    "exit-live": "Активный выход",
+    "exit-queue": "Запросы в очереди",
+    "exit-removed": "Выход удалён",
+    "exits-600-large": "Большой список выходов",
+    "exits-compact": "Выходы в узком окне",
+    "export": "Сохранение рабочей области",
+    "export-folder": "Архив одной папки",
+    "export-library": "Архив только с библиотекой",
+    "find-parent": "Поиск ветки для переноса",
+    "finding-last-source": "Наблюдение · последняя исходная строка",
+    "first-file-reading": "Первая кассета · отмена чтения файла",
+    "first-saved": "Первая сохранённая кассета",
+    "first-submit": "Сохранение первой кассеты",
+    "first-tape": "Учебная запись соединений",
+    "flow-details": "Сведения о соединении",
+    "flow-feed": "Поток соединений",
+    "flow-hex": "Байты соединения",
+    "flow-limited": "Каких данных нет в снимке соединения",
+    "flow-paused": "Остановленная лента соединений",
+    "flow-route-change": "Выход изменился во время подключения",
+    "flow-text": "Запись о соединении",
+    "folder-actions": "Действия с папкой",
+    "folder-confirmed": "Сохранённая папка",
+    "folder-country-current": "Какая страна назначена выходу",
+    "folder-country-match": "Поиск страны для выхода",
+    "folder-delete": "Удаление папки",
+    "folder-empty": "Пустая папка · добавить первую кассету",
+    "folder-list": "Список папок",
+    "folder-name-invalid": "Проверка имени папки",
+    "folder-physical": "Путь от выхода к своей папке",
+    "folder-preview-reserve": "Прогноз переключения на резерв",
+    "folder-preview-strict": "Резерв только в той же стране",
+    "folder-provider": "Папка подписки",
+    "folder-remove": "Удаление папки",
+    "folder-swap": "Замена папки в гнезде",
+    "folder-switch-enabled": "Включённый тумблер папки",
+    "folder-switch-pressed": "Нажатие на тумблер папки",
+    "folder-undo": "Восстановление папки",
+    "full-probe-consent": "Подтверждение полной проверки кассеты",
+    "guard-active": "Защита включена",
+    "guard-damaged": "Защита Windows · сохранённый выбор не читается",
+    "guard-enable": "Включение защиты",
+    "guard-limits": "Пределы защиты",
+    "guard-recovery": "Восстановление защиты",
+    "guard-stop": "Остановка защиты",
+    "health-panel": "Проверка работоспособности",
+    "history-bottom": "Конец истории",
+    "history-picker": "Выбор записи из истории",
+    "history-reused-new": "История связи · «Рига» после обновления",
+    "history-reused-old": "История связи · «Берлин» до обновления",
+    "home-boost-coverage": "Почему соединение не засчитано",
+    "home-boost-interrupted": "Boost · наблюдение прервано",
+    "home-boost-not-running": "Boost · требуется переподключение",
+    "home-boost-observing": "Boost · идёт наблюдение",
+    "home-boost-report": "Boost · отчёт с пульта",
+    "home-boost-resized": "Boost · отчёт после изменения размера",
+    "home-boost-resumed": "Boost · наблюдение возобновлено",
+    "home-boost-settings": "Boost · настройки с пульта",
+    "home-boost-setup-short": "Настройка Boost на коротком экране",
+    "home-boost-short": "Boost на коротком экране",
+    "home-delayed-action": "Переход к ожидающим соединениям",
+    "home-delayed-console": "Пульт · часть соединений ждёт ответа",
+    "home-expert-offline": "Эксперт ждёт возвращения сети",
+    "home-expert-owner": "Сетью управляет своя схема",
+    "home-failover-confirmed": "Резерв подтвердил связь",
+    "home-failover-write-failed": "Работает резерв · сохранить выбор не удалось",
+    "home-failure-details": "Причина сбоя",
+    "home-failure-next": "Действия после сбоя",
+    "home-folder-target": "Папка на пульте",
+    "home-land": "Пульт в альбомной ориентации",
+    "home-last-log-short": "Журнал предыдущего запуска",
+    "home-link-proxy-narrow": "Проверка выхода прокси в узком окне",
+    "home-link-waiting": "Проверка выхода отложена до возвращения сети",
+    "home-lockdown-actions": "Действия при блокировке соединений вне VPN",
+    "home-mode-confirm": "Подтверждение смены режима",
+    "home-notification-actions": "Настройка уведомлений",
+    "home-partial-silence": "Ответы приходят с задержкой",
+    "home-path-deferred": "Сколько ждать следующей проверки",
+    "home-path-large": "Проверка пути крупным шрифтом",
+    "home-proxy-access": "Адрес и пароль текущего прокси",
+    "home-proxy-entry": "Доступ к прокси с пульта",
+    "home-reserve-active": "Пульт после смены кассеты",
+    "home-reserve-details": "Какая кассета заменила прежнюю",
+    "home-reserve-interval": "Пульт перед сменой кассеты",
+    "home-site": "Проверка сайта на узком экране",
+    "home-stop-current": "Остановить текущий сеанс",
+    "home-tunnel-valid": "Работающий туннель",
+    "import-archive-choice": "Архив с отключёнными подписками",
+    "import-archive-linked": "Перенос ссылок и расписания обновлений",
+    "import-archive-receipt": "Кассеты добавлены из архива",
+    "import-check": "Проверка перед импортом",
+    "import-committing": "Запись в библиотеку",
+    "import-downloaded": "Загруженные данные",
+    "import-failure": "Ошибка импорта",
+    "import-interrupt": "Остановка импорта с сохранением черновика",
+    "import-invalid": "Ошибка в исходных данных",
+    "import-leave": "Выход из импорта",
+    "import-next": "Следующий шаг импорта",
+    "import-owner": "Выбор папки для импорта",
+    "import-progress": "Получена часть ответа",
+    "import-ready": "Готово к импорту",
+    "import-review": "Просмотр перед импортом",
+    "import-saved": "Результат сохранения",
+    "imported": "Импортированная кассета",
+    "inspector-short-actions": "Быстрые действия боковой панели",
+    "inspector-short-top": "Сведения о сеансе на малом экране",
+    "invalid-tls": "Неверное имя для TLS",
+    "journal-clear": "Очистка журнала",
+    "journal-clear-filtered": "Очистка найденных записей",
+    "journal-copy": "Какие сведения копировать из журнала",
+    "journal-copy-choice": "Что войдёт в копию журнала",
+    "journal-crash": "Журнал после неожиданной остановки",
+    "journal-deferred-before-import": "Журнал перед импортом",
+    "journal-direct-confirm": "Подтверждение прямой проверки",
+    "journal-frozen-entry": "Снимок записи в журнале",
+    "journal-identified-player": "Приложение установлено по данным запроса",
+    "journal-included": "Содержимое открытого HTTP-запроса",
+    "journal-incomplete": "Журнал с пропусками",
+    "journal-ipv6": "Адрес IPv6 и порт запроса",
+    "journal-moment": "Момент на ленте запросов",
+    "journal-observed-exit": "Выход в момент запроса",
+    "journal-policy-confirm": "Повторная проверка из журнала",
+    "journal-related-address": "Запросы к тому же адресу",
+    "journal-related-choices": "Поиск связанных запросов",
+    "journal-related-evicted": "Исходная запись вышла за пределы журнала",
+    "journal-rows": "Журнал запросов",
+    "journal-shared": "Несколько приложений с общим номером",
+    "journal-shared-detail": "Кому мог принадлежать запрос",
+    "journal-tcp-current": "Проверка соединения через LerNET",
+    "library-boost-direct": "Статистика выбранной папки",
+    "library-boost-link": "Переход от проверок кассет к Boost",
+    "library-check-filtered": "Проверка кассет после отбора в библиотеке",
+    "library-checks": "Проверка сервера и полного пути",
+    "library-copy-warning": "Проверка копии библиотеки",
+    "library-corrupt": "Повреждённая библиотека",
+    "library-damaged": "Повреждение библиотеки",
+    "library-damaged-protection": "Защита при повреждении библиотеки",
+    "library-drag-dock": "Выбор кассеты перетаскиванием",
+    "library-drag-group": "Перемещение в папку",
+    "library-empty-match": "Пустая папка, найденная по номеру",
+    "library-equal-names": "Кассеты с одинаковыми именами",
+    "library-equal-rename": "Исходное имя кассеты",
+    "library-equal-search": "Поиск кассеты по номеру",
+    "library-filter": "Фильтр библиотеки",
+    "library-guard-confirm": "Подтверждение восстановления",
+    "library-guard-error": "Ошибка восстановления",
+    "library-guard-inspect": "Проверка резервной копии",
+    "library-guard-recovered": "Библиотека восстановлена",
+    "library-opening": "Библиотека открывается",
+    "library-place": "Положение кассеты в библиотеке",
+    "library-previous": "Предыдущая копия библиотеки",
+    "library-retry-land": "Повтор открытия в альбомной ориентации",
+    "library-unavailable": "Библиотека недоступна",
+    "list-selection": "Выбор правила в списке",
+    "live-exit": "Работающий выход",
+    "long-board-entry": "Начало большой схемы",
+    "long-board-found": "Найденное правило на плате",
+    "long-board-search": "Поиск на большой схеме",
+    "long-json": "Длинный конфиг JSON",
+    "map-search-condition": "Поиск условия на схеме",
+    "map-selection": "Выбор на карте",
+    "mode-confirm": "Подтверждение смены режима",
+    "mode-elevation": "Запуск с правами администратора",
+    "mode-pending": "Режим следующего подключения",
+    "mode-permission": "Права для VPN",
+    "mode-profile": "У кассеты свой режим подключения",
+    "move-empty": "Перенос в пустую папку",
+    "move-selected": "Перенос выбранной кассеты",
+    "narrow-inspector": "Боковая панель в узком окне",
+    "network-before-after": "Сравнение двух наблюдений",
+    "network-chapters": "Разделы анализа сети",
+    "network-collecting": "Получение первого снимка сети",
+    "network-exit": "Какую сеть видит внешний сервис",
+    "network-export-events": "События короткой записи в отчёте",
+    "network-export-no-routes": "Состав отчёта без маршрутов",
+    "network-file": "Локальный отчёт о сети",
+    "network-file-rejected": "Не удалось прочитать отчёт",
+    "network-filter-after-refresh": "Фильтр после обновления снимка",
+    "network-finding-filter": "Поиск по выводам о сети",
+    "network-found-record": "Поиск записи наблюдения",
+    "network-identities": "Признаки сети",
+    "network-interface": "Карточка интерфейса",
+    "network-interfaces": "Сетевые интерфейсы",
+    "network-ip-changed": "Изменение адреса",
+    "network-ip-policy": "Проверка IP по правилам Эксперта",
+    "network-missing-pair": "Второй снимок недоступен",
+    "network-pinned-pair": "Закреплённая пара снимков",
+    "network-program-path": "Путь к программе из снимка сети",
+    "network-programs": "Программы в снимке сети",
+    "network-report-file": "Файл отчёта о сети",
+    "network-route-lookup": "Как система выбирает маршрут",
+    "network-rule-mixed": "Несколько признаков сети",
+    "network-section-adapters": "Адаптеры",
+    "network-section-apps": "Сетевая активность программ",
+    "network-section-dns": "Настройки DNS устройства",
+    "network-section-events": "События сети",
+    "network-section-filters": "Сетевые фильтры",
+    "network-section-routes": "Таблица маршрутов",
+    "network-section-system": "Сведения о системе",
+    "network-trace-active": "Трассировка в работе",
+    "network-trace-consent": "Подтверждение трассировки",
+    "network-wifi-granted": "Что известно о подключении Wi-Fi",
+    "network-wifi-location-off": "Почему скрыто имя сети Wi-Fi",
+    "notice": "Кассета изменилась перед удалением",
+    "orphan": "Ветка без входа",
+    "overview-drag": "Перетаскивание на схеме",
+    "overview-fit": "Вся схема на экране",
+    "overview-release": "Положение после отпускания",
+    "owner-title": "Кассета и папка на схеме",
+    "packet-properties": "Параметры пакета",
+    "packet-series-names": "Названия примеров",
+    "packet-stale-network": "Проверка маршрута · выбранная сеть исчезла",
+    "packet-transport-grid": "Выбор транспорта на узком экране",
+    "parent-picker": "Выбор родительской ветки",
+    "patch-cable-held": "Перемещение кабеля",
+    "patch-short-active": "Подключённый разъём",
+    "patch-short-filtered": "Поиск разъёма",
+    "patch-short-held": "Кабель в руке",
+    "patch-short-last": "Последний разъём",
+    "path-now": "Текущий путь до адреса",
+    "path-retry": "Повторный расчёт пути по версиям",
+    "path-versions": "Сравнение версий маршрута",
+    "pcb-conditions-all": "Список значений по блокам",
+    "pcb-conditions-found": "Один адрес из тысяч значений",
+    "pcb-giant-end": "Последняя строка большого правила",
+    "pcb-giant-found": "Переход к домену №5200",
+    "pcb-giant-inspector": "Условия, выход и редактирование большого правила",
+    "pcb-giant-query": "Поиск внутри длинного условия",
+    "pcb-long-end": "Последние условия без потери масштаба",
+    "pcb-long-found": "Переход к строке №28",
+    "pcb-long-top": "Первые условия на открытой плате",
+    "pcb-long-whole": "Все 28 условий на одной плате",
+    "picker-far-folder": "Последняя папка длинного списка",
+    "policy-review-found": "Совпадение в списке изменений",
+    "port": "Порт",
+    "ports-invalid-320-large": "Ошибка диапазона портов",
+    "possible-branches": "Какие ветки могут подойти",
+    "preferred-search-large": "Поиск предпочтительного выхода",
+    "prefix-batch-review": "Какие подсети добавятся",
+    "prefix-v6": "Префикс IPv6",
+    "preflight-direct": "Проверка прямого выхода перед запуском",
+    "preflight-reading": "Подготовка к запуску",
+    "preflight-stale": "Обстановка изменилась перед запуском",
+    "preflight-uac": "Запрос прав при запуске",
+    "preflight-uac-details": "Для чего нужны права",
+    "preflight-vpn": "Передача активного VPN",
+    "process-and-or": "Объединение условий процесса",
+    "process-path": "Путь к процессу",
+    "profile-rename": "Переименование выхода",
+    "profile-sleep": "Сон выхода",
+    "profile-sleep-retry": "Спящий выход и повторная попытка",
+    "program-name": "Имя программы",
+    "program-path": "Путь к программе",
+    "program-retry": "Повтор поиска программы",
+    "programs-all": "Программы через VPN · список до выбора",
+    "programs-case": "Программы · регистр имени файла",
+    "programs-choices": "Программы · какие файлы пойдут напрямую",
+    "programs-chosen-file": "Выбор программы по имени файла",
+    "programs-exception": "Программы через VPN · исключение для Studio.exe",
+    "programs-filtered-empty": "Когда поиск ограничен исключениями",
+    "programs-installed-only": "Выбор установленной программы, когда недоступен список запущенных",
+    "programs-name": "Программы · имя файла из пути",
+    "programs-refresh": "Запущенные программы во время обновления",
+    "programs-refresh-failed": "Последний доступный список после ошибки",
+    "programs-refresh-failed-narrow": "Ошибка обновления при крупном шрифте",
+    "programs-refresh-narrow": "Обновление на узком экране",
+    "programs-review-after": "Фильтр исключений · обе галочки возвращены",
+    "programs-review-before": "Фильтр исключений · две программы",
+    "property-search": "Поиск свойства",
+    "proxy-choice": "Права для VPN или прокси на один сеанс",
+    "proxy-choice-short": "Выбор после отказа в правах на коротком экране",
+    "proxy-credentials": "Доступ к локальному прокси",
+    "proxy-folder": "Папка выбрала кассету с прокси",
+    "proxy-pending": "Прокси ожидает запуска",
+    "proxy-subscribed": "Прокси из подписки",
+    "pulse-a": "Импульсы на плате",
+    "pulse-ended": "Передача закончилась",
+    "pulse-idle": "Плата в покое",
+    "quick-check": "Быстрая проверка связи",
+    "quick-expert": "Быстрая панель «Эксперта»",
+    "quick-flat-return": "Статус после закрытия поиска",
+    "quick-flat-search": "Поиск на низком экране",
+    "quick-proxy": "Подтверждение смены VPN на прокси",
+    "quick-selected": "Быстрая панель · источник выбран",
+    "quick-sibling-refused": "Какая из двух кассет не ответила",
+    "quick-sibling-search": "Поиск двух кассет с одинаковым названием",
+    "quick-siblings": "Длинные названия и номера на быстрой панели",
+    "quick-switch": "Переключение с быстрой панели",
+    "recovery-proxy": "Восстановление прокси",
+    "recovery-unknown": "Нет подтверждения восстановления",
+    "redirect-port": "Перенаправление порта",
+    "remove-wire": "Разрыв соединения",
+    "reopened-folder": "Названия после повторного раскрытия папки",
+    "reparented": "Перенос ветки",
+    "reserve-active": "Сеанс перешёл на резерв",
+    "reserve-details": "Выход до и после замены",
+    "reserve-interval": "Пауза перед сменой кассеты",
+    "review": "Обзор изменений",
+    "review-combined": "Общий список изменений",
+    "review-search": "Поиск по изменениям",
+    "route-cancel": "Отмена изменения маршрута",
+    "route-channel": "Направление в канал",
+    "route-delta": "Почему изменился путь",
+    "route-disconnect-channel": "Отключение канала",
+    "route-exclusions": "Как срабатывают два исключения",
+    "route-exclusions-review": "Результат разделения условий",
+    "route-existing-fork": "Что произойдёт с вложенными правилами",
+    "route-existing-fork-landscape": "Действие ветки в альбомном окне",
+    "route-list-guide": "Как читать порядок правил",
+    "route-otherwise-caption": "Подпись к запасной ветке",
+    "route-parent": "Родительское правило",
+    "route-remove-fork": "Удаление вложенной ветки",
+    "routes-align": "Упорядочивание схемы",
+    "routes-apply-member": "Применение схемы папки к текущей кассете",
+    "routes-compact-tools": "Инструменты платы в узком окне",
+    "routes-dormant": "Неактивные правила",
+    "routes-history-edit": "История правок схемы",
+    "routes-history-undo": "Отмена правки схемы",
+    "routes-landscape-dirty": "Правки схемы в альбомной ориентации",
+    "routes-live-offer": "Подтверждение применения схемы",
+    "routes-offline-saved": "Схема сохранена без подключения",
+    "routes-owner": "Кому принадлежит схема",
+    "routes-pending": "Неприменённые маршруты",
+    "routes-personal": "Личные правила кассеты",
+    "routes-repair-otherwise": "Исправление запасного маршрута",
+    "routes-replaced": "Схема уже обновилась",
+    "routes-restart": "Перезапуск с новой схемой",
+    "routes-save-owner": "Сохранение схемы для выбранного источника",
+    "routes-stay": "Возврат к несохранённой схеме",
+    "rule-app": "Условие по приложению",
+    "rule-app-landscape": "Выбор одного приложения на горизонтальном экране",
+    "rule-app-locked": "Нет доступа к списку приложений",
+    "rule-app-missing": "Приложение сохранено в правиле, но Android его не показывает",
+    "rule-app-recovered": "Список восстановлен с сохранением поиска",
+    "rule-child-incomplete": "Незавершённое вложенное правило",
+    "rule-country": "Условие по стране",
+    "rule-exclude-port": "Исключение порта",
+    "rule-parent-duplicates": "Одноимённые родительские ветки",
+    "rule-private": "Правило для Windows на телефоне",
+    "rule-rollback": "Откат правки правила",
+    "schema-options": "Дополнительные команды схемы",
+    "scheme-changes": "Изменения схемы",
+    "scheme-child": "Переход к вложенной схеме",
+    "scheme-parent": "Возврат к исходному правилу",
+    "scheme-source": "Источник переноса схемы",
+    "scope-search": "Поиск области действия",
+    "select-channel-owner": "Кому принадлежит канал",
+    "selected-esim": "Эта eSIM останется в правиле при смене слота",
+    "selected-slot": "В этом слоте подойдёт любая карта",
+    "series-change": "Изменение решения для набора примеров",
+    "settings-appearance": "Внешний вид и движение",
+    "settings-apps-absent": "Приложения · сохранённое исключение",
+    "settings-apps-all": "Приложения через VPN · список до выбора",
+    "settings-apps-exception": "Приложения через VPN · почта напрямую",
+    "settings-apps-reset": "Приложения · подтверждение сброса",
+    "settings-apps-saving": "Приложения через VPN · сохранение исключения",
+    "settings-apps-write-failed": "Приложения через VPN · ошибка записи",
+    "settings-basic": "Основные настройки",
+    "settings-defaults": "Параметры по умолчанию",
+    "settings-failed-late": "Не удалось сохранить адрес после выхода",
+    "settings-failed-section": "Возврат к настройке проверки связи",
+    "settings-integration": "Интеграция с системой",
+    "settings-integration-no-access": "Недоступное системное разрешение",
+    "settings-journal-consent": "Настройки записи журнала",
+    "settings-logging": "Подробность и размер журнала",
+    "settings-practice": "Учебный пульт",
+    "settings-practice-dials": "Тренировка со шкалами",
+    "settings-probe-choice": "Выбор адреса для проверки",
+    "settings-probe-invalid": "Ошибка в адресе проверки",
+    "settings-probe-saved": "Новый адрес проверки",
+    "settings-recovery": "Проверки и восстановление",
+    "settings-release-info": "Сведения о выпуске",
+    "settings-review-after": "Фильтр исключений · обе галочки возвращены",
+    "settings-review-before": "Фильтр исключений · два приложения",
+    "settings-runtime": "Работа ядра",
+    "settings-search": "Поиск настройки",
+    "settings-search-credentials": "Поиск по названию параметра из предупреждения",
+    "settings-updates": "Обновление приложения",
+    "settings-vpn-apps": "Приложения через VPN",
+    "shelf": "Ширина полки и крупный шрифт",
+    "shelf-copy": "Копия на полке",
+    "shelf-reset": "Сброс поиска библиотеки",
+    "shelf-restored": "Восстановление поиска библиотеки",
+    "sign-in-scheme": "Проверка схемы перед восстановлением",
+    "simulation-data": "Данные для проверки пути",
+    "simulation-result": "Результат проверки пути",
+    "site-cert": "Сертификат сайта",
+    "site-frozen-recent": "Снимок недавней проверки",
+    "site-history": "История проверок сайта",
+    "site-observed-policy": "По какому правилу пошёл запрос",
+    "site-phases": "Этапы соединения с сайтом",
+    "site-refresh-reading": "Сайт · обновление записи о соединении",
+    "site-reserve-changed": "Выход изменился во время проверки",
+    "site-stale": "Проверка сайта устарела",
+    "site-timeout": "Ожидание ответа от сайта истекло",
+    "source-cassettes": "Две кассеты перед сменой подключения",
+    "source-change": "Подтверждение смены источника",
+    "source-expired": "Источник изменился после выбора",
+    "start": "Запуск постоянного туннеля",
+    "start-direct": "Запуск с прямым выходом",
+    "start-keep": "Сохранение текущего выхода",
+    "start-narrow": "Запуск на узком экране",
+    "start-occupied": "Подключение занято",
+    "start-stale": "Предложение запуска устарело",
+    "start-unknown-vpn": "Повторная проверка занятого VPN",
+    "startup-confirmed": "Результат проверки запуска при входе",
+    "startup-retry": "Системная настройка ожидает подтверждения",
+    "subscribed-profile": "Кассета из подписки",
+    "subscription-certificates": "Подписка предлагает другой сертификат",
+    "subscription-choice": "Способ работы с подпиской",
+    "subscription-details": "Сведения о подписке",
+    "subscription-held": "Обновление отложено",
+    "subscription-history": "История обновлений подписки",
+    "subscription-manual": "Обновление вручную",
+    "subscription-notice": "Папка · проверить предложение поставщика",
+    "subscription-path": "Условия автоматического обновления",
+    "subscription-path-choice": "Расписание с учётом подключения",
+    "subscription-path-on": "Обновление после подключения LerNET",
+    "subscription-pins": "Сверка отпечатков до и после обновления",
+    "subscription-public-key": "Подписка · отпечаток нового открытого ключа",
+    "subscription-receipts": "Результаты обновлений",
+    "subscription-remove": "Удаление подписки",
+    "subscription-retry": "Повтор обновления подписки",
+    "subscription-review-pending": "Подписка · причина отложенной замены",
+    "subscription-schedule": "Расписание обновлений",
+    "subscription-tls-off": "Подписка · предупреждение об отключении TLS",
+    "subscription-week": "Обновление раз в неделю",
+    "summary-apps": "Сводка по приложениям",
+    "summary-filter": "Отбор в сводке",
+    "summary-frozen-filter": "Выбранные данные в снимке сводки",
+    "summary-period-details": "Разбор периода в сводке",
+    "summary-periods": "Периоды сводки",
+    "tape-focus": "Выбранный участок ленты",
+    "target-avoid-loop": "Предупреждение петли",
+    "target-guard": "Защита при недоступном выходе",
+    "target-patch": "Подключение выхода",
+    "target-profile-tree": "Переход к схеме кассеты",
+    "target-protected-patch": "Защищённое назначение",
+    "target-trees": "Выбор схемы назначения",
+    "technical-filter": "Поиск в техническом журнале",
+    "template": "Шаблоны",
+    "template-clear": "Очистка шаблона",
+    "template-duplicate": "Копия шаблона",
+    "template-forget": "Удаление шаблона",
+    "template-rename": "Переименование шаблона",
+    "trace-cards": "Карточки переходов",
+    "trace-chosen": "Трасса · начать с выбранного узла",
+    "trace-consent": "Адрес и предупреждение до проверки пути",
+    "trace-import-network": "Сеть узла из вставленной трассы",
+    "trace-local-step": "Первый переход в локальной сети",
+    "trace-multiple": "Несколько трасс",
+    "trace-paused": "Трасса · остановка между узлами",
+    "trace-playing": "Трасса · движение между метками",
+    "trace-return": "Возврат к трассе",
+    "trace-samples": "Трасса · все замеры узла",
+    "transport-except": "Условия маршрута · кроме TCP и UDP",
+    "tray-mark": "Индикатор Windows при смене состояния",
+    "undo-delete": "Отмена удаления",
+    "undo-library": "Вернуть удалённую папку",
+    "undo-move": "Отмена перемещения",
+    "unsaved": "Несохранённые правки",
+    "unsure-branch": "Для выбора ветки не хватает данных",
+    "update-ask": "Предложение обновить приложение",
+    "update-browser-unavailable": "Не удалось открыть страницу выпуска",
+    "update-cancel": "Отмена обновления",
+    "update-portable": "Обновление переносимой версии",
+    "update-verified": "Файл обновления проверен",
+    "verified-replacement": "Новый выход ответил",
+    "vpn-before-board": "Исключение VPN меняет путь до схемы",
+    "vpn-board-explained": "Как сработало правило VPN",
+    "vpn-board-located": "Переход к узлу на схеме VPN",
+    "vpn-board-mounted": "Размещение схемы VPN",
+    "vpn-board-packet": "Проверка пакета на плате",
+    "vpn-exception-delta": "Повторный тест после изменения исключений",
+    "vpn-exception-details": "Почему правило схемы не сработает",
+    "vpn-find-module": "Поиск узла на плате",
+    "vpn-focused-module": "Узел в фокусе",
+    "wire-changed": "Соединение изменилось",
+    "wire-compact": "Режим соединения на узкой плате",
+    "wire-confirm": "Проверка перед сменой канала",
+    "wire-draft": "Изменение соединения в черновике",
+    "wire-dragging": "Провод под пальцем или указателем",
+    "wire-drawer": "Инспектор провода в узком окне",
+    "wire-else": "Что останется после разрыва «Иначе»",
+    "wire-else-320": "Что произойдёт при отключении «Иначе»",
+    "wire-existing": "Уже подключённые линии",
+    "wire-inspector": "Выбранный провод и его роль",
+    "wire-keyboard": "Соединение с клавиатуры",
+    "wire-over-channel": "Контакт у входа в канал",
+    "wire-pads": "Контакты на плате",
+    "wire-release": "Проверка отключения провода",
+    "wire-reparent": "Перенос ветки под другое правило",
+    "wire-safety": "Проверка подключения",
+    "wire-selected": "Какая связь выбрана на плате",
+    "wire-shared": "Выбор одного из проводов на общей дорожке",
+    "wire-unused": "Свободные контакты",
+    "wire-write-error": "Ошибка сохранения соединения",
+    "work-area": "Пульт в низком окне",
+    "workspace": "Рабочая область",
+    "workspace-config-preview": "Предпросмотр конфигурации",
+    "workspace-detached": "Рабочая область без ссылок на подписки",
+    "workspace-dns-editor": "Редактор DNS",
+    "workspace-editor": "Редактор кассеты",
+    "workspace-editor-keep": "Сохранение изменений в редакторе",
+    "workspace-extensions": "Дополнительные свойства",
+    "workspace-profile-edit": "Поля кассеты",
+    "workspace-secrets": "Закрытые данные в рабочей области",
+    "workspace-settings-appearance": "Размер надписей и движение",
+    "workspace-settings-defaults": "Параметры ядра по умолчанию",
+    "workspace-settings-integration": "Запуск и интеграция с Windows",
+    "workspace-settings-journal-confirm": "Подтверждение настроек журнала",
+    "workspace-settings-journal-incomplete": "Часть журнала не удалось записать",
+    "workspace-settings-logging": "Настройки журнала",
+    "workspace-settings-practice": "Учебный пульт",
+    "workspace-settings-protection": "Защита подключения",
+    "workspace-settings-proxy": "Локальный прокси",
+    "workspace-settings-recovery": "Проверки и восстановление",
+    "workspace-settings-runtime": "Работа ядра",
+    "workspace-settings-updates": "Управление обновлениями",
+    "workspace-settings-vpn-apps": "Программы через VPN"
+  },
+  "highlights": [
+    [
+      "android/android-home-boost-observing",
+      "Boost работает. Как это увидеть?",
+      "Boost",
+      "На пульте видно, запущено ли наблюдение. Нажми клавишу Boost на кассете папки, чтобы открыть отчёт без перехода в настройки."
+    ],
+    [
+      "windows/expert-ui-review/windows-home-boost-observing",
+      "Как читать Boost в Windows",
+      "Boost",
+      "На клавише Boost видно, сколько соединений получили ответ и сколько всего удалось оценить в этой сети. Нажми, чтобы открыть подробности."
+    ],
+    [
+      "android/android-boost-observing",
+      "120 ответов и ни одной проверки",
+      "Boost",
+      "Эти соединения уже получили ответы. Когда всё в порядке, автоматическому режиму незачем проверять домены отдельно. Для регулярной проверки конкретного сервиса добавь его вручную."
+    ],
+    [
+      "android/android-boost-traffic",
+      "Динамика за час",
+      "Boost",
+      "Проведи по столбцам графика. В выбранном интервале видно, через какие выходы шли соединения. График хранится в памяти до суток, без списка посещённых доменов."
+    ],
+    [
+      "android/android-boost-fixed-interval",
+      "Через какую кассету пришли ответы",
+      "Boost",
+      "Коснись столбца. Данные по выходам фиксируются на выбранном интервале. Вернуться к текущим показаниям можно кнопкой «Весь период»."
+    ],
+    [
+      "windows/expert-ui-review/windows-home-boost-not-running",
+      "Папка работает, а Boost ещё нет",
+      "Boost",
+      "Изменения правил папки начинают действовать при новом подключении. Пульт различает сохранённую настройку и фактически запущенный сеанс."
+    ],
+    [
+      "android/android-boost-previous-endpoint-125",
+      "Поменялся адрес проверки",
+      "Boost",
+      "Замеры по старому адресу доступны отдельно. Можно выбрать исходную сеть и сравнить кассеты в одинаковых условиях."
+    ],
+    [
+      "android/android-folder-preview-reserve",
+      "Какой выход подхватит трафик?",
+      "Кассеты",
+      "Мысленно отключи один из выходов. Прогноз покажет, кого LerNET проверит первым. Эта проба не меняет текущее подключение."
+    ],
+    [
+      "android/android-folder-preview-strict",
+      "Резерв в той же стране",
+      "Кассеты",
+      "При строгом ограничении единственный выход в стране может остаться без резерва. Это видно до сбоя."
+    ],
+    [
+      "android/android-home-delayed-console",
+      "Сайт задержался. Туннель отвечает",
+      "Пульт",
+      "Отдельная медленная передача не объявляет отказ всего VPN. Пульт показывает, сколько соединений ждут ответа, и открывает журнал."
+    ],
+    [
+      "android/android-network-pinned-pair",
+      "Что изменилось в сети",
+      "Сеть",
+      "Закрепи два наблюдения для сравнения. Они останутся на месте при поступлении новых сведений."
+    ],
+    [
+      "android/android-long-board-search",
+      "Иголка в большой схеме",
+      "Схема",
+      "Найди нужное правило по имени и перейди к нему на плате. Результат поиска помогает вернуться к той же ветке."
+    ],
+    [
+      "android/android-board-packet-decision",
+      "Почему пакет пошёл именно так",
+      "Схема",
+      "Разбор идёт по порядку проверки условий. Уточни недостающие данные, чтобы увидеть, какие ещё варианты возможны."
+    ],
+    [
+      "android/audit/android-site-phases",
+      "На каком этапе задержка",
+      "Сеть",
+      "У соединения несколько этапов. Измерения помогают локализовать задержку. Отсутствие результата отмечено отдельно."
+    ],
+    [
+      "windows/expert-ui-review/windows-folder-undo-150",
+      "Вернуть папку",
+      "Кассеты",
+      "После удаления можно вернуть кассеты и правила. Если библиотека уже изменилась, приложение проверит, безопасно ли восстановление."
+    ],
+    [
+      "android/android-subscription-schedule",
+      "Когда обновится подписка",
+      "Кассеты",
+      "У каждой подписки своё расписание. В истории видно, какие попытки действительно состоялись."
+    ],
+    [
+      "android/android-mode-confirm-150",
+      "Применить режим сейчас",
+      "Пульт",
+      "Можно отложить изменение или подтвердить переподключение. Если кассета изменилась, нужно заново проверить выбор."
+    ],
+    [
+      "android/android-expert-flow-paused",
+      "Разобрать соединение без спешки",
+      "Эксперт",
+      "Останови прокрутку ленты и открой нужную запись. Пауза просмотра не останавливает сетевой обмен."
+    ],
+    [
+      "android/android-home-partial-silence",
+      "Один сервис задержался",
+      "Пульт",
+      "Отдельные соединения могут ждать ответа, пока другие продолжают работать. На пульте остаётся состояние сеанса. Подробности задержки можно посмотреть в журнале."
+    ],
+    [
+      "android/audit/android-journal-frozen-entry",
+      "Рассмотреть запрос без спешки",
+      "Журнал",
+      "Пока открыт запрос, новые данные продолжают поступать в журнал. В карточке сохраняются показания, которые ты открыл."
+    ],
+    [
+      "android/audit/android-journal-related-choices",
+      "Найти связанные запросы",
+      "Журнал",
+      "В карточке выбери, что сравнивать. Можно проследить запросы к одному адресу или найти соединения того же приложения."
+    ],
+    [
+      "windows/tape/windows-journal-related-choices",
+      "Что общего у двух запросов",
+      "Журнал",
+      "Критерии поиска зависят от того, что удалось узнать о соединении. Поиск по адресу не смешивает короткое имя с похожими длинными именами."
+    ],
+    [
+      "android/android-expert-possible-branches",
+      "Когда подходят две ветки",
+      "Схема",
+      "Если для точного решения не хватает сети или другого свойства, можно рассмотреть возможные пути по отдельности. Выбор в списке меняет только разбор примера."
+    ],
+    [
+      "windows/studio/windows-route-existing-fork",
+      "Как сохранить вложенные правила",
+      "Схема",
+      "При смене действия можно отложить всю ветку вместе с её условиями и расположением. Вернуть её к работе можно в редакторе схемы."
+    ],
+    [
+      "android/android-routes-history-undo-150",
+      "Отменить правку на телефоне",
+      "Схема",
+      "До сохранения схемы можно пройти назад по правкам и вернуть отменённое действие. При нехватке места команды доступны в меню."
+    ],
+    [
+      "windows/expert-ui-review/windows-branch-step-back",
+      "Шаг назад в схеме",
+      "Схема",
+      "Для правок на плате работают Ctrl+Z и Ctrl+Y. Стрелки в верхней части окна выполняют те же команды."
+    ],
+    [
+      "android/profile-editor/editor-group-precise-125",
+      "750 миллисекунд в редакторе DNS",
+      "Кассеты",
+      "У группы задано время с точностью до миллисекунд. Открытие поля сохраняет это значение. Можно ввести целое число секунд или вернуть значение по умолчанию."
+    ],
+    [
+      "android/audit/android-settings-practice",
+      "Где потренироваться",
+      "Настройки",
+      "В учебном пульте можно крутить регуляторы и пробовать жесты. Текущее подключение и твои настройки остаются как были."
+    ],
+    [
+      "android/android-home-boost-coverage",
+      "Трафик есть, счётчик пуст",
+      "Boost",
+      "Через папку прошли UDP и соединения на других портах. Раскрой пояснение над таблицей. Там видны причины, по которым Boost пропустил эти соединения."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-services-125",
+      "Какой выход лучше для почты",
+      "Boost",
+      "Выбери сеть и отметь «Только со сбоями». Длины цветных полос показывают долю ответов, таймаутов и ошибок. Для честного сравнения нужны замеры на нескольких выходах."
+    ],
+    [
+      "android/android-boost-reason-320",
+      "Когда молчит резерв",
+      "Boost",
+      "Вместе со временем последней ошибки видно, что Амстердам ответил, но проверка сертификата не прошла. Одного удачного замера во Франкфурте пока мало для сравнения."
+    ],
+    [
+      "android/cassette-touch/main-import-progress-320",
+      "Поставщик отвечает медленно",
+      "Кассеты",
+      "Уже получено восемь байт. Можно остановить загрузку и повторить её с тем же адресом. Пока ты не принял список, библиотека остаётся прежней."
+    ],
+    [
+      "android/profile-editor/editor-pin-150",
+      "Как проверить отпечаток",
+      "Кассеты",
+      "Редактор посчитает знаки SHA-256 и покажет, какие проверки останутся включены. Отпечаток стоит сверить с владельцем сервера до сохранения."
+    ],
+    [
+      "windows/windows-subscription-certificates-150",
+      "Поставщик сменил сертификат",
+      "Кассеты",
+      "Сверь отпечатки по выходам. Если о смене сертификата ты слышишь впервые, отложи обновление и уточни отпечаток у владельца сервера."
+    ],
+    [
+      "android/android-branch-search-condition",
+      "Найти ветку по домену",
+      "Схема",
+      "Введи адрес или часть условия, даже если ты не помнишь название правила. В результате поиска видно, какое условие совпало и в какой ветке оно находится."
+    ],
+    [
+      "android/cassette-touch/android-boost-choose-in-report-320",
+      "Когда выбрана одна кассета",
+      "Boost",
+      "Если нужен Boost, выбери папку прямо из отчёта. Здесь он ещё не запущен. При переходе с другой кассеты LerNET покажет последствия и дождётся подтверждения."
+    ],
+    [
+      "android/android-boost-review-change-150",
+      "Что изменится при переходе на папку",
+      "Пульт",
+      "Здесь у кассеты и папки одинаковый основной выход. Подписи объясняют разницу. Режим прокси охватывает только те программы, которым задан его адрес."
+    ],
+    [
+      "android/cassette-touch/android-library-equal-names-150",
+      "Как отличить две одинаковые подписи",
+      "Кассеты",
+      "У третьей кассеты имя «Выход · №1» уже задано вручную. Поэтому две другие получили номера 2 и 3. Сократи список поиском. Номера сохранятся."
+    ],
+    [
+      "windows/expert-ui-review/windows-choice-last-150",
+      "Последний из 175 выходов",
+      "Настройки",
+      "Потяни ползунок до конца или найди площадку по имени. В списке есть строки разной высоты. Выход изменится, когда ты нажмёшь на него."
+    ],
+    [
+      "android/audit/android-journal-observed-exit",
+      "Через какую кассету ушёл запрос",
+      "Журнал",
+      "В строке «Как» указано имя, которое было у выхода при подключении. Клавиша «Связанные запросы» поможет найти другие записи с тем же именем."
+    ],
+    [
+      "android/cassette-touch/android-library-boost-link",
+      "Что означает «Проверено 2 из 3»",
+      "Кассеты",
+      "У одного сервера получилось принять соединение. Через другую кассету проверочный запрос остался без ответа. У третьей пока нет замера. Кнопка внизу ведёт к отдельным показаниям Boost."
+    ],
+    [
+      "android/android-boost-revision-held",
+      "Что изменилось за одну минуту",
+      "Boost",
+      "Сейчас выбран один столбец. Пока ты рассматриваешь эти три ответа, подписка заменила сервер в кассете «Берлин». Подпись и результат на снимке сохранятся. Выбери «Весь период», чтобы увидеть новые данные."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-revisions",
+      "После замены сервера",
+      "Boost",
+      "Старая версия дала три ответа, новая ещё шесть. Сумма за час учитывает все девять. Внизу виден вклад каждой версии."
+    ],
+    [
+      "android/cassette-touch/android-library-empty-match-150",
+      "Первая кассета в пустой папке",
+      "Кассеты",
+      "Среди папок с одинаковыми именами поиск нашёл вторую. Здесь можно сразу добавить кассету. Для пустой папки подписки вместо импорта откроются сведения об источнике."
+    ],
+    [
+      "android/android-boost-quiet-125",
+      "Почему в тихом интервале ноль",
+      "Boost",
+      "За выбранные пять минут счётчик получал данные только в одну из них. В эту минуту не было подходящих соединений. Выбери «Весь период», чтобы снова видеть свежие данные."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-gap-125",
+      "Почему у столбца две метки",
+      "Boost",
+      "В каждую из пяти минут пришли данные, но на восемь секунд поток наблюдений прервался. Открой столбец с двойной меткой, чтобы узнать причину пропуска. Пустое место на графике само по себе ничего не говорит об исправности выхода."
+    ],
+    [
+      "android/audit/android-history-reused-old",
+      "Какой выход работал тогда",
+      "Журнал",
+      "Кассету переименовали из «Берлина» в «Ригу». На графике видно, как она называлась во время записи. Нажми «Журнал запросов», чтобы увидеть соединения, начавшиеся за 30 секунд до или после выбранного момента."
+    ],
+    [
+      "android/audit/android-settings-apps-exception",
+      "Как пустить почту напрямую",
+      "Настройки",
+      "Сними галочку у почты. Исключение начнёт действовать при следующем подключении VPN. Если передумал, нажми ещё раз на том же месте. На Windows проверь регистр букв и помни, что правило по имени файла касается всех его копий."
+    ],
+    [
+      "android/audit/android-settings-failed-section",
+      "Что именно не сохранилось",
+      "Настройки",
+      "Подсказка называет параметр и ведёт в нужный раздел. Удали предупреждение кнопкой «Скрыть» или сохрани это поле заново. Изменение другой настройки его не скроет."
+    ],
+    [
+      "windows/studio/windows-programs-review-after",
+      "Как отменить правку в фильтре",
+      "Настройки",
+      "В фильтре «Исключения» галочки можно вернуть по одной. Даже после последней строки останутся на своих местах до выхода из фильтра. Счётчик показывает, сколько исключений осталось."
+    ],
+    [
+      "windows/expert-ui-review/windows-expert-guard-damaged",
+      "Когда настройку защиты прочитать не удалось",
+      "Эксперт",
+      "Строка состояния сообщает о проблеме с файлом. «Проверить состояние» повторяет чтение и уточняет наличие системных фильтров. Снятие защиты потребует отдельного подтверждения."
+    ],
+    [
+      "android/quick/android-quick-siblings",
+      "Как различить две одинаковые кассеты",
+      "Пульт",
+      "На быстрой панели видны папка и номер каждой кассеты. Увеличь шрифт до 150%. Номер останется в конце подписи даже в несколько строк."
+    ],
+    [
+      "windows/quick/windows-quick-sibling-refused",
+      "Что осталось подключено",
+      "Пульт",
+      "Зелёный индикатор относится к действующему подключению. Ниже видно, на какую кассету не удалось перейти и почему. Для поиска нажми Ctrl+F. Esc сначала закроет поиск."
+    ],
+    [
+      "android/android-boost-candidates-135",
+      "Какие две кассеты из пяти подходят",
+      "Boost",
+      "Берлин и Амстердам можно использовать независимо. В Лиссабоне ещё нужно выбрать выход. У двух других кассет есть ограничение. Здесь проверены сохранённые настройки. Ответ сервера проверяется отдельно."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-added-reserve",
+      "Как добавить резерв в работающую папку",
+      "Boost",
+      "У Лиссабона появился собственный выход. Boost покажет, что сейчас работает, и предложит подключить обновлённую папку. Решение о смене активного подключения остаётся за тобой."
+    ],
+    [
+      "windows/studio/windows-programs-installed-only",
+      "Как выбрать файл, когда часть списка недоступна",
+      "Схема",
+      "Чтение запущенных программ не удалось. Установленные приложения всё равно доступны. Имя «!Archive.exe» начинается со знака исключения. На вкладке «Полный путь» его можно выбрать без изменения смысла правила."
+    ],
+    [
+      "android/routes/android-rule-app-missing",
+      "Как проверить правило с другого телефона",
+      "Схема",
+      "Во вкладке «Выбрано» остаются и пакеты, которых Android сейчас не показывает. У первого приложения видно условие «кроме». Строку второго можно снять и вернуть, пока открыт фильтр. «Готово» переносит изменения в редактор правила."
+    ],
+    [
+      "android/android-boost-extended",
+      "Есть ли данные за пределами часа",
+      "Boost",
+      "В этой папке последние ответы были больше часа назад. В сводке видны шесть ответов за сутки и метка перерыва. Нажми «Динамика соединений», чтобы проверить, за какие минуты сохранились данные."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-extended-day",
+      "Сколько времени было под наблюдением",
+      "Boost",
+      "В график попали минуты, за которые есть показания. Если сведения за часть интервала потеряны, под ним видна двойная метка. По такому интервалу нельзя судить об остальных часах."
+    ],
+    [
+      "android/android-boost-queue",
+      "Почему проверка домена задержалась",
+      "Boost",
+      "В этом тесте очередь переполнена. LerNET отдельно считает пропущенные проверки и те, которые ждали слишком долго. Само ожидание в очереди не доказывает сбой сайта."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-queue",
+      "Куда делась проверка",
+      "Boost",
+      "Посмотри на жёлтую строку над графиком. В очереди не оказалось места для одной проверки. Ниже видно, сколько запросов не успели выполнить за отведённые 90 секунд."
+    ],
+    [
+      "android/android-boost-discovered",
+      "Как найти домен без замеров",
+      "Boost",
+      "В поиске оставили один из найденных доменов. Видно, через какой выход сейчас идут запросы. Новых HTTPS-замеров для этого домена ещё нет."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-discovered",
+      "Что уже известно о доменах",
+      "Boost",
+      "На первом домене был ответ. Ещё четыре видимых строки ждут замера. В списке можно найти домен, который не добавляли вручную."
+    ],
+    [
+      "android/android-network-exit",
+      "Чью сеть видит сайт",
+      "Сеть",
+      "В примере включён VPN. Адрес относится к выходу. Чтобы проверить адрес, нужен запрос к указанному сервису. Страну и номер сети LerNET находит в справочниках на устройстве."
+    ],
+    [
+      "windows/observation-previews/network-exit",
+      "Когда получен внешний адрес",
+      "Сеть",
+      "Демонстрационные данные. Рядом с адресом видны источник, время проверки и путь запроса. Для справочника сетей приведена отдельная дата."
+    ],
+    [
+      "android/android-trace-import-network",
+      "Чтение трассы без нового замера",
+      "Сеть",
+      "Вставили готовый результат трассировки. Третий узел ответил за 51 мс. По адресу 8.8.8.8 локальный справочник определил AS15169. География по IP приблизительна."
+    ],
+    [
+      "android/android-trace-consent-320",
+      "Что произойдёт при проверке пути",
+      "Сеть",
+      "На маленьком экране сначала видны адрес назначения и предупреждение о пути запроса. Трассировка начинается только после нажатия «Проверить путь»."
+    ],
+    [
+      "android/profile-editor/editor-native-tls-125",
+      "Оставить обычный TLS",
+      "Кассеты",
+      "«Без uTLS» сохраняет шифрование TLS и выбранную проверку сертификата. Настройка относится к конкретному выходу."
+    ],
+    [
+      "windows/win-editor-native-tls-125",
+      "Свой выбор для каждого выхода",
+      "Кассеты",
+      "При смене выхода редактор помнит, где выбран обычный TLS. В этом примере кассета подключается к локальному адресу."
+    ],
+    [
+      "windows/win-editor-tls-required-125",
+      "Что потребуется при запуске",
+      "Кассеты",
+      "У выбранного выхода Reality есть обязательное условие. Редактор показывает расхождение между кассетой и тем, что потребуется при подключении."
+    ],
+    [
+      "windows/windows-subscription-tls-off-150",
+      "Подписка предлагает отключить TLS",
+      "Кассеты",
+      "Сверху указаны номер кассеты и выход. Сравни условия до и после обновления. Без твоего подтверждения этот список не заменит прежний."
+    ],
+    [
+      "android/android-subscription-public-key-150",
+      "Как сверить длинный отпечаток",
+      "Кассеты",
+      "Открытый ключ после обновления. Все 64 знака разбиты на группы по восемь. Здесь показаны демонстрационные данные."
+    ],
+    [
+      "android/cassette-touch/android-subscription-notice-150",
+      "Подписка ждёт твоего решения",
+      "Кассеты",
+      "У папки «База» появилась отдельная кнопка. Она открывает сведения об обновлении. Выбранная кассета останется на месте."
+    ],
+    [
+      "android/android-subscription-review-pending",
+      "Что меняет поставщик",
+      "Кассеты",
+      "Один выход потеряет TLS. В двух случаях изменятся отпечатки открытых ключей. Пока действуют прежние настройки. Получить актуальный список можно по кнопке «Обновить»."
+    ],
+    [
+      "windows/expert-ui-review/windows-subscription-notice",
+      "Предупреждение рядом с папкой",
+      "Кассеты",
+      "Запрос на изменение защиты относится к подписке. Обозначение возле папки «Работа» по-прежнему описывает автоматическую смену кассеты."
+    ],
+    [
+      "windows/expert-ui-review/windows-subscription-review-pending",
+      "Решение осталось за тобой",
+      "Кассеты",
+      "Открыли сведения с полки. Причина видна сразу. Этот экран не связывается с поставщиком, пока ты сам не нажмёшь «Обновить»."
+    ],
+    [
+      "windows/studio/trace-chosen",
+      "Продолжить путь с узла №4",
+      "Сеть",
+      "Ответил четвёртый узел, это третья отметка на карте. Номер узла и положение ползунка относятся к одной точке. После нажатия «Воспроизвести» запись продолжится отсюда."
+    ],
+    [
+      "windows/studio/trace-samples",
+      "Два ответа с разных адресов",
+      "Сеть",
+      "В одной строке трассы нашлось два адреса. На карте отмечен первый. Открой узел, чтобы увидеть оба времени и попытку без ответа."
+    ],
+    [
+      "android/android-trace-samples",
+      "Меньше миллисекунды",
+      "Сеть",
+      "В результате tracert остались точные показания. Первая попытка заняла меньше миллисекунды, вторая осталась без ответа, третья заняла 0,305 мс."
+    ],
+    [
+      "android/states/android-home-land-150",
+      "Пульт в альбомной ориентации",
+      "Пульт",
+      "Питание, состояние и папка поместились в один ряд при шрифте 150 %. Плашка «Boost · при старте» показывает, что сбор начнётся после подключения."
+    ],
+    [
+      "windows/windows-work-area-736-150",
+      "Низкое окно ноутбука",
+      "Пульт",
+      "В окне высотой 472 точки кнопка питания видна целиком. Меню у проверки сайта открывает остальные команды пульта."
+    ],
+    [
+      "android/cassette-touch/android-library-drag-group-320",
+      "Перенести кассету в папку",
+      "Кассеты",
+      "Удерживай кассету и потяни к папке. Перед отпусканием проверь название папки в подсказке. Перенос сам по себе не меняет выбранный выход."
+    ],
+    [
+      "android/cassette-touch/main-drag-folder-320",
+      "Вставить всю папку",
+      "Кассеты",
+      "Чтобы выбрать папку, удерживай её и подведи к верхнему гнезду. Когда оно загорится, отпусти. Если пульт был выключен, выбор папки его не запустит."
+    ],
+    [
+      "android/android-boost-service-replaced-150",
+      "Сервис успел измениться",
+      "Boost",
+      "Пока редактировали домены, папка обновилась. В открытом окне можно скопировать свои правки. Снова открой сервис из списка, чтобы сравнить с новой версией."
+    ],
+    [
+      "android/android-windows-rule-private",
+      "Ветка для Windows на телефоне",
+      "Схема",
+      "Правило связано с конкретными программами Windows. На телефоне оно не участвует в выборе пути. В архиве останутся путь к программе и условие «Кроме частных»."
+    ],
+    [
+      "android/android-archive-export-detached-320",
+      "Перенос без автообновления",
+      "Кассеты",
+      "Сними галочку у ссылок подписок. В архив войдут локальные кассеты. Внутри остаются ключи доступа, поэтому проверь, кому передаёшь файл."
+    ],
+    [
+      "windows/expert-ui-review/windows-expert-export-folder-150",
+      "Отправить одну папку",
+      "Кассеты",
+      "Проверь название папки и количество кассет до выбора файла. Остальная библиотека и шаблоны Эксперта останутся на компьютере."
+    ],
+    [
+      "windows/win-error-details",
+      "Прочитать подробности отказа",
+      "Журнал",
+      "Раскрой подробности, если краткой причины мало. LerNET скрывает известные поля с реквизитами. Перед передачей проверь, какие адреса остались в тексте."
+    ],
+    [
+      "android/cassette-touch/main-journal-incomplete-320",
+      "Журнал с пропусками",
+      "Журнал",
+      "Если запись событий прервалась, проверь свободное место. Сохрани оставшуюся часть. Предупреждение в файле поможет понять пробелы в данных."
+    ],
+    [
+      "windows/workspace-690-settings-journal-incomplete",
+      "Какие события удалось сохранить",
+      "Журнал",
+      "В этом сеансе часть журнала потеряна. После восстановления записи предупреждение останется. Уровень записи и размер журнала можно изменить здесь же."
+    ],
+    [
+      "windows/expert-ui-review/windows-expert-workspace-detached",
+      "Передать схему без адресов подписок",
+      "Кассеты",
+      "Эксперт сохраняет шаблоны, черновики и библиотеку. Если убрать ссылки, получатель сможет пользоваться кассетами, но не сможет обновлять их по подписке. В файле остаются ключи доступа."
+    ],
+    [
+      "android/cassette-touch/main-expert-workspace-detached-320",
+      "Отключить ссылки подписок",
+      "Кассеты",
+      "Эксперт сохраняет копию выбранного состава. Даже если повернуть телефон во время выбора файла, исходная подписка останется на телефоне. Ключи для подключения будут и в архиве."
+    ],
+    [
+      "windows/expert-ui-review/windows-expert-undo-library-150",
+      "Вернуть папку, оставаясь в Эксперте",
+      "Кассеты",
+      "Если боковая панель закрыта, внизу пульта появится «Отменить». Она возвращает предыдущий состав библиотеки, пока не сделано другое изменение."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-minutes-day-125",
+      "Что произошло за час",
+      "Boost",
+      "В этом часу шесть соединений получили ответы через Берлин. Видно и другое время, когда Boost продолжал наблюдение, но подходящих соединений не было."
+    ],
+    [
+      "android/android-boost-minutes-day-150",
+      "В какую минуту пришли ответы",
+      "Boost",
+      "Открой столбец на графике и нажми «По минутам». Нажатие на строку с ответами показывает выход. Соседние минуты без трафика собраны вместе."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-minutes-gaps-125",
+      "Где не хватило данных",
+      "Boost",
+      "После фильтра остались перерыв в наблюдении и минута, в которую часть замеров потерялась при перегрузке. Вверху по-прежнему итог всего часа."
+    ],
+    [
+      "android/android-boost-minutes-gaps-150",
+      "Чем пропуск отличается от сбоя",
+      "Boost",
+      "За интервал нет соединений без ответа. У двух минут есть предупреждения о сборе данных. По этим предупреждениям нельзя судить о доступности сервера."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-minutes-revisions",
+      "Две версии Берлина за минуту",
+      "Boost",
+      "Кассету обновили. В одну минуту успели прийти три ответа через старый выход и шесть через новый. Их можно увидеть по отдельности, даже если названия совпадают."
+    ],
+    [
+      "android/android-boost-minutes-revisions",
+      "Через какую кассету пришёл ответ",
+      "Boost",
+      "В выбранную минуту у Берлина изменились настройки. Предыдущая версия сохранилась отдельной строкой. В общий счётчик попали все девять ответов."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-recent-125",
+      "Домены за полторы минуты",
+      "Boost",
+      "Список открывается по запросу. В этом снимке шесть доменов уже ответили. Для video.example видна одна попытка без ответа. У каждой строки есть время начала и выход."
+    ],
+    [
+      "android/android-boost-recent-125",
+      "Какие домены отвечали",
+      "Boost",
+      "Семь доменов через выход «Берлин». Внизу видна одна попытка без ответа. Список составлен из уже учтённых соединений. Запросов к этим адресам при открытии нет."
+    ],
+    [
+      "windows/expert-ui-review/windows-boost-recent-filtered-125",
+      "Попытки без ответа",
+      "Boost",
+      "Фильтр оставил video.example. Одной попытки недостаточно для проверки резерва. После запоздалого ответа при обновлении снимка счётчик скорректируется."
+    ],
+    [
+      "android/android-boost-recent-filtered-125",
+      "Что осталось без ответа",
+      "Boost",
+      "На снимке осталась одна строка через «Берлин». Поиск и фильтр работают в памяти. Через 90 секунд имена скрываются. Обновить список можно вручную."
+    ],
+    [
+      "windows/observation-previews/network-export-events-125",
+      "Что сохранить о соединениях",
+      "Сеть",
+      "В этом отчёте будут события короткой записи. Журнал LerNET выключен. Для каждого из этих источников нужно отдельное разрешение."
+    ],
+    [
+      "windows/observation-previews/network-export-no-routes-125",
+      "Почему журнал недоступен",
+      "Сеть",
+      "Маршруты исключены. Журнал может содержать те же сведения, поэтому его нельзя добавить. Если вернуть маршруты, для журнала всё равно понадобится отдельная отметка."
+    ],
+    [
+      "android/audit/android-address-leading-zero-review",
+      "Что значит 010 в адресе",
+      "Схема",
+      "Сверху видна исходная строка. Барабаны показывают десятичный вариант. «Заменить» перенесёт его в поле, «Отмена» сохранит исходный ввод."
+    ],
+    [
+      "windows/expert-ui-review/windows-address-leading-zero-review-125",
+      "Проверить четыре числа",
+      "Схема",
+      "Новый адрес можно проверить по октетам. При отмене исходная запись остаётся в поле. Проверка обходится без DNS."
+    ],
+    [
+      "android/routes/android-prefix-batch-review",
+      "Четыре строки, две новые сети",
+      "Схема",
+      "Верхние две записи обозначают одну подсеть. Исключение из последней строки уже есть в правиле. Внизу видны оба новых значения с маской."
+    ],
+    [
+      "android/routes/android-route-exclusions",
+      "Почему 443 всё равно подходит",
+      "Схема",
+      "Внутри одного блока достаточно любого условия. Порт 443 подходит под «Кроме 80». Этот пример рассчитан локально для введённых портов."
+    ],
+    [
+      "windows/studio/windows-route-exclusions-review",
+      "Если нужны оба исключения",
+      "Схема",
+      "После разделения порт должен пройти обе проверки. Для 443 это уже невозможно. До нажатия «Разделить» правило останется без изменений."
+    ],
+    [
+      "windows/expert-ui-review/windows-source-cassettes-125",
+      "Что именно сменится при подключении",
+      "Кассеты",
+      "Слева видна кассета, через которую работает прокси. Справа — выбранная кассета из «Базы» и её режим VPN. Длинное название помещается целиком."
+    ],
+    [
+      "android/android-selected-esim",
+      "Рабочая eSIM в любом слоте",
+      "Сеть",
+      "Правило привязано к профилю «Работа eSIM». Если на этом устройстве изменить слот, условие по карте сохранится."
+    ],
+    [
+      "windows/studio/windows-current-slot-125",
+      "Любая карта во втором слоте",
+      "Сеть",
+      "Из текущего подключения известен только номер слота. Можно выбрать слот 2. Чтобы привязаться к конкретной карте, понадобится её идентификатор."
+    ],
+    [
+      "android/android-pcb-long-whole",
+      "Всё правило на одной плате",
+      "Схема",
+      "Здесь 28 условий. Можно увидеть весь путь сразу, затем приблизить нужную строку. Порядок и подписи при этом сохраняются."
+    ],
+    [
+      "android/android-pcb-giant-found",
+      "Сразу к домену №5200",
+      "Схема",
+      "Поиск сдвинул плату к последней строке большого списка. Видны и соседние адреса, и место совпадения."
+    ],
+    [
+      "windows/studio/windows-pcb-giant-inspector",
+      "Как читать правило с тысячами доменов",
+      "Схема",
+      "На карточке видны выход VPN, два блока условий и кнопка редактирования. Все 5200 доменов и исключение для порта 443 можно посмотреть по кнопке «Все значения»."
+    ],
+    [
+      "windows/studio/windows-pcb-conditions-found",
+      "Одно совпадение среди 5201 значения",
+      "Схема",
+      "Введите часть адреса в любом регистре. Счётчик учитывает и домены, и исключение для порта. Рядом с совпадением указан его блок."
+    ],
+    [
+      "android/profile-editor/editor-merge-choice-150",
+      "Оставить имя из черновика или из библиотеки",
+      "Кассеты",
+      "У кассеты появилось другое название, пока вы редактировали её. Выберите, что оставить. Объединение меняет черновик, а для записи понадобится отдельное нажатие."
+    ],
+    [
+      "android/profile-editor/editor-path-review-150",
+      "Изменился путь подключения",
+      "Кассеты",
+      "Вы редактировали кассету, а правило по умолчанию изменилось. Нажмите «Проверить», чтобы увидеть, куда пойдёт трафик, если ни одно правило не подошло."
+    ],
+    [
+      "windows/win-editor-updated-preview-150",
+      "Новые настройки в сборке кассеты",
+      "Кассеты",
+      "Редактор остановил сохранение, потому что изменилась настройка журнала. По кнопке «Проверить» откроется обновлённая сборка."
+    ],
+    [
+      "android/profile-editor/editor-path-provider-150",
+      "Проверить выход подписки",
+      "Кассеты",
+      "Проверьте параметры второго выхода. Чтобы увидеть их, не требуется копировать кассету или открывать полный JSON с ключами."
+    ],
+    [
+      "android/android-expert-board-versions-150",
+      "Какую схему использует туннель",
+      "Эксперт",
+      "Нажмите на название над платой. Здесь видно, какой шаблон вы правите и какую версию подтвердил туннель."
+    ],
+    [
+      "android/states/phone-reserve-interval",
+      "Резерв уже ответил",
+      "Пульт",
+      "Проверка заняла последнее разрешённое подключение к серверу. На пульте идёт отсчёт до смены. Основной выход всё ещё подключён и останется на месте, если успеет ответить."
+    ],
+    [
+      "android/states/phone-reserve-active",
+      "Смена подтверждена",
+      "Пульт",
+      "После ответа через новый выход под надписью «Подключено» появляется строка «Работает резерв». Нажмите на неё, чтобы увидеть папку и обе кассеты. Таймер сеанса остаётся на месте."
+    ],
+    [
+      "android/android-network-ip-policy",
+      "Чей адрес мы увидим",
+      "Сеть",
+      "Запрос к сервису проверки IP отправляет сам LerNET. До подтверждения видно, что в «Эксперте» его путь определяют правила. После смены схемы старое разрешение теряет силу."
+    ],
+    [
+      "android/audit/android-journal-policy-confirm",
+      "Проверить заново из журнала",
+      "Журнал",
+      "Запись сообщает о прошлом соединении. Если нужен свежий замер, сначала проверьте адрес и порт. Схема может по-разному направлять трафик приложения и самого LerNET."
+    ],
+    [
+      "windows/expert-ui-review/windows-home-reserve-details",
+      "Какая кассета сработала",
+      "Пульт",
+      "Нажатие на «Работает резерв» ведёт прямо к папке и двум именам. Здесь Германия уступила место Нидерландам. Если скрыть карточку, новый выход останется в работе."
+    ]
+  ],
+  "pairs": [
+    [
+      "expert-ui-review/windows-home-boost-observing",
+      "android-home-boost-observing"
+    ],
+    [
+      "expert-ui-review/windows-home-boost-interrupted",
+      "android-home-boost-interrupted"
+    ],
+    [
+      "expert-ui-review/windows-home-boost-report",
+      "android-home-boost-report"
+    ],
+    [
+      "expert-ui-review/windows-boost-previous-endpoint-125",
+      "android-boost-previous-endpoint-125"
+    ],
+    [
+      "expert-ui-review/windows-mode-confirm-150",
+      "android-mode-confirm-150"
+    ],
+    [
+      "expert-ui-review/windows-mode-pending-150",
+      "android-mode-pending-150"
+    ],
+    [
+      "expert-ui-review/windows-expert-flow-paused",
+      "android-expert-flow-paused"
+    ],
+    [
+      "studio/summary-period-details",
+      "audit/android-summary-period-details"
+    ],
+    [
+      "studio/site-phases",
+      "audit/android-site-phases"
+    ],
+    [
+      "windows-full-probe-consent-135",
+      "android-full-probe-consent-150"
+    ],
+    [
+      "expert-ui-review/windows-expert-profile-sleep",
+      "android-expert-profile-sleep"
+    ],
+    [
+      "expert-ui-review/windows-cassette-delete-140",
+      "cassette-touch/android-cassette-delete-150"
+    ],
+    [
+      "tape/windows-journal-frozen-entry",
+      "audit/android-journal-frozen-entry"
+    ],
+    [
+      "tape/windows-journal-related-address",
+      "audit/android-journal-related-address"
+    ],
+    [
+      "tape/windows-journal-related-choices",
+      "audit/android-journal-related-choices"
+    ],
+    [
+      "studio/windows-route-existing-fork",
+      "android-route-existing-fork-landscape"
+    ],
+    [
+      "win-editor-group-duration",
+      "profile-editor/editor-group-precise-125"
+    ],
+    [
+      "win-editor-group-repair",
+      "profile-editor/editor-group-repair-125"
+    ],
+    [
+      "workspace-1280-settings-practice",
+      "audit/android-settings-practice"
+    ],
+    [
+      "expert-ui-review/windows-branch-step-back",
+      "android-routes-history-undo-150"
+    ],
+    [
+      "expert-ui-review/windows-home-boost-coverage",
+      "android-home-boost-coverage"
+    ],
+    [
+      "expert-ui-review/windows-boost-services-125",
+      "android-boost-services-125"
+    ],
+    [
+      "windows-subscription-certificates-150",
+      "android-subscription-certificates-150"
+    ],
+    [
+      "windows-subscription-pins-150",
+      "android-subscription-pins-150"
+    ],
+    [
+      "windows-import-interrupt-150",
+      "cassette-touch/main-import-interrupt-320"
+    ],
+    [
+      "win-editor-certificate-150",
+      "profile-editor/editor-pin-150"
+    ],
+    [
+      "win-editor-provider-copy-150",
+      "profile-editor/editor-copy-ready-125"
+    ],
+    [
+      "expert-ui-review/windows-boost-review-change-150",
+      "android-boost-review-change-150"
+    ],
+    [
+      "expert-ui-review/windows-library-equal-names-150",
+      "cassette-touch/android-library-equal-names-150"
+    ],
+    [
+      "tape/windows-journal-observed-exit",
+      "audit/android-journal-observed-exit"
+    ],
+    [
+      "expert-ui-review/windows-library-checks-150",
+      "cassette-touch/android-library-checks-150"
+    ],
+    [
+      "expert-ui-review/windows-library-empty-match-150",
+      "cassette-touch/android-library-empty-match-150"
+    ],
+    [
+      "expert-ui-review/windows-library-boost-link",
+      "cassette-touch/android-library-boost-link"
+    ],
+    [
+      "expert-ui-review/windows-library-boost-direct",
+      "cassette-touch/android-library-boost-direct"
+    ],
+    [
+      "expert-ui-review/windows-boost-revision-held",
+      "android-boost-revision-held"
+    ],
+    [
+      "expert-ui-review/windows-boost-revisions",
+      "android-boost-revisions"
+    ],
+    [
+      "expert-ui-review/windows-boost-table-revisions",
+      "android-boost-table-revisions"
+    ],
+    [
+      "expert-ui-review/windows-boost-replaced-offline",
+      "cassette-touch/android-boost-replaced-offline"
+    ],
+    [
+      "expert-ui-review/windows-boost-quiet-125",
+      "android-boost-quiet-125"
+    ],
+    [
+      "expert-ui-review/windows-boost-gap-125",
+      "android-boost-gap-125"
+    ],
+    [
+      "expert-ui-review/windows-boost-limit-125",
+      "android-boost-limit-125"
+    ],
+    [
+      "studio/windows-history-reused-old",
+      "audit/android-history-reused-old"
+    ],
+    [
+      "studio/windows-history-reused-new",
+      "audit/android-history-reused-new"
+    ],
+    [
+      "studio/windows-programs-all",
+      "audit/android-settings-apps-all"
+    ],
+    [
+      "studio/windows-programs-exception",
+      "audit/android-settings-apps-exception"
+    ],
+    [
+      "studio/windows-programs-review-before",
+      "audit/android-settings-review-before"
+    ],
+    [
+      "studio/windows-programs-review-after",
+      "audit/android-settings-review-after"
+    ],
+    [
+      "expert-ui-review/windows-expert-path-retry",
+      "android-expert/expert-path-retry"
+    ],
+    [
+      "quick/windows-quick-siblings",
+      "quick/android-quick-siblings"
+    ],
+    [
+      "quick/windows-quick-sibling-refused",
+      "quick/android-quick-sibling-refused"
+    ],
+    [
+      "expert-ui-review/windows-boost-candidates",
+      "android-boost-candidates-135"
+    ],
+    [
+      "expert-ui-review/windows-boost-added-reserve",
+      "android-boost-added-reserve"
+    ],
+    [
+      "expert-ui-review/windows-boost-different-primary",
+      "android-boost-different-primary"
+    ],
+    [
+      "studio/windows-programs-installed-only",
+      "routes/android-rule-app-locked"
+    ],
+    [
+      "expert-ui-review/windows-boost-extended",
+      "android-boost-extended"
+    ],
+    [
+      "expert-ui-review/windows-boost-extended-day",
+      "android-boost-extended-day"
+    ],
+    [
+      "expert-ui-review/windows-boost-queue",
+      "android-boost-queue"
+    ],
+    [
+      "expert-ui-review/windows-boost-discovered",
+      "android-boost-discovered"
+    ],
+    [
+      "observation-previews/network-exit",
+      "android-network-exit"
+    ],
+    [
+      "win-editor-native-tls-125",
+      "profile-editor/editor-native-tls-125"
+    ],
+    [
+      "expert-ui-review/windows-subscription-notice",
+      "cassette-touch/android-subscription-notice-150"
+    ],
+    [
+      "expert-ui-review/windows-subscription-review-pending",
+      "android-subscription-review-pending"
+    ],
+    [
+      "studio/trace-samples",
+      "android-trace-samples"
+    ],
+    [
+      "windows-work-area-736-150",
+      "states/android-home-land-150"
+    ],
+    [
+      "expert-ui-review/windows-boost-service-replaced-150",
+      "android-boost-service-replaced-150"
+    ],
+    [
+      "workspace-690-settings-journal-incomplete",
+      "cassette-touch/main-journal-incomplete-320"
+    ],
+    [
+      "expert-ui-review/windows-expert-workspace-detached",
+      "cassette-touch/main-expert-workspace-detached-320"
+    ],
+    [
+      "expert-ui-review/windows-boost-minutes-day-125",
+      "android-boost-minutes-day-150"
+    ],
+    [
+      "expert-ui-review/windows-boost-minutes-gaps-125",
+      "android-boost-minutes-gaps-150"
+    ],
+    [
+      "expert-ui-review/windows-boost-minutes-revisions",
+      "android-boost-minutes-revisions"
+    ],
+    [
+      "expert-ui-review/windows-boost-recent-125",
+      "android-boost-recent-125"
+    ],
+    [
+      "expert-ui-review/windows-boost-recent-filtered-125",
+      "android-boost-recent-filtered-125"
+    ],
+    [
+      "expert-ui-review/windows-address-leading-zero-review-125",
+      "audit/android-address-leading-zero-review"
+    ],
+    [
+      "studio/windows-route-exclusions",
+      "routes/android-route-exclusions"
+    ],
+    [
+      "studio/windows-route-exclusions-review",
+      "routes/android-route-exclusions-review"
+    ],
+    [
+      "expert-ui-review/windows-source-cassettes-125",
+      "android-source-cassettes-100"
+    ],
+    [
+      "studio/windows-selected-esim-125",
+      "android-selected-esim"
+    ],
+    [
+      "studio/windows-current-slot-125",
+      "android-current-slot"
+    ],
+    [
+      "studio/windows-pcb-long-whole",
+      "android-pcb-long-whole"
+    ],
+    [
+      "studio/windows-pcb-giant-found",
+      "android-pcb-giant-found"
+    ],
+    [
+      "studio/windows-pcb-conditions-found",
+      "android-pcb-conditions-found"
+    ],
+    [
+      "win-editor-merge-150",
+      "profile-editor/editor-merge-150"
+    ],
+    [
+      "win-editor-merge-choice-150",
+      "profile-editor/editor-merge-choice-150"
+    ],
+    [
+      "win-editor-updated-preview-150",
+      "profile-editor/editor-path-review-150"
+    ],
+    [
+      "win-editor-updated-provider-150",
+      "profile-editor/editor-path-provider-150"
+    ],
+    [
+      "expert-ui-review/windows-home-reserve-interval",
+      "states/phone-reserve-interval"
+    ],
+    [
+      "expert-ui-review/windows-home-reserve-active",
+      "states/phone-reserve-active"
+    ],
+    [
+      "observation-previews/network-ip-policy",
+      "android-network-ip-policy"
+    ],
+    [
+      "expert-ui-review/windows-home-reserve-details",
+      "states/phone-reserve-details"
+    ]
+  ]
+}

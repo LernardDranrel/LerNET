@@ -24,9 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -34,6 +31,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 
 /**
  * The guide stays attached to the socket while the face of the power button travels into it.
@@ -63,7 +63,16 @@ fun ConnectionPowerButton(
             hovered -> .27f
             else -> 0f
         },
-        tween(if (reducedMotion) 0 else if (pressed) 75 else 155, easing = FastOutSlowInEasing),
+        tween(
+            if (reducedMotion) {
+                0
+            } else if (pressed) {
+                75
+            } else {
+                155
+            },
+            easing = FastOutSlowInEasing
+        ),
         label = "power-face-travel",
     )
     val color by animateColorAsState(signal, tween(if (reducedMotion) 0 else 210), label = "power-signal")
@@ -107,8 +116,10 @@ fun ConnectionPowerButton(
         if (pending) {
             val diameter = size.minDimension * .89f
             val offset = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-            drawArc(color, sweep.value, 45f, false, offset, Size(diameter, diameter),
-                style = Stroke(line * .55f, cap = StrokeCap.Round))
+            drawArc(
+                color, sweep.value, 45f, false, offset, Size(diameter, diameter),
+                style = Stroke(line * .55f, cap = StrokeCap.Round)
+            )
         }
         if (focused && enabled) {
             drawCircle(focusColor, radius = size.minDimension * .462f, style = Stroke(size.minDimension * .012f))

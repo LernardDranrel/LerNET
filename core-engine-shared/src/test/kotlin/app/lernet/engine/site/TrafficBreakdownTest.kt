@@ -1,6 +1,6 @@
 package app.lernet.engine.site
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TrafficBreakdownTest {
@@ -10,6 +10,7 @@ class TrafficBreakdownTest {
         TrafficEntry("3", "Radio", "x.example.test", "VPN", 40, 1000, null, null),
         TrafficEntry("4", "", "", "", 0, 0, false, null),
     )
+
     @Test fun exactHostBoundaryAndUnknownStateSurviveAggregation() {
         val summary = TrafficGroup("", rows)
         val hosts = summary.groups(BreakdownBy.DESTINATION)

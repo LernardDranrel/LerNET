@@ -27,23 +27,30 @@ data class FolderConnection(
         val region = countries[previous]
         val eligible = if (previous != null && country == CountryFallback.REQUIRE_PREVIOUS) {
             if (region == null) emptyList() else source.filter { countries[it] == region }
-        } else source
-        val recent = samples.filterValues { it.observedAt in (nowMs - FRESH_MS)..nowMs }
-        return eligible.sortedWith(compareBy<String> {
-            previous != null && country == CountryFallback.PREFER_PREVIOUS && region != null && countries[it] != region
-        }.thenBy {
-            when (order) {
-                MemberOrder.IN_ORDER -> 0L
-                MemberOrder.LATENCY -> recent[it]?.latencyMs?.takeIf { ms -> ms > 0 } ?: Long.MAX_VALUE
-                MemberOrder.STABILITY -> recent[it]?.let { sample ->
-                    if (sample.latencyMs == null) Long.MAX_VALUE else -sample.consecutiveSuccesses.toLong()
-                } ?: 0L
+        } else {
+            source
+        }
+        val recent = samples.filterValues { it.freshAt(nowMs) }
+        return eligible.sortedWith(
+            compareBy<String> {
+                previous != null && country == CountryFallback.PREFER_PREVIOUS && region != null && countries[it] != region
+            }.thenBy {
+                when (order) {
+                    MemberOrder.IN_ORDER -> 0L
+                    MemberOrder.LATENCY -> recent[it]?.let { sample -> sample.latencyMs ?: Long.MAX_VALUE }
+                        ?: Long.MAX_VALUE - 1
+                    MemberOrder.STABILITY -> recent[it]?.let { sample ->
+                        if (sample.latencyMs == null) Long.MAX_VALUE else -sample.consecutiveSuccesses.toLong()
+                    } ?: 0L
+                }
             }
-        })
+        )
     }
 
-    fun remap(ids: Map<String, String>): FolderConnection = copy(countries =
-        countries.mapNotNull { (old, value) -> ids[old]?.let { it to value } }.toMap())
+    fun remap(ids: Map<String, String>): FolderConnection = copy(
+        countries =
+        countries.mapNotNull { (old, value) -> ids[old]?.let { it to value } }.toMap()
+    )
 
     /** Keep service definitions while requesting consent on the device receiving the archive. */
     fun withoutBoostConsent(): FolderConnection = if (boost.enabled) copy(boost = boost.copy(enabled = false)) else this
@@ -58,4 +65,10 @@ data class FolderConnection(
 }
 
 /** A completed request through this profile. Reachability of the server socket alone is insufficient. */
-data class MemberMeasurement(val observedAt: Long, val latencyMs: Long?, val consecutiveSuccesses: Int = 1)
+data class MemberMeasurement(
+    val observedAt: Long,
+    val latencyMs: Long?,
+    val consecutiveSuccesses: Int = if (latencyMs == null) 0 else 1,
+) {
+    fun freshAt(nowMs: Long): Boolean = nowMs - observedAt in 0..FolderConnection.FRESH_MS
+}

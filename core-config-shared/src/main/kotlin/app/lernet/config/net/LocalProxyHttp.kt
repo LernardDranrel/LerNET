@@ -3,8 +3,8 @@ package app.lernet.config.net
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
-import java.net.Socket
 import java.net.Proxy
+import java.net.Socket
 import okhttp3.Authenticator
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
@@ -25,8 +25,11 @@ object LocalProxyHttp {
     fun authenticator(access: LocalProxyAccess): Authenticator {
         val credential = Credentials.basic(access.username, access.password, Charsets.UTF_8)
         return Authenticator { _, response ->
-            if (response.request.header(PROXY_AUTHORIZATION) != null) null
-            else response.request.newBuilder().header(PROXY_AUTHORIZATION, credential).build()
+            if (response.request.header(PROXY_AUTHORIZATION) != null) {
+                null
+            } else {
+                response.request.newBuilder().header(PROXY_AUTHORIZATION, credential).build()
+            }
         }
     }
 
@@ -39,7 +42,10 @@ object LocalProxyHttp {
             socket.soTimeout = timeoutMs
             val credential = Credentials.basic(access.username, access.password, Charsets.UTF_8)
             val request = "CONNECT $target HTTP/1.1\r\nHost: $target\r\n$PROXY_AUTHORIZATION: $credential\r\n\r\n"
-            socket.getOutputStream().apply { write(request.toByteArray(Charsets.US_ASCII)); flush() }
+            socket.getOutputStream().apply {
+                write(request.toByteArray(Charsets.US_ASCII))
+                flush()
+            }
             val status = readLine(socket.getInputStream())
             val code = status.split(' ').getOrNull(1)?.toIntOrNull()
             if (code == null || code !in 200..299) throw IOException("Прокси ответил: ${status.take(64)}")

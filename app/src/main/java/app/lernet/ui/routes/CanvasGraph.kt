@@ -1,18 +1,14 @@
 package app.lernet.ui.routes
 
 import app.lernet.config.repo.RuleNodeRecord
-import app.lernet.routing.RouteTree
 import app.lernet.routing.RouteLayoutNode
+import app.lernet.routing.RouteTree
 import app.lernet.routing.RouteTreeLayout
 import app.lernet.routing.policy.PolicyCanvasPoint
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-@Serializable
-data class CanvasPoint(val x: Float, val y: Float) {
-    fun isValid(): Boolean = PolicyCanvasPoint(x, y).isValid()
-}
+typealias CanvasPoint = PolicyCanvasPoint
 
 data class CanvasLink(val fromId: String, val toId: String)
 
@@ -50,12 +46,13 @@ object CanvasGraph {
     private const val ROW = 170f
 
     fun pipeNames(nodes: List<RuleNodeRecord>, extra: List<String>): List<String> {
-        val named = nodes.map { it.pipeName }.filter { it.isNotBlank() }
+        val named = namedPipeLinks(nodes).map { CanvasIds.pipeKey(it.toId) }
         return (named + extra.filter { it.isNotBlank() }).distinct()
     }
 
     fun savedPipeNames(layout: Map<String, CanvasPoint>): List<String> =
-        layout.keys.filter(CanvasIds::isPipe).map(CanvasIds::pipeKey).filter(String::isNotBlank)
+        layout.keys.map { it.removePrefix("pin:") }.filter(CanvasIds::isPipe)
+            .map(CanvasIds::pipeKey).filter(String::isNotBlank).distinct()
 
     /**
      * Tree edges only. Action color is drawn on the node.
@@ -96,7 +93,15 @@ object CanvasGraph {
             parents[node.id] = choice.parentId
             val id = CanvasIds.rule(node.id)
             val pipeLink = links.lastOrNull { it.fromId == id && CanvasIds.isPipe(it.toId) }
-            val pipe = pipeLink?.let { CanvasIds.pipeKey(it.toId) } ?: node.pipeName
+            val pipe = if (pipeLink == null) {
+                node.pipeName
+            } else if (!node.action.equals("proxy", true) || nodes.any { it.parentId == node.id }) {
+                // A raw wiring projection has no authority to change a terminal action.
+                rejectedTerminal = true
+                node.pipeName
+            } else {
+                CanvasIds.pipeKey(pipeLink.toId)
+            }
             node.copy(parentId = choice.parentId, pipeName = pipe)
         }
         return GraphApply(next, rejectedCycle, rejectedTerminal)
@@ -134,8 +139,6 @@ object CanvasGraph {
     }
 
     private data class ParentChoice(val parentId: String?, val cycle: Boolean, val terminal: Boolean)
-
-    fun isVertical(@Suppress("UNUSED_PARAMETER") saved: Map<String, CanvasPoint>): Boolean = true
 
     fun layout(
         nodes: List<RuleNodeRecord>,

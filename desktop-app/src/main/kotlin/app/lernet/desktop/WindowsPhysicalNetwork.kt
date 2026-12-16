@@ -14,6 +14,19 @@ internal data class PhysicalNetwork(val name: String, val index: Int, val metric
 internal object WindowsPhysicalNetwork {
     fun select(): PhysicalNetwork = choose(readWindowsAdapterJson(SCRIPT))
 
+    /** Empty and unreadable are different. A failed inventory is not evidence that Wi-Fi went away. */
+    fun connected(): Boolean? = runCatching { connected(readWindowsAdapterJson(SCRIPT)) }.getOrNull()
+
+    internal fun connected(raw: String): Boolean? = runCatching {
+        val rows = Json.parseToJsonElement(raw.trim().removePrefix("\uFEFF")) as? JsonArray ?: return null
+        if (rows.isEmpty()) {
+            false
+        } else {
+            choose(raw)
+            true
+        }
+    }.getOrNull()
+
     internal fun choose(raw: String): PhysicalNetwork {
         val array = Json.parseToJsonElement(raw.trim().removePrefix("\uFEFF")) as? JsonArray
             ?: error("Windows вернула неверный список физических адаптеров")

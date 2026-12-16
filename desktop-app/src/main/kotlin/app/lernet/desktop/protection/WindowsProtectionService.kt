@@ -185,6 +185,19 @@ object WindowsProtectionService : ProtectionGuardian {
             }
     }.getOrDefault(false)
 
+    /** Unverifiable and stopped are distinct. Another build can own the registered service. */
+    fun stoppedOrAbsent(): Boolean = runCatching {
+        manager(1).use { manager ->
+            val service = api.OpenServiceW(manager.value, WString(ProtectionPlan.SERVICE_NAME), 0x4)
+            if (service == null) return@use Native.getLastError() == 1060
+            ServiceHandle(service).use {
+                val status = Memory(36)
+                api.QueryServiceStatusEx(service, 0, status, status.size().toInt(), IntByReference()) != 0 &&
+                    status.getInt(4) == 1
+            }
+        }
+    }.getOrDefault(false)
+
     fun isReady(): Boolean = runCatching {
         manager(1).use { manager ->
             val service = api.OpenServiceW(manager.value, WString(ProtectionPlan.SERVICE_NAME), 0x5) ?: return@use false

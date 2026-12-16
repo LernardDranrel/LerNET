@@ -1,6 +1,7 @@
 package app.lernet.ui.network
 
 import app.lernet.engine.net.observation.SourceState
+import app.lernet.routing.ConnectionNetworkFacts
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -30,18 +31,70 @@ class AndroidRadioObservationTest {
         assertThat(AndroidRadioText.needsPermission(source)).isFalse()
     }
 
+    @Test fun cachedRadioIdentityCannotSurviveMissingAccessInANewSnapshot() {
+        for (radio in listOf(
+            wifi.copy(ssid = "previous-office"),
+            wifi.copy(ssid = "previous-office", locationGranted = true, locationOn = false),
+            AndroidRadio(wifi = false, cellular = true, operator = "prior-carrier", signalLevel = 4, radioType = "LTE"),
+        )) {
+            val result = AndroidRadioText.source(radio, 7)
+            assertThat(result.complete).isFalse()
+            assertThat(result.rows.toString()).doesNotContain("previous-office")
+            assertThat(result.rows.toString()).doesNotContain("prior-carrier")
+            assertThat(result.rows.toString()).doesNotContain("4 из 4")
+            assertThat(result.rows.toString()).doesNotContain("LTE")
+        }
+    }
+
     @Test fun cellularNeverClaimsAGenerationItDidNotAskFor() {
-        val source = AndroidRadioText.source(AndroidRadio(wifi = false, cellular = true, operator = "Оператор", metered = true, roaming = false), 7)
+        val source = AndroidRadioText.source(
+            AndroidRadio(wifi = false, cellular = true, operator = "Оператор", metered = true, roaming = false),
+            7
+        )
         val row = source.rows.single()
         assertThat(row.title).isEqualTo("Мобильная сеть")
         assertThat(row.fields["Роуминг"]).isEqualTo("Нет")
-        assertThat(row.fields["Поколение сети (4G, 5G)"]).contains("не запрашивает")
+        assertThat(row.fields["Тип передачи данных"]).contains("Скрыто")
+        assertThat(row.fields["Оператор"]).doesNotContain("Оператор")
+        assertThat(AndroidRadioText.needsPhone(source)).isTrue()
+        assertThat(source.complete).isFalse()
+        assertThat(source.detail).contains("состоянию телефона")
+    }
+
+    @Test fun onlyConfirmedDataSubscriptionHasRadioReadingsAndNoDeviceIdentifierIsExported() {
+        val facts = ConnectionNetworkFacts("cellular", subscription = "local:53")
+        assertThat(radioSubscription(false, true, facts, 53)).isNull()
+        assertThat(radioSubscription(true, false, facts, 53)).isNull()
+        assertThat(radioSubscription(true, true, facts, 54)).isNull()
+        assertThat(radioSubscription(true, true, facts.copy(subscription = ""), null)).isNull()
+        assertThat(radioSubscription(true, true, facts.copy(transport = "wifi"), 53)).isNull()
+        assertThat(radioSubscription(true, true, facts, null)).isEqualTo(53)
+        assertThat(radioSubscription(true, true, facts.copy(subscription = ""), 53)).isEqualTo(53)
+        assertThat(radioTechnology(0)).isNull()
+        assertThat(radioTechnology(13)).isEqualTo("LTE")
+        assertThat(radioTechnology(20)).contains("NR")
+        val radio = AndroidRadio(
+            wifi = false, cellular = true, phoneGranted = true, radioType = "LTE",
+            operator = "Тест", signalLevel = 3, physicalInterface = "rmnet2"
+        )
+        val source = AndroidRadioText.source(radio, 7)
+        val fields = source.rows.single().fields
+        assertThat(fields["Тип передачи данных"]).isEqualTo("LTE")
+        assertThat(fields["Сигнал"]).isEqualTo("3 из 4")
+        assertThat(fields["Интерфейс"]).isEqualTo("rmnet2")
+        assertThat(fields.values.joinToString()).doesNotContain("local:53")
+        assertThat(AndroidRadioText.needsPhone(source)).isFalse()
         assertThat(source.complete).isTrue()
+        val withheld = AndroidRadioText.source(radio.copy(radioType = null, signalLevel = 0), 8)
+        assertThat(withheld.complete).isFalse()
+        assertThat(AndroidRadioText.needsPhone(withheld)).isFalse()
+        assertThat(withheld.rows.single().fields["Сигнал"]).isEqualTo("Не передан")
     }
 
     @Test fun noNetworkIsEmptyNotHealthy() {
         val source = AndroidRadioText.source(AndroidRadio(wifi = false), 7)
         assertThat(source.state).isEqualTo(SourceState.EMPTY)
+        assertThat(source.complete).isTrue()
         assertThat(source.rows).isEmpty()
     }
 

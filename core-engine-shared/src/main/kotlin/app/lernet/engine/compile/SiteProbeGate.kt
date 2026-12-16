@@ -28,10 +28,12 @@ internal object SiteProbeGate {
             fun domains(values: Collection<String>) =
                 JsonObject(mapOf("domain" to JsonArray(values.map(::JsonPrimitive))))
             val denied = domainChoices.filterValues { it }.keys
-            add(Branch(
-                if (denied.isEmpty()) never else Decision.Conditional(domains(denied)),
-                Decision.Conditional(complement(domains(domainChoices.keys))),
-            ))
+            add(
+                Branch(
+                    if (denied.isEmpty()) never else Decision.Conditional(domains(denied)),
+                    Decision.Conditional(complement(domains(domainChoices.keys))),
+                )
+            )
             domainChoices.clear()
         }
         for (rule in rules) {
@@ -86,8 +88,14 @@ internal object SiteProbeGate {
         val absorbing = mode == "or"
         if (left is Decision.Fixed) return if (left.reject == absorbing) left else right
         if (right is Decision.Fixed) return if (right.reject == absorbing) right else left
-        return Decision.Conditional(JsonObject(mapOf("type" to logical, "mode" to JsonPrimitive(mode),
-            "rules" to JsonArray(listOf((left as Decision.Conditional).rule, (right as Decision.Conditional).rule)))))
+        return Decision.Conditional(
+            JsonObject(
+                mapOf(
+                    "type" to logical, "mode" to JsonPrimitive(mode),
+                    "rules" to JsonArray(listOf((left as Decision.Conditional).rule, (right as Decision.Conditional).rule))
+                )
+            )
+        )
     }
 
     private fun complement(condition: JsonObject): JsonObject {

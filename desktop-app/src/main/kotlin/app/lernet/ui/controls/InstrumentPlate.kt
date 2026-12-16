@@ -4,16 +4,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import org.jetbrains.skia.Image
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.ImageInfo
+import app.lernet.engine.net.LocalAsn
+import app.lernet.engine.net.LocalGeoIp
+import java.io.FileNotFoundException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
-import app.lernet.engine.net.LocalGeoIp
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
 
 private val locationIndex = LocalGeoIp { requireNotNull(InstrumentResources::class.java.getResourceAsStream("/hop-geoip.idx")) }
+
+internal val desktopAsn = LocalAsn {
+    InstrumentResources::class.java.getResourceAsStream("/${LocalAsn.FILE_NAME}") ?: throw FileNotFoundException(LocalAsn.FILE_NAME)
+}
+
+@Composable internal fun localInstrumentAsn(): LocalAsn = desktopAsn
+
 @Composable internal fun localInstrumentGeoIp(): LocalGeoIp = locationIndex
 
 private object InstrumentResources {

@@ -7,10 +7,7 @@ object RouteElse {
     const val DISABLED = "«Иначе» должно быть включено."
     const val EXTRA = "На уровне может быть только одно «Иначе»."
     const val BLANK = "У правила нет условия. Пустое условие остаётся только у «Иначе»."
-    const val PIPE_AND_FORK = "На одном узле «В обход» либо труба, либо потомки — не оба."
-    const val LOSS_CHILDREN = "Потомки этого узла будут удалены."
-    const val LOSS_PIPE = "Имя трубы будет стёрто."
-    const val LOSS_BOTH = "Имя трубы будет стёрто, потомки удалены."
+    const val PIPE_AND_FORK = "У развилки выход задают вложенные правила. Канал можно назначить конечному правилу."
 
     fun isElse(node: RuleNode): Boolean {
         if (!node.match.isCatchAll()) return false

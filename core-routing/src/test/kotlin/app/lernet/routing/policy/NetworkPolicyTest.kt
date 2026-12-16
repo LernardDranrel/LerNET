@@ -17,6 +17,26 @@ class NetworkPolicyTest {
     private fun compile(policy: NetworkPolicy, platform: RoutePlatform = RoutePlatform.WINDOWS) =
         PolicyProgramCompiler.compile(policy, inventory, platform)
 
+    @Test fun expansionLimitCountsTheFinalFallbackAndNeverPublishesAPartialTree() {
+        val inner = List(198) { i -> PolicyNode("service-$i", sortIndex = i, target = PolicyTarget.CurrentExit) }
+        val tree = profileTree.copy(nodes = inner)
+        val links = List(100) { i ->
+            PolicyNode("uplink-$i", sortIndex = i, target = PolicyTarget.Profile("de", tree.scope))
+        }
+        fun candidate(extra: Int): PolicyProgram {
+            val tail = List(extra) { i -> PolicyNode("tail-$i", sortIndex = 100 + i, target = PolicyTarget.Direct) }
+            val device = PolicyTree(PolicyScope.Device, links + tail, defaultTarget = PolicyTarget.Block)
+            return compile(NetworkPolicy(device = device, trees = listOf(tree)))
+        }
+        val full = candidate(99)
+        assertTrue(full.errors.toString(), full.isValid)
+        assertEquals(20_000, full.rules.size)
+        assertEquals(PolicyTarget.Block, full.rules.last().target.target)
+        val over = candidate(100)
+        assertEquals(listOf("size"), over.errors.map { it.field })
+        assertTrue(over.rules.isEmpty())
+    }
+
     @Test
     fun `disabling last child restores parent terminal action without promoting descendants`() {
         val nodes = listOf(
@@ -84,6 +104,68 @@ class NetworkPolicyTest {
         val result = compile(NetworkPolicy(device = PolicyTree(PolicyScope.Device, nodes), channels = listOf(first, second)))
         assertTrue(result.errors.toString(), result.isValid)
         assertEquals(listOf("first", "first", "second", null), result.rules.map { it.target.channelId })
+    }
+
+    private fun chain(size: Int, end: PolicyTarget = PolicyTarget.CurrentExit): Pair<NetworkPolicy, PolicyInventory> {
+        val ids = List(size) { "p$it" }
+        fun point(i: Int) = PolicyTarget.Profile(ids[i], PolicyScope.Profile(ids[i]))
+        val trees = ids.mapIndexed { index, id ->
+            val next = if (index < ids.lastIndex) point(index + 1) else end
+            val node = PolicyNode("step$index", conditions = domain("office.example"), target = next)
+            PolicyTree(PolicyScope.Profile(id), listOf(node), PolicyTarget.Block)
+        }
+        val root = PolicyNode("start", protected = true, target = point(0))
+        val policy = NetworkPolicy(device = PolicyTree(PolicyScope.Device, listOf(root)), trees = trees)
+        return policy to PolicyInventory(ids.toSet(), emptyMap())
+    }
+
+    @Test fun onePortableBranchIsNotTwoIndependentChoicesAtEachLevel() {
+        val (policy, available) = chain(16)
+        RoutePlatform.entries.forEach { platform ->
+            val result = PolicyProgramCompiler.compile(policy, available, platform)
+            assertTrue(result.errors.toString(), result.isValid)
+            assertEquals(18, result.rules.size)
+            val first = result.rules.first()
+            assertEquals(listOf("start") + List(16) { "step$it" }, first.nodeIds)
+            assertEquals(PolicyTarget.Profile("p15"), first.target.target)
+            assertTrue(first.protected)
+        }
+    }
+
+    @Test fun aLongPortablePathStillChecksProtectionCyclesAndDepthAtTheFarEnd() {
+        fun errors(size: Int, end: PolicyTarget): List<String> {
+            val (policy, available) = chain(size, end)
+            return PolicyValidator.validate(policy, available).map { it.field }.distinct()
+        }
+        assertEquals(listOf("protection"), errors(16, PolicyTarget.Direct))
+        val cycle = PolicyTarget.Profile("p0", PolicyScope.Profile("p0"))
+        assertEquals(listOf("reference"), errors(16, cycle))
+        assertTrue(errors(64, PolicyTarget.CurrentExit).isEmpty())
+        assertEquals(listOf("reference"), errors(65, PolicyTarget.CurrentExit))
+    }
+
+    @Test fun deepestSupportedScopeCanStillExplainTheEntryConditions() {
+        val (policy, available) = chain(64)
+        val options = RuleConditions(
+            blocks = listOf(
+                ConditionBlock(ConditionKind.PORT, listOf("443")),
+                ConditionBlock(ConditionKind.NETWORK, listOf("udp"))
+            )
+        )
+        val root = policy.device.nodes.single().copy(conditions = options)
+        val edited = policy.copy(device = policy.device.copy(nodes = listOf(root)))
+        RoutePlatform.entries.forEach { platform ->
+            val result = PolicyProgramCompiler.compile(edited, available, platform)
+            assertTrue(result.errors.toString(), result.isValid)
+            val first = result.rules.first()
+            val packet = PolicySimulationInput(domain = "office.example", destinationPort = 443, network = "tcp")
+            fun match(input: PolicySimulationInput) = PolicyFlowMatcher.match(first.condition, input).result
+            assertEquals(PolicyMatchResult.MATCH, match(packet))
+            assertEquals(PolicyMatchResult.NO_MATCH, match(packet.copy(destinationPort = 80)))
+            assertEquals(PolicyMatchResult.MATCH, match(packet.copy(destinationPort = 80, network = "udp")))
+            assertEquals(PolicyMatchResult.UNKNOWN, match(packet.copy(destinationPort = null)))
+            assertEquals(PolicyMatchResult.NO_MATCH, match(packet.copy(domain = "other.example")))
+        }
     }
 
     @Test fun `cross tree cycle and cross owner channel cannot execute`() {

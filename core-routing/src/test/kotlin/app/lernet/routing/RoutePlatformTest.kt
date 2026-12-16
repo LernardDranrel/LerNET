@@ -1,6 +1,7 @@
 package app.lernet.routing
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RoutePlatformTest {
@@ -27,13 +28,18 @@ class RoutePlatformTest {
 
     @Test fun descendantsAndOtherwiseCannotEscapeUnsupportedParent() {
         for (platform in RoutePlatform.entries) {
-            val match = if (platform == RoutePlatform.WINDOWS) RuleMatch(apps = listOf("org.example.app"))
-                else RuleMatch(processes = listOf("browser.exe"))
-            val nodes = listOf(node("foreign", match),
+            val match = if (platform == RoutePlatform.WINDOWS) {
+                RuleMatch(apps = listOf("org.example.app"))
+            } else {
+                RuleMatch(processes = listOf("browser.exe"))
+            }
+            val nodes = listOf(
+                node("foreign", match),
                 node("domain", RuleMatch(domains = listOf("example.com")), "foreign"),
                 node("nested", RuleMatch(domains = listOf("nested.example.com")), "domain"),
                 node("else", parent = "foreign", order = 1),
-                node("fallback", order = 1).copy(action = RouteAction.BLOCK))
+                node("fallback", order = 1).copy(action = RouteAction.BLOCK)
+            )
             val route = RouteCompiler.compile(nodes, platform)
             assertTrue(route.isValid)
             assertTrue(route.rules.isEmpty())
@@ -43,10 +49,15 @@ class RoutePlatformTest {
     }
 
     @Test fun mixedOrConditionDeactivatesEntireBranchInsteadOfBroadeningMatch() {
-        val node = node("mixed").copy(conditions = RuleConditions(MatchJoin.OR, listOf(
-            ConditionBlock(ConditionKind.APP, listOf("invalid package name")),
-            ConditionBlock(ConditionKind.DOMAIN, listOf("example.com")),
-        )))
+        val node = node("mixed").copy(
+            conditions = RuleConditions(
+                MatchJoin.OR,
+                listOf(
+                    ConditionBlock(ConditionKind.APP, listOf("invalid package name")),
+                    ConditionBlock(ConditionKind.DOMAIN, listOf("example.com")),
+                )
+            )
+        )
         val route = RouteCompiler.compile(listOf(node), RoutePlatform.WINDOWS)
         assertTrue(route.isValid)
         assertTrue(route.rules.isEmpty())

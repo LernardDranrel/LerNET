@@ -1,6 +1,8 @@
 package app.lernet.engine.net.observation
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SnapshotPathTest {
@@ -13,17 +15,26 @@ class SnapshotPathTest {
         ObservedRoute("198.51.100.33/32", "", "lan", 1, 1, compartment = "5"),
         ObservedRoute("::/0", "fe80::1", "lan", 1, 1),
     )
-    private val snapshot = NetworkSnapshot(platform = "Windows", startedAt = 0, routes = routes,
-        adapters = listOf(ObservedAdapter("off", 2, "Отключён", up = false),
-            ObservedAdapter("lan", 1, "Ethernet", up = true, dns = listOf("192.0.2.53"))))
+    private val snapshot = NetworkSnapshot(
+        platform = "Windows", startedAt = 0, routes = routes,
+        adapters = listOf(
+            ObservedAdapter("off", 2, "Отключён", up = false),
+            ObservedAdapter("lan", 1, "Ethernet", up = true, dns = listOf("192.0.2.53"))
+        )
+    )
     private fun inspect(s: NetworkSnapshot) = SnapshotPath.inspect(s, "198.51.100.33")
 
     @Test fun exactReasonsAgreeWithSelector() {
         val path = inspect(snapshot)
         assertTrue(path.reliable)
         assertEquals(NetworkRouteSelection.select(snapshot, "198.51.100.33").selected, path.rows.first().route)
-        assertEquals(setOf(PathReason.PREFERRED, PathReason.DOWN, PathReason.BROADER, PathReason.HIGHER_COST,
-            PathReason.STORED, PathReason.OTHER_CONTEXT), path.rows.map { it.reason }.toSet())
+        assertEquals(
+            setOf(
+                PathReason.PREFERRED, PathReason.DOWN, PathReason.BROADER, PathReason.HIGHER_COST,
+                PathReason.STORED, PathReason.OTHER_CONTEXT
+            ),
+            path.rows.map { it.reason }.toSet()
+        )
         assertEquals("192.0.2.11", path.rows.first().route.nextHop)
         assertEquals(1, SnapshotPath.inspect(snapshot, "2001:db8::1").rows.size)
         assertTrue(SnapshotPath.inspect(snapshot, "example.org").rows.isEmpty())

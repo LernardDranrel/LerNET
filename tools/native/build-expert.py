@@ -13,7 +13,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-STAGE = ROOT / "build/v1.1.0-native"
+STAGE = Path(os.environ.get("LERNET_NATIVE_STAGE", ROOT / "build/v1.1.0-native")).resolve()
+CACHE = Path(os.environ.get("LERNET_NATIVE_CACHE", STAGE)).resolve()
 SOURCE = STAGE / "sing-box-lx"
 TAGS = "with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,badlinkname,tfogo_checklinkname0,with_xhttp,with_awg,with_lx_command,with_lx_chain,with_lx_idle_suspend,with_openvpn,with_openconnect,with_tailscale,ts_omit_logtail,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient,ts_omit_doctor,ts_omit_capture,ts_omit_kube,ts_omit_aws,ts_omit_synology,ts_omit_bird"
 CLIENT_TAGS = "with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0,with_xhttp,with_awg,with_lx_command,with_lxd,with_openvpn,with_openconnect,with_lx_chain,with_tailscale,lernet_generic"
@@ -26,7 +27,7 @@ def main() -> None:
     parser.add_argument("--no-prepare", action="store_true", help="Skip overlay publication while another build reads the tree")
     args = parser.parse_args()
     go_root = Path(os.environ.get("GOROOT", STAGE / "toolchain/go"))
-    gopath = STAGE / "gopath"
+    gopath = CACHE / "gopath"
     jdk = Path(os.environ.get("JAVA_HOME", ROOT / "jdk/jdk-21.0.12.1+1"))
     sdk = Path(os.environ.get("ANDROID_HOME", ROOT / "android-sdk"))
     temp = STAGE / "tmp"
@@ -34,7 +35,7 @@ def main() -> None:
     # Canonical names avoid duplicate case variants in Windows child environments.
     env = {key.upper(): value for key, value in os.environ.items()}
     env.update(
-        GOROOT=str(go_root), GOPATH=str(gopath), GOCACHE=str(STAGE / "gocache"),
+        GOROOT=str(go_root), GOPATH=str(gopath), GOCACHE=env.get("LERNET_NATIVE_GOCACHE", str(CACHE / "gocache")),
         GOTMPDIR=str(temp), TEMP=str(temp), TMP=str(temp), GOTOOLCHAIN="local",
         GOMAXPROCS="2", GOFLAGS="-p=2", JAVA_HOME=str(jdk),
         ANDROID_HOME=str(sdk), ANDROID_NDK_HOME=env.get("ANDROID_NDK_HOME", str(sdk / "ndk/30.0.16248370")),

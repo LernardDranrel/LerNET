@@ -5,10 +5,8 @@ import app.lernet.R
 import app.lernet.routing.BoardShift
 import app.lernet.routing.RouteBoardLayout
 import app.lernet.routing.RouteLayoutNode
-import kotlin.math.abs
 
 private const val STEP = 8f
-private const val UP_CLEARANCE = 4f
 
 internal enum class PcbDirection(val label: Int, val rotation: Float, val step: Offset) {
     LEFT(R.string.pcb_move_left, 0f, Offset(-STEP, 0f)),
@@ -25,24 +23,14 @@ internal fun pcbPositionActions(origin: Offset, stored: Offset, commit: (Offset)
 
 internal fun pcbPositionStep(origin: Offset, stored: Offset, direction: PcbDirection): Offset {
     val shift = stored - origin
-    val dx = (shift.x + direction.step.x).coerceIn(
-        minOf(shift.x, -RouteBoardLayout.MOUNT_TRAVEL_X), maxOf(shift.x, RouteBoardLayout.MOUNT_TRAVEL_X),
-    )
-    val dy = (shift.y + direction.step.y).coerceIn(
-        minOf(shift.y, -UP_CLEARANCE), maxOf(shift.y, RouteBoardLayout.MOUNT_TRAVEL_Y),
-    )
-    return origin + Offset(dx, dy)
+    val next = BoardShift(shift.x, shift.y).step(direction.step.x, direction.step.y)
+    return origin + Offset(next.x, next.y)
 }
 
 /** Small moves fit inside the lane gutters. Older free placements still use the expanding layout. */
 internal fun arrangeAndroidPcb(
-    order: List<RouteLayoutNode>, socketCount: Int, mounts: Map<String, BoardShift>, panelHeight: (String, Float) -> Float,
-): RouteBoardLayout {
-    val wide = mounts.filterValues { abs(it.x) > RouteBoardLayout.MOUNT_TRAVEL_X || abs(it.y) > RouteBoardLayout.MOUNT_TRAVEL_Y }
-    val board = RouteBoardLayout.arrange(order, null, socketCount, compact = true, mounted = wide, panelHeight = panelHeight)
-    if (wide.size == mounts.size) return board
-    return board.copy(rules = board.rules.mapValues { (id, part) ->
-        val shift = mounts[id]?.takeIf { id !in wide } ?: return@mapValues part
-        part.copy(x = part.x + shift.x, y = part.y + shift.y.coerceAtLeast(-UP_CLEARANCE))
-    })
-}
+    order: List<RouteLayoutNode>,
+    socketCount: Int,
+    mounts: Map<String, BoardShift>,
+    panelHeight: (String, Float) -> Float,
+): RouteBoardLayout = RouteBoardLayout.withMounts(order, null, socketCount, compact = true, mounts, panelHeight)

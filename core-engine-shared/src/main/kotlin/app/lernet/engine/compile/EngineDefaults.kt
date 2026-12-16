@@ -18,6 +18,8 @@ data class EngineDefaults(
      */
     val bypassApps: List<String> = emptyList(),
 ) {
+    override fun toString(): String = "EngineDefaults(mtu=$tunMtu, bypass=${bypassApps.size})"
+
     companion object {
         fun validIpv4(value: String): Boolean {
             val octets = value.split('.')

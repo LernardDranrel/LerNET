@@ -3,6 +3,7 @@ package app.lernet.vpn
 import android.net.VpnService
 import app.lernet.engine.log.CrashTrail
 import java.net.DatagramSocket
+import java.net.Socket
 import java.util.concurrent.atomic.AtomicReference
 
 object VpnRuntime {
@@ -42,7 +43,7 @@ object VpnRuntime {
         return vpn.protect(fd)
     }
 
-    fun protectSocket(socket: java.net.Socket): Boolean {
+    fun protectSocket(socket: Socket): Boolean {
         val vpn = service.get() ?: return false
         return vpn.protect(socket)
     }

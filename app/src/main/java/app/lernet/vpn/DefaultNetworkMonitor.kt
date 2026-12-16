@@ -1,11 +1,12 @@
 package app.lernet.vpn
 
-import android.content.Context
+import android.app.Application
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -36,7 +37,10 @@ object DefaultNetworkMonitor {
     private const val TAG = "LerNet.NetMon"
     private val listener = AtomicReference<InterfaceUpdateListener?>(null)
     private var listenerOwner: Any? = null
-    private val underlay = AtomicReference<Network?>(null)
+    private val underlay = AtomicReference<PhysicalLink?>(null)
+    private val physical by lazy {
+        PhysicalLinks { synchronized(this) { publishIdentity() } }
+    }
     private val tunName = AtomicReference<String?>(null)
     private val fingerprint = AtomicReference<String?>(null)
     private val underlayToken = AtomicReference("none")
@@ -67,19 +71,23 @@ object DefaultNetworkMonitor {
 
     private var callback: ConnectivityManager.NetworkCallback? = null
     private val facts = UnderlayCallbackState<Network, NetworkCapabilities, LinkProperties>()
-    private val retryRegistration = Runnable { synchronized(this) {
-        if ((processObservation || listener.get() != null) && !registered) connectivity?.let(::register)
-    } }
+    private val retryRegistration = Runnable {
+        synchronized(this) {
+            if ((processObservation || listener.get() != null) && !registered) connectivity?.let(::register)
+        }
+    }
 
     private class UnderlayCallback : ConnectivityManager.NetworkCallback {
         constructor() : super()
-        @RequiresApi(31) constructor(flags: Int) : super(flags)
+
+        @RequiresApi(31)
+        constructor(flags: Int) : super(flags)
 
         override fun onAvailable(network: Network) = synchronized(DefaultNetworkMonitor) {
             if (callback !== this) return@synchronized
             facts.available(network)
             underlayNote("available", DiagKind.EDGE)
-            if (underlay.get() != network) clearUnderlay()
+            if (underlyingNetwork() != network) clearUnderlay()
         }
 
         override fun onLost(network: Network) = synchronized(DefaultNetworkMonitor) {
@@ -103,8 +111,10 @@ object DefaultNetworkMonitor {
 
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) =
             synchronized(DefaultNetworkMonitor) {
-                if (callback === this) facts.link(network, properties)?.let {
-                    publish(it.network, it.capabilities, it.link)
+                if (callback === this) {
+                    facts.link(network, properties)?.let {
+                        publish(it.network, it.capabilities, it.link)
+                    }
                 }
             }
     }
@@ -120,11 +130,13 @@ object DefaultNetworkMonitor {
         Handler(HandlerThread("lernet-net").apply { start() }.looper)
     }
 
-    @Synchronized fun attach(context: Context) {
-        val app = context.applicationContext
+    @Synchronized fun attach(app: Application) {
         val manager = app.getSystemService(ConnectivityManager::class.java)
+        physical.start(manager, callbackHandler)
         if (identity == null) {
-            identity = AndroidConnectionNetworks(app, callbackHandler) { synchronized(this) { publishIdentity() } }.also {
+            identity = AndroidConnectionNetworks(app, callbackHandler, physical::isOnlyCellular) {
+                synchronized(this) { publishIdentity() }
+            }.also {
                 it.start(::refreshIdentityAccess)
             }
         }
@@ -158,16 +170,18 @@ object DefaultNetworkMonitor {
         publishIdentity()
     }
 
-    @Synchronized internal fun currentWifiInfo(network: Network?): android.net.wifi.WifiInfo? {
-        val snapshot = facts.snapshot()?.takeIf { it.network == network && network == underlay.get() } ?: return null
+    @Synchronized internal fun currentWifiInfo(network: Network?): WifiInfo? {
+        val snapshot = facts.snapshot()?.takeIf { it.network == network && network == underlyingNetwork() } ?: return null
         return identity?.currentWifiInfo(snapshot.capabilities, observedLocationNet == network)
     }
 
     private fun publishIdentity() {
-        val snapshot = facts.snapshot()?.takeIf { it.network == underlay.get() && physicalIndex > 0 }
+        val snapshot = facts.snapshot()?.takeIf { it.network == underlyingNetwork() && physicalIndex > 0 }
         val value = runCatching {
-            identity?.read(snapshot?.network, snapshot?.capabilities, snapshot?.link?.interfaceName,
-                snapshot != null && snapshot.network == observedLocationNet)
+            identity?.read(
+                snapshot?.network, snapshot?.capabilities, snapshot?.link?.interfaceName,
+                snapshot != null && snapshot.network == observedLocationNet
+            )
         }.getOrNull() ?: ConnectionNetworkInventory()
         mutableInventory.value = value
         if (!nativeFactsReady) return
@@ -183,7 +197,10 @@ object DefaultNetworkMonitor {
         LerNetLog.i(TAG, "registered TUN name=${tunName.get()}")
     }
 
-    fun underlyingNetwork(): Network? = underlay.get()
+    fun underlyingNetwork(): Network? = underlay.get()?.network
+
+    /** May be called reentrantly by the network engine on a different native thread. */
+    internal fun physicalInterfaces(): List<PhysicalLink> = physical.interfaces(underlay.get())
 
     @Synchronized
     fun setListener(next: InterfaceUpdateListener?, owner: Any?) {
@@ -220,7 +237,9 @@ object DefaultNetworkMonitor {
         locationRequested = identity?.canReadSsid() == true
         val next = if (Build.VERSION.SDK_INT >= 31 && locationRequested) {
             UnderlayCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO)
-        } else UnderlayCallback()
+        } else {
+            UnderlayCallback()
+        }
         callback = next
         val result = runCatching {
             when {
@@ -240,25 +259,45 @@ object DefaultNetworkMonitor {
         result.onSuccess {
             registered = true
             LerNetLog.i(TAG, "underlay callback registered sdk=${Build.VERSION.SDK_INT}")
-            // Bootstrap outside callback delivery. All subsequent updates use callback arguments.
-            runCatching { manager.activeNetwork?.let { network ->
-                val caps = manager.getNetworkCapabilities(network)
-                val link = manager.getLinkProperties(network)
-                if (underlay.get() == null && caps != null && link != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)) {
-                    facts.available(network)
-                    facts.capabilities(network, caps)
-                    facts.link(network, link)?.let { publish(it.network, it.capabilities, it.link) }
-                }
-            } }.onFailure { LerNetLog.w(TAG, "underlay bootstrap snapshot unavailable", it) }
+            bootstrap(manager)
         }
     }
 
+    /** Called outside callback delivery. If a location permission changed during a handover,
+     * the callback we retired may be the only one that would have reported the old network lost. */
+    private fun bootstrap(manager: ConnectivityManager) {
+        val retained = underlyingNetwork()
+        val snapshot = try {
+            val network = retained ?: manager.activeNetwork ?: return
+            val caps = manager.getNetworkCapabilities(network)
+            val link = manager.getLinkProperties(network)
+            if (caps != null && link != null && isPhysicalInternet(caps)) PhysicalLink(network, caps, link) else null
+        } catch (error: RuntimeException) {
+            LerNetLog.w(TAG, "underlay bootstrap snapshot unavailable", error)
+            null
+        }
+        facts.clear()
+        if (snapshot == null) {
+            if (retained != null) clearUnderlay()
+            return
+        }
+        facts.available(snapshot.network)
+        facts.capabilities(snapshot.network, snapshot.capabilities)
+        facts.link(snapshot.network, snapshot.link)
+        publish(snapshot.network, snapshot.capabilities, snapshot.link)
+    }
+
+    private fun isPhysicalInternet(caps: NetworkCapabilities): Boolean =
+        !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
+
     private fun clearUnderlay() {
-        if (underlay.getAndSet(null) != null || fingerprint.getAndSet(null) != null) {
-            fingerprint.set(null)
+        val hadLink = underlay.getAndSet(null) != null
+        val hadFingerprint = fingerprint.getAndSet(null) != null
+        if (hadLink || hadFingerprint) {
             mutableChanges.update { it + 1 }
         }
         physicalIndex = -1
@@ -279,7 +318,7 @@ object DefaultNetworkMonitor {
         }
         val index = runCatching { NetworkInterface.getByName(name)?.index ?: -1 }.getOrDefault(-1)
         val expensive = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
-        underlay.set(network)
+        underlay.set(PhysicalLink(network, caps, link))
         physicalIndex = index
         publishIdentity()
         val nextFingerprint = buildString {

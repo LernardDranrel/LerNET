@@ -195,6 +195,8 @@ class RouteFoldersTest {
         assertThat(RouteFolders.elseMoveBlocked(rows, 0, 0)).isFalse()
         assertThat(RouteFolders.elseNeedsRepair(listOf("else: ${RouteElse.MISSING}"))).isTrue()
         assertThat(RouteFolders.elseNeedsRepair(listOf("else: ${RouteElse.NOT_LAST}"))).isTrue()
+        assertThat(RouteFolders.elseNeedsRepair(listOf(RouteElse.NOT_LAST))).isTrue()
+        assertThat(RouteFolders.elseNeedsRepair(listOf(RouteElse.MISSING))).isTrue()
         assertThat(RouteFolders.elseNeedsRepair(listOf("else: ${RouteElse.EXTRA}"))).isFalse()
         assertThat(RouteFolders.elseNeedsRepair(listOf("else: ${RouteElse.DISABLED}"))).isFalse()
     }

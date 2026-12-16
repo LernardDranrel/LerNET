@@ -1,16 +1,14 @@
 package app.lernet.desktop
 
-import app.lernet.routing.RouteTree
 import app.lernet.routing.ConditionCodec
-import app.lernet.routing.ConditionBlock
-import app.lernet.routing.ConditionKind
 import app.lernet.routing.MatchJoin
-import app.lernet.routing.RuleConditions
-import app.lernet.routing.RuleMatch
-import app.lernet.routing.RuleNode
 import app.lernet.routing.RouteAction
+import app.lernet.routing.RouteElse
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.RoutePlatformRules
+import app.lernet.routing.RouteTree
+import app.lernet.routing.RuleMatch
+import app.lernet.routing.RuleNode
 import java.util.UUID
 
 /** One rule list backs both the tree and the diagram. Coordinates never affect routing order. */
@@ -21,32 +19,29 @@ object DesktopRouteTree {
             val conditions = when {
                 isElse(rule) -> null
                 rule.blocksJson.isNotBlank() -> ConditionCodec.decode(rule.blocksJson, match)
-                else -> RuleConditions(
+                else -> ConditionCodec.fromMatch(match).copy(
                     join = MatchJoin.entries.firstOrNull { it.name == rule.join } ?: MatchJoin.AND,
-                    blocks = buildList {
-                        if (rule.apps.isNotEmpty()) add(ConditionBlock(ConditionKind.APP, rule.apps))
-                        if (rule.domains.isNotEmpty() || rule.domainSuffixes.isNotEmpty()) {
-                            add(ConditionBlock(ConditionKind.DOMAIN, rule.domains + rule.domainSuffixes.map { "*.$it" }))
-                        }
-                        if (rule.cidrs.isNotEmpty()) add(ConditionBlock(ConditionKind.CIDR, rule.cidrs))
-                        if (rule.countries.isNotEmpty()) add(ConditionBlock(ConditionKind.GEOIP, rule.countries))
-                        if (rule.processes.isNotEmpty()) add(ConditionBlock(ConditionKind.PROCESS, rule.processes))
-                    },
                 )
             }
             val action = RouteAction.entries.firstOrNull { it.name.equals(rule.action, ignoreCase = true) } ?: RouteAction.PROXY
             RuleNode(rule.id, rule.parentId, rule.enabled, rule.sortIndex, match, action, rule.pipeName, conditions)
         }
-        return if (nodes.any { it.parentId == null && app.lernet.routing.RouteElse.isElse(it) }) nodes
-        else nodes + RuleNode(fallbackId, null, true, Int.MAX_VALUE, RuleMatch(), RouteAction.PROXY)
+        return if (nodes.any { it.parentId == null && RouteElse.isElse(it) }) {
+            nodes
+        } else {
+            nodes + RuleNode(fallbackId, null, true, Int.MAX_VALUE, RuleMatch(), RouteAction.PROXY)
+        }
     }
 
     fun platformInactiveIds(rules: List<StoredRule>): Set<String> = RoutePlatformRules.inactiveNodeIds(
         rules.map { rule ->
             val match = RuleMatch(rule.apps, rule.domains, rule.domainSuffixes, rule.cidrs, rule.countries, rule.processes)
-            RuleNode(rule.id, rule.parentId, rule.enabled, rule.sortIndex, match, RouteAction.PROXY,
-                conditions = rule.blocksJson.takeIf(String::isNotBlank)?.let { ConditionCodec.decode(it, match) })
-        }, RoutePlatform.WINDOWS,
+            RuleNode(
+                rule.id, rule.parentId, rule.enabled, rule.sortIndex, match, RouteAction.PROXY,
+                conditions = rule.blocksJson.takeIf(String::isNotBlank)?.let { ConditionCodec.decode(it, match) }
+            )
+        },
+        RoutePlatform.WINDOWS,
     )
 
     fun platformNote(rule: StoredRule, rules: List<StoredRule>): String? {
@@ -68,8 +63,21 @@ object DesktopRouteTree {
             rule.blocksJson.isBlank()
 
     fun save(all: List<StoredRule>, rule: StoredRule): Edit {
+        if (all.any { it.id == rule.id && it.profileId != rule.profileId }) {
+            return Edit(all, "Это правило принадлежит другому источнику")
+        }
         val profile = all.filter { it.profileId == rule.profileId }
         val old = profile.firstOrNull { it.id == rule.id }
+        if (rule.parentId == RouteTree.ORPHAN) {
+            if (old?.parentId != RouteTree.ORPHAN) return Edit(all, "Сначала отсоедините ветку от схемы")
+            if (rule.pipeName.isNotBlank() && profile.any { it.parentId == rule.id }) {
+                return Edit(
+                    all,
+                    "У развилки нет отдельного соединения"
+                )
+            }
+            return Edit(all.map { if (it.id == rule.id) rule.copy(sortIndex = old.sortIndex) else it })
+        }
         val parent = rule.parentId?.let { id -> profile.firstOrNull { it.id == id } }
         if (rule.parentId != null && parent == null) return Edit(all, "Родительское правило не найдено")
         if (RouteTree.wouldCycle(profile.associate { it.id to it.parentId }, rule.id, rule.parentId)) {
@@ -84,9 +92,11 @@ object DesktopRouteTree {
         val firstChild = parent != null && profile.none { it.parentId == parent.id && it.id != rule.id }
         // Converting a terminal rule into a fork preserves its former outcome in
         // the mandatory child-level Else. The parent itself no longer emits an action.
-        val base = if (firstChild && parent?.pipeName?.isNotBlank() == true) {
+        val base = if (firstChild && parent.pipeName.isNotBlank()) {
             all.map { if (it.id == parent.id) it.copy(pipeName = "") else it }
-        } else all
+        } else {
+            all
+        }
         val withoutRule = base.filterNot { it.id == rule.id }
         val siblingsAtDestination = siblings(withoutRule, rule.profileId, rule.parentId).filterNot(::isElse).toMutableList()
         siblingsAtDestination.add(rule.sortIndex.coerceIn(0, siblingsAtDestination.size), rule)
@@ -95,24 +105,125 @@ object DesktopRouteTree {
             siblingOrder[item.id]?.let { item.copy(sortIndex = it) } ?: item
         }
         val withElse = if (!isElse(rule) && siblings(updated, rule.profileId, rule.parentId).none(::isElse)) {
-            updated + StoredRule(UUID.randomUUID().toString(), rule.profileId, rule.parentId, Int.MAX_VALUE,
-                title = "Иначе", action = if (firstChild) parent?.action ?: "PROXY" else "PROXY",
-                pipeName = if (firstChild) parent?.pipeName.orEmpty() else "")
-        } else updated
+            updated + StoredRule(
+                UUID.randomUUID().toString(), rule.profileId, rule.parentId, Int.MAX_VALUE,
+                title = "Иначе", action = if (firstChild) parent.action else "PROXY",
+                pipeName = if (firstChild) parent.pipeName else ""
+            )
+        } else {
+            updated
+        }
+        val proposed = withElse.filter { it.profileId == rule.profileId }
+        val issue = RouteTree.hierarchyError(proposed, StoredRule::id, StoredRule::parentId)
+        if (issue != null) return Edit(all, issue.message)
         return Edit(normalize(withElse))
+    }
+
+    /** Convert a fork in one edit. A parked copy remains a complete subtree, including Else. */
+    fun replaceFork(all: List<StoredRule>, reviewed: StoredRule, terminal: StoredRule, keepBranch: Boolean): Edit {
+        if (all.singleOrNull { it.id == reviewed.id } != reviewed ||
+            terminal.id != reviewed.id || terminal.profileId != reviewed.profileId
+        ) {
+            return Edit(all, "Ветка изменилась. Откройте правило заново.")
+        }
+        val nested = RouteTree.descendants(all, reviewed.id, StoredRule::id, StoredRule::parentId)
+        if (nested.isEmpty() || terminal.parentId == reviewed.id || terminal.parentId in nested ||
+            all.any { it.id in nested && it.profileId != reviewed.profileId }
+        ) {
+            return Edit(all, "Проверьте место ветки и вложенные правила.")
+        }
+        val base = if (keepBranch) {
+            val spare = reviewed.copy(
+                id = UUID.randomUUID().toString(), parentId = RouteTree.ORPHAN,
+                sortIndex = all.count { it.profileId == reviewed.profileId && it.parentId == RouteTree.ORPHAN }
+            )
+            all.map { if (it.parentId == reviewed.id) it.copy(parentId = spare.id) else it } + spare
+        } else {
+            all.filterNot { it.id in nested }
+        }
+        val result = save(base, terminal)
+        return if (result.error != null) Edit(all, result.error) else result
+    }
+
+    /** Untouched until the root is accepted. Copied descendants keep their order and new identities. */
+    data class Copy(val root: StoredRule, val children: List<StoredRule>)
+    fun duplicate(all: List<StoredRule>, ruleId: String): Copy? {
+        val root = all.firstOrNull { it.id == ruleId } ?: return null
+        if (isElse(root)) return null
+        val rows = all.filter { it.profileId == root.profileId }
+        val nested = RouteTree.descendants(rows, root.id, StoredRule::id, StoredRule::parentId)
+        val ids = (nested + ruleId).associateWith { UUID.randomUUID().toString() }
+        val rank = rows.count { it.parentId == root.parentId && !isElse(it) }
+        return Copy(
+            root.copy(
+                id = ids.getValue(ruleId), sortIndex = rank,
+                title = root.title.takeIf(String::isNotBlank)?.let { "$it · копия" }.orEmpty()
+            ),
+            rows.filter { it.id in nested }.map { child ->
+                child.copy(id = ids.getValue(child.id), parentId = ids.getValue(checkNotNull(child.parentId)))
+            },
+        )
+    }
+
+    fun detach(all: List<StoredRule>, id: String, replaceOtherwise: Boolean = false): Edit {
+        val node = all.firstOrNull { it.id == id } ?: return Edit(all)
+        if (node.parentId == RouteTree.ORPHAN) return Edit(all)
+        val rank = all.count { it.profileId == node.profileId && it.parentId == RouteTree.ORPHAN }
+        val removed = all.map { if (it.id == id) it.copy(parentId = RouteTree.ORPHAN, sortIndex = rank) else it }
+        if (!isElse(node)) return Edit(normalize(removed))
+        if (!replaceOtherwise) return Edit(all, "Для переноса «Иначе» выберите замену")
+        // A fork must retain one real fallback, including when its last child is disconnected.
+        val parent = all.firstOrNull { it.profileId == node.profileId && it.id == node.parentId }
+        val fallback = StoredRule(
+            UUID.randomUUID().toString(), node.profileId, node.parentId, Int.MAX_VALUE,
+            title = "Иначе", action = parent?.action ?: "PROXY"
+        )
+        val kept = removed + fallback
+        return if (siblings(kept, node.profileId, node.parentId).count(::isElse) == 1) {
+            Edit(normalize(kept))
+        } else {
+            Edit(all, "На этом уровне уже несколько правил «Иначе». Проверьте ветку.")
+        }
+    }
+
+    /** Exchange complete subtrees. Another fallback cannot be displaced by a stale picker. */
+    fun place(all: List<StoredRule>, id: String, parent: String?, replace: String? = null): Edit {
+        val moving = all.firstOrNull { it.id == id && it.parentId == RouteTree.ORPHAN }
+            ?: return Edit(all, "Ветка уже перемещена")
+        val profile = all.filter { it.profileId == moving.profileId }
+        val attached = RouteTree.keepAttached(profile, StoredRule::id, StoredRule::parentId)
+        if (parent != null && attached.none { it.id == parent }) return Edit(all, "Родитель вне схемы")
+        val level = attached.filter { it.parentId == parent }
+        val fallback = if (isElse(moving)) level.singleOrNull(::isElse) else null
+        if (fallback?.id != replace || isElse(moving) && parent != null && fallback == null) {
+            return Edit(all, "Ветка изменилась. Выберите место ещё раз.")
+        }
+        val base = if (fallback == null) {
+            all
+        } else {
+            all.map {
+                if (it.id == fallback.id) it.copy(parentId = RouteTree.ORPHAN, sortIndex = moving.sortIndex) else it
+            }
+        }
+        val result = save(base, moving.copy(parentId = parent, sortIndex = level.count { !isElse(it) }))
+        return if (result.error == null) result else Edit(all, result.error)
     }
 
     fun delete(all: List<StoredRule>, ruleId: String): Edit {
         val rule = all.firstOrNull { it.id == ruleId } ?: return Edit(all)
-        if (isElse(rule) && siblings(all, rule.profileId, rule.parentId).size > 1) {
+        if (rule.parentId != RouteTree.ORPHAN && isElse(rule) && siblings(all, rule.profileId, rule.parentId).size > 1) {
             return Edit(all, "Правило «Иначе» нужно для завершения ветки")
         }
-        val removed = mutableSetOf(ruleId)
-        do {
-            val before = removed.size
-            all.filter { it.parentId in removed }.forEach { removed += it.id }
-        } while (removed.size != before)
-        return Edit(normalize(all.filterNot { it.id in removed }))
+        val removed = RouteTree.descendants(all, ruleId, StoredRule::id, StoredRule::parentId) + ruleId
+        val collapse = isElse(rule) && rule.parentId != null && rule.parentId != RouteTree.ORPHAN && removed.size == 1
+        val kept = all.filterNot { it.id in removed }.map { parent ->
+            if (collapse && parent.id == rule.parentId && parent.profileId == rule.profileId) {
+                parent.copy(action = rule.action, pipeName = rule.pipeName)
+            } else {
+                parent
+            }
+        }
+        return Edit(normalize(kept))
     }
 
     fun move(all: List<StoredRule>, ruleId: String, delta: Int): Edit {
@@ -125,16 +236,23 @@ object DesktopRouteTree {
         val moved = siblings.removeAt(from)
         siblings.add(to, moved)
         val order = siblings.mapIndexed { index, node -> node.id to index }.toMap()
-        return Edit(normalize(all.map { node ->
-            if (node.id in order) node.copy(sortIndex = order.getValue(node.id)) else node
-        }))
+        return Edit(
+            normalize(
+                all.map { node ->
+                    if (node.id in order) node.copy(sortIndex = order.getValue(node.id)) else node
+                }
+            )
+        )
     }
 
     fun reorder(all: List<StoredRule>, ruleId: String, targetId: String, after: Boolean): Edit {
         val source = all.firstOrNull { it.id == ruleId } ?: return Edit(all)
         val target = all.firstOrNull { it.id == targetId } ?: return Edit(all)
         if (source.id == target.id || source.profileId != target.profileId || source.parentId != target.parentId ||
-            isElse(source) || isElse(target)) return Edit(all)
+            isElse(source) || isElse(target)
+        ) {
+            return Edit(all)
+        }
         val siblings = siblings(all, source.profileId, source.parentId).filterNot(::isElse).toMutableList()
         siblings.removeAll { it.id == ruleId }
         val index = siblings.indexOfFirst { it.id == targetId }

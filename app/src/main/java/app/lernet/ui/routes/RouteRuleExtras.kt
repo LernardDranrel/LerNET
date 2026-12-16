@@ -1,48 +1,30 @@
 package app.lernet.ui.routes
 
-import app.lernet.ui.controls.InstrumentField
-import app.lernet.ui.controls.InstrumentKey
-import app.lernet.ui.controls.InstrumentMenu
-import app.lernet.ui.controls.InstrumentMenuItem
-
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import app.lernet.R
 import app.lernet.config.repo.RuleNodeRecord
+import app.lernet.ui.controls.NamedConnectionField
+import app.lernet.ui.controls.RouteParent
+import app.lernet.ui.controls.RouteParentPicker
 
 @Composable
 internal fun RouteRuleExtras(
     node: RuleNodeRecord,
     nodes: List<RuleNodeRecord>,
     namingNodeId: String?,
+    extraPipes: List<String>,
     onIntent: (RouteEditorIntent) -> Unit,
 ) {
-    if (node.processes.isNotEmpty()) {
-        Text("Условие Windows-процесса сохранено для переноса. На Android настройте для этого правила приложение отдельно.",
-            color = MaterialTheme.colorScheme.error)
-    }
     if (node.isElseRule() && node.pipeName.isNotBlank()) {
         Text(stringResource(R.string.route_catchall_pipe), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (showsNamedPipe(node, nodes, namingNodeId)) {
-        InstrumentField(
-            value = node.pipeName,
-            onValueChange = { onIntent(RouteEditorIntent.Update(node.copy(pipeName = it.trim()))) },
-            label = { Text(stringResource(R.string.route_pipe)) },
-            supportingText = { Text(stringResource(R.string.route_pipe_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        val names = remember(node.id) { nodes.map { it.pipeName }.filter(String::isNotBlank) + extraPipes }
+        NamedConnectionField(node.pipeName, { onIntent(RouteEditorIntent.Update(node.copy(pipeName = it))) }, names)
     }
     ParentChips(node, nodes, onIntent)
 }
@@ -53,11 +35,8 @@ private fun ParentChips(
     nodes: List<RuleNodeRecord>,
     onIntent: (RouteEditorIntent) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    val banned = descendants(nodes, node.id) + node.id
-    val parents = nodes.filter { it.canAdoptChild() && it.id !in banned }
+    val byId = remember(nodes) { nodes.associateBy { it.id } }
     val illegalKids = !node.acceptsChildren(nodes) && nodes.any { it.parentId == node.id }
-    Text(stringResource(R.string.route_parent), style = MaterialTheme.typography.titleSmall)
     if (RouteFolders.misplaced(nodes, node) || illegalKids) {
         Text(stringResource(R.string.route_terminal), color = MaterialTheme.colorScheme.error)
     }
@@ -66,32 +45,26 @@ private fun ParentChips(
     val seen = mutableSetOf<String>()
     var cursor = node.parentId
     while (cursor != null && seen.add(cursor)) {
-        val parent = nodes.firstOrNull { it.id == cursor } ?: break
+        val parent = byId[cursor] ?: break
         chain.add(ruleHeadline(parent))
         cursor = parent.parentId
     }
-    Text(
-        (listOf(root) + chain.asReversed()).joinToString("  ›  "),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Box {
-        InstrumentKey(onClick = { expanded = true }) {
-            Text(chain.firstOrNull() ?: root, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val path = (
+        listOf(if (cursor == RouteFolders.ORPHAN) stringResource(R.string.route_orphans_title) else root) + chain.asReversed()
+        ).joinToString("  ›  ")
+    val otherwise = stringResource(R.string.rule_else_name)
+    val fallback = stringResource(R.string.rule_fallback_name)
+    RouteParentPicker(node.id, node.parentId, path, editable = !node.isElseRule(), catalog = {
+        nodes.map { other ->
+            val conditions = other.shownConditions()
+            val title = RulePreview.displayTitle(
+                other.title, other.isElseRule(), otherwise, fallback,
+                RulePreview.firstToken(conditions)?.second
+            )
+            RouteParent(
+                other.id, other.parentId, other.sortIndex, title, other.isElseRule(),
+                conditions, enabled = other.enabled
+            )
         }
-        InstrumentMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            InstrumentMenuItem(text = { Text(root) }, onClick = {
-                expanded = false
-                onIntent(RouteEditorIntent.Reparent(node.id, null))
-            })
-            parents.forEach { parent ->
-                InstrumentMenuItem(text = {
-                    Text(ruleHeadline(parent), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }, onClick = {
-                    expanded = false
-                    onIntent(RouteEditorIntent.Reparent(node.id, parent.id))
-                })
-            }
-        }
-    }
+    }) { onIntent(RouteEditorIntent.Reparent(node.id, it)) }
 }

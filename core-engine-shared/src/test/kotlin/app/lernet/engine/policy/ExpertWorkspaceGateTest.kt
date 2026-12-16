@@ -75,7 +75,10 @@ class ExpertWorkspaceGateTest {
         var refreshes = 0
         val stuck = ExpertWorkspaceGate.await(
             get = { value },
-            refreshOnce = { refreshes++; value = "loaded" },
+            refreshOnce = {
+                refreshes++
+                value = "loaded"
+            },
             failed = { failed },
             timeoutMs = 500,
             stepMs = 50,
@@ -86,7 +89,10 @@ class ExpertWorkspaceGateTest {
         failed = false
         val ready = ExpertWorkspaceGate.await(
             get = { value },
-            refreshOnce = { refreshes++; value = "loaded" },
+            refreshOnce = {
+                refreshes++
+                value = "loaded"
+            },
             failed = { failed },
             timeoutMs = 2_000,
             stepMs = 50,

@@ -9,6 +9,36 @@ import org.junit.Test
 class ExitLifecycleTest {
     private val policy = ExitLifecyclePolicy(coldStart = true, idleTimeoutMs = 1_000, firstFlowTimeoutMs = 2_000, maxPendingFlows = 100)
 
+    @Test fun obsoleteCancellationCannotRetireAnotherArrivalWithTheSameId() {
+        val life = ExitLifecycle(policy)
+        val before = FlowClaim("again")
+        val after = FlowClaim("again")
+        val old = life.request(before, 0) as FlowAdmission.Wake
+        assertEquals(setOf("again"), life.invalidateStartup(5))
+        life.resetFailed(6)
+        val next = life.request(after, 7) as FlowAdmission.Wake
+        life.abandon(before, 8)
+        assertEquals(1, life.snapshot().pendingFlows)
+        assertTrue(life.complete(old.ticket, true, 9).admittedFlowIds.isEmpty())
+        assertEquals(setOf("again"), life.complete(next.ticket, true, 10).admittedFlowIds)
+        life.abandon(before, 11)
+        assertEquals(1, life.snapshot().activeFlows)
+        life.abandon(after, 12)
+        assertEquals(0, life.snapshot().activeFlows)
+    }
+
+    @Test fun joiningAnOutstandingIdCannotRenewItsDeadlineOrCancelItsSuccessor() {
+        val life = ExitLifecycle(policy)
+        val first = FlowClaim("again")
+        val next = FlowClaim("again")
+        val wake = life.request(first, 0) as FlowAdmission.Wake
+        assertTrue(life.request(next, 1_900) is FlowAdmission.Wait)
+        life.abandon(first, 1_901)
+        assertEquals(1, life.snapshot().pendingFlows)
+        assertEquals(setOf("again"), life.complete(wake.ticket, true, 2_000).rejectedFlowIds)
+        assertEquals(0, life.snapshot().activeFlows)
+    }
+
     @Test fun `one hundred simultaneous arrivals trigger exactly one wake`() {
         val life = ExitLifecycle(policy)
         val requests = (1..100).map { life.request("flow-$it", 0) }

@@ -1,5 +1,6 @@
 package app.lernet.config.policy
 
+import app.lernet.config.transfer.TransferBoard
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.config.transfer.TransferCodec
 import app.lernet.config.transfer.TransferRule
@@ -18,10 +19,6 @@ import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
 import app.lernet.routing.policy.PolicyTree
 import java.security.MessageDigest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 /** Add an Expert schema without modifying the original 1.0.x archive or activating a TUN. */
 object PolicyMigration {
@@ -84,6 +81,19 @@ object PolicyMigration {
         bundle.profiles.mapNotNull { profile -> ExternalExitProfiles.platformRequirement(profile)?.let { profile.id to it } }.toMap(),
     )
 
+    /** A linear index for pickers. Membership uses the same first matching folder as effectiveScope. */
+    fun folderIndex(bundle: TransferBundle): Map<String, String> = buildMap {
+        bundle.groups.forEach { group -> group.profileIds.forEach { putIfAbsent(it, group.id) } }
+    }
+
+    fun effectiveScopes(bundle: TransferBundle, folders: Map<String, String> = folderIndex(bundle)): Map<String, PolicyScope> {
+        val owners = bundle.rules.mapTo(hashSetOf()) { it.ownerId }
+        return bundle.profiles.associate { profile ->
+            val group = folders[profile.id]
+            profile.id to if (group != null && "grp_$group" in owners) PolicyScope.Folder(group) else PolicyScope.Profile(profile.id)
+        }
+    }
+
     /** Legacy folder routes override a member's profile tree only when the folder has rules. */
     fun effectiveScope(bundle: TransferBundle, profileId: String): PolicyScope {
         require(bundle.profiles.any { it.id == profileId }) { "Конфиг отсутствует" }
@@ -111,25 +121,21 @@ object PolicyMigration {
     ): Map<String, PolicyCanvasPoint> {
         val result = linkedMapOf<String, PolicyCanvasPoint>()
         val ids = rules.map { it.id }.toSet()
-        val stored = layout?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-        stored?.forEach { (key, value) ->
-            val point = value as? JsonObject ?: return@forEach
-            val x = runCatching { point["x"]?.jsonPrimitive?.floatOrNull }.getOrNull() ?: return@forEach
-            val y = runCatching { point["y"]?.jsonPrimitive?.floatOrNull }.getOrNull() ?: return@forEach
+        val stored = TransferBoard.pointMap(layout)
+        TransferBoard.positions(stored).forEach { (key, point) ->
             val destination = when {
                 key in setOf("root", "node-root") -> PolicyCanvasKeys.ROOT
                 key.startsWith("rule:") && key.removePrefix("rule:") in ids -> PolicyCanvasKeys.node(key.removePrefix("rule:"))
                 key.startsWith("pipe:") -> channels[key.removePrefix("pipe:").trim()]?.let(PolicyCanvasKeys::channel)
                 else -> null
             } ?: return@forEach
-            PolicyCanvasPoint(x, y).takeIf { it.isValid() }?.let { result[destination] = it }
+            result[destination] = point
         }
+        val coordinates = TransferBoard.RulePositions(stored)
         rules.forEach { rule ->
-            rule.position?.let { old ->
-                val point = PolicyCanvasPoint(old.x, old.y)
-                val key = PolicyCanvasKeys.node(rule.id)
-                if (point.isValid() && key !in result) result[key] = point
-            }
+            val saved = coordinates.point(rule.id, rule.position) ?: return@forEach
+            val point = saved.point()
+            if (point.isValid()) result[PolicyCanvasKeys.node(rule.id)] = point
         }
         return result
     }

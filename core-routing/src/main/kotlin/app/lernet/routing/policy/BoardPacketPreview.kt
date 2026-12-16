@@ -26,16 +26,20 @@ object BoardPacketPreview {
         val rules = compiled.rules.map { rule ->
             ProgramRule(RouteCompiler.condition(rule), exit(rule.action, rule.pipeName), path(rule.nodeId), listOf(scope), false)
         }
-        val fallback = ProgramRule(JsonObject(emptyMap()), exit(compiled.finalAction),
-            compiled.finalNodeId?.let(::path).orEmpty(), listOf(scope), false)
+        val fallback = ProgramRule(
+            JsonObject(emptyMap()), exit(compiled.finalAction),
+            compiled.finalNodeId?.let(::path).orEmpty(), listOf(scope), false
+        )
         return PolicyProgram(0, rules + fallback, inactiveNodeIds = compiled.inactiveNodeIds)
     }
 
     fun expert(policy: NetworkPolicy, scope: PolicyScope, inventory: PolicyInventory, platform: RoutePlatform): PolicyProgram {
         val board = when (scope) {
             PolicyScope.Device -> policy
-            is PolicyScope.Profile -> policy.copy(device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Profile(scope.id, scope)))
-            is PolicyScope.Folder -> policy.copy(device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Folder(scope.id, scope)))
+            is PolicyScope.Profile ->
+                policy.copy(device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Profile(scope.id, scope)))
+            is PolicyScope.Folder ->
+                policy.copy(device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Folder(scope.id, scope)))
         }
         return PolicyProgramCompiler.compile(board, inventory, platform)
     }

@@ -50,7 +50,9 @@ class TlsHandshakeTest {
     @Test
     fun profileFingerprintWins() {
         val raw = reality.replace("\"server_name\":\"x\"", "\"server_name\":\"x\",\"utls\":{\"enabled\":true,\"fingerprint\":\"firefox\"}")
-        assertThat(tls(TlsHandshake.apply(obj(raw), EngineDefaults()))["utls"]!!.jsonObject["fingerprint"]!!.jsonPrimitive.content).isEqualTo("firefox")
+        assertThat(
+            tls(TlsHandshake.apply(obj(raw), EngineDefaults()))["utls"]!!.jsonObject["fingerprint"]!!.jsonPrimitive.content
+        ).isEqualTo("firefox")
     }
 
     @Test

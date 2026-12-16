@@ -22,7 +22,7 @@ object VpnGuard {
 
     fun crumbProtectFailed(fd: Int): String = "protect($fd) FAILED → Failed"
 
-    fun crumbEstablishFailed(): String = "establish() FAILED → Failed"
+    const val ESTABLISH_FAILED_CRUMB = "establish() FAILED → Failed"
 
     sealed class ProtectOutcome {
         data object SkipProxy : ProtectOutcome()

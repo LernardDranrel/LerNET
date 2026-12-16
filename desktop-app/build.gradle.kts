@@ -7,6 +7,7 @@ plugins {
 
 val lernetVersion = providers.gradleProperty("lernetVersion").get()
 val buildLabel = providers.gradleProperty("lernetBuildLabel").getOrElse(lernetVersion)
+val isolatedPreview = providers.gradleProperty("lernetIsolatedPreview").orNull == "true"
 
 tasks.processResources {
     inputs.property("lernetVersion", buildLabel)
@@ -24,6 +25,11 @@ kotlin {
     // Keep the Android and desktop lever identical without importing the Android UI module.
     sourceSets.main {
         kotlin.srcDir("../core-ui/src/main/java/app/lernet/ui/controls")
+    }
+    sourceSets.test {
+        kotlin.srcDir("../test-support/src/main/kotlin")
+        kotlin.srcDir("../test-support/src/layout/kotlin")
+        kotlin.srcDir("../test-support/src/test/kotlin")
     }
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
@@ -47,21 +53,41 @@ dependencies {
     implementation(project(":core-engine-shared"))
     implementation(project(":core-routing"))
     implementation(compose.desktop.currentOs)
-    implementation(compose.material3)
+    implementation(libs.desktop.material3)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation("net.java.dev.jna:jna:5.6.0")
     implementation("net.java.dev.jna:jna-platform:5.6.0")
     implementation(libs.zxing.core)
     testImplementation(libs.junit)
+    testImplementation(libs.bouncycastle.pkix)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.truth)
+}
+
+// Tests against the ZIP must use its application classes and Compose runtime.
+// Only libraries absent from the application can be added to the test runner.
+tasks.register("studioTestLibraries") {
+    group = "verification"
+    description = "List the test-only libraries for the isolated Studio ZIP review."
+    dependsOn(tasks.testClasses)
+    val extras = configurations.getByName("testRuntimeClasspath") - configurations.getByName("runtimeClasspath")
+    val output = layout.buildDirectory.file("studio/test-libraries.txt")
+    inputs.files(extras)
+    outputs.file(output)
+    doLast {
+        val jars = extras.files.filter { it.extension == "jar" }.sortedBy { it.name }
+        check(jars.isNotEmpty() && jars.all { it.isFile })
+        val target = output.get().asFile
+        target.parentFile.mkdirs()
+        target.writeText(jars.joinToString("\n") { it.absolutePath })
+    }
 }
 
 compose.desktop {
     application {
         mainClass = "app.lernet.desktop.MainKt"
-        if (providers.gradleProperty("lernetIsolatedPreview").orNull == "true") {
+        if (isolatedPreview) {
             jvmArgs += "-Dlernet.preview=true"
             val channel = providers.gradleProperty("lernetPreviewChannel").orNull
             if (channel in setOf("cassette", "tape", "studio")) jvmArgs += "-Dlernet.preview.channel=$channel"
@@ -72,7 +98,14 @@ compose.desktop {
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Exe,
             )
             packageName = "LerNET"
-            packageVersion = lernetVersion
+            // jpackage accepts the numeric part. The UI and instance identifier retain the channel suffix.
+            packageVersion = if (isolatedPreview) {
+                buildLabel.substringBefore('-').takeIf {
+                    it.matches(Regex("""\d+\.\d+\.\d+"""))
+                } ?: lernetVersion
+            } else {
+                lernetVersion
+            }
             // Desktop features use JDK services that jdeps can miss through reflection.
             includeAllModules = true
             windows {

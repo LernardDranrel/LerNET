@@ -16,7 +16,9 @@ data class SiteAddress private constructor(val host: String) {
             if (text.isEmpty() || text.length > 1024 || text.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) {
                 return null
             }
-            val host = PolicyDestinationAddress.normalize(text.removeSurrounding("[", "]")) ?: fromUrl(text) ?: return null
+            // Brackets delimit an IPv6 literal. Never repair a malformed name into a network request.
+            val bare = if (text.startsWith('[') && text.endsWith(']') && ':' in text) text.drop(1).dropLast(1) else text
+            val host = PolicyDestinationAddress.normalize(bare) ?: fromUrl(text) ?: return null
             return SiteAddress(host.removeSuffix("."))
         }
 

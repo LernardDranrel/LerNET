@@ -308,6 +308,9 @@ func (g *exitGate) beginWakeLocked(before func() error) *wakeAttempt {
 }
 
 func (g *exitGate) acquire(ctx context.Context, probe bool) (adapter.Outbound, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	deadlineCtx, cancel := context.WithTimeout(ctx, time.Duration(g.limits.FirstFlowTimeoutMs)*time.Millisecond)
 	defer cancel()
 
@@ -416,8 +419,12 @@ admit:
 }
 
 type probeContextKey struct{}
+type folderMemberKey struct{}
 
 func (g *exitGate) fallback(ctx context.Context) adapter.Outbound {
+	if ctx.Err() != nil || ctx.Value(folderMemberKey{}) == true {
+		return nil
+	}
 	metadata := adapter.ContextFrom(ctx)
 	var out adapter.Outbound
 	if metadata != nil && !metadata.LerNETProtected && metadata.LerNETFallback == "direct" {
@@ -608,6 +615,10 @@ func (g *exitGate) recoverAt(ctx context.Context, expectedGeneration int64) erro
 	stop := context.AfterFunc(g.ctx, cancel)
 	defer stop()
 	g.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		g.mu.Unlock()
+		return err
+	}
 	if g.closed {
 		g.mu.Unlock()
 		return ErrStopped
@@ -672,13 +683,36 @@ func (g *exitGate) sleep(idleOnly bool) error {
 		g.mu.Unlock()
 		return err
 	}
-	if g.active != 0 || g.probes != 0 || g.pending != 0 || g.startup != nil {
+	// Real flows and an in-progress warm-up always win. Background HTTPS
+	// checks are invisible to users and must not veto an explicit sleep.
+	if g.active != 0 || g.pending != 0 || g.startup != nil || (idleOnly && g.probes != 0) {
 		g.mu.Unlock()
 		return errors.New("exit_has_active_flows")
 	}
 	if idleOnly && (g.limits.Mode != "cold" || time.Since(g.lastActivity) < time.Duration(g.limits.IdleTimeoutMs)*time.Millisecond) {
 		g.mu.Unlock()
 		return nil
+	}
+	if g.phase == "sleeping" && g.actual == nil {
+		g.mu.Unlock()
+		return nil
+	}
+	var checks []io.Closer
+	if !idleOnly && g.probes > 0 {
+		// Freeze admission below before releasing the lock. A late dial is
+		// cancelled by transportCancel and cannot attach to a replaced exit.
+		for handle := range g.handles {
+			switch c := handle.(type) {
+			case *gateConn:
+				if c.probe {
+					checks = append(checks, c)
+				}
+			case *gatePacketConn:
+				if c.probe {
+					checks = append(checks, c)
+				}
+			}
+		}
 	}
 	actual := g.actual
 	g.actual, g.phase = nil, "stopping"
@@ -695,8 +729,12 @@ func (g *exitGate) sleep(idleOnly bool) error {
 	}
 	g.latency = nil
 	g.lastCheck = time.Time{}
+	g.nextHealth = time.Time{}
 	g.healthFailures = 0
 	g.mu.Unlock()
+	for _, check := range checks {
+		_ = check.Close()
+	}
 	err := g.closeProvider(actual)
 	g.mu.Lock()
 	g.stopping--
@@ -827,7 +865,7 @@ func (g *exitGate) recordHealth(result ProbeResult, epoch, transportGeneration i
 		g.healthFailures = 0
 		g.lastError = ""
 	} else {
-		g.healthFailures++
+		g.healthFailures = nextHealthFailures(g.healthFailures, result)
 		g.lastError = result.Reason
 	}
 	return true

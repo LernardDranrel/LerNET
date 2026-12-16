@@ -1,6 +1,7 @@
 package app.lernet.engine.live
 
 import app.lernet.engine.TrafficDisplay
+import app.lernet.engine.site.RequestEndpoint
 
 enum class LiveVia {
     PROXY,
@@ -32,6 +33,9 @@ enum class LiveConnStatus {
     OPEN,
     CLOSED,
     UNFINISHED,
+
+    /** The core stopped reporting before a CLOSED event arrived. */
+    UNOBSERVED,
     ;
 
     companion object {
@@ -69,8 +73,9 @@ data class LiveConn(
     val routeChain: List<String> = emptyList(),
     val inbound: String = "",
     val closedAt: Long? = null,
+    val observedExit: String? = null,
 ) {
-    val dest: String get() = "$destHost:$destPort"
+    val dest: String get() = RequestEndpoint.format(destHost, destPort)
 
     val pipeLabel: String
         get() {
@@ -91,11 +96,13 @@ object LiveConnFormat {
             conn.uid?.let { append("/").append(it) }
         }
         val rule = conn.rule?.takeIf { it.isNotBlank() } ?: "—"
-        val host = conn.domain?.takeIf { it.isNotBlank() } ?: conn.dest
+        val host = conn.domain?.takeIf { it.isNotBlank() && !it.equals(conn.destHost, true) }
+            ?.let { "$it (${conn.dest})" } ?: conn.dest
         val status = when (conn.status) {
             LiveConnStatus.OPEN -> "open"
             LiveConnStatus.CLOSED -> "ok"
             LiveConnStatus.UNFINISHED -> "no reply"
+            LiveConnStatus.UNOBSERVED -> "observation ended"
         }
         return "$app → $host → $rule → ${conn.pipeLabel} → $status " +
             "↑${TrafficDisplay.formatBytes(conn.uplink)} ↓${TrafficDisplay.formatBytes(conn.downlink)}"
@@ -103,5 +110,5 @@ object LiveConnFormat {
 
     fun unfinished(conn: LiveConn): Boolean =
         conn.status == LiveConnStatus.UNFINISHED ||
-            (conn.uplink > 0L && conn.downlink == 0L && conn.status != LiveConnStatus.CLOSED)
+            (conn.uplink > 0L && conn.downlink == 0L && conn.status == LiveConnStatus.OPEN)
 }

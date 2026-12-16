@@ -13,10 +13,12 @@ data class ProtectionReport(
     val filterCount: Int,
     val scope: ProtectionScope?,
     val limitations: List<String> = emptyList(),
+    /** Stable opaque IDs bind consent to the readback without retaining file paths. */
+    val persistentKeys: Set<String> = emptySet(),
 ) {
     val description: String get() = when (state) {
         ProtectionState.OFF -> "Защита Windows выключена"
-        ProtectionState.ACTIVE -> "Windows удерживает трафик при остановке LerNET; фильтров: $filterCount"
+        ProtectionState.ACTIVE -> "Windows удерживает трафик при остановке LerNET. Фильтров · $filterCount"
         ProtectionState.DISABLED -> "Windows отключила фильтры LerNET. Защита от обхода не подтверждена"
         ProtectionState.INCOMPLETE -> "Набор фильтров Windows отличается от плана. Защита не подтверждена"
     }
@@ -163,7 +165,7 @@ data class ProtectionPlan(
                     if (layer.ipv6) {
                         // Neighbor/router discovery uses ICMPv6 type/code in the WFP port fields.
                         // Never exempt all ICMPv6, which could carry arbitrary application data.
-                        (133..136).forEach { type ->
+                        for (type in 133..136) {
                             add(
                                 "ndp:$type", ProtectionAction.PERMIT, 700,
                                 listOf(

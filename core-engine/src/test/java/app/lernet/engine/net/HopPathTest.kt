@@ -6,6 +6,107 @@ import org.junit.Test
 
 class HopPathTest {
     @Test
+    fun onlyARealGapOrTransitReplyCanBeFollowedByAnIndependentTcpResult() {
+        val transit = parsePingHop("From 2001:db8:: icmp_seq=1 Hop limit exceeded").stop
+        val echo = parsePingHop("64 bytes from edge.test (2001:db8::): icmp_seq=1 time<1 ms").stop
+        val denied = parsePingHop("From 192.0.2.1: icmp_seq=1 Destination administratively prohibited").stop
+        val gap = parsePingHop("100% packet loss").stop
+        val destination = HopStop("edge.test", null, timedOut = false, synthetic = true)
+        assertThat(transit.address).isEqualTo("2001:db8::")
+        assertThat(echo.rttMs).isEqualTo(1)
+        assertThat(denied.unreachable).isTrue()
+        assertThat(HopPath.needsTcpDestination(listOf(transit))).isTrue()
+        assertThat(HopPath.needsTcpDestination(listOf(transit, gap))).isTrue()
+        assertThat(HopPath.needsTcpDestination(listOf(transit, echo))).isFalse()
+        assertThat(HopPath.needsTcpDestination(listOf(transit, denied))).isFalse()
+        assertThat(HopPath.needsTcpDestination(listOf(transit, gap, destination))).isFalse()
+        assertThat(HopPath.needsTcpDestination(emptyList())).isFalse()
+    }
+
+    @Test
+    fun anOptionalLookupFailurePreservesTheObservedRouterAndContinues() = runTest {
+        val tracer = ShellPingTracer(
+            ping = { ttl, _ ->
+                if (ttl == 1) "From 192.0.2.7 icmp_seq=1 Time exceeded" else "64 bytes from 192.0.2.8:"
+            },
+            details = { ip ->
+                if (ip == "192.0.2.7") throw java.io.IOException("no detail available")
+                HopNetworkDetails(64500, "Example", "192.0.2.0/24", "edge.test", null)
+            },
+        )
+        val stops = tracer.trace(OutboundEndpoint("192.0.2.8", 443), dialOk = true)
+        assertThat(stops.map { it.address }).containsExactly("192.0.2.7", "192.0.2.8").inOrder()
+        assertThat(stops.first().asn).isNull()
+        assertThat(stops.last().asn).isEqualTo(64500)
+    }
+
+    @Test
+    fun echoedNamesAndHeaderTextCannotProvideTheOutcomeOrTheTiming() {
+        val echoed = parsePingHop("64 bytes from unreachable.test (192.0.2.4): icmp_seq=1 time=4.2 ms")
+        assertThat(echoed.stop.name).isEqualTo("unreachable.test")
+        assertThat(echoed.stop.unreachable).isFalse()
+        assertThat(echoed.stop.rttMs).isEqualTo(4)
+        assertThat(echoed.terminal).isTrue()
+        val message = "warning from 192.0.2.9: 64 bytes from broken.test\n64 bytes from 192.0.2.4: ttl=44 time=7 ms"
+        assertThat(parsePingHop(message).stop.address).isEqualTo("192.0.2.4")
+        assertThat(parsePingHop("From unreachable.test (192.0.2.5) icmp_seq=1").stop.timedOut).isTrue()
+    }
+
+    @Test
+    fun partialPathCannotAttributeAnIndependentTcpSuccessToOneAddressFromDns() = runTest {
+        val lookedUp = mutableListOf<String>()
+        val trace = ShellPingTracer(
+            ping = { ttl, _ -> if (ttl == 1) "From 192.0.2.7 icmp_seq=1 Time exceeded" else "100% packet loss" },
+            resolve = { "192.0.2.8" },
+            maxHops = 2,
+            annotate = {
+                lookedUp.add(it)
+                AsnFact("NL", null, null)
+            },
+        )
+        val stops = trace.trace(OutboundEndpoint("edge.test", 443), dialOk = true)
+        assertThat(stops.map { it.address }).containsExactly("192.0.2.7", null, "edge.test").inOrder()
+        assertThat(stops.last().synthetic).isTrue()
+        assertThat(stops.last().country).isNull()
+        assertThat(lookedUp).containsExactly("192.0.2.7")
+    }
+
+    @Test fun hostWithSeveralIpsIsResolvedOnlyOnceForTheEntireWalk() = runTest {
+        var calls = 0
+        val seen = mutableListOf<String>()
+        val trace = ShellPingTracer(
+            ping = { ttl, ip ->
+                seen += ip
+                if (ttl < 3) "100% packet loss" else "64 bytes from edge.test ($ip): icmp_seq=1 ttl=60 time=4,1 ms"
+            },
+            resolve = { "192.0.2.${++calls}" },
+        )
+        val hops = trace.trace(OutboundEndpoint("edge.test", 443), dialOk = false)
+        assertThat(seen).containsExactly("192.0.2.1", "192.0.2.1", "192.0.2.1").inOrder()
+        assertThat(hops.last().name).isEqualTo("edge.test")
+        assertThat(hops.last().rttMs).isEqualTo(4)
+    }
+
+    @Test fun ipv6TraceKeepsTheGapAndDoesNotLoseTheAnswerAfterIt() = runTest {
+        val trace = ShellPingTracer(ping = { ttl, _ ->
+            when (ttl) {
+                1 -> "From 2001:db8::1 icmp_seq=1 Time exceeded: Hop limit"
+                2 -> "100% packet loss"
+                else -> "64 bytes from 2001:db8::7: icmp_seq=1 ttl=60 time=17.1 ms"
+            }
+        }, maxHops = 5)
+        val hops = trace.trace(OutboundEndpoint("2001:db8::7", 443), dialOk = false)
+        assertThat(hops.map { it.address }).containsExactly("2001:db8::1", null, "2001:db8::7").inOrder()
+        assertThat(hops.last().rttMs).isEqualTo(17)
+        assertThat(hops.last().timedOut).isFalse()
+    }
+
+    @Test fun anInvalidAddressPrefixMustNotBecomeAnAnswer() {
+        assertThat(parsePingHop("64 bytes from 192.0.2.11fake: icmp_seq=1 time=2 ms").stop.address).isNull()
+        assertThat(parsePingHop("From 10.1.1.5.44 icmp_seq=1 Time to live exceeded").stop.address).isNull()
+    }
+
+    @Test
     fun lineShowsCountryAndIpAndAVisibleTimeout() {
         val line = HopPath.line(
             phone = "телефон",
@@ -130,6 +231,7 @@ class HopPathTest {
         assertThat(hop.terminal).isTrue()
         assertThat(hop.stop.address).isEqualTo("10.0.2.2")
         assertThat(hop.stop.timedOut).isFalse()
+        assertThat(hop.stop.unreachable).isTrue()
     }
 
     @Test

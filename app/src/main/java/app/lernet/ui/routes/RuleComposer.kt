@@ -1,60 +1,43 @@
 package app.lernet.ui.routes
 
-import app.lernet.ui.controls.ConditionCircuit
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentField
-import app.lernet.ui.controls.InstrumentIconKey
-import app.lernet.ui.controls.InstrumentMenu
-import app.lernet.ui.controls.InstrumentMenuItem
-
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
-import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import app.lernet.R
 import app.lernet.config.repo.RuleNodeRecord
 import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionKind
-import app.lernet.routing.PatternSign
 import app.lernet.routing.RuleConditions
+import app.lernet.ui.controls.ConditionCircuit
+import app.lernet.ui.controls.ConnectionNetworkEditor
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.RouteCountryEditor
+import app.lernet.ui.controls.RoutePatternEditor
+import app.lernet.ui.controls.RouteValueEditor
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.theme.LerNetDimens
-import app.lernet.ui.theme.LerNetOk
 import app.lernet.ui.theme.lernetButton
 
 @Composable
@@ -75,7 +58,7 @@ internal fun ConditionsComposer(
 ) {
     val commit = onChange
     Column(verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap)) {
-        ConditionCircuit(conditions, destination, { commit(conditions.copy(join = it)) }) { index, block ->
+        ConditionCircuit(conditions, destination, commit) { index, block ->
             BlockCard(
                 block = block,
                 onChange = { updated -> commit(conditions.copy(blocks = conditions.blocks.replaceAt(index, updated))) },
@@ -83,7 +66,8 @@ internal fun ConditionsComposer(
             )
         }
         AddBlockMenu(includeProcess) { kind ->
-            commit(conditions.copy(blocks = conditions.blocks + ConditionBlock(kind, emptyList())))
+            val values = if (kind == ConditionKind.PRIVATE) listOf("private") else emptyList()
+            commit(conditions.copy(blocks = conditions.blocks + ConditionBlock(kind, values)))
         }
         if (requireBlocks && conditions.blocks.isEmpty()) {
             Text(
@@ -111,13 +95,13 @@ private fun BlockCard(block: ConditionBlock, onChange: (ConditionBlock) -> Unit,
                 Text(
                     blockTitle(block.kind),
                     style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                InstrumentAuxKey(onClick = onRemove, modifier = Modifier.lernetButton()) {
-                    Icon(LerNetSymbols.delete(), contentDescription = null)
-                    Text(stringResource(R.string.rule_remove_block))
+                InstrumentIconKey(onClick = onRemove, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        LerNetSymbols.delete(),
+                        contentDescription = stringResource(R.string.rule_delete_condition, blockTitle(block.kind))
+                    )
                 }
             }
             BlockValues(block, onChange)
@@ -128,169 +112,32 @@ private fun BlockCard(block: ConditionBlock, onChange: (ConditionBlock) -> Unit,
 @Composable
 private fun BlockValues(block: ConditionBlock, onChange: (ConditionBlock) -> Unit) {
     when (block.kind) {
-        ConditionKind.CONNECTION_NETWORK -> app.lernet.ui.controls.ConnectionNetworkEditor(block.connection) {
+        ConditionKind.CONNECTION_NETWORK -> ConnectionNetworkEditor(block.connection) {
             onChange(block.copy(connection = it))
         }
-        ConditionKind.DOMAIN -> PatternChipField(
-            values = block.values,
-            addLabel = stringResource(R.string.rule_add_domain),
-            fieldLabel = stringResource(R.string.field_domain_pattern),
-            help = stringResource(R.string.field_domains_help),
-            onChange = { onChange(block.copy(values = it)) },
-        )
-        ConditionKind.CIDR -> PatternChipField(
-            values = block.values,
-            addLabel = stringResource(R.string.rule_add_cidr),
-            fieldLabel = stringResource(R.string.field_cidr_pattern),
-            help = null,
-            onChange = { onChange(block.copy(values = it)) },
-        )
+        ConditionKind.DOMAIN -> RoutePatternEditor(block, onChange)
+        ConditionKind.CIDR, ConditionKind.PORT, ConditionKind.NETWORK ->
+            RouteValueEditor(block, onChange)
         ConditionKind.APP -> {
             AppSelectionField(block.values) { onChange(block.copy(values = it)) }
-            PatternChipField(
-                values = block.values,
-                addLabel = stringResource(R.string.rule_add_app),
-                fieldLabel = stringResource(R.string.field_app_pattern),
-                help = stringResource(R.string.rule_app_manual_hint),
-                onChange = { onChange(block.copy(values = it)) },
+            RoutePatternEditor(block, onChange)
+        }
+        ConditionKind.PROCESS -> {
+            Text(
+                stringResource(R.string.expert_inactive_android), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            RoutePatternEditor(block, onChange)
         }
-        ConditionKind.PROCESS -> PatternChipField(
-            values = block.values,
-            addLabel = stringResource(R.string.rule_add_process),
-            fieldLabel = stringResource(R.string.expert_condition_process),
-            help = stringResource(R.string.expert_inactive_android),
-            onChange = { onChange(block.copy(values = it)) },
-        )
-        ConditionKind.GEOIP -> CountryPicker(block.values) { onChange(block.copy(values = it)) }
-        ConditionKind.PRIVATE -> PrivateNetworkPicker(block.values) { onChange(block.copy(values = it)) }
+        ConditionKind.GEOIP, ConditionKind.PRIVATE -> RouteCountryEditor(block, onChange)
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun PatternChipField(
-    values: List<String>,
-    addLabel: String,
-    fieldLabel: String,
-    help: String?,
-    onChange: (List<String>) -> Unit,
-) {
-    var draft by rememberSaveable { mutableStateOf<String?>(null) }
-    val focus = remember { FocusRequester() }
-    val filled = values.filter { PatternSign.body(it).isNotEmpty() }
-    LaunchedEffect(draft != null) {
-        if (draft != null) focus.requestFocus()
-    }
-    val commitDraft: () -> Unit = {
-        val body = draft?.trim().orEmpty()
-        draft = null
-        val additions = body.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
-        if (additions.isNotEmpty()) onChange(filled + additions)
-    }
-    Text(
-        stringResource(R.string.field_negate_help),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    if (filled.isNotEmpty()) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
-            verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
-        ) {
-            filled.forEachIndexed { index, value ->
-                SignedChip(
-                    text = PatternSign.body(value),
-                    negated = PatternSign.negated(value),
-                    onToggle = {
-                        onChange(
-                            filled.mapIndexed { itemIndex, item ->
-                                if (itemIndex == index) PatternSign.signed(item, !PatternSign.negated(item)) else item
-                            }
-                        )
-                    },
-                    onRemove = { onChange(filled.filterIndexed { itemIndex, _ -> itemIndex != index }) },
-                )
-            }
-        }
-    }
-    val editing = draft
-    if (editing != null) {
-        InstrumentField(
-            value = editing,
-            onValueChange = { draft = it },
-            label = { Text(fieldLabel) },
-            supportingText = help?.let { hint -> { Text(hint) } },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { commitDraft() }),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            trailingIcon = {
-                InstrumentIconKey(
-                    onClick = commitDraft,
-                    modifier = Modifier.padding(end = 8.dp).size(44.dp)
-                        .background(LerNetOk, RoundedCornerShape(12.dp)),
-                ) {
-                    Icon(
-                        LerNetSymbols.check(), contentDescription = stringResource(R.string.done),
-                        tint = MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-            },
-        )
-    } else {
-        InstrumentAuxKey(onClick = { draft = "" }, modifier = Modifier.fillMaxWidth().lernetButton()) {
-            Icon(LerNetSymbols.add(), contentDescription = null)
-            Text(addLabel)
-        }
-    }
-}
-
-@Composable
-internal fun SignedChip(
-    text: String,
-    negated: Boolean,
-    onToggle: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val label = if (negated) stringResource(R.string.field_geo_negated, text) else text
-    val colors = if (negated) {
-        InputChipDefaults.inputChipColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            labelColor = MaterialTheme.colorScheme.onErrorContainer,
-            selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
-        )
-    } else {
-        InputChipDefaults.inputChipColors(
-            containerColor = LerNetOk.copy(alpha = 0.22f),
-            labelColor = MaterialTheme.colorScheme.onSurface,
-            selectedContainerColor = LerNetOk.copy(alpha = 0.22f),
-            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-    val removeDescription = stringResource(R.string.rule_remove_pattern)
-    InputChip(
-        selected = true,
-        onClick = onToggle,
-        label = { Text(label) },
-        colors = colors,
-        trailingIcon = {
-            Icon(
-                LerNetSymbols.close(),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(18.dp).semantics { contentDescription = removeDescription }.clickable(onClick = onRemove),
-            )
-        },
-    )
 }
 
 @Composable
 private fun AddBlockMenu(includeProcess: Boolean, onAdd: (ConditionKind) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        InstrumentAuxKey(onClick = { open = true }, modifier = Modifier.fillMaxWidth().lernetButton()) {
+        InstrumentAuxKey(onClick = { open = true }, modifier = Modifier.fillMaxWidth().lernetButton().testTag("rule_add_condition")) {
             Icon(LerNetSymbols.add(), contentDescription = null)
             Text(stringResource(R.string.rule_add_block))
         }
@@ -302,6 +149,7 @@ private fun AddBlockMenu(includeProcess: Boolean, onAdd: (ConditionKind) -> Unit
             ConditionKind.entries.filter { includeProcess || it != ConditionKind.PROCESS }.forEach { kind ->
                 InstrumentMenuItem(
                     text = { Text(blockTitle(kind)) },
+                    modifier = Modifier.testTag("rule_add_" + kind.name),
                     onClick = {
                         open = false
                         onAdd(kind)
@@ -318,6 +166,8 @@ internal fun blockTitle(kind: ConditionKind): String = when (kind) {
     ConditionKind.GEOIP -> stringResource(R.string.rule_block_geo)
     ConditionKind.PRIVATE -> stringResource(R.string.rule_block_private)
     ConditionKind.CIDR -> stringResource(R.string.rule_block_cidr)
+    ConditionKind.PORT -> stringResource(R.string.rule_block_port)
+    ConditionKind.NETWORK -> stringResource(R.string.rule_block_transport)
     ConditionKind.APP -> stringResource(R.string.rule_block_app)
     ConditionKind.PROCESS -> stringResource(R.string.expert_condition_process)
     ConditionKind.CONNECTION_NETWORK -> stringResource(R.string.rule_block_connection_network)

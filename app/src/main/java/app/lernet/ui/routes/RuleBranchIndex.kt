@@ -6,6 +6,8 @@ import app.lernet.R
 import app.lernet.routing.MatchJoin
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyOtherwise
+import app.lernet.ui.controls.ConditionDirectory
+import app.lernet.ui.controls.rememberConditionDirectory
 
 /** Presentation ancestry also covers disconnected imported rules, in the same order as the full canvas. */
 internal class RuleBranchIndex(nodes: List<PolicyNode>) {
@@ -53,7 +55,8 @@ internal fun branchRuleTitle(node: PolicyNode): String = when {
 }
 
 @Composable
-internal fun branchRuleCondition(node: PolicyNode): String {
+internal fun branchRuleCondition(node: PolicyNode, directory: ConditionDirectory? = rememberConditionDirectory(node)): String {
+    if (directory != null) return directory.summary
     if (PolicyOtherwise.isOtherwise(node)) return stringResource(R.string.rule_else_locked_short)
     if (node.conditions.blocks.isEmpty()) return stringResource(R.string.expert_branch_no_condition)
     val privateLabel = stringResource(R.string.field_geo_private)

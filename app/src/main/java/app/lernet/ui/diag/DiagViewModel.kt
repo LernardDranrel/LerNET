@@ -1,34 +1,30 @@
 package app.lernet.ui.diag
 
-import app.lernet.config.net.AppTraffic
-
-import android.content.Context
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.lernet.LerNetApp
-import app.lernet.R
+import app.lernet.config.net.AppTraffic
 import app.lernet.engine.ConnectionController
 import app.lernet.engine.ConnectionSnapshot
 import app.lernet.engine.ConnectionState
 import app.lernet.engine.live.DestPing
 import app.lernet.engine.live.LiveConn
-import app.lernet.engine.log.JournalCeiling
+import app.lernet.engine.live.LiveConnFormat
+import app.lernet.engine.live.LiveRecorder
 import app.lernet.engine.redact.LerNetLog
+import app.lernet.engine.text.JournalCopy
+import app.lernet.ui.controls.JournalTape
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.InetSocketAddress
 import java.net.Socket
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -36,119 +32,120 @@ data class DiagUiState(
     val snapshot: ConnectionSnapshot = ConnectionSnapshot.idle(),
     val rows: List<LiveConn> = emptyList(),
     val recording: Boolean = false,
-    val pingId: String? = null,
-    val pingText: String? = null,
+    val probePath: JournalPath? = null,
+    val ping: JournalPing? = null,
     val vpnUp: Boolean = false,
     val dnsOk: Boolean = false,
-    val expandedId: String? = null,
+    val recorded: LiveRecorder.Window? = null,
+    val restoringFeed: Boolean = false,
 )
 
 sealed class DiagIntent {
     data class SetRecording(val on: Boolean) : DiagIntent()
 
-    data class Ping(val row: LiveConn) : DiagIntent()
+    data class Ping(val probe: JournalProbe) : DiagIntent()
 
-    data object CopyLogs : DiagIntent()
+    class CopyTechnical(val entries: List<String>) : DiagIntent()
+    class CopyRequests(val rows: List<LiveConn>, val full: Boolean) : DiagIntent()
 
     data object ShareLogs : DiagIntent()
 
     data object ExportRecording : DiagIntent()
-
-    data class ToggleRow(val id: String) : DiagIntent()
+    class ClearRequests(val requests: Set<LiveConn>, val recording: LiveRecorder.Window?) : DiagIntent()
 }
 
 sealed class DiagEvent {
-    data class Copied(val text: String) : DiagEvent()
+    class Copied(val text: String) : DiagEvent()
 
     data object ShareLogs : DiagEvent()
 
-    data class ShareRecording(val text: String) : DiagEvent()
+    class ShareRecording(val text: String) : DiagEvent()
 
     data class Message(val text: String) : DiagEvent()
 }
 
 @HiltViewModel
 class DiagViewModel @Inject constructor(
-    @ApplicationContext private val appContext: Context,
-    controller: ConnectionController,
+    private val controller: ConnectionController,
 ) : ViewModel() {
     private val feed = controller.liveFeed
-    val tape = app.lernet.ui.controls.JournalTape()
-    private val pings = JournalPings(viewModelScope, ::measure)
-    private val expandedId = MutableStateFlow<String?>(null)
+    val tape = JournalTape()
+    private val pings = JournalPings(viewModelScope, ::currentPath, ::measure)
 
     val events = MutableSharedFlow<DiagEvent>(extraBufferCapacity = 4)
 
     private val live = combine(
         controller.snapshot,
-        feed.rows,
+        feed.journal,
         feed.recording,
         pings.reading,
-    ) { snapshot, rows, recording, ping ->
-        LiveSlice(snapshot, rows, recording, ping?.id, ping?.value)
+        AppTraffic.bindings,
+    ) { snapshot, rows, recording, ping, binding ->
+        LiveSlice(snapshot, rows, recording, snapshot.journalPath(controller.intentEpoch, binding), ping)
     }
 
     // Audit J2: one endless list, newest first; the LazyColumn draws only what is on screen.
-    val state: StateFlow<DiagUiState> = combine(live, expandedId) { slice, expanded ->
+    val state: StateFlow<DiagUiState> = combine(live, feed.recorded, feed.recovering) { slice, recorded, restoring ->
         DiagUiState(
             snapshot = slice.snapshot,
             rows = newestPage(slice.rows, 0, slice.rows.size.coerceAtLeast(1)),
             recording = slice.recording,
-            pingId = slice.pingId,
-            pingText = slice.ping,
+            probePath = slice.path,
+            ping = slice.ping,
             vpnUp = slice.snapshot.state == ConnectionState.CONNECTED ||
                 slice.snapshot.state == ConnectionState.CONNECTING ||
                 slice.snapshot.state == ConnectionState.RECONNECTING,
             dnsOk = slice.snapshot.dnsOk,
-            expandedId = expanded,
+            recorded = recorded,
+            restoringFeed = restoring,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiagUiState())
 
     fun onIntent(intent: DiagIntent) {
         when (intent) {
             is DiagIntent.SetRecording -> feed.setRecording(intent.on)
-            is DiagIntent.Ping -> pings.start(intent.row)
-            DiagIntent.CopyLogs -> copyLogs()
+            is DiagIntent.Ping -> pings.start(intent.probe)
+            is DiagIntent.CopyTechnical -> prepareCopy { JournalCopy.text(technical = intent.entries) }
+            is DiagIntent.CopyRequests -> {
+                val recording = if (intent.full) feed.recordedText() else null
+                val session = if (intent.full) LerNetLog.buffer.snapshotLines() else null
+                prepareCopy { JournalCopy.text(intent.rows.asReversed().map(LiveConnFormat::line), recording, session) }
+            }
             DiagIntent.ShareLogs -> {
                 events.tryEmit(DiagEvent.ShareLogs)
                 Unit
             }
-            is DiagIntent.ToggleRow -> expandedId.update { current -> if (current == intent.id) null else intent.id }
             DiagIntent.ExportRecording -> exportRecording()
+            is DiagIntent.ClearRequests -> {
+                copyJob?.cancel()
+                if (intent.recording != null) exportJob?.cancel()
+                if (intent.requests.isNotEmpty()) pings.clear()
+                feed.clearJournal(intent.requests, intent.recording)
+            }
         }
     }
 
-    private fun copyLogs() {
-        viewModelScope.launch(Dispatchers.Default) {
-            val live = feed.liveText()
-            val recorded = feed.recordedText()
-            val full = buildString {
-                appendLine("=== LIVE ===")
-                appendLine(live.ifBlank { "empty" })
-                if (recorded.isNotBlank()) {
-                    appendLine()
-                    appendLine("=== RECORDING ===")
-                    appendLine(recorded)
-                }
-                appendLine()
-                appendLine("=== SESSION ===")
-                append(LerNetLog.buffer.snapshot())
-            }
-            val clipped = if (full.length > COPY_MAX_CHARS) {
-                "[Последние $COPY_MAX_CHARS символов; полный журнал — через «Поделиться».]\n" +
-                    full.takeLast(COPY_MAX_CHARS)
+    private var copyJob: Job? = null
+    private var exportJob: Job? = null
+
+    private fun prepareCopy(make: () -> String) {
+        copyJob?.cancel()
+        copyJob = viewModelScope.launch {
+            val text = withContext(Dispatchers.Default) { make() }
+            if (text.isNotBlank()) {
+                events.emit(DiagEvent.Copied(text))
             } else {
-                full
+                events.emit(DiagEvent.Message("В журнале пока нет записей."))
             }
-            events.emit(DiagEvent.Copied(clipped))
         }
     }
 
     suspend fun sessionJournal(): List<String> = withContext(Dispatchers.Default) { LerNetLog.buffer.snapshotLines() }
 
     private fun exportRecording() {
-        viewModelScope.launch(Dispatchers.Default) {
-            val text = feed.recordedText().ifBlank { feed.liveText() }
+        exportJob?.cancel()
+        exportJob = viewModelScope.launch(Dispatchers.Default) {
+            val text = feed.recordedText()
             if (text.isBlank()) {
                 events.emit(DiagEvent.Message(if (state.value.recording) "idle" else "empty"))
             } else {
@@ -157,39 +154,24 @@ class DiagViewModel @Inject constructor(
         }
     }
 
-    private suspend fun measure(row: LiveConn): String = withContext(Dispatchers.IO) {
-        val failure = appContext.getString(R.string.diag_ping_fail)
-        val (host, port) = DestPing.parseHostPort(row.dest) ?: return@withContext failure
-        DestPing.tcp(host, port, 3_000, nowMs = System::currentTimeMillis,
+    private fun currentPath(): JournalPath? =
+        controller.snapshot.value.journalPath(controller.intentEpoch, AppTraffic.bind())
+
+    private suspend fun measure(probe: JournalProbe): Long? = withContext(Dispatchers.IO) {
+        val binding = AppTraffic.bind()
+        val (host, port) = probe.owner.endpoint.tcpTarget() ?: return@withContext null
+        if (probe.path != controller.snapshot.value.journalPath(controller.intentEpoch, binding)) return@withContext null
+        DestPing.tcp(
+            host, port, 3_000, nowMs = SystemClock::elapsedRealtime,
             connect = { target, targetPort, timeout ->
-                AppTraffic.tcpConnect(target, targetPort, timeout) { directHost, directPort, directTimeout ->
-                    Socket().use { it.connect(InetSocketAddress(directHost, directPort), directTimeout) }
+                binding.tcpConnect(target, targetPort, timeout) { directHost, directPort, directTimeout ->
+                    val address = InetSocketAddress(directHost, directPort)
+                    binding.requireCurrent()
+                    if (currentPath() != probe.path) throw AppTraffic.PathChangedException()
+                    Socket().use { it.connect(address, directTimeout) }
                 }
             },
-        ).fold(onSuccess = { "$it мс" }, onFailure = { failure })
-    }
-
-    private companion object {
-        const val COPY_MAX_CHARS = 250_000
-    }
-}
-
-internal data class JournalPing(val id: String, val value: String)
-
-/** UI scope owns all writes. An old TCP completion cannot be shown against a newer selection. */
-internal class JournalPings(private val scope: CoroutineScope, private val measure: suspend (LiveConn) -> String) {
-    private val current = MutableStateFlow<JournalPing?>(null)
-    val reading: StateFlow<JournalPing?> = current
-    private var running: Job? = null
-
-    fun start(row: LiveConn) {
-        running?.cancel()
-        val pending = JournalPing(row.id, "…")
-        current.value = pending
-        running = scope.launch {
-            val text = measure(row)
-            if (kotlin.coroutines.coroutineContext[Job]?.isActive == true) current.value = pending.copy(value = text)
-        }
+        ).getOrNull()
     }
 }
 
@@ -197,6 +179,6 @@ private data class LiveSlice(
     val snapshot: ConnectionSnapshot,
     val rows: List<LiveConn>,
     val recording: Boolean,
-    val pingId: String?,
-    val ping: String?,
+    val path: JournalPath?,
+    val ping: JournalPing?,
 )

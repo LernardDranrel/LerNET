@@ -1,5 +1,7 @@
 package app.lernet.desktop.expert
 
+import app.lernet.engine.policy.ExitPhase
+import app.lernet.engine.policy.ExpertExitKey
 import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionKind
 import app.lernet.routing.RuleConditions
@@ -225,6 +227,32 @@ class ExpertPolicyEditingTest {
         val orderedIds = changed.device.nodes.sortedBy { it.sortIndex }.map { it.id }
         assertThat(orderedIds).containsExactly("new", "otherwise").inOrder()
         assertThat(changed.device.nodes.map { it.sortIndex }).containsExactly(0, 1)
+    }
+
+    @Test fun physicalTargetsAndTheirDisplayNamesKeepTheFinalChannelAndFolder() {
+        val scope = PolicyScope.Folder("eu")
+        val key = ExpertExitKey("de", "final", folderId = "eu")
+        val caption = key.description(mapOf("final" to "Телефон"), mapOf("eu" to "База"), selected = true)
+        assertThat(caption).isEqualTo("Канал «Телефон» · Папка «База» · выбран ядром")
+        val row = ExpertExit(
+            key.displayId(), "Берлин", caption, ExitPhase.READY,
+            profileId = key.profileId, folderId = key.folderId, channelId = key.channelId
+        )
+        val policy = NetworkPolicy(
+            device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Folder("eu")),
+            trees = listOf(PolicyTree(scope, defaultTarget = PolicyTarget.Profile("de"))),
+            channels = listOf(
+                PolicyChannel("first", "Резерв", scope, PolicyTarget.Channel("final")),
+                PolicyChannel("final", "Телефон", scope, PolicyTarget.Folder("eu", routeScope = null)),
+                PolicyChannel("other", "Другой", scope, PolicyTarget.Profile("de"))
+            ),
+        )
+        assertThat(liveExitReferences(policy, row)).containsExactly(ExpertDraftReference(scope, "Канал: Резерв"))
+        val member = row.copy(channelId = null)
+        assertThat(liveExitReferences(policy, member))
+            .containsExactly(ExpertDraftReference(PolicyScope.Device, "Путь по умолчанию"))
+        assertThat(liveExitReferences(policy, member.copy(folderId = null)))
+            .containsExactly(ExpertDraftReference(scope, "Путь по умолчанию"))
     }
 
     @Test

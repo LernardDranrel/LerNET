@@ -3,6 +3,7 @@ package app.lernet.routing.policy
 import app.lernet.routing.ConditionJson
 import app.lernet.routing.FieldError
 import app.lernet.routing.RoutePlatform
+import app.lernet.routing.RouteTree
 import kotlinx.serialization.json.JsonObject
 
 data class PolicyExit(
@@ -51,112 +52,134 @@ object PolicyProgramCompiler {
     fun compile(policy: NetworkPolicy, inventory: PolicyInventory, platform: RoutePlatform): PolicyProgram {
         val errors = PolicyValidator.validate(policy, inventory)
         if (errors.isNotEmpty()) return PolicyProgram(policy.revision, emptyList(), errors)
-        val trees = (listOf(policy.device) + policy.trees).associateBy { it.scope }
-        val channels = policy.channels.associateBy { it.id }
-        val projections = trees.mapValues { (_, tree) -> PolicyPaths.project(tree, platform) }
-        val inactive = projections.values.flatMap { it.inactiveNodeIds }.toMutableSet()
-        val reachedScopes = mutableSetOf<PolicyScope>(PolicyScope.Device)
-        val output = mutableListOf<ProgramRule>()
-        val unavailableProfiles = mutableSetOf<String>()
-        var limitExceeded = false
-        fun emit(rule: ProgramRule) {
-            if (output.size < MAX_RULES) output += rule else limitExceeded = true
+        return Expansion(policy, inventory, platform).compile()
+    }
+
+    /** Immutable traversal state. Sibling branches never share changes to an exit or redirect. */
+    private data class Step(
+        val condition: JsonObject = JsonObject(emptyMap()),
+        val nodeIds: List<String> = emptyList(),
+        val scopes: List<PolicyScope> = listOf(PolicyScope.Device),
+        val protected: Boolean = false,
+        val redirect: DestinationRedirect? = null,
+        val exit: PolicyTarget? = null,
+        val channelPath: List<String> = emptyList(),
+    ) {
+        val depth: Int get() = scopes.size - 1 + channelPath.size
+
+        fun branch(path: PolicyPath): Step = copy(
+            condition = ConditionJson.andAll(listOf(condition, path.condition).filter { it.isNotEmpty() }),
+            nodeIds = nodeIds + path.nodeIds,
+            protected = protected || path.protected,
+            redirect = path.redirect?.over(redirect) ?: redirect,
+        )
+
+        fun physical(target: PolicyTarget): PolicyExit = PolicyExit(target, channelPath.lastOrNull(), channelPath)
+
+        fun current(): PolicyExit {
+            val current = requireNotNull(exit) { "Validated tree must have an exit context" }
+            val resolved = when (current) {
+                is PolicyTarget.Profile -> current.copy(
+                    routeScope = null, fallback = if (protected) UnavailableFallback.BLOCK else current.fallback,
+                )
+                is PolicyTarget.Folder -> current.copy(
+                    routeScope = null, fallback = if (protected) UnavailableFallback.BLOCK else current.fallback,
+                )
+                else -> error("Invalid exit context")
+            }
+            return physical(resolved)
         }
-        fun expand(
-            target: PolicyTarget,
-            condition: JsonObject,
-            nodeIds: List<String>,
-            scopes: List<PolicyScope>,
-            protected: Boolean,
-            redirect: DestinationRedirect?,
-            exit: PolicyTarget?,
-            channelPath: List<String>,
-            depth: Int,
-        ) {
-            if (limitExceeded || depth > 64) {
+    }
+
+    private class Expansion(
+        private val policy: NetworkPolicy,
+        private val inventory: PolicyInventory,
+        private val platform: RoutePlatform,
+    ) {
+        private val trees = (listOf(policy.device) + policy.trees).associateBy { it.scope }
+        private val channels = policy.channels.associateBy { it.id }
+        private val projections = trees.mapValues { (_, tree) -> PolicyPaths.project(tree, platform) }
+        private val inactive = projections.values.flatMap { it.inactiveNodeIds }.toMutableSet()
+        private val reachedScopes = mutableSetOf<PolicyScope>()
+        private val output = mutableListOf<ProgramRule>()
+        private val unavailableProfiles = mutableSetOf<String>()
+        private var limitExceeded = false
+
+        fun compile(): PolicyProgram {
+            visit(PolicyScope.Device, Step())
+            val errors = if (limitExceeded) {
+                listOf(FieldError(null, "size", "Слишком много путей после раскрытия схем"))
+            } else {
+                emptyList()
+            }
+            return PolicyProgram(
+                policy.revision, if (limitExceeded) emptyList() else output, errors, inactive,
+                inactiveProtections(), unavailableProfiles
+            )
+        }
+
+        private fun visit(scope: PolicyScope, step: Step) {
+            reachedScopes += scope
+            for (path in projections.getValue(scope).paths) {
+                if (limitExceeded) return
+                expand(path.target, step.branch(path))
+            }
+            expand(trees.getValue(scope).defaultTarget, step)
+        }
+
+        private fun expand(target: PolicyTarget, step: Step) {
+            if (limitExceeded || step.depth > RouteTree.MAX_DEPTH) {
                 limitExceeded = true
                 return
             }
             when (target) {
-                PolicyTarget.Direct, PolicyTarget.Block -> {
-                    emit(ProgramRule(condition, PolicyExit(target), nodeIds, scopes, protected, redirect))
-                }
-                PolicyTarget.CurrentExit -> {
-                    val current = requireNotNull(exit) { "Validated tree must have an exit context" }
-                    val resolved = when (current) {
-                        is PolicyTarget.Profile -> current.copy(
-                            routeScope = null, fallback = if (protected) UnavailableFallback.BLOCK else current.fallback,
-                        )
-                        is PolicyTarget.Folder -> current.copy(
-                            routeScope = null, fallback = if (protected) UnavailableFallback.BLOCK else current.fallback,
-                        )
-                        else -> error("Invalid exit context")
-                    }
-                    emit(
-                        ProgramRule(
-                            condition, PolicyExit(resolved, channelPath.lastOrNull(), channelPath), nodeIds, scopes, protected, redirect,
-                        ),
-                    )
-                }
+                PolicyTarget.Direct, PolicyTarget.Block -> emit(step, PolicyExit(target))
+                PolicyTarget.CurrentExit -> emit(step, step.current())
                 is PolicyTarget.Channel -> expand(
-                    channels.getValue(target.id).target, condition, nodeIds, scopes,
-                    protected, redirect, exit, channelPath + target.id, depth + 1
+                    channels.getValue(target.id).target, step.copy(channelPath = step.channelPath + target.id)
                 )
-                is PolicyTarget.Profile, is PolicyTarget.Folder -> {
-                    if (target is PolicyTarget.Profile &&
-                        inventory.profilePlatformRequirements[target.id]?.let { it != platform } == true
-                    ) {
-                        inactive += nodeIds
-                        unavailableProfiles += target.id
-                        target.routeScope?.let { scope -> inactive += trees.getValue(scope).nodes.map { it.id } }
-                        // Unsupported transports cannot fall through to the device's direct default.
-                        emit(ProgramRule(condition, PolicyExit(PolicyTarget.Block), nodeIds, scopes, protected, null))
-                        return
-                    }
-                    val scope = when (target) {
-                        is PolicyTarget.Profile -> target.routeScope
-                        is PolicyTarget.Folder -> target.routeScope
-                    }
-                    if (scope == null) {
-                        emit(
-                            ProgramRule(
-                                condition, PolicyExit(target, channelPath.lastOrNull(), channelPath), nodeIds, scopes, protected, redirect,
-                            )
-                        )
+                is PolicyTarget.Profile -> {
+                    val required = inventory.profilePlatformRequirements[target.id]
+                    if (required != null && required != platform) {
+                        unavailable(target, step)
                     } else {
-                        reachedScopes += scope
-                        val tree = trees.getValue(scope)
-                        projections.getValue(scope).paths.forEach { branch ->
-                            val folded = ConditionJson.andAll(listOf(condition, branch.condition).filter { it.isNotEmpty() })
-                            expand(
-                                branch.target, folded, nodeIds + branch.nodeIds, scopes + scope,
-                                protected || branch.protected, branch.redirect?.over(redirect) ?: redirect, target, channelPath, depth + 1
-                            )
-                        }
-                        expand(tree.defaultTarget, condition, nodeIds, scopes + scope, protected, redirect, target, channelPath, depth + 1)
+                        resolve(target, target.routeScope, step)
                     }
                 }
+                is PolicyTarget.Folder -> resolve(target, target.routeScope, step)
             }
         }
-        projections.getValue(PolicyScope.Device).paths.forEach { path ->
-            expand(
-                path.target, path.condition, path.nodeIds, listOf(PolicyScope.Device), path.protected, path.redirect, null, emptyList(), 0,
-            )
+
+        private fun resolve(target: PolicyTarget, scope: PolicyScope?, step: Step) {
+            if (scope == null) {
+                emit(step, step.physical(target))
+            } else {
+                visit(scope, step.copy(scopes = step.scopes + scope, exit = target))
+            }
         }
-        expand(
-            policy.device.defaultTarget, JsonObject(emptyMap()), emptyList(), listOf(PolicyScope.Device), false, null, null, emptyList(), 0,
-        )
-        val inactiveProtections = trees.values.filter { it.scope in reachedScopes }.flatMap { tree ->
-            tree.nodes.filter { it.protected && it.id in projections.getValue(tree.scope).foreignOwnerInactiveNodeIds }
-                .map { node ->
-                    val required = if (platform == RoutePlatform.WINDOWS) RoutePlatform.ANDROID else RoutePlatform.WINDOWS
-                    InactivePolicyProtection(node.id, tree.scope, required)
-                }
+
+        private fun unavailable(target: PolicyTarget.Profile, step: Step) {
+            inactive += step.nodeIds
+            unavailableProfiles += target.id
+            target.routeScope?.let { scope -> inactive += trees.getValue(scope).nodes.map { it.id } }
+            // Unsupported transports cannot fall through to the device's direct default.
+            emit(step.copy(redirect = null), PolicyExit(PolicyTarget.Block))
         }
-        val programErrors = if (limitExceeded) listOf(FieldError(null, "size", "Слишком много путей после раскрытия схем")) else emptyList()
-        return PolicyProgram(
-            policy.revision, if (programErrors.isEmpty()) output else emptyList(), programErrors, inactive, inactiveProtections,
-            unavailableProfiles
-        )
+
+        private fun emit(step: Step, exit: PolicyExit) {
+            if (output.size < MAX_RULES) {
+                output += ProgramRule(step.condition, exit, step.nodeIds, step.scopes, step.protected, step.redirect)
+            } else {
+                limitExceeded = true
+            }
+        }
+
+        private fun inactiveProtections(): List<InactivePolicyProtection> {
+            val required = if (platform == RoutePlatform.WINDOWS) RoutePlatform.ANDROID else RoutePlatform.WINDOWS
+            return trees.values.filter { it.scope in reachedScopes }.flatMap { tree ->
+                val foreign = projections.getValue(tree.scope).foreignOwnerInactiveNodeIds
+                tree.nodes.filter { it.protected && it.id in foreign }.map { InactivePolicyProtection(it.id, tree.scope, required) }
+            }
+        }
     }
 }

@@ -1,161 +1,139 @@
 package app.lernet.engine.net
 
 import com.google.common.truth.Truth.assertThat
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FilterInputStream
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
 
+/** Reads the actual directory packaged for Android. No DNS resolver or other external data source. */
 class AsnCacheTest {
-    @Test
-    fun originKeepsAsnAndIsoCountryOnly() {
-        val parsed = CymruAsn.parseOrigin("15169 | 8.8.8.0/24 | US | arin | 2011-01-01")
-        assertThat(parsed).isEqualTo(CymruAsn.Origin(15169, "US"))
-        assertThat(CymruAsn.parseOrigin("15169 | 8.8.8.0/24 | МГУ | arin | 2011-01-01")?.country).isNull()
-        assertThat(CymruAsn.parseOrigin("nope | 1.0.0.0/8 | US | arin | 2011-01-01")).isNull()
-    }
+    private val file = File("src/main/assets", LocalAsn.FILE_NAME)
 
-    @Test
-    fun orgIsTheFifthFieldOnly() {
-        val raw = "15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"
-        assertThat(CymruAsn.parseOrg(raw)).isEqualTo("GOOGLE - Google LLC, US")
-        assertThat(CymruAsn.parseOrg("15169 | US | arin | 2000-03-30")).isNull()
-        assertThat(CymruAsn.parseOrg(null)).isNull()
-        assertThat(CymruAsn.parseOrg("")).isNull()
-    }
-
-    @Test
-    fun lookupAsksOriginThenNameAndOmitsAMissingOrg() {
-        val seen = mutableListOf<String>()
-        val fact = CymruAsn.lookup("1.2.3.4") { name ->
-            seen += name
-            if (name == "4.3.2.1.origin.asn.cymru.com") {
-                "15169 | 1.2.3.0/24 | US | arin | 2011-01-01"
-            } else {
-                null
-            }
+    @Test fun anUnknownHolderLeavesOnlyTheNumberForTheEntireRange() {
+        val lookup = LocalAsn { file.inputStream() }
+        for (ip in listOf("138.59.68.0", "138.59.71.255")) {
+            val result = requireNotNull(lookup.find(ip))
+            assertThat(result.number).isEqualTo(11835)
+            assertThat(result.description).isNull()
+            assertThat(result.label).isEqualTo("AS11835")
         }
-        assertThat(seen).containsExactly(
-            "4.3.2.1.origin.asn.cymru.com",
-            "AS15169.asn.cymru.com",
-        ).inOrder()
-        assertThat(fact).isEqualTo(AsnFact(country = "US", asn = 15169, org = null))
     }
 
-    @Test
-    fun lookupKeepsTheOrgWhenTheNameQueryAnswers() {
-        val fact = CymruAsn.lookup("8.8.8.8") { name ->
-            if (name.endsWith(".origin.asn.cymru.com")) {
-                "15169 | 8.8.8.0/24 | US | arin | 2011-01-01"
-            } else {
-                "15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US"
-            }
+    @Test fun theOriginDoesNotReplaceTheCountryOrAnAbsentName() {
+        val geo = LocalGeoIp { File("src/main/assets/hop-geoip.idx").inputStream() }
+        val origin = requireNotNull(LocalAsn { file.inputStream() }.find("8.8.8.8"))
+        val fact = AsnFact(geo.country("8.8.8.8"), origin.number, origin.description)
+        assertThat(fact).isEqualTo(AsnFact("US", 15169, "GOOGLE - Google LLC"))
+        assertThat(HopPath.asnLabel(fact.asn, fact.org)).contains("Google LLC")
+        assertThat(HopPath.asnLabel(null, null)).isNull()
+    }
+
+    @Test fun aCacheHitOnAnotherAddressInTheSamePageDoesNotReadTheAssetAgain() {
+        var opens = 0
+        val lookup = LocalAsn {
+            opens++
+            file.inputStream()
         }
-        assertThat(fact).isEqualTo(AsnFact("US", 15169, "GOOGLE - Google LLC, US"))
+        assertThat(lookup.find("8.8.8.1")?.number).isEqualTo(15169)
+        assertThat(opens).isEqualTo(2)
+        assertThat(lookup.find("8.8.8.254")?.number).isEqualTo(15169)
+        assertThat(opens).isEqualTo(2)
     }
 
-    @Test
-    fun aMissedOriginDoesNotAskForAName() {
-        var calls = 0
-        val fact = CymruAsn.lookup("8.8.8.8") {
-            calls += 1
-            null
-        }
-        assertThat(fact).isNull()
-        assertThat(calls).isEqualTo(1)
-    }
-
-    @Test
-    fun privateAndReservedAddressesAreNotQueried() {
-        listOf(
-            "10.0.0.1",
-            "127.0.0.1",
-            "172.16.0.1",
-            "192.168.1.1",
-            "100.64.0.1",
-            "224.0.0.1",
-            "not-an-ip",
-        ).forEach { ip ->
-            var calls = 0
-            assertThat(
-                CymruAsn.lookup(ip) {
-                    calls += 1
-                    "x"
+    @Test fun aDualStackPathSkipsInterveningPagesEvenInReverseOrder() {
+        var reads = 0
+        var opened = 0
+        var closed = 0
+        var skipped = 0L
+        val lookup = LocalAsn {
+            opened++
+            object : FilterInputStream(file.inputStream()) {
+                override fun read(): Int = super.read().also { if (it >= 0) reads++ }
+                override fun read(bytes: ByteArray, off: Int, len: Int): Int =
+                    super.read(bytes, off, len).also { if (it > 0) reads += it }
+                override fun skip(count: Long): Long = super.skip(count).also { skipped += it }
+                override fun close() {
+                    closed++
+                    super.close()
                 }
-            ).isNull()
-            assertThat(calls).isEqualTo(0)
+            }
         }
+        val addresses = listOf("2606:4700:4700::1111", "2001:4860:4860::8888", "8.8.8.8", "1.1.1.1")
+        val results = lookup.lookup(addresses + addresses.reversed())
+        assertThat(addresses.map { results[it]?.number }).containsExactly(13335, 15169, 15169, 13335).inOrder()
+        assertThat(opened).isEqualTo(2)
+        assertThat(closed).isEqualTo(opened)
+        assertThat(reads).isLessThan(512 * 1024)
+        assertThat(skipped).isGreaterThan(file.length() / 2)
     }
 
-    @Test
-    fun aHitIsReusedForADayAndAMissIsNotStored() {
-        var now = 0L
-        var fetches = 0
-        val cache = DailyAsnCache(nowMs = { now }, fetch = { _ ->
-            fetches += 1
-            AsnFact("US", 15169, "GOOGLE")
-        })
-        assertThat(cache.lookup("8.8.8.8")?.asn).isEqualTo(15169)
-        assertThat(cache.lookup("8.8.8.8")?.org).isEqualTo("GOOGLE")
-        assertThat(fetches).isEqualTo(1)
-        now += 86_400_000L
-        assertThat(cache.lookup("8.8.8.8")?.country).isEqualTo("US")
-        assertThat(fetches).isEqualTo(2)
-
-        var misses = 0
-        val cold = DailyAsnCache(nowMs = { 0L }, fetch = { _ ->
-            misses += 1
-            null
-        })
-        assertThat(cold.lookup("1.1.1.1")).isNull()
-        assertThat(cold.lookup("1.1.1.1")).isNull()
-        assertThat(misses).isEqualTo(2)
-    }
-
-    @Test
-    fun theCacheSkipsPrivateAddressesWithoutAFetch() {
-        var fetches = 0
-        val cache = DailyAsnCache(nowMs = { 0L }, fetch = { _ ->
-            fetches += 1
-            AsnFact("US", 1, "X")
-        })
-        assertThat(cache.lookup("10.0.0.1")).isNull()
-        assertThat(fetches).isEqualTo(0)
-    }
-
-    @Test
-    fun txtAnswerDecodesTheCharacterString() {
-        val text = "15169 | 8.8.8.0/24 | US | arin | 2011-01-01"
-        val packet = txtResponse("example.com", text)
-        assertThat(DnsTxt.decode(packet, packet.size)).isEqualTo(text)
-    }
-
-    @Test
-    fun aShortPacketIsNotATxtAnswer() {
-        val packet = txtResponse("example.com", "hello")
-        assertThat(DnsTxt.decode(packet, packet.size - 1)).isNull()
-        assertThat(DnsTxt.decode(ByteArray(12), 12)).isNull()
-    }
-
-    private fun txtResponse(name: String, text: String): ByteArray {
-        val body = text.toByteArray(Charsets.UTF_8)
-        val rdata = byteArrayOf(body.size.toByte()) + body
-        val header = ByteArray(12)
-        header[5] = 1
-        header[7] = 1
-        val question = dnsName(name) + byteArrayOf(0, 16, 0, 1)
-        val answer = byteArrayOf(0xC0.toByte(), 0x0C) +
-            byteArrayOf(0, 16, 0, 1, 0, 0, 0, 0) +
-            byteArrayOf((rdata.size shr 8).toByte(), (rdata.size and 0xff).toByte()) +
-            rdata
-        return header + question + answer
-    }
-
-    private fun dnsName(name: String): ByteArray {
-        val out = ArrayList<Byte>()
-        name.split('.').forEach { label ->
-            val bytes = label.toByteArray(Charsets.US_ASCII)
-            out += bytes.size.toByte()
-            bytes.forEach { out += it }
+    @Test fun aLongPathEvictsOldPagesButKeepsTheLatestOneAvailable() {
+        var opens = 0
+        val index = LocalAsn {
+            opens++
+            file.inputStream()
         }
-        out += 0
-        return out.toByteArray()
+        val addresses = listOf(
+            "1.0.0.0", "37.221.0.0", "46.191.183.0", "66.198.240.0", "82.138.8.128",
+            "94.25.144.0", "103.209.91.0", "122.155.86.0", "148.74.208.0", "165.12.214.0",
+            "181.119.0.0", "187.189.143.0", "194.0.230.0", "200.46.25.0", "206.248.32.0"
+        )
+        val results = index.lookup(addresses)
+        assertThat(results.keys).containsExactlyElementsIn(addresses)
+        val reads = opens
+        assertThat(index.find(addresses.last())?.number).isEqualTo(results.getValue(addresses.last()).number)
+        assertThat(opens).isEqualTo(reads)
+        assertThat(index.find(addresses.first())?.number).isEqualTo(results.getValue(addresses.first()).number)
+        assertThat(opens).isEqualTo(reads + 1)
+    }
+
+    @Test fun unavailableDirectoryCanBeOpenedAgainAndNeverFallsBackToARequest() {
+        var attempts = 0
+        val lookup = LocalAsn {
+            if (++attempts == 1) throw IOException("offline snapshot unavailable")
+            file.inputStream()
+        }
+        assertThat(runCatching { lookup.find("8.8.8.8") }.exceptionOrNull()).isInstanceOf(IOException::class.java)
+        assertThat(lookup.find("8.8.8.8")?.number).isEqualTo(15169)
+        assertThat(attempts).isEqualTo(3)
+    }
+
+    @Test fun aTruncatedPageIsNotRetainedBetweenAttempts() {
+        var opens = 0
+        val lookup = LocalAsn {
+            if (++opens == 2) ByteArrayInputStream(ByteArray(20)) else file.inputStream()
+        }
+        assertThat(runCatching { lookup.find("1.1.1.1") }.exceptionOrNull()).isInstanceOf(IOException::class.java)
+        assertThat(lookup.find("1.1.1.1")?.number).isEqualTo(13335)
+        assertThat(opens).isEqualTo(3)
+    }
+
+    @Test fun parallelUsersShareOnlyTheDirectoryAndTheirLocalPages() {
+        val opens = AtomicInteger()
+        val lookup = LocalAsn {
+            opens.incrementAndGet()
+            file.inputStream()
+        }
+        val start = CountDownLatch(1)
+        val workers = Executors.newFixedThreadPool(4)
+        try {
+            val results = List(12) {
+                workers.submit<Int?> {
+                    check(start.await(2, TimeUnit.SECONDS))
+                    lookup.find("2001:4860:4860::8888")?.number
+                }
+            }
+            start.countDown()
+            results.forEach { assertThat(it.get(5, TimeUnit.SECONDS)).isEqualTo(15169) }
+            assertThat(opens.get()).isEqualTo(2)
+        } finally {
+            workers.shutdownNow()
+        }
     }
 }

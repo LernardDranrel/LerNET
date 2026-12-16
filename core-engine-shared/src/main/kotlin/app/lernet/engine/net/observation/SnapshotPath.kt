@@ -1,5 +1,7 @@
 package app.lernet.engine.net.observation
 
+import app.lernet.routing.IpLiteral
+
 /** Explain the snapshot only. Android's unicast records cannot establish a system route or rule priority. */
 data class PathEvidence(val route: ObservedRoute, val adapter: String, val reason: PathReason)
 enum class PathReason { PREFERRED, TIE, VISIBLE, UNKNOWN, BROADER, HIGHER_COST, DOWN, STORED, OTHER_CONTEXT }
@@ -8,10 +10,9 @@ data class SnapshotPath(val rows: List<PathEvidence>, val note: String, val reli
     companion object {
         fun inspect(snapshot: NetworkSnapshot, destination: String): SnapshotPath {
             val mobile = snapshot.platform.equals("Android", true)
-            val ip = NumericIpAddress.parse(destination)?.routingAddress()
+            val ip = IpLiteral.parse(destination)?.routingAddress()
                 ?: return SnapshotPath(emptyList(), "Введите IPv4 или IPv6 без схемы и порта.", false)
-            val source = snapshot.sources.firstOrNull { it.id == "routes" }
-            val partial = source != null && (!source.complete || source.state !in setOf(SourceState.AVAILABLE, SourceState.EMPTY))
+            val partial = snapshot.incompletePathSource() != null
             val interfaces = snapshot.adapters.associateBy { it.id }
             val selected = if (mobile || partial) null else NetworkRouteSelection.select(snapshot, destination)
             val winners = selected?.candidates.orEmpty()
@@ -32,15 +33,20 @@ data class SnapshotPath(val rows: List<PathEvidence>, val note: String, val reli
                     else -> PathReason.PREFERRED
                 }
                 PathEvidence(route, adapter?.name?.takeIf { it.isNotBlank() } ?: "Интерфейс №" + route.interfaceIndex, reason)
-            }.sortedWith(compareBy<PathEvidence> { it.reason.ordinal }
-                .thenByDescending { IpPrefix.parse(it.route.prefix)?.bits ?: 0 }.thenBy { it.adapter })
+            }.sortedWith(
+                compareBy<PathEvidence> { it.reason.ordinal }
+                    .thenByDescending { IpPrefix.parse(it.route.prefix)?.bits ?: 0 }.thenBy { it.adapter }
+            )
             val note = when {
                 partial -> "Снимок неполный. Определить приоритет путей по нему нельзя."
                 mobile && evidence.isEmpty() -> "В видимой части таблицы нет подходящих путей. Android может скрывать другие записи."
-                mobile -> "Показаны совпадения по адресу в доступных сетях. Android скрывает метрики и часть правил. Какой путь выберет приложение, неизвестно."
-                !selected?.error.isNullOrBlank() -> selected?.error.orEmpty()
+                mobile ->
+                    "Показаны совпадения по адресу в доступных сетях. Android скрывает метрики и часть правил. " +
+                        "Какой путь выберет приложение, неизвестно."
+                !selected?.error.isNullOrBlank() -> selected.error
                 winners.size > 1 -> "Несколько путей с равным приоритетом. Окончательный выбор Windows неизвестен."
-                else -> "Сначала выбирается самая узкая сеть, затем наименьшая сумма метрик. Расчёт для основного сетевого контекста Windows."
+                else ->
+                    "Сначала выбирается самая узкая сеть, затем наименьшая сумма метрик. Расчёт для основного сетевого контекста Windows."
             }
             return SnapshotPath(evidence, note, evidence.any { it.reason == PathReason.PREFERRED })
         }

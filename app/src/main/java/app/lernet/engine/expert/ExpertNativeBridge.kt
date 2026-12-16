@@ -1,6 +1,7 @@
 package app.lernet.engine.expert
 
 import app.lernet.engine.policy.ExitPhase
+import app.lernet.engine.policy.ExpertNativeStatusEvidence as SharedNativeStatusEvidence
 import app.lernet.engine.policy.PolicyControlCapabilities
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.PlatformInterface
@@ -39,12 +40,18 @@ object ExpertNativeCapabilityProbe {
 /** Native protocol readiness and HTTPS health are separate evidence. */
 internal object ExpertNativeStatusEvidence {
     fun exitPhase(phase: String?, health: String?): ExitPhase =
-        app.lernet.engine.policy.ExpertNativeStatusEvidence.exitPhase(phase, health)
+        SharedNativeStatusEvidence.exitPhase(phase, health)
+}
+
+/** The service owns the platform while the bridge opens one native session for that lease. */
+interface ExpertSessionProvider {
+    val capabilities: PolicyControlCapabilities
+    fun create(ingressJson: String, platform: PlatformInterface): ExpertNativeSession
 }
 
 /** Optional API is probed on the actual packaged AAR; an old AAR never claims hot-policy support. */
-class ExpertNativeBridge {
-    val capabilities: PolicyControlCapabilities
+class ExpertNativeBridge : ExpertSessionProvider {
+    override val capabilities: PolicyControlCapabilities
         get() = try {
             val method = Libbox::class.java.getMethod("expertCapabilities")
             ExpertNativeCapabilityProbe.decode(invoke(method, null) as String)
@@ -60,14 +67,14 @@ class ExpertNativeBridge {
             PolicyControlCapabilities.RESTART_ONLY
         }
 
-    fun create(ingressJson: String, platform: PlatformInterface): ExpertNativeSession {
+    override fun create(ingressJson: String, platform: PlatformInterface): ExpertNativeSession {
         val factory = Libbox::class.java.getMethod("newExpertSession", String::class.java, PlatformInterface::class.java)
-        val session = invoke(factory, null, ingressJson, platform) ?: error("Native Expert factory returned no session")
+        val session = invoke(factory, null, arrayOf(ingressJson, platform)) ?: error("Native Expert factory returned no session")
         return ExpertNativeSession(session)
     }
 
     companion object {
-        internal fun invoke(method: Method, owner: Any?, vararg arguments: Any?): Any? = try {
+        internal fun invoke(method: Method, owner: Any?, arguments: Array<out Any?> = emptyArray()): Any? = try {
             method.invoke(owner, *arguments)
         } catch (error: InvocationTargetException) {
             throw error.targetException
@@ -121,6 +128,11 @@ class ExpertNativeSession(private val native: Any) {
         call("networkChanged")
     }
 
+    fun clearHistory(previous: ExpertNativeAck, ids: List<Long>) {
+        require(ids.size in 1..500 && ids.all { it > 0 } && ids.toSet().size == ids.size)
+        call("clearHistoryAt", previous.instanceId, previous.interfaceId, previous.revision, ids.joinToString(",", "[", "]"))
+    }
+
     fun wakeExit(previous: ExpertNativeAck, tag: String) {
         call("wakeExitAt", previous.instanceId, previous.interfaceId, previous.revision, tag)
     }
@@ -144,6 +156,6 @@ class ExpertNativeSession(private val native: Any) {
                 else -> error("Unsupported native Expert argument type")
             }
         }.toTypedArray()
-        return ExpertNativeBridge.invoke(type.getMethod(name, *parameters), native, *arguments)
+        return ExpertNativeBridge.invoke(type.getMethod(name, *parameters), native, arguments)
     }
 }

@@ -18,6 +18,7 @@ import app.lernet.config.model.DnsPolicy
 import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.compile.RealityKeyShare
 import app.lernet.engine.compile.XhttpMode
+import app.lernet.review.recordFrame
 import app.lernet.settings.AppSettings
 import app.lernet.settings.SettingsStore
 import app.lernet.ui.theme.LerNetTheme
@@ -46,19 +47,29 @@ class TransportDefaultsTest {
         val dnsPolicy = mutableStateOf(DnsPolicy.DEFAULT)
         rule.setContent {
             LerNetTheme {
-                SettingsScreen(SettingsUiState(settings = AppSettings(engineDefaults = defaults.value, defaultDnsPolicy = dnsPolicy.value)), { intent ->
-                    val d = defaults.value
-                    defaults.value = when (intent) {
-                        is SettingsIntent.SetXmuxSingleChannel -> d.copy(xmuxChannels =
-                            if (intent.enabled) XhttpMode.SINGLE_CHANNEL else XhttpMode.DEFAULT_CHANNELS)
-                        is SettingsIntent.SetTlsRecordFragment -> d.copy(tlsRecordFragment = intent.enabled)
-                        is SettingsIntent.SetRealityKeyShare -> d.copy(realityKeyShare = intent.value.storage)
-                        is SettingsIntent.SetDefaultDnsPolicy -> { dnsPolicy.value = intent.value; d }
-                        is SettingsIntent.SetTunMtu -> d.copy(tunMtu = intent.value)
-                        is SettingsIntent.SetDirectDnsServer -> d.copy(directDnsServer = intent.value)
-                        else -> error("Unexpected settings command")
-                    }
-                }, onBack = {}, onShareLogs = {})
+                SettingsScreen(
+                    SettingsUiState(
+                        settings = AppSettings(engineDefaults = defaults.value, defaultDnsPolicy = dnsPolicy.value)
+                    ),
+                    { intent ->
+                        val d = defaults.value
+                        defaults.value = when (intent) {
+                            is SettingsIntent.SetXmuxSingleChannel -> d.copy(
+                                xmuxChannels =
+                                if (intent.enabled) XhttpMode.SINGLE_CHANNEL else XhttpMode.DEFAULT_CHANNELS
+                            )
+                            is SettingsIntent.SetTlsRecordFragment -> d.copy(tlsRecordFragment = intent.enabled)
+                            is SettingsIntent.SetRealityKeyShare -> d.copy(realityKeyShare = intent.value.storage)
+                            is SettingsIntent.SetDefaultDnsPolicy -> {
+                                dnsPolicy.value = intent.value
+                                d
+                            }
+                            is SettingsIntent.SetTunMtu -> d.copy(tunMtu = intent.value)
+                            is SettingsIntent.SetDirectDnsServer -> d.copy(directDnsServer = intent.value)
+                            else -> error("Unexpected settings command")
+                        }
+                    }, onBack = {}, onShareLogs = {}
+                )
             }
         }
         rule.onNodeWithTag("settings_open_defaults").performScrollTo().performClick()
@@ -76,8 +87,11 @@ class TransportDefaultsTest {
                 val view = rule.activity.window.decorView
                 val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                 view.draw(Canvas(image))
-                val rows = Bitmap.createBitmap(image, top.left.roundToInt(), top.top.roundToInt(),
-                    top.width.roundToInt(), (bottom.bottom - top.top).roundToInt())
+                recordFrame("android-transport-$state.png", view)
+                val rows = Bitmap.createBitmap(
+                    image, top.left.roundToInt(), top.top.roundToInt(),
+                    top.width.roundToInt(), (bottom.bottom - top.top).roundToInt()
+                )
                 for ((name, bitmap) in listOf("transport" to image, "switch" to rows)) {
                     val target = File("build/reports/ui/android-$name-$state.png")
                     target.parentFile?.mkdirs()
@@ -120,6 +134,26 @@ class TransportDefaultsTest {
         assertEquals(EngineDefaults().tunMtu + 1, defaults.value.tunMtu)
     }
 
+    @Test fun quickSuccessiveChangesKeepTheOtherDelaysAndRejectUntrustedControlUrls() = runBlocking {
+        val store = SettingsStore(rule.activity.applicationContext)
+        coroutineScope {
+            launch { store.updateReconnect { it.copy(maxAttempts = 11) } }
+            launch { store.updateReconnect { it.copy(watchdogTimeoutMs = 57_000) } }
+            launch { store.updateReconnect { it.copy(backoffCapMs = 19_000) } }
+            launch { assertEquals(true, store.setHealthUrl("https://check.test/path")) }
+        }
+        val again = SettingsStore(rule.activity.applicationContext)
+        assertEquals(false, again.setHealthUrl("https://name:password@other.example/"))
+        assertEquals(false, again.setHealthUrl("http://insecure.example/"))
+        val prefs = again.settings.first()
+        assertEquals(11, prefs.reconnect.maxAttempts)
+        assertEquals(57_000L, prefs.reconnect.watchdogTimeoutMs)
+        assertEquals(19_000L, prefs.reconnect.backoffCapMs)
+        assertEquals("https://check.test/path", prefs.healthUrl)
+        store.updateReconnect { it.copy(backoffCapMs = 1_000L) }
+        assertEquals(5_000L, again.settings.first().reconnect.backoffCapMs)
+    }
+
     @Test fun concurrentPartialWritesPreserveOtherEngineDefaults() = runBlocking {
         val store = SettingsStore(rule.activity.applicationContext)
         val saved = EngineDefaults(directDnsServer = "192.0.2.53")
@@ -129,7 +163,12 @@ class TransportDefaultsTest {
             launch { store.updateEngineDefaults { it.copy(tlsRecordFragment = true) } }
             launch { store.updateEngineDefaults { it.copy(realityKeyShare = RealityKeyShare.HYBRID.storage) } }
         }
-        assertEquals(saved.copy(xmuxChannels = XhttpMode.SINGLE_CHANNEL, tlsRecordFragment = true,
-            realityKeyShare = RealityKeyShare.HYBRID.storage), store.settings.first().engineDefaults)
+        assertEquals(
+            saved.copy(
+                xmuxChannels = XhttpMode.SINGLE_CHANNEL, tlsRecordFragment = true,
+                realityKeyShare = RealityKeyShare.HYBRID.storage
+            ),
+            store.settings.first().engineDefaults
+        )
     }
 }

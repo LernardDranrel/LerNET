@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 enum class ExpertFrameStyle {
     /** Phone, variant A: thin line + round lamp. */
     LINE_ROUND,
+
     /** Windows, variant B: double line + slot lamp. */
     DOUBLE_SLOT,
 }
@@ -156,7 +158,7 @@ fun ExpertFramedBox(
 fun DrawScope.drawExpertFrame(spec: ExpertFrameSpec, lit: Float) {
     val i = spec.inset.toPx()
     val wide = spec.wideChamfer != null && size.width >= spec.wideFrom.toPx()
-    val c = (if (wide) spec.wideChamfer!! else spec.chamfer).toPx()
+    val c = (if (wide) spec.wideChamfer else spec.chamfer).toPx()
     val path = chamferPath(size, i, c)
     val corners = listOf(Offset(i, i), Offset(size.width - i, i), Offset(size.width - i, size.height - i), Offset(i, size.height - i))
     val reach = c + spec.glowLength.toPx() * lit.coerceAtLeast(0.05f)
@@ -170,7 +172,12 @@ fun DrawScope.drawExpertFrame(spec: ExpertFrameSpec, lit: Float) {
         listOf(Offset(w - i, h - i), Offset(w - i - c, h - i), Offset(w - i, h - i - c)),
         listOf(Offset(i, h - i), Offset(i, h - i - c), Offset(i + c, h - i)),
     ).forEach { pts ->
-        val plate = Path().apply { moveTo(pts[0].x, pts[0].y); lineTo(pts[1].x, pts[1].y); lineTo(pts[2].x, pts[2].y); close() }
+        val plate = Path().apply {
+            moveTo(pts[0].x, pts[0].y)
+            lineTo(pts[1].x, pts[1].y)
+            lineTo(pts[2].x, pts[2].y)
+            close()
+        }
         drawPath(plate, BevelPlate)
     }
     // Phone (LINE_ROUND): corner warning triangles + lamps only — no continuous side rails.
@@ -227,20 +234,50 @@ fun DrawScope.drawExpertFrame(spec: ExpertFrameSpec, lit: Float) {
         val angle = if (index % 2 == 0) -45f else 45f
         translate(centre.x, centre.y) {
             rotate(angle, pivot = Offset.Zero) {
-                drawCircle(Brush.radialGradient(listOf(Amber.copy(alpha = 0.55f * lit), Amber.copy(alpha = 0f)), center = Offset.Zero, radius = r * 3.4f), radius = r * 3.4f, center = Offset.Zero)
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(Amber.copy(alpha = 0.55f * lit), Amber.copy(alpha = 0f)),
+                        center = Offset.Zero,
+                        radius = r * 3.4f
+                    ),
+                    radius = r * 3.4f, center = Offset.Zero
+                )
                 when (spec.style) {
                     ExpertFrameStyle.LINE_ROUND -> {
                         drawCircle(Recess, radius = r + 1.8.dp.toPx(), center = Offset.Zero)
                         drawCircle(LampOff, radius = r, center = Offset.Zero)
-                        drawCircle(Brush.radialGradient(listOf(LampCore, Amber, LampDark), center = Offset(-r * 0.2f, -r * 0.25f), radius = r * 1.4f), radius = r, center = Offset.Zero, alpha = lit)
+                        drawCircle(
+                            Brush.radialGradient(
+                                listOf(LampCore, Amber, LampDark),
+                                center = Offset(-r * 0.2f, -r * 0.25f),
+                                radius = r * 1.4f
+                            ),
+                            radius = r, center = Offset.Zero, alpha = lit
+                        )
                     }
                     ExpertFrameStyle.DOUBLE_SLOT -> {
                         val a = r * 2.6f
                         val b = r * 0.95f
                         val pad = 1.8.dp.toPx()
-                        drawRoundRect(Recess, topLeft = Offset(-a - pad, -b - pad), size = Size(2 * (a + pad), 2 * (b + pad)), cornerRadius = androidx.compose.ui.geometry.CornerRadius(b + pad))
-                        drawRoundRect(LampOff, topLeft = Offset(-a, -b), size = Size(2 * a, 2 * b), cornerRadius = androidx.compose.ui.geometry.CornerRadius(b))
-                        drawRoundRect(Brush.radialGradient(listOf(LampCore, Amber, LampDark), center = Offset.Zero, radius = a), topLeft = Offset(-a, -b), size = Size(2 * a, 2 * b), cornerRadius = androidx.compose.ui.geometry.CornerRadius(b), alpha = lit)
+                        drawRoundRect(
+                            Recess,
+                            topLeft = Offset(-a - pad, -b - pad),
+                            size = Size(2 * (a + pad), 2 * (b + pad)),
+                            cornerRadius = CornerRadius(b + pad)
+                        )
+                        drawRoundRect(
+                            LampOff,
+                            topLeft = Offset(-a, -b),
+                            size = Size(2 * a, 2 * b),
+                            cornerRadius = CornerRadius(b)
+                        )
+                        drawRoundRect(
+                            Brush.radialGradient(listOf(LampCore, Amber, LampDark), center = Offset.Zero, radius = a),
+                            topLeft = Offset(-a, -b),
+                            size = Size(2 * a, 2 * b),
+                            cornerRadius = CornerRadius(b),
+                            alpha = lit
+                        )
                     }
                 }
             }

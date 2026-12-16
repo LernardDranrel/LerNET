@@ -34,6 +34,16 @@ class RateSamplerTest {
     }
 
     @Test
+    fun silenceAndInvalidCountersDoNotProduceAMisleadingRate() {
+        val sampler = RateSampler()
+        sampler.sample(0, 0, 1_000, 1_000, 1_000)
+        assertThat(sampler.sample(0, 0, 891_000, 7_000, 11_000)).isEqualTo(SampledRate(0, 0))
+        sampler.sample(0, 0, -1, 8_000, 12_000)
+        assertThat(sampler.sample(0, 0, 1_000_000, 9_000, 13_000)).isEqualTo(SampledRate(0, 0))
+        assertThat(sampler.sample(0, 0, 1_000_001, 9_100, 14_000)).isEqualTo(SampledRate(1, 100))
+    }
+
+    @Test
     fun resetDropsThePreviousSample() {
         val sampler = RateSampler()
         sampler.sample(0, 0, uplinkTotal = 1_000, downlinkTotal = 1_000, nowMs = 0)

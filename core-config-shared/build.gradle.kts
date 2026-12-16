@@ -9,6 +9,7 @@ java {
 }
 
 kotlin {
+    sourceSets.test { kotlin.srcDir("../test-support/src/main/kotlin") }
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
@@ -20,6 +21,7 @@ dependencies {
     api(libs.okhttp)
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)
+    testImplementation(libs.bouncycastle.pkix)
     testImplementation(libs.truth)
     testImplementation(libs.okhttp.mockwebserver)
 }

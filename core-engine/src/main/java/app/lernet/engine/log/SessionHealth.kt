@@ -1,6 +1,10 @@
 package app.lernet.engine.log
 
+/** Only a genuine failure or an interrupted active connection justifies a notice. */
+enum class PreviousExit { UNKNOWN, ROUTINE, FAILURE }
+
 object SessionHealth {
+    const val MARKER_IDLE = "idle"
     const val MARKER_RUNNING = "running"
     const val MARKER_CLEAN = "clean"
 
@@ -8,13 +12,8 @@ object SessionHealth {
         previousMarker?.trim() == MARKER_RUNNING
 
     /**
-     * Native SIGSEGV never writes crash-last. Offer when the previous process
-     * did not mark clean, a pending flag remains, a leftover ring exists
-     * without a clean stop, or crash-last is unseen.
-     *
-     * [acknowledged] is the persisted Close/Share of that unclean episode.
-     * A newer crash-last still offers. A later connect clears the ack so the
-     * next death is a new episode.
+     * A native crash may not write crash-last. An idle process can be reclaimed normally by Android.
+     * A pending notice survives a later force stop, and an unseen report always takes precedence.
      */
     fun shouldOffer(
         previousMarker: String?,
@@ -23,12 +22,15 @@ object SessionHealth {
         crashLastModifiedMs: Long? = null,
         seenCrashModifiedMs: Long? = null,
         acknowledged: Boolean = false,
+        exit: PreviousExit = PreviousExit.UNKNOWN,
     ): Boolean {
         val crashUnseen = crashLastModifiedMs != null && crashLastModifiedMs != seenCrashModifiedMs
-        if (crashUnseen) return true
-        val staleUnclean = previousUnclean(previousMarker) || pendingExists
-        if (acknowledged && staleUnclean) return false
-        if (staleUnclean) return true
-        return ringBytes > 0L && previousMarker.isNullOrBlank()
+        val interrupted = previousUnclean(previousMarker) || pendingExists
+        return when {
+            crashUnseen || exit == PreviousExit.FAILURE -> true
+            exit == PreviousExit.ROUTINE && !pendingExists -> false
+            interrupted -> !acknowledged
+            else -> ringBytes > 0L && previousMarker.isNullOrBlank()
+        }
     }
 }

@@ -23,7 +23,7 @@ interface EngineProcessHost {
 
 @Singleton
 class AndroidEngineProcessHost @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : EngineProcessHost {
     private val vpnRunning = AtomicBoolean(false)
     private val proxyRunning = AtomicBoolean(false)

@@ -4,7 +4,11 @@ import app.lernet.config.model.DnsPolicy
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.engine.RunMode
 import app.lernet.routing.CompiledRoute
+import app.lernet.routing.CompiledRule
+import app.lernet.routing.MatchKind
 import app.lernet.routing.RouteAction
+import app.lernet.routing.RuleMatch
+import app.lernet.routing.Specificity
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -15,16 +19,115 @@ import org.junit.Test
 class ConfigTruthTest {
     private val json = Json { ignoreUnknownKeys = true }
 
+    @Test fun ordinaryDnsSummaryDoesNotExposeTheOutboundLabelOrTransportHeaders() {
+        val raw = """{"servers":[{"type":"https","tag":"remote","server":"192.0.2.1",
+            "detour":"PRIVATE-1","headers":{"fixture":"PRIVATE"}}],"final":"remote"}"""
+        for (policy in DnsPolicy.entries) {
+            val dns = DnsBlock.prepare(raw, "PRIVATE-1", policy)
+            val row = ConfigTruth.fields(
+                TruthInput(
+                    xhttpOutbound(false).singBoxJson, raw, policy, "warn",
+                    """{"dns":${dns.dns}}""", dns.notes
+                )
+            ).single { it.id == TruthFieldId.DNS }
+            assertThat(row.toString()).doesNotContain("PRIVATE")
+            if (policy == DnsPolicy.TUNNEL) assertThat(row.effectiveValue).contains("через выход")
+        }
+    }
+
     @Test
     fun propertiesUseThePlatformSnapshotForProxyModeLogAndDnsPort() {
         val dns = """{"servers":[{"type":"tls","tag":"office","server":"192.0.2.53","server_port":8853}]}"""
-        val fields = ConfigTruth.fields(TruthInput(xhttpOutbound(false).singBoxJson, dns, DnsPolicy.PROFILE,
-            "warn", """{"dns":$dns,"inbounds":[{"type":"mixed"}],"log":{"level":"warn"}}""", emptyList()))
+        val fields = ConfigTruth.fields(
+            TruthInput(
+                xhttpOutbound(false).singBoxJson, dns, DnsPolicy.PROFILE,
+                "warn", """{"dns":$dns,"inbounds":[{"type":"mixed"}],"log":{"level":"warn"}}""", emptyList()
+            )
+        )
             .associateBy { it.id }
         assertThat(fields.getValue(TruthFieldId.LOG_LEVEL).effectiveValue).isEqualTo("warn")
         assertThat(fields.getValue(TruthFieldId.TUN_MTU).effectiveValue).isEmpty()
         assertThat(fields.getValue(TruthFieldId.TUN_STACK).effectiveValue).isEmpty()
         assertThat(fields.getValue(TruthFieldId.DNS).effectiveValue).contains("8853")
+    }
+
+    @Test fun onlyPublicPathValuesCanAppearInARevision() {
+        fun field(id: TruthFieldId, value: String) = FieldView(
+            id, "PRIVATE", "PRIVATE", value, FieldSource.SYSTEM, false, null, null
+        )
+        fun rows(level: String, other: String, mtu: String) = listOf(
+            field(TruthFieldId.LOG_LEVEL, level),
+            field(TruthFieldId.OTHERWISE, other),
+            field(TruthFieldId.TUN_MTU, mtu),
+            field(TruthFieldId.SERVER, "PRIVATE-" + level),
+            field(TruthFieldId.DNS, "PRIVATE-" + other),
+            field(TruthFieldId.ROUTE_PREFIX, "PRIVATE-" + mtu),
+        )
+        val review = EditorPathReview(listOf("Путь"), rows("info", "Через выход", "1450"))
+        val changed = review.changes(rows("debug", "Напрямую", "1500"))
+        assertThat(changed.map { it.before to it.after }).containsExactly(
+            "info" to "debug", "Через выход" to "Напрямую", "1450" to "1500"
+        )
+        assertThat(changed.toString()).doesNotContain("PRIVATE")
+        assertThat(review.changes(rows("PRIVATE", "PRIVATE", "1450PRIVATE"))).isEmpty()
+        assertThat(review.changes(rows("info", "Через выход", "1450"))).isEmpty()
+        assertThat(review.changes(emptyList())).isEmpty()
+    }
+
+    @Test fun ordinaryPreviewCountsOnlyActiveUserRulesAndShowsTheActualFallback() {
+        val foreign = CompiledRule(
+            "foreign", Specificity(MatchKind.APP, 0, 0),
+            RuleMatch(processes = listOf("private.exe")), RouteAction.DIRECT
+        )
+        val target = CompiledRule(
+            "local", Specificity(MatchKind.EXACT_DOMAIN, 0, 1),
+            RuleMatch(domains = listOf("local.example")), RouteAction.DIRECT
+        )
+        val names = mapOf(RouteAction.BLOCK to "Блокировка", RouteAction.DIRECT to "Напрямую", RouteAction.PROXY to "Через выход")
+        for (mode in RunMode.entries) {
+            for ((action, word) in names) {
+                val route = catchAll().copy(finalAction = action, rules = listOf(foreign, target))
+                val output = ConfigTruth.preview(xhttpOutbound(false), route, mode, "info", null, DnsPolicy.TUNNEL)
+                assertThat(output.errors).isEmpty()
+                val native = json.parseToJsonElement(output.fullEngineJson).jsonObject
+                val routeJson = requireNotNull(native["route"]).jsonObject
+                val rules = requireNotNull(routeJson["rules"]).jsonArray
+                assertThat(rules.toString()).contains("local.example")
+                assertThat(rules.toString()).doesNotContain("private.exe")
+                if (action == RouteAction.BLOCK) {
+                    // The generated JSON also contains a direct final tag, shadowed by this last rejection.
+                    assertThat(rules.last().jsonObject["action"]?.jsonPrimitive?.content).isEqualTo("reject")
+                } else {
+                    val destination = if (action == RouteAction.DIRECT) "direct" else "proxy"
+                    assertThat(routeJson["final"]?.jsonPrimitive?.content).isEqualTo(destination)
+                }
+                val rows = output.fields.associate { it.id.name to it.effectiveValue }
+                assertThat(rows["USER_RULES"]).isEqualTo("1")
+                assertThat(rows["OTHERWISE"]).isEqualTo(word)
+                assertThat(rows["RUN_MODE"]).isEqualTo(if (mode == RunMode.FULL_VPN) "VPN" else "Прокси")
+            }
+        }
+    }
+
+    @Test
+    fun comparingProxyPreviewsSharesOnlyTheTemporaryPairForThatComparison() {
+        val outbound = xhttpOutbound(withMux = false)
+        val pair = ConfigPreviewContext()
+        fun inspect(context: ConfigPreviewContext, log: String = "warn") = ConfigTruth.preview(
+            outbound, catchAll(), RunMode.PROXY, log, null, DnsPolicy.TUNNEL, context = context
+        )
+        val first = inspect(pair)
+        val repeated = inspect(pair)
+        val separate = inspect(ConfigPreviewContext())
+        assertThat(first.fullEngineJson).isNotEmpty()
+        assertThat(repeated.fullEngineJson).isEqualTo(first.fullEngineJson)
+        assertThat(inspect(pair, "debug").fullEngineJson).isNotEqualTo(first.fullEngineJson)
+        assertThat(separate.fullEngineJson).isNotEqualTo(first.fullEngineJson)
+        val local = json.parseToJsonElement(first.fullEngineJson).jsonObject["inbounds"]!!.jsonArray.first().jsonObject
+        val password = local["users"]!!.jsonArray.first().jsonObject["password"]!!.jsonPrimitive.content
+        assertThat(password).isNotEmpty()
+        assertThat(first.engineJson).doesNotContain(password)
+        assertThat(pair.toString()).doesNotContain(password)
     }
 
     @Test
@@ -186,7 +289,8 @@ class ConfigTruthTest {
 
     @Test
     fun editorAddsRemovesAndKeepsCustomDnsPortsAndUntouchedOptions() {
-        val original = """{"final":"a","servers":[{"type":"tls","tag":"a","server":"192.0.2.1","server_port":8853},{"type":"https","tag":"b","server":"192.0.2.2","tls":{"server_name":"resolver.example"}}]}"""
+        val original = """{"final":"a","servers":[{"type":"tls","tag":"a","server":"192.0.2.1","server_port":8853},""" +
+            """{"type":"https","tag":"b","server":"192.0.2.2","tls":{"server_name":"resolver.example"}}]}"""
         val rows = DnsDraft.read(original)
         assertThat(rows.first().port).isEqualTo("8853")
         val edited = DnsDraft.add(rows.drop(1)).toMutableList().apply {

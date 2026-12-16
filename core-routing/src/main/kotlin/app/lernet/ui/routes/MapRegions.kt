@@ -36,7 +36,9 @@ object MapRegions {
             for (i in tokens.indices) {
                 val token = tokens[i]
                 if (token.length == 2 && token == token.uppercase(Locale.ROOT) && token in all) add(token)
-                for (end in i+1..minOf(i+6,tokens.size)) names[tokens.subList(i,end).joinToString(" ").lowercase(Locale.ROOT)]?.let(::add)
+                for (end in i + 1..minOf(i + 6, tokens.size)) {
+                    names[tokens.subList(i, end).joinToString(" ").lowercase(Locale.ROOT)]?.let(::add)
+                }
             }
         }
         return candidates.singleOrNull()

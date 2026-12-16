@@ -2,10 +2,10 @@ package app.lernet.engine.policy
 
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.policy.NetworkPolicy
-import app.lernet.routing.policy.normalizedFolderSelections
 import app.lernet.routing.policy.PolicyInventory
 import app.lernet.routing.policy.PolicyProgram
 import app.lernet.routing.policy.PolicyProgramCompiler
+import app.lernet.routing.policy.normalizedFolderSelections
 
 data class PolicyControlCapabilities(
     val preservesTun: Boolean,

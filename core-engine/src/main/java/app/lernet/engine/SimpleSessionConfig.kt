@@ -1,9 +1,10 @@
 package app.lernet.engine
 
 import app.lernet.config.model.DnsPolicy
-import app.lernet.engine.boost.BoostPlan
 import app.lernet.engine.boost.BoostPause
+import app.lernet.engine.boost.BoostPlan
 import app.lernet.engine.compile.EngineDefaults
+import app.lernet.engine.policy.HealthEndpoint
 
 /** Effective session for Android's system restart. Private storage only; JSON contains credentials. */
 data class SimpleSessionConfig(
@@ -17,4 +18,9 @@ data class SimpleSessionConfig(
     val dnsPolicy: DnsPolicy,
     val boost: BoostPlan? = null,
     val boostPause: BoostPause? = null,
-)
+    val healthUrl: String = HealthEndpoint.DEFAULT,
+    val sourceDigest: String? = null,
+    val routingDigest: String? = null,
+) {
+    override fun toString() = "SimpleSessionConfig(…)"
+}

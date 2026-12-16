@@ -1,55 +1,35 @@
 package app.lernet.desktop
 
-import app.lernet.ui.controls.PcbCamera
-import app.lernet.ui.controls.RoutePcbBranchHeader
-import app.lernet.ui.controls.branchFrame
-import app.lernet.ui.controls.constrainPcbCamera
-import app.lernet.ui.controls.drawPcbLanes
-import app.lernet.ui.controls.fitPcbCamera
-
-import app.lernet.ui.controls.KeyGlyph
-import app.lernet.ui.controls.KeyIcon
-
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentIconKey
-
-import app.lernet.ui.controls.LightGuide
-import app.lernet.ui.controls.drawRoutePcb
-
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -64,7 +44,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,26 +53,40 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
+import app.lernet.routing.policy.PolicyCanvasKeys
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.PcbCamera
+import app.lernet.ui.controls.PcbLocatorDialog
+import app.lernet.ui.controls.RoutePcbBranchHeader
+import app.lernet.ui.controls.SelectedWireBar
+import app.lernet.ui.controls.branchFrame
+import app.lernet.ui.controls.constrainPcbCamera
+import app.lernet.ui.controls.drawPcbLanes
+import app.lernet.ui.controls.drawRoutePcb
+import app.lernet.ui.controls.fitPcbCamera
+import app.lernet.ui.controls.openingPcbCamera
+import app.lernet.ui.controls.pcbOverviewScale
+import app.lernet.ui.controls.pcbRect
+import app.lernet.ui.controls.readablePcbCamera
+import app.lernet.ui.controls.rememberDialogDecision
+import kotlin.math.abs
 import kotlin.math.roundToInt
-
-
 
 /** A viewport transform only: it never changes rules, targets or saved node positions. */
 internal data class RouteCanvasTransform(val zoom: Float = 1f, val pan: Offset = Offset.Zero) {
@@ -123,21 +116,10 @@ internal data class RouteCanvasTransform(val zoom: Float = 1f, val pan: Offset =
     }
 
     companion object {
-        fun fit(bounds: Rect, viewport: IntSize, density: Float, minimum: Float = .35f): RouteCanvasTransform {
-            if (viewport.width <= 0 || viewport.height <= 0) return RouteCanvasTransform()
-            val padding = 24f * density
-            val toolbarSpace = 64f * density
-            val width = (viewport.width - padding * 2).coerceAtLeast(1f)
-            val height = (viewport.height - toolbarSpace - padding).coerceAtLeast(1f)
-            val zoom = minOf(
-                1f, width / (bounds.width.coerceAtLeast(1f) * density),
-                height / (bounds.height.coerceAtLeast(1f) * density)
-            ).coerceIn(minimum, 1.5f)
-            return RouteCanvasTransform(
-                zoom,
-                Offset(viewport.width / 2f, toolbarSpace) -
-                    Offset(bounds.center.x, bounds.top) * (density * zoom)
-            )
+        fun fit(bounds: Rect, viewport: IntSize, density: Float, lane: Rect? = null, whole: Boolean = true): RouteCanvasTransform {
+            val size = Size(viewport.width.toFloat(), viewport.height.toFloat())
+            val camera = fitPcbCamera(bounds, lane, size, density, fitHeight = whole)
+            return RouteCanvasTransform(camera.scale, camera.offset)
         }
     }
 }
@@ -148,7 +130,7 @@ internal fun RouteEditorCanvas(
     bounds: Rect,
     modifier: Modifier = Modifier,
     onArrange: (() -> Unit)? = null,
-    overview: RouteMapOverview? = null,
+    overview: RouteMapOverview,
     reveal: Rect? = null,
     onRevealed: () -> Unit = {},
     toolsOpen: Boolean? = null,
@@ -160,19 +142,15 @@ internal fun RouteEditorCanvas(
     val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
     val viewportSize = Size(viewport.width.toFloat(), viewport.height.toFloat())
     var activeBranch by rememberSaveable(owner) {
-        mutableStateOf(overview?.initialBranch ?: overview?.branches?.firstOrNull()?.id?.takeIf { maxWidth < 580.dp })
+        mutableStateOf(overview.initialBranch ?: overview.branches.firstOrNull()?.id?.takeIf { maxWidth < 580.dp })
     }
     fun branchFrame(id: String?): Rect? {
-        val layout = overview?.layout ?: return null
+        val layout = overview.layout
         val lane = layout.lanes.firstOrNull { it.rootId == id } ?: return null
         return layout.branchFrame(lane)
     }
-    fun fit(id: String?, whole: Boolean = false): RouteCanvasTransform {
-        if (viewport.width <= 0 || viewport.height <= 0) return RouteCanvasTransform()
-        if (overview == null) return RouteCanvasTransform.fit(bounds, viewport, density)
-        val frame = fitPcbCamera(bounds, branchFrame(id), viewportSize, density, whole)
-        return RouteCanvasTransform(frame.scale, frame.offset)
-    }
+    fun fit(id: String?, whole: Boolean = false) =
+        RouteCanvasTransform.fit(bounds, viewport, density, branchFrame(id), whole)
     val transformSaver = remember {
         listSaver<RouteCanvasTransform, Float>(
             save = { listOf(it.zoom, it.pan.x, it.pan.y) },
@@ -182,11 +160,11 @@ internal fun RouteEditorCanvas(
     var transform by rememberSaveable(owner, stateSaver = transformSaver) { mutableStateOf(fit(activeBranch)) }
     var fitted by rememberSaveable(owner) { mutableStateOf(false) }
     val focus = remember(owner) { FocusRequester() }
+    var locating by remember(owner) { mutableStateOf(false) }
+    val openLocator: (() -> Unit)? = if (overview.directory == null) null else ({ locating = true })
     fun update(next: RouteCanvasTransform) {
-        transform = if (overview == null) next else {
-            val fitted = constrainPcbCamera(PcbCamera(next.zoom, next.pan), bounds, viewportSize, density)
-            RouteCanvasTransform(fitted.scale, fitted.offset)
-        }
+        val camera = constrainPcbCamera(PcbCamera(next.zoom, next.pan), bounds, viewportSize, density, clearControls = true)
+        transform = RouteCanvasTransform(camera.scale, camera.offset)
     }
     fun focusBranch(id: String?, whole: Boolean = false) {
         activeBranch = id
@@ -195,31 +173,37 @@ internal fun RouteEditorCanvas(
     }
     fun pickBranch(id: String, whole: Boolean = false) {
         focusBranch(id, whole)
-        overview?.onBranch?.invoke(id)
+        overview.onBranch(id)
     }
     LaunchedEffect(owner) { focus.requestFocus() }
-    LaunchedEffect(owner, viewport, bounds, overview?.branches, overview?.dragging, reveal) {
-        if (overview?.dragging == true) fitted = true
+    LaunchedEffect(overview.wires?.selected?.label, overview.wires?.dialogOpen) {
+        if (overview.wires?.dialogOpen == false) focus.requestFocus()
+    }
+    LaunchedEffect(owner, viewport, bounds, overview.branches, overview.dragging, reveal) {
+        if (overview.dragging) fitted = true
         if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
         if (reveal != null) {
             update(transform.reveal(reveal, viewport, density))
             fitted = true
             onRevealed()
         } else if (!fitted) {
-            focusBranch(activeBranch, whole = viewport.height >= 380f * density)
+            val part = overview.layout.rules[PolicyCanvasKeys.nodeId(overview.selected)]
+                ?: overview.layout.rules[activeBranch] ?: overview.layout.rules.values.firstOrNull()
+            val pose = openingPcbCamera(bounds, branchFrame(activeBranch), part?.pcbRect(), viewportSize, density)
+            transform = RouteCanvasTransform(pose.scale, pose.offset)
+            fitted = true
         } else {
-            if (activeBranch != null && overview?.branches?.none { it.id == activeBranch } == true) activeBranch = null
+            if (activeBranch != null && overview.branches.none { it.id == activeBranch }) activeBranch = null
             update(transform)
         }
     }
-    LaunchedEffect(overview?.probeRun, viewport) {
-        val run = overview?.probeRun
-        val branch = overview?.probeBranch
+    LaunchedEffect(overview.probeRun, viewport) {
+        val run = overview.probeRun
+        val branch = overview.probeBranch
         if (run != null && branch != null && viewport.width > 0) focusBranch(branch, whole = true)
     }
     fun zoom(requested: Float, anchor: Offset = Offset(viewport.width / 2f, viewport.height / 2f)) {
-        val next = if (overview == null) transform.zoomAt(requested, anchor)
-        else transform.zoomAt(requested, anchor, minOf(.25f, fit(null).zoom), 2.2f)
+        val next = transform.zoomAt(requested, anchor, minOf(.25f, fit(null).zoom), 2.2f)
         update(next)
         fitted = true
     }
@@ -227,29 +211,56 @@ internal fun RouteEditorCanvas(
         focusBranch(null, whole = true)
     }
     val wheel by rememberUpdatedState<(Offset, Offset, Boolean) -> Unit> { delta, at, shift ->
-        if (overview != null && shift) update(transform.copy(pan = transform.pan - delta * (52f * density)))
-        else zoom(transform.zoom - delta.y * .08f, at)
+        if (shift || abs(delta.x) > abs(delta.y)) {
+            // Shift+wheel may arrive as a vertical wheel event or already translated by the OS.
+            val x = if (delta.x != 0f) delta.x else delta.y
+            update(transform.copy(pan = transform.pan - Offset(x * 52f * density, 0f)))
+            fitted = true
+        } else if (delta.y != 0f) {
+            zoom(transform.zoom - delta.y * .08f, at)
+        }
     }
-    val dragBoard by rememberUpdatedState<(Offset) -> Unit> { amount ->
-        fitted = true
-        update(transform.copy(pan = transform.pan + amount))
+    val navigate by rememberUpdatedState<(Offset, Offset, Float) -> Unit> { anchor, delta, ratio ->
+        if (!overview.dragging) {
+            val next = if (ratio == 1f) {
+                transform
+            } else {
+                transform.zoomAt(transform.zoom * ratio, anchor, minOf(.25f, fit(null).zoom), 2.2f)
+            }
+            update(next.copy(pan = next.pan + delta))
+            fitted = true
+        }
     }
     Box(
-        Modifier.fillMaxSize().clipToBounds().background(if (overview == null) LightGuide.background else LightGuide.surface)
+        Modifier.fillMaxSize().clipToBounds().background(LightGuide.surface)
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) {
+                if (event.type != KeyEventType.KeyDown || locating || overview.wires?.dialogOpen == true) {
                     false
-                } else if (!event.isCtrlPressed && overview != null && event.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)) {
-                    val delta = when (event.key) {
-                        Key.DirectionLeft -> Offset(48f, 0f)
-                        Key.DirectionRight -> Offset(-48f, 0f)
-                        Key.DirectionUp -> Offset(0f, 48f)
-                        else -> Offset(0f, -48f)
-                    }
-                    update(transform.copy(pan = transform.pan + delta * density))
-                    fitted = true
+                } else if (event.key == Key.Escape && overview.wires != null) {
+                    overview.wires.selected?.clear?.invoke() ?: overview.wires.finish()
                     true
+                } else if (overview.wires != null && (event.key == Key.Delete || event.key == Key.Backspace)) {
+                    if (event.key == Key.Delete) overview.wires.selected?.disconnect?.invoke()
+                    true
+                } else if (event.isCtrlPressed && event.key == Key.G && openLocator != null) {
+                    openLocator()
+                    true
+                } else if (event.key in listOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)) {
+                    val direction = when (event.key) {
+                        Key.DirectionLeft -> Offset(-1f, 0f)
+                        Key.DirectionRight -> Offset(1f, 0f)
+                        Key.DirectionUp -> Offset(0f, -1f)
+                        else -> Offset(0f, 1f)
+                    }
+                    if (event.isCtrlPressed) {
+                        overview.moveSelected?.invoke(direction * 8f)
+                        overview.moveSelected != null
+                    } else {
+                        update(transform.copy(pan = transform.pan - direction * (48f * density)))
+                        fitted = true
+                        true
+                    }
                 } else if (!event.isCtrlPressed) {
                     false
                 } else {
@@ -279,73 +290,74 @@ internal fun RouteEditorCanvas(
                         }
                     }
                 }
+            }.pointerInput(owner) {
+                // A gesture begun on a plate is still navigation. A deliberate mouse move
+                // consumes changes below this handler before they reach the board.
+                detectTransformGestures { at, delta, ratio, _ -> navigate(at, delta, ratio) }
             }
     ) {
-        Canvas(
-            Modifier.fillMaxSize().pointerInput(owner) {
-                detectDragGestures { change, amount ->
-                    change.consume()
-                    dragBoard(amount)
-                }
-            }
-        ) {
-            val grid = 28.dp.toPx() * transform.zoom
-            if (overview != null) {
-                drawRoutePcb(Rect(transform.project(bounds.topLeft, density), transform.project(bounds.bottomRight, density)),
-                    transform.zoom * density)
-                drawPcbLanes(overview.layout, activeBranch, transform.zoom * density, transform.pan)
-            } else if (grid > 12f) {
-                var x = transform.pan.x % grid
-                while (x < size.width) {
-                    drawLine(LightGuide.outline.copy(alpha = .22f), Offset(x, 0f), Offset(x, size.height), 1f)
-                    x += grid
-                }
-                var y = transform.pan.y % grid
-                while (y < size.height) {
-                    drawLine(LightGuide.outline.copy(alpha = .22f), Offset(0f, y), Offset(size.width, y), 1f)
-                    y += grid
-                }
-            }
+        Canvas(Modifier.fillMaxSize()) {
+            drawRoutePcb(
+                Rect(transform.project(bounds.topLeft, density), transform.project(bounds.bottomRight, density)),
+                transform.zoom * density
+            )
+            drawPcbLanes(overview.layout, activeBranch, transform.zoom * density, transform.pan)
             connections(transform)
         }
         content(transform)
-        if (overview != null) {
-            val factor = transform.zoom * density
-            val screen = Rect(Offset.Zero, viewportSize)
-            overview.layout.lanes.zip(overview.branches).forEach { (lane, key) ->
-                val origin = Offset(lane.plate.x + 14f, lane.plate.y + 4f)
-                val body = Size(lane.plate.width - 22f, 33f)
-                if (screen.overlaps(Rect(transform.project(origin, density), body * factor))) {
-                    RouteEditorPositioned(origin, transform) {
-                        RoutePcbBranchHeader(key, { pickBranch(key.id, whole = true) }, Modifier.size(body.width.dp, body.height.dp))
-                    }
+        val factor = transform.zoom * density
+        val screen = Rect(Offset.Zero, viewportSize)
+        overview.layout.lanes.zip(overview.branches).forEach { (lane, key) ->
+            val origin = Offset(lane.plate.x + 14f, lane.plate.y + 4f)
+            val body = Size(lane.plate.width - 22f, 33f)
+            if (screen.overlaps(Rect(transform.project(origin, density), body * factor))) {
+                RouteEditorPositioned(origin, transform) {
+                    RoutePcbBranchHeader(key, { pickBranch(key.id, whole = true) }, Modifier.size(body.width.dp, body.height.dp))
                 }
             }
-            if (activeBranch == null) RouteMapMiniature(overview, bounds, viewport, transform) { point ->
+        }
+        if (overview.wires == null && activeBranch == null && overview.layout.rules.isNotEmpty()) {
+            RouteMapMiniature(
+                overview, bounds, viewport, transform, ::fitAll
+            ) { point ->
                 val center = Offset(viewport.width / 2f, viewport.height / 2f)
-                update(transform.copy(pan = center - point * (density * transform.zoom)))
+                val zoom = pcbOverviewScale(transform.zoom, viewport.width / density)
+                update(RouteCanvasTransform(zoom, center - point * (density * zoom)))
                 fitted = true
             }
-            RouteMapToolbar(transform.zoom, onZoom = { zoom(transform.zoom * it) }, onFit = ::fitAll,
-                onArrange, Modifier.align(Alignment.BottomEnd).padding(8.dp), toolsOpen, closeTools)
-        } else Surface(Modifier.align(Alignment.TopEnd).padding(10.dp), color = LightGuide.panel, shape = RoundedCornerShape(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                InstrumentIconKey(onClick = { zoom(transform.zoom - .15f) }) { KeyIcon(KeyGlyph.Remove, description = "Уменьшить масштаб") }
-                Text("${(transform.zoom * 100).roundToInt()}%", color = LightGuide.muted, fontSize = 12.sp)
-                InstrumentIconKey(onClick = { zoom(transform.zoom + .15f) }) { KeyIcon(KeyGlyph.Add, description = "Увеличить масштаб") }
-                InstrumentAuxKey(onClick = {
-                    transform = RouteCanvasTransform.fit(bounds, viewport, density)
+        }
+        val inspected = overview.wires?.selected
+        if (inspected != null) {
+            SelectedWireBar(
+                inspected.label, inspected.disconnect, inspected.clear,
+                Modifier.align(Alignment.BottomCenter).padding(8.dp)
+            )
+        } else {
+            RouteMapToolbar(
+                transform.zoom, onZoom = { zoom(transform.zoom * it) }, onFit = ::fitAll,
+                onArrange, Modifier.align(Alignment.BottomEnd).padding(8.dp), toolsOpen, closeTools,
+                openLocator, overview.addFirst,
+                compact = viewportSize.width < (if (overview.wires == null) 300f else 440f) * density * LocalDensity.current.fontScale
+                    .coerceAtLeast(1f),
+                wires = overview.wires
+            )
+        }
+        if (locating && overview.directory != null) {
+            PcbLocatorDialog(
+                overview.layout, overview.branches, overview.directory.invoke(),
+                onPart = { address ->
+                    activeBranch = address.rule?.let(overview.layout::laneFor)?.rootId
+                    val pose = readablePcbCamera(bounds, address.bounds, viewportSize, density, address.focus)
+                    transform = RouteCanvasTransform(pose.scale, pose.offset)
                     fitted = true
-                }) {
-                    Text("Вписать")
+                    overview.onLocate(address)
+                },
+                onFit = { pickBranch(it, whole = true) },
+                onDismiss = {
+                    locating = false
+                    focus.requestFocus()
                 }
-                onArrange?.let { arrange ->
-                    InstrumentAuxKey(onClick = {
-                        arrange()
-                        fitted = false
-                    }) { Text(app.lernet.engine.text.SchemaWords.ALIGN) }
-                }
-            }
+            )
         }
     }
 }
@@ -362,30 +374,67 @@ internal fun RouteEditorPositioned(
         Modifier.offset {
             val screen = transform.project(point, density)
             IntOffset(screen.x.roundToInt(), screen.y.roundToInt())
-        }.zIndex(z).graphicsLayer(scaleX = transform.zoom, scaleY = transform.zoom, transformOrigin = TransformOrigin(0f, 0f))
+        }.zIndex(z)
+            // Measure the physical module before applying the camera. The viewport clips only after zoom.
+            .wrapContentSize(Alignment.TopStart, unbounded = true)
+            .graphicsLayer(scaleX = transform.zoom, scaleY = transform.zoom, transformOrigin = TransformOrigin(0f, 0f))
     ) {
         content()
     }
 }
 
-/** The child action is below the card, outside its drag surface; hovering either keeps it visible. */
+/** Drag callbacks use viewport pixels, including when a node is scaled. Cancellation never commits a drop. */
+/** Touch, pen, trackpad scroll and a normal drag always stay with the board. */
 @Composable
-internal fun RouteEditorNodeActions(selected: Boolean, onAdd: (() -> Unit)?, content: @Composable () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    Box(Modifier.width(210.dp).height(126.dp).hoverable(interaction)) {
-        content()
-        if (onAdd != null && (selected || hovered)) {
-            InstrumentIconKey(
-                onClick = onAdd,
-                modifier = Modifier.offset(x = 83.dp, y = 82.dp).size(44.dp)
-                    .semantics { contentDescription = "Добавить дочернее правило" },
-            ) { KeyIcon(KeyGlyph.Add) }
+internal fun Modifier.mountDrag(
+    key: String,
+    zoom: Float,
+    start: () -> Unit,
+    move: (Offset) -> Unit,
+    finish: (Boolean) -> Unit,
+): Modifier {
+    val begin by rememberUpdatedState(start)
+    val adjust by rememberUpdatedState(move)
+    val stop by rememberUpdatedState(finish)
+    val scale by rememberUpdatedState(zoom)
+    return pointerInput(key) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.type != PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed || down.isConsumed) {
+                return@awaitEachGesture
+            }
+            var moved = false
+            var complete = false
+            var pending = Offset.Zero
+            try {
+                while (true) {
+                    // Stay on the same pass. Main would give us this press again, already consumed by selectable.
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val pointer = event.changes.singleOrNull { it.id == down.id } ?: break
+                    if (pointer.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                    if (!pointer.pressed) {
+                        if (moved) pointer.consume()
+                        complete = true
+                        break
+                    }
+                    if (!event.buttons.isPrimaryPressed) break
+                    pending += (pointer.position - pointer.previousPosition) * scale
+                    if (!moved && pending.getDistance() < 4.dp.toPx()) continue
+                    pointer.consume()
+                    if (!moved) {
+                        begin()
+                        moved = true
+                    }
+                    adjust(pending)
+                    pending = Offset.Zero
+                }
+            } finally {
+                if (moved) stop(complete)
+            }
         }
     }
 }
 
-/** Drag callbacks use viewport pixels, including when a node is scaled. Cancellation never commits a drop. */
 @Composable
 internal fun Modifier.routeEditorDrag(
     key: Any,
@@ -408,59 +457,6 @@ internal fun Modifier.routeEditorDrag(
     }
 }
 
-@Composable
-internal fun RouteEditorNodeFace(
-    title: String,
-    description: String,
-    target: String,
-    tone: Color,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    muted: Boolean = false,
-    highlighted: Boolean = false,
-    channel: Boolean = false,
-    ordinal: String? = null,
-    highlightTone: Color = LightGuide.accent,
-) {
-    Surface(
-        modifier.width(210.dp).height(76.dp),
-        color = if (muted) {
-            LightGuide.surface
-        } else if (selected) {
-            LightGuide.selection
-        } else if (channel) {
-            LightGuide.scheme.tertiaryContainer
-        } else {
-            LightGuide.panel
-        },
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            if (selected || highlighted) 2.dp else 1.dp,
-            if (selected) {
-                LightGuide.accent
-            } else if (highlighted) {
-                highlightTone
-            } else if (channel && !muted) {
-                LightGuide.warning.copy(alpha = .7f)
-            } else {
-                LightGuide.outline
-            }
-        )
-    ) {
-        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    title, color = if (muted) LightGuide.muted else LightGuide.ink, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp
-                )
-                Text(description, color = LightGuide.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
-                Text(target, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
-            }
-            ordinal?.let { Text(it, color = tone, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp)) }
-        }
-    }
-}
-
 internal fun LayoutCoordinates.routeEditorBounds(): Rect = Rect(
     localToWindow(Offset.Zero),
     localToWindow(Offset(size.width.toFloat(), size.height.toFloat())),
@@ -474,16 +470,24 @@ internal fun RouteEditorModal(
     canSave: Boolean,
     saveText: String = "Готово",
     showCancel: Boolean = true,
+    modified: Boolean = false,
+    pending: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val scroll = rememberScrollState()
-    app.lernet.ui.controls.InstrumentDialog(
-        onDismissRequest = onDismiss,
+    var leave by rememberSaveable { mutableStateOf(false) }
+    fun requestClose() {
+        if (pending) return
+        if (modified) leave = true else onDismiss()
+    }
+    InstrumentDialog(
+        onDismissRequest = ::requestClose,
         modifier = Modifier.onPreviewKeyEvent { event ->
             when {
+                pending -> true
                 event.type != KeyEventType.KeyDown -> false
                 event.key == Key.Escape -> {
-                    onDismiss()
+                    requestClose()
                     true
                 }
                 event.key == Key.Enter && event.isCtrlPressed && canSave -> {
@@ -496,14 +500,71 @@ internal fun RouteEditorModal(
         title = { Text(title) },
         text = {
             Box(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(end = 14.dp).verticalScroll(scroll),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+                Column(
+                    Modifier.fillMaxWidth().padding(end = 14.dp).verticalScroll(scroll),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) { content() }
+                if (pending) {
+                    Box(
+                        Modifier.matchParentSize().pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                            }
+                        }
+                    )
+                }
                 Box(Modifier.matchParentSize()) {
                     VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                 }
             }
         },
-        dismissButton = if (showCancel) ({ InstrumentAuxKey(onDismiss) { Text("Отмена · Esc") } }) else null,
-        confirmButton = { InstrumentCommand(onSave, enabled = canSave) { Text("$saveText · Ctrl+Enter") } },
+        dismissButton = if (showCancel) {
+            (
+                {
+                    InstrumentAuxKey(::requestClose, Modifier.testTag("route-modal-cancel"), enabled = !pending) { Text("Отмена · Esc") }
+                }
+                )
+        } else {
+            null
+        },
+        confirmButton = {
+            InstrumentCommand(
+                onSave, Modifier.testTag("route-modal-save"),
+                enabled = canSave &&
+                    !pending
+            ) { Text(if (pending) "Сохраняем…" else "$saveText · Ctrl+Enter") }
+        },
     )
+    if (leave) {
+        DiscardRouteChanges(
+            "Закрыть без сохранения?",
+            "Изменения в этом окне будут потеряны. Вы можете остаться и закончить редактирование.",
+            stay = { leave = false }, discard = {
+                leave = false
+                onDismiss()
+            }
+        )
+    }
+}
+
+@Composable
+internal fun DiscardRouteChanges(
+    title: String,
+    description: String,
+    stay: () -> Unit,
+    discard: () -> Unit,
+) {
+    val decision = rememberDialogDecision(title to description)
+    val cancel = decision.once(stay)
+    key(decision) {
+        InstrumentDialog(cancel, title = { Text(title) }, scroll = rememberScrollState(), text = {
+            Text(description)
+        }, confirmButton = {
+            InstrumentAuxKey(decision.once(discard), Modifier.testTag("route-modal-discard")) {
+                Text("Не сохранять", color = LightGuide.problem)
+            }
+        }, dismissButton = {
+            InstrumentAuxKey(cancel, Modifier.testTag("route-modal-stay")) { Text("Остаться") }
+        })
+    }
 }

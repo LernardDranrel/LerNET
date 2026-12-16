@@ -1,11 +1,15 @@
 package app.lernet.vpn.expert
 
 import app.lernet.engine.policy.TunIdentity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Shared by the existing VpnService and both engine entry points; never opens a second VPN. */
 object ExpertVpnSession {
     private val lease = ExpertVpnLease()
     private var reservation: ExpertVpnToken? = null
+    private val reserved = MutableStateFlow(false)
+    internal val ownership = reserved.asStateFlow()
 
     @Volatile
     private var failureSink: ((TunIdentity?, String) -> Unit)? = null
@@ -17,6 +21,7 @@ object ExpertVpnSession {
     fun reserve(onFailure: (TunIdentity?, String) -> Unit): ExpertVpnToken = lease.reserve().also {
         reservation = it
         failureSink = onFailure
+        reserved.value = true
     }
 
     @Synchronized
@@ -52,6 +57,7 @@ object ExpertVpnSession {
         if (!lease.release(token)) return false
         reservation = null
         failureSink = null
+        reserved.value = false
         return true
     }
 

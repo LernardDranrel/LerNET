@@ -1,13 +1,15 @@
 package app.lernet.config.parse
 
 import app.lernet.config.model.NormalizedOutbound
+import app.lernet.config.model.ProfileExtensions
 import app.lernet.config.model.ProfileSource
+import app.lernet.config.model.ServerCertificate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 object JsonConfigParser {
     private val json = Json { ignoreUnknownKeys = true }
@@ -27,7 +29,7 @@ object JsonConfigParser {
         defaultName: String,
         subscriptionUrl: String? = null,
     ): ImportResult {
-        val text = raw.trim()
+        val text = raw.removePrefix("\uFEFF").trim()
         if (text.isEmpty()) {
             return ImportResult.Failure(listOf(FieldError("json", "Пустой JSON")))
         }
@@ -39,6 +41,18 @@ object JsonConfigParser {
             return ImportResult.Failure(
                 listOf(FieldError("outbounds", "В JSON нет подходящего сервера (vless, trojan, shadowsocks…)")),
             )
+        }
+        for (outbound in objects) {
+            when (ServerCertificate.read(outbound)?.check) {
+                ServerCertificate.Check.INVALID -> {
+                    val problem = "Проверьте отпечаток сертификата Hysteria 2 и параметры TLS. Кассета не добавлена."
+                    return ImportResult.Failure(listOf(FieldError(ServerCertificate.FIELD, problem)))
+                }
+                ServerCertificate.Check.INVALID_KEYS -> return ImportResult.Failure(
+                    listOf(FieldError(ServerCertificate.PUBLIC_KEY_FIELD, ServerCertificate.PUBLIC_KEY_ERROR))
+                )
+                else -> Unit
+            }
         }
         val outbounds = objects.mapIndexed { index, obj ->
             val type = obj.string("type") ?: "unknown"
@@ -58,10 +72,10 @@ object JsonConfigParser {
                     source = source,
                     outbounds = outbounds,
                     selectedOutboundId = outbounds.first().id,
-                    subscriptionUrl = subscriptionUrl,
+                    subscriptionUrl = subscriptionUrl?.takeIf(String::isNotBlank),
                     dnsJson = extractDns(element),
                     unusedParts = unusedParts(element),
-                    extensionsJson = app.lernet.config.model.ProfileExtensions.fromSource(element),
+                    extensionsJson = ProfileExtensions.fromSource(element),
                 ),
             ),
         )
@@ -83,7 +97,7 @@ object JsonConfigParser {
     }
 
     /** Top-level keys LerNET reads: outbounds (concrete ones), dns, and the name hint. */
-    private val usedKeys = app.lernet.config.model.ProfileExtensions.managedKeys
+    private val usedKeys = ProfileExtensions.managedKeys
 
     /**
      * Lists what the import silently dropped before: route rules, inbounds,
@@ -116,7 +130,7 @@ object JsonConfigParser {
         if (groups.isNotEmpty()) parts += "группы selector/urltest: ${groups.joinToString(", ")} — выбор сервера делает LerNET"
         val service = outboundList.filter { it.string("type")?.lowercase() in serviceTypes }.map { it.label() }
         if (service.isNotEmpty()) parts += "служебные outbound (direct/block/dns): ${service.joinToString(", ")} — у LerNET свои"
-        val untyped = outboundList.count { it.string("type") == null }
+        val untyped = outboundList.count { it.string("type").isNullOrBlank() }
         if (untyped > 0) parts += "outbound без типа: $untyped"
         if (root != null && root["outbounds"] is JsonArray) {
             root.keys.filter { it !in usedKeys && it != "route" && it != "inbounds" }.sorted().forEach { key ->
@@ -132,11 +146,12 @@ object JsonConfigParser {
     private fun JsonObject.label(): String = string("tag")?.ifBlank { null } ?: string("type") ?: "?"
 
     private fun JsonObject.isConcreteOutbound(): Boolean {
-        val type = string("type")?.lowercase() ?: return false
+        val type = string("type")?.takeIf(String::isNotBlank)?.lowercase() ?: return false
         return type !in ignoredTypes
     }
 
-    private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
     private fun extractDns(element: JsonElement): String? {
         val dns = (element as? JsonObject)?.get("dns") as? JsonObject ?: return null

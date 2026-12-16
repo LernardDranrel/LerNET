@@ -50,7 +50,8 @@ class PolicyContractFixtureTest {
         val base = fixture("workspace-1.1")
         val raw = base.replace(
             """{"id": "europe", "name": "Europe", "profileIds": ["de", "nl"], "autoSwap": true}""",
-            """{"id": "europe", "name": "Europe", "profileIds": ["de", "nl"], "autoSwap": true, "connection": {"selection": "PREFERRED", "failedChecks": 2}}""",
+            """{"id": "europe", "name": "Europe", "profileIds": ["de", "nl"], """ +
+                """"autoSwap": true, "connection": {"selection": "PREFERRED", "failedChecks": 2}}""",
         )
         val workspace = PolicyWorkspaceCodec.decode(raw)
         assertTrue(workspace.legacy.groups.isNotEmpty())

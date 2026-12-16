@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -26,11 +24,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import app.lernet.R
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.engine.text.SchemaWords
 import app.lernet.routing.BoardShift
@@ -45,16 +40,18 @@ import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyOtherwise
 import app.lernet.routing.policy.PolicyTarget
 import app.lernet.routing.policy.PolicyTree
-import app.lernet.ui.controls.InstrumentIconKey
-import app.lernet.ui.controls.KeyGlyph
-import app.lernet.ui.controls.KeyIcon
 import app.lernet.ui.controls.PcbBranchKey
+import app.lernet.ui.controls.PcbDirectory
+import app.lernet.ui.controls.PcbFrame
+import app.lernet.ui.controls.PcbLocatorDialog
 import app.lernet.ui.controls.PcbRulePanel
 import app.lernet.ui.controls.PcbSocket
 import app.lernet.ui.controls.RoutePcbModule
 import app.lernet.ui.controls.RoutePcbTerminal
 import app.lernet.ui.controls.clampPcbMount
+import app.lernet.ui.controls.pcbContextMenu
 import app.lernet.ui.controls.pcbRuleReadout
+import app.lernet.ui.controls.rememberBoardAlignment
 import app.lernet.ui.controls.rememberPcbPanelHeight
 import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.routes.BoardOverview
@@ -68,16 +65,14 @@ import app.lernet.ui.routes.boardZoomAnchor
 import app.lernet.ui.routes.branchRuleTitle
 import app.lernet.ui.routes.pcbLaneHeaders
 import app.lernet.ui.routes.pcbPositionActions
-import app.lernet.ui.controls.pcbContextMenu
 import app.lernet.ui.routes.project
-import app.lernet.ui.routes.rememberBoardCopper
 import app.lernet.ui.routes.rememberAndroidPcbNavigation
+import app.lernet.ui.routes.rememberBoardCopper
 import app.lernet.ui.routes.rememberSchemaCanvasState
 import app.lernet.ui.routes.worldRect
 import app.lernet.ui.theme.LerNetDimens
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.CanvasNodeState
-import kotlin.math.roundToInt
 
 @Composable
 internal fun ExpertGraph(
@@ -90,11 +85,10 @@ internal fun ExpertGraph(
     onRoot: () -> Unit,
     onPosition: (String, PolicyCanvasPoint) -> Unit,
     onAlign: () -> Unit,
-    modifier: Modifier = Modifier.height(460.dp),
+    modifier: Modifier,
     selectedKey: String? = null,
     focusBranch: String? = null,
     onSelect: ((String) -> Unit)? = null,
-    onAdd: ((PolicyNode?) -> Unit)? = null,
     highlightedNodes: Set<String> = emptySet(),
     highlightedChannels: Set<String> = emptySet(),
     highlightRoot: Boolean = false,
@@ -107,7 +101,9 @@ internal fun ExpertGraph(
     val root = PolicyCanvasKeys.ROOT
     val canvas = rememberSchemaCanvasState(tree.scope)
     val density = LocalDensity.current.density
-    val ordered = remember(tree.nodes) { tree.nodes.distinctBy(PolicyNode::id).sortedWith(compareBy(PolicyNode::sortIndex, PolicyNode::id)) }
+    val ordered = remember(tree.nodes) {
+        tree.nodes.distinctBy(PolicyNode::id).sortedWith(compareBy(PolicyNode::sortIndex, PolicyNode::id))
+    }
     val byId = remember(ordered) { ordered.associateBy(PolicyNode::id) }
     val children = remember(ordered) { ordered.filterNot(PolicyNode::detached).groupBy(PolicyNode::parentId) }
     val channels = remember(policy.channels, tree.scope) { policy.channels.filter { it.owner == tree.scope } }
@@ -130,15 +126,20 @@ internal fun ExpertGraph(
     val titles = ordered.associate { node -> node.id to branchRuleTitle(node) }
     val panels = remember(ordered, children, titles) {
         ordered.associate { node ->
-            node.id to PcbRulePanel(titles.getValue(node.id), pcbRuleReadout(node.conditions, PolicyOtherwise.isOtherwise(node),
-                children[node.id].orEmpty().map { titles.getValue(it.id) }))
+            node.id to PcbRulePanel(
+                titles.getValue(node.id),
+                pcbRuleReadout(
+                    node.conditions, PolicyOtherwise.isOtherwise(node),
+                    children[node.id].orEmpty().map { titles.getValue(it.id) }
+                )
+            )
         }
     }
     val legacy = remember(order, socketKeys.size) { RouteBoardLayout.legacyPlacement(order, null, socketKeys.size, compact = true) }
     val ruleMounts = remember(legacy, tree.positions) {
         legacy.rules.mapNotNull { (id, part) ->
             tree.positions[PolicyCanvasKeys.node(id)]?.takeIf(PolicyCanvasPoint::isValid)?.let {
-                id to BoardShift(it.x - part.x, it.y - part.y)
+                id to it.displacement(part.x, part.y)
             }
         }.toMap()
     }
@@ -152,8 +153,12 @@ internal fun ExpertGraph(
         layout.rules.keys.mapNotNull { id -> layout.laneFor(id)?.let { PolicyCanvasKeys.node(id) to it } }.toMap()
     }
     val branchKeys = remember(layout, panels, byId) {
-        layout.lanes.mapIndexed { index, lane -> PcbBranchKey(lane.rootId, panels.getValue(lane.rootId).title,
-            if (PolicyOtherwise.isOtherwise(byId.getValue(lane.rootId))) "—" else (index + 1).toString()) }
+        layout.lanes.mapIndexed { index, lane ->
+            PcbBranchKey(
+                lane.rootId, panels.getValue(lane.rootId).title,
+                if (PolicyOtherwise.isOtherwise(byId.getValue(lane.rootId))) "—" else (index + 1).toString()
+            )
+        }
     }
     val parts = remember(layout, socketKeys) {
         buildMap {
@@ -172,14 +177,22 @@ internal fun ExpertGraph(
     }
     val positions = parts.mapValues { (key, part) ->
         val saved = tree.positions[key]?.takeIf { it.isValid() && key !in lanes }
-        Offset(part.x, part.y) + (saved?.let { clampPcbMount(Offset(it.x, it.y) - baseline(key)) } ?: Offset.Zero)
+        Offset(part.x, part.y) + (
+            saved?.let {
+                val base = baseline(key)
+                val delta = it.displacement(base.x, base.y)
+                clampPcbMount(Offset(delta.x, delta.y))
+            } ?: Offset.Zero
+            )
     }
     val holders = remember(tree.scope) { mutableMapOf<String, CanvasNodeState>() }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var centerAfterAlign by remember { mutableStateOf(false) }
     val shownHighlight = if (highlightRoot && playbackRun == null && ordered.none { it.id in highlightedNodes }) {
         children[null].orEmpty().filter(PolicyOtherwise::isOtherwise).mapTo(mutableSetOf(), PolicyNode::id)
-    } else highlightedNodes
+    } else {
+        highlightedNodes
+    }
     val matchedKeys = shownHighlight.map(PolicyCanvasKeys::node).toSet()
     val edges = remember(ordered, terminalTargets, channels, parts) {
         buildList {
@@ -206,7 +219,11 @@ internal fun ExpertGraph(
     val verifiedOutlets = terminalTargets.mapIndexedNotNull { i, (target, sources) ->
         terminalKeys[i].takeIf {
             sources.any { node -> node.id in shownHighlight } &&
-                (packetExit == null || packetExit.channelId == null && PcbSocket.forTarget(packetExit.target) == PcbSocket.forTarget(target))
+                (
+                    packetExit == null ||
+                        packetExit.channelId == null &&
+                        PcbSocket.forTarget(packetExit.target) == PcbSocket.forTarget(target)
+                    )
         }
     }.toSet()
     val realMatch = remember(edges, matchedKeys, highlightedChannels, verifiedOutlets) {
@@ -236,7 +253,9 @@ internal fun ExpertGraph(
     val reducedMotion = rememberReduceMotion()
     val progress = remember { Animatable(1f) }
     LaunchedEffect(playback, reducedMotion, highlightRoot, playbackRun) {
-        if (reducedMotion || playback.isEmpty() || !highlightRoot) progress.snapTo(1f) else {
+        if (reducedMotion || playback.isEmpty() || !highlightRoot) {
+            progress.snapTo(1f)
+        } else {
             progress.snapTo(0f)
             progress.animateTo(1f, tween((playback.size * 410).coerceIn(750, 2400), easing = LinearEasing))
         }
@@ -244,16 +263,27 @@ internal fun ExpertGraph(
     val cards = parts.mapValues { (key, part) -> part.worldRect(positions.getValue(key)) }
     val copper = rememberBoardCopper(cards, edges, root, socketKeys.toSet(), layout, lanes)
     val plate = layout.plate.worldRect()
-    val navigation = rememberAndroidPcbNavigation(tree.scope, focusBranch, layout, plate, viewportSize, density, canvas,
+    val navigation = rememberAndroidPcbNavigation(
+        tree.scope, focusBranch, layout, plate, viewportSize, density, canvas,
         onBranch = {
             workspace?.clear?.invoke()
             if (!readOnly) onSelect?.invoke(PolicyCanvasKeys.node(it))
-        })
-    val (headers, headerBounds) = pcbLaneHeaders(layout, branchKeys, navigation, density)
+        }
+    )
+    val (headers, headerBounds) = pcbLaneHeaders(layout, branchKeys, navigation, density, cards.keys)
     LaunchedEffect(viewportSize, playbackRun, readOnly, highlightRoot, realMatch) {
         if (viewportSize.width == 0 || !highlightRoot || (!readOnly && playbackRun == null)) return@LaunchedEffect
         val chosen = realMatch.asReversed().firstNotNullOfOrNull { lanes[it.to] ?: lanes[it.from] }
         if (chosen != null) navigation.show(chosen.rootId, whole = true)
+    }
+    val alignBoard = rememberBoardAlignment(tree.scope, tree.positions, !readOnly) {
+        workspace?.clear?.invoke()
+        if (tree.positions.isNotEmpty()) {
+            centerAfterAlign = true
+            onAlign()
+        } else {
+            navigation.show(navigation.active)
+        }
     }
     LaunchedEffect(tree.positions, centerAfterAlign) {
         if (centerAfterAlign && tree.positions.isEmpty()) {
@@ -261,53 +291,79 @@ internal fun ExpertGraph(
             centerAfterAlign = false
         }
     }
-    fun component(key: String, tag: String, action: (() -> Unit)? = null, onMenu: (() -> Unit)? = null,
-        content: @Composable (Modifier) -> Unit): CanvasNode {
+    fun component(
+        key: String,
+        tag: String,
+        action: (() -> Unit)? = null,
+        onMenu: (() -> Unit)? = null,
+        content: @Composable (PcbFrame) -> Unit
+    ): CanvasNode {
         val part = parts.getValue(key)
         val position = cards.getValue(key).topLeft * density
         val holder = holders.getOrPut(key) { CanvasNodeState(position.x, position.y, fixed = true) }
         return CanvasNode(key, state = holder, content = {
-            var surface = Modifier.size(part.width.dp, part.height.dp).testTag(tag)
+            var surface = Modifier.testTag(tag)
             if (action != null && !readOnly) {
                 surface = surface.pcbContextMenu(onMenu).clickable(onClick = action)
             }
-            content(surface)
+            content(PcbFrame(part.width, part.height, surface))
         })
     }
     val nodes = buildList {
-        add(component(root, "branch-map-root",
-            { if (workspace != null) workspace.pick(null, false) else onSelect?.invoke(root) ?: onRoot() },
-            workspace?.let { { it.pick(null, true) } }) { surface ->
-            RoutePcbTerminal(SchemaWords.ROOT_TITLE, null, enabled = true, selectedKey == root, highlightRoot, surface)
-        })
+        add(
+            component(
+                root, "branch-map-root",
+                { if (workspace != null) workspace.pick(null, false) else onSelect?.invoke(root) ?: onRoot() },
+                workspace?.let { { it.pick(null, true) } }
+            ) { surface ->
+                RoutePcbTerminal(SchemaWords.ROOT_TITLE, null, enabled = true, selectedKey == root, highlightRoot, surface.sized)
+            }
+        )
         for (node in ordered) {
             val key = PolicyCanvasKeys.node(node.id)
             if (key !in parts) continue
-            add(component(key, "branch-map-node:" + node.id,
-                { if (workspace != null) workspace.pick(node.id, false) else onSelect?.invoke(key) ?: onEdit(node) },
-                workspace?.let { { it.pick(node.id, true) } }) { surface ->
-                val otherwise = PolicyOtherwise.isOtherwise(node)
-                val kids = children[node.id].orEmpty().size
-                val rank = if (otherwise) "↳" else (node.sortIndex + 1).toString()
-                RoutePcbModule(panels.getValue(node.id),
-                    if (kids == 0) PcbSocket.forTarget(node.target).mark else "ВЕТКИ", rank,
-                    node.enabled && !node.detached && node.id !in inactive, selectedKey == key,
-                    key in matchedKeys, surface)
-            })
+            add(
+                component(
+                    key, "branch-map-node:" + node.id,
+                    { if (workspace != null) workspace.pick(node.id, false) else onSelect?.invoke(key) ?: onEdit(node) },
+                    workspace?.let { { it.pick(node.id, true) } }
+                ) { surface ->
+                    val otherwise = PolicyOtherwise.isOtherwise(node)
+                    val kids = children[node.id].orEmpty().size
+                    val rank = if (otherwise) "↳" else (node.sortIndex + 1).toString()
+                    RoutePcbModule(
+                        panels.getValue(node.id),
+                        if (kids == 0) PcbSocket.forTarget(node.target).mark else "ВЕТКИ", rank,
+                        node.enabled && !node.detached && node.id !in inactive, selectedKey == key,
+                        key in matchedKeys, surface
+                    )
+                }
+            )
         }
         terminalTargets.forEachIndexed { index, (target, _) ->
             val key = terminalKeys[index]
-            add(component(key, "board-outlet:" + index) { surface ->
-                RoutePcbTerminal(targetTitle(target, bundle, policy), PcbSocket.forTarget(target), enabled = true,
-                    selected = false, key in verifiedOutlets, surface)
-            })
+            add(
+                component(key, "board-outlet:" + index) { surface ->
+                    RoutePcbTerminal(
+                        targetTitle(target, bundle, policy), PcbSocket.forTarget(target), enabled = true,
+                        selected = false, key in verifiedOutlets, surface.sized, target
+                    )
+                }
+            )
         }
         channels.forEach { channel ->
             val key = channelKeys.getValue(channel.id)
-            add(component(key, "branch-map-channel:" + channel.id, { workspace?.clear?.invoke(); onChannel(channel.id) }) { surface ->
-                RoutePcbTerminal(channel.name, PcbSocket.CHANNEL, enabled = true, selectedKey == key,
-                    channel.id in highlightedChannels, surface)
-            })
+            add(
+                component(key, "branch-map-channel:" + channel.id, {
+                    workspace?.clear?.invoke()
+                    onChannel(channel.id)
+                }) { surface ->
+                    RoutePcbTerminal(
+                        channel.name, PcbSocket.CHANNEL, enabled = true, selectedKey == key,
+                        channel.id in highlightedChannels, surface.sized
+                    )
+                }
+            )
         }
     }
     LaunchedEffect(cards, density) {
@@ -322,45 +378,83 @@ internal fun ExpertGraph(
     Column(modifier.padding(horizontal = LerNetDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { viewportSize = it }) {
             PcbBoardLayer(canvas, density, plate, layout, navigation.active, copper, lit, playback) { progress.value }
-            SchemaCanvas(canvas, nodes + headers, Modifier.fillMaxSize().testTag("expert-branch-map"), navigation,
+            SchemaCanvas(
+                canvas, nodes + headers, Modifier.fillMaxSize().testTag("expert-branch-map"), navigation,
                 cards.mapValues { (_, card) -> card.project(density) } + headerBounds,
-                onEmptyTap = workspace?.let { { it.clear(); onSelect?.invoke(root); Unit } })
-            if (navigation.active == null && viewportSize.height > 180f * density) {
-                BoardOverview(canvas, cards.values.map { it.project(density) }, viewportSize,
-                    Modifier.align(Alignment.BottomStart).padding(6.dp).size(95.dp, 57.dp))
-            }
-            if (workspace == null && !readOnly && onAdd != null && selectedKey != null && selectedKey in cards) {
-                val selected = byId[PolicyCanvasKeys.nodeId(selectedKey)].takeIf { selectedKey != root }
-                if (selectedKey == root || selected != null && ExpertEdits.canAddChild(selected)) {
-                    val screenCard = cards.getValue(selectedKey).project(density * canvas.viewport.scale, canvas.viewport.offset)
-                    val side = 44f * density
-                    if (screenCard.center.x in side..(viewportSize.width - side) &&
-                        screenCard.bottom in 0f..(viewportSize.height - side - 8f * density)) {
-                        InstrumentIconKey({ onAdd(selected) }, Modifier.offset {
-                            IntOffset((screenCard.center.x - side / 2f).roundToInt(), (screenCard.bottom + 6f * density).roundToInt())
-                        }) { KeyIcon(KeyGlyph.Add, description = stringResource(R.string.expert_add_child)) }
+                onEmptyTap = workspace?.let {
+                    {
+                        it.clear()
+                        onSelect?.invoke(root)
+                        Unit
                     }
                 }
+            )
+            if (layout.rules.isNotEmpty() && navigation.active == null && viewportSize.height > 180f * density) {
+                BoardOverview(
+                    canvas, cards.values.map { it.project(density) }, viewportSize, navigation,
+                    Modifier.align(Alignment.BottomStart).padding(6.dp).size(95.dp, 57.dp)
+                )
             }
-            if (!readOnly && workspace != null && selectedKey != null) cards[selectedKey]?.let { part ->
-                val factor = density * canvas.viewport.scale
-                val origin = canvas.viewport.offset
-                val placement = if (selectedKey in lanes) {
-                    val anchor = baseline(selectedKey)
-                    val stored = tree.positions[selectedKey]?.takeIf(PolicyCanvasPoint::isValid)?.let { Offset(it.x, it.y) } ?: anchor
-                    pcbPositionActions(anchor, stored) { onPosition(selectedKey, PolicyCanvasPoint(it.x, it.y)) }
-                } else emptyMap()
-                workspace.selectionKeys(part.project(factor, origin), viewportSize,
-                    cards.values.filter { it != part }.map { it.project(factor, origin) }, placement)
+            if (!readOnly && workspace != null && selectedKey != null) {
+                cards[selectedKey]?.let { part ->
+                    val factor = density * canvas.viewport.scale
+                    val origin = canvas.viewport.offset
+                    val placement = if (selectedKey in lanes) {
+                        val anchor = baseline(selectedKey)
+                        val shift = tree.positions[selectedKey]?.takeIf(PolicyCanvasPoint::isValid)
+                            ?.displacement(anchor.x, anchor.y) ?: BoardShift.ZERO
+                        pcbPositionActions(Offset.Zero, Offset(shift.x, shift.y)) { next ->
+                            onPosition(selectedKey, PolicyCanvasPoint.mounted(anchor.x, anchor.y, next.x, next.y))
+                        }
+                    } else {
+                        emptyMap()
+                    }
+                    workspace.selectionKeys(
+                        part.project(factor, origin), viewportSize,
+                        cards.values.filter { it != part }.map { it.project(factor, origin) }, placement
+                    )
+                }
             }
-            SchemaCanvasControls(canvas, onCenter = { workspace?.clear?.invoke(); navigation.show(null) }, frameLabel = "Вся плата",
+            SchemaCanvasControls(
+                canvas, onCenter = {
+                    workspace?.clear?.invoke()
+                    navigation.show(null)
+                }, frameLabel = "Вся плата",
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
                 zoomAnchor = boardZoomAnchor(canvas, viewportSize, selectedKey?.let(cards::get), density),
                 afterZoom = navigation::constrain,
-                onAlign = if (readOnly) null else ({
-                    workspace?.clear?.invoke()
-                    if (tree.positions.isNotEmpty()) { centerAfterAlign = true; onAlign() } else navigation.show(navigation.active)
-                }), workspace = workspace)
+                onAlign = alignBoard.takeUnless { readOnly }, workspace = workspace, viewportWidth = viewportSize.width / density,
+                locator = if (layout.rules.isEmpty() && socketKeys.isEmpty()) {
+                    null
+                } else {
+                    (
+                        { close ->
+                            val titles =
+                                terminalTargets.map { (target, _) -> targetTitle(target, bundle, policy) } + channels.map { it.name }
+                            PcbLocatorDialog(
+                                layout, branchKeys,
+                                PcbDirectory(
+                                    panels, order.associate { it.id to it.parentId }, titles,
+                                ),
+                                onPart = { address ->
+                                    navigation.locate(address)
+                                    if (!readOnly) {
+                                        if (address.input || address.rule != null) {
+                                            if (workspace != null) {
+                                                workspace.pick(address.rule, false)
+                                            } else {
+                                                onSelect?.invoke(address.rule?.let(PolicyCanvasKeys::node) ?: root)
+                                            }
+                                        } else {
+                                            workspace?.clear?.invoke()
+                                        }
+                                    }
+                                }, onFit = { navigation.pick(it, whole = true) }, onDismiss = close
+                            )
+                        }
+                        )
+                }
+            )
         }
     }
 }

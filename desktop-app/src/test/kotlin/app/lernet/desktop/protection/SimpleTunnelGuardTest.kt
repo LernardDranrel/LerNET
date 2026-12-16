@@ -1,5 +1,7 @@
 package app.lernet.desktop.protection
 
+import app.lernet.desktop.SecurityTexts
+import app.lernet.desktop.guardProblemText
 import com.google.common.truth.Truth.assertThat
 import com.sun.jna.Memory
 import org.junit.Test
@@ -39,7 +41,10 @@ class SimpleTunnelGuardTest {
         val session = FakeSession()
         var luid = 11L
         var opens = 0
-        val guard = SimpleTunnelGuard({ opens++; session }, { luid }, { dhcp }, sleep = {})
+        val guard = SimpleTunnelGuard({
+            opens++
+            session
+        }, { luid }, { dhcp }, sleep = {})
         assertThat(guard.engage(core)).isEqualTo(SimpleGuardStatus.Closed)
         assertThat(session.committed.count { it.action == ProtectionAction.BLOCK }).isEqualTo(4)
         assertThat(guard.permitAdapter()).isEqualTo(SimpleGuardStatus.Active)
@@ -137,7 +142,7 @@ class SimpleTunnelGuardTest {
         assertThat(WfpAbi.managementSession().getInt(WfpAbi.SESSION_FLAGS_OFFSET)).isEqualTo(0)
     }
 
-    private class FakeSession : WfpSession {
+    internal class FakeSession : WfpSession {
         val committed = mutableListOf<ProtectionFilter>()
         private var pending: MutableList<ProtectionFilter>? = null
         var failOnAdd = false
@@ -172,10 +177,10 @@ class SimpleTunnelGuardTest {
     @Test
     fun screenTextIsPlainAndSaysWhenTheInternetIsClosed() {
         val technical = SimpleGuardStatus.Unavailable("FwpmEngineOpen0 0x5")
-        assertThat(app.lernet.desktop.guardProblemText(technical)).isEqualTo(app.lernet.desktop.SecurityTexts.GUARD_PROBLEM)
-        assertThat(app.lernet.desktop.guardProblemText(technical)).doesNotContain("Fwpm")
-        assertThat(app.lernet.desktop.guardProblemText(SimpleGuardStatus.Unavailable("x", networkClosed = true)))
-            .isEqualTo(app.lernet.desktop.SecurityTexts.GUARD_NETWORK_CLOSED)
-        assertThat(app.lernet.desktop.guardProblemText(SimpleGuardStatus.Active)).isNull()
+        assertThat(guardProblemText(technical)).isEqualTo(SecurityTexts.GUARD_PROBLEM)
+        assertThat(guardProblemText(technical)).doesNotContain("Fwpm")
+        assertThat(guardProblemText(SimpleGuardStatus.Unavailable("x", networkClosed = true)))
+            .isEqualTo(SecurityTexts.GUARD_NETWORK_CLOSED)
+        assertThat(guardProblemText(SimpleGuardStatus.Active)).isNull()
     }
 }

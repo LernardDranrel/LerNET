@@ -3,26 +3,25 @@ package app.lernet.engine
 import android.content.Context
 import app.lernet.BuildConfig
 import app.lernet.R
-import app.lernet.engine.boost.BoostOutcome
 import app.lernet.engine.boost.BoostProbe
 import app.lernet.engine.compile.AssembledKeys
 import app.lernet.engine.compile.ConfigAssembler
+import app.lernet.engine.compile.GeoRuleSetStore
 import app.lernet.engine.log.CrashTrail
+import app.lernet.engine.policy.TunHoldPolicy
+import app.lernet.engine.policy.TunIdentity
 import app.lernet.engine.redact.LerNetLog
 import app.lernet.vpn.EngineProcessHost
 import app.lernet.vpn.LibboxCommandHandler
 import app.lernet.vpn.LibboxNative
+import app.lernet.vpn.LibboxPlatform
 import app.lernet.vpn.LibboxPlatformRegistry
 import app.lernet.vpn.LibboxStatusClient
 import app.lernet.vpn.VpnRuntime
 import app.lernet.vpn.expert.ExpertVpnSession
 import app.lernet.vpn.expert.ExpertVpnToken
-import app.lernet.engine.policy.TunHoldPolicy
-import app.lernet.engine.policy.TunIdentity
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandServer
-import io.nekohasekai.libbox.HTTPHeaders
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.OverrideOptions
 import java.io.File
@@ -30,32 +29,45 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Singleton
-class LibboxBoxEngine @Inject constructor(
-    @ApplicationContext private val context: Context,
+class LibboxBoxEngine internal constructor(
+    private val context: Context,
     private val host: EngineProcessHost,
+    source: LocalSubscription,
 ) : BoxEngine {
+    @Inject constructor(@ApplicationContext context: Context, host: EngineProcessHost) :
+        this(context, host, LibboxStatusClient)
+
+    private val statusScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val streams = LocalEngineStreams(source)
     private val mutex = Mutex()
     private val generation = AtomicInteger(0)
     private val _events = MutableSharedFlow<EngineSignal>(extraBufferCapacity = 64)
 
     @Volatile
     private var server: CommandServer? = null
-    private var statusClient: LibboxStatusClient? = null
+    private var statusJob: Job? = null
     private var setupDone = false
 
     override val isNativeAvailable: Boolean = true
+    override val reportsIndividualConnections: Boolean = true
 
     override val engineVersion: String
         get() = LibboxNative.loadedVersion ?: LibboxNative.PINNED_VERSION
@@ -170,67 +182,72 @@ class LibboxBoxEngine @Inject constructor(
         }
     }
 
-    override suspend fun probeOutbound(tag: String, url: String, timeoutMs: Int): Result<Int> =
-        withContext(Dispatchers.IO) {
-            try {
-                val running = server
-                if (running == null) {
-                    CrashTrail.mark("L7 skipped: command server not started")
-                    return@withContext Result.failure(IllegalStateException("command server not started"))
-                }
-                CrashTrail.mark("before probe CommandServer.ready")
-                val ready = runCatching { running.ready() }.getOrDefault(false)
-                if (!ready) {
-                    CrashTrail.mark("L7 skipped: command server not ready")
-                    return@withContext Result.failure(IllegalStateException("command server not ready"))
-                }
-                CrashTrail.mark("before urlTestOutbound tag=$tag timeoutMs=$timeoutMs")
-                Result.success(probeViaCommandClient(tag, url, timeoutMs))
-            } catch (error: Throwable) {
-                CrashTrail.recordFailure("L7 probe", error)
-                Result.failure(error)
-            }
-        }
-
-    override suspend fun probeBoost(tag: String, url: String, timeoutMs: Int): BoostProbe? =
-        withContext(Dispatchers.IO) {
-            try {
-                if (server?.ready() != true) return@withContext null
-                val client = Libbox.newStandaloneCommandClient()
+    /** Serialized with Simple and Expert admission. Never starts a VPN service or installs a listener. */
+    override suspend fun probeIdle(
+        config: ConfigAssembler.Diagnostic,
+        url: String,
+        timeoutMs: Int,
+        stillCurrent: () -> Boolean,
+    ): Result<Int>? {
+        val owner = generation.get()
+        return mutex.withLock {
+            fun idle() = owner == generation.get() &&
+                server == null &&
+                !ExpertVpnSession.isOwned &&
+                VpnRuntime.current() == null &&
+                LibboxPlatformRegistry.peek() == null &&
+                stillCurrent()
+            if (!idle()) return@withLock null
+            withContext(Dispatchers.IO) {
                 try {
-                    val result = client.urlTestOutbound(tag, url, timeoutMs)
-                    val failure = result.error.orEmpty().lowercase(java.util.Locale.ROOT)
-                    when {
-                        failure.startsWith("outbound or endpoint not found") || server == null -> null
-                        failure.contains("deadline exceeded") || failure.contains("timeout") || failure.contains("timed out") ->
-                            BoostProbe(BoostOutcome.TIMEOUT)
-                        failure.isNotBlank() -> BoostProbe(BoostOutcome.ERROR)
-                        else -> BoostProbe.reply(result.delay)
+                    setupIfNeeded()
+                    GeoRuleSetStore.prepareFor(context, config.json)
+                    Libbox.checkConfig(config.json)
+                    if (!idle()) return@withContext null
+                    val temporary = Libbox.newCommandServer(
+                        LibboxCommandHandler(), LibboxPlatform(context, vpn = null, tunRequired = false),
+                    )
+                    try {
+                        temporary.start()
+                        temporary.startOrReloadService(config.json, OverrideOptions())
+                        awaitCommandServerReady(temporary)
+                        if (!idle()) return@withContext null
+                        val result = CommandSession(temporary, ::idle).probe(config.tag, url, timeoutMs)
+                        if (idle()) result.map { it.coerceAtLeast(1) } else null
+                    } finally {
+                        runCatching { temporary.closeService() }
+                        runCatching { temporary.close() }
                     }
-                } finally {
-                    runCatching { client.disconnect() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (idle()) Result.failure(error) else null
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
             }
         }
+    }
 
-    override suspend fun selectBoost(selector: String, tag: String): Boolean = withContext(Dispatchers.IO) {
-        if (server == null) return@withContext false
-        try {
-            val client = Libbox.newStandaloneCommandClient()
-            try {
-                client.selectOutbound(selector, tag)
-                true
-            } finally {
-                runCatching { client.disconnect() }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
+    private fun commandSession(): CommandSession? {
+        val owner = generation.get()
+        val running = server ?: return null
+        return CommandSession(running) { generation.get() == owner && server === running }
+    }
+
+    override suspend fun probeOutbound(tag: String, url: String, timeoutMs: Int): Result<Int> {
+        val session = commandSession() ?: return Result.failure(IllegalStateException("command server not started"))
+        return withContext(Dispatchers.IO) { session.probe(tag, url, timeoutMs) }
+    }
+
+    override suspend fun probeBoost(tag: String, url: String, timeoutMs: Int): BoostProbe? {
+        val session = commandSession() ?: return null
+        return withContext(Dispatchers.IO) { session.boost(tag, url, timeoutMs) }
+    }
+
+    override suspend fun selectBoost(selector: String, tag: String): Boolean {
+        // Pin the owner before dispatch. A queued switch must not target a replacement at the same socket.
+        val session = commandSession() ?: return false
+        return withContext(Dispatchers.IO) {
+            mutex.withLock { session.select(selector, tag) }
         }
     }
 
@@ -238,6 +255,7 @@ class LibboxBoxEngine @Inject constructor(
         withContext(Dispatchers.IO) {
             try {
                 setupIfNeeded()
+                GeoRuleSetStore.prepareFor(context, compiledJson)
                 Libbox.checkConfig(compiledJson)
                 true
             } catch (cancelled: CancellationException) {
@@ -250,7 +268,9 @@ class LibboxBoxEngine @Inject constructor(
     }
 
     fun notifyRevoked() {
-        emitFailed(null, ConnectionCause.ServiceRevoked)
+        statusScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            emitFailed(null, ConnectionCause.ServiceRevoked)
+        }
         abort()
     }
 
@@ -266,6 +286,7 @@ class LibboxBoxEngine @Inject constructor(
             "before checkConfig ${compiledJson.length} bytes mode=$mode stack=${ConfigAssembler.TUN_STACK} dns_mode=omit",
         )
         LerNetLog.i(TAG, "checkConfig ${compiledJson.length} bytes mode=$mode")
+        GeoRuleSetStore.prepareFor(context, compiledJson)
         nativeCall("checkConfig") { Libbox.checkConfig(compiledJson) }
         CrashTrail.mark("after checkConfig")
         closeStatusClient()
@@ -278,16 +299,18 @@ class LibboxBoxEngine @Inject constructor(
         CrashTrail.mark("platform ready ${platform.javaClass.simpleName}")
         CrashTrail.mark("before newCommandServer")
         val created = nativeCall("newCommandServer") {
-            Libbox.newCommandServer(LibboxCommandHandler(::onServiceStopRequested), platform)
+            val handler = commandHandler()
+            Libbox.newCommandServer(handler, platform).also(handler::bind)
         }
         CrashTrail.mark("after newCommandServer")
+        // A failure in start or startOrReloadService must close this server too.
+        server = created
         CrashTrail.mark("before CommandServer.start")
         nativeCall("CommandServer.start") { created.start() }
         CrashTrail.mark("after CommandServer.start")
         CrashTrail.mark("before startOrReloadService")
         nativeCall("startOrReloadService") { created.startOrReloadService(compiledJson, OverrideOptions()) }
         CrashTrail.mark("after startOrReloadService")
-        server = created
         awaitCommandServerReady(created)
         LerNetLog.i(TAG, "command server started ready=${runCatching { created.ready() }.getOrDefault(false)}")
     }
@@ -300,17 +323,12 @@ class LibboxBoxEngine @Inject constructor(
     }
 
     private fun attachStatusClient(intent: Long) {
-        runCatching {
-            val client = LibboxStatusClient { event ->
-                val emitted = _events.tryEmit(EngineSignal(intent, event))
-                if (!emitted) {
-                    LerNetLog.w(TAG, "status event dropped")
+        statusJob = statusScope.launch {
+            for (stream in LocalStream.entries) {
+                launch {
+                    streams.watch(stream) { event -> _events.emit(EngineSignal(intent, event)) }
                 }
             }
-            statusClient = client
-            client.start()
-        }.onFailure { error ->
-            LerNetLog.w(TAG, "status client attach failed: ${error.message}", error)
         }
     }
 
@@ -350,16 +368,17 @@ class LibboxBoxEngine @Inject constructor(
         error("command server not ready after ${READY_WAIT_NS / 1_000_000}ms")
     }
 
-    private fun onServiceStopRequested() {
+    internal fun commandHandler(): LibboxCommandHandler = LibboxCommandHandler { owner ->
+        if (server !== owner) return@LibboxCommandHandler
         CrashTrail.mark("before handler closeService")
-        runCatching { server?.closeService() }
+        runCatching { owner.closeService() }
             .onFailure { LerNetLog.w(TAG, "handler closeService: ${it.message}", it) }
     }
 
-    private fun closeStatusClient() {
-        val running = statusClient
-        statusClient = null
-        running?.close()
+    private suspend fun closeStatusClient() {
+        val running = statusJob
+        statusJob = null
+        running?.cancelAndJoin()
     }
 
     private fun closeServerLocked() {
@@ -374,73 +393,17 @@ class LibboxBoxEngine @Inject constructor(
             .onFailure { LerNetLog.w(TAG, "command server close: ${it.message}", it) }
     }
 
-    private fun emitStarted(intent: Long) {
-        val emitted = _events.tryEmit(EngineSignal(intent, EngineEvent.Started))
-        if (!emitted) {
-            LerNetLog.w(TAG, "Started event dropped")
-        }
+    private suspend fun emitStarted(intent: Long) {
+        _events.emit(EngineSignal(intent, EngineEvent.Started))
     }
 
-    private fun probeViaCommandClient(tag: String, url: String, timeoutMs: Int): Int {
-        CrashTrail.mark("before newStandaloneCommandClient")
-        val client = try {
-            Libbox.newStandaloneCommandClient()
-        } catch (error: Throwable) {
-            CrashTrail.recordFailure("L7 newStandaloneCommandClient", error)
-            throw error
-        }
-        CrashTrail.mark("after newStandaloneCommandClient")
-        try {
-            // Standalone unary calls manage their own RPC connection; connect() requires a stream handler.
-            return urlTestOrGet(client, tag, url, timeoutMs)
-        } finally {
-            CrashTrail.mark("before L7 client.disconnect")
-            runCatching { client.disconnect() }
-                .onFailure { LerNetLog.w(TAG, "L7 probe client disconnect: ${it.message}", it) }
-        }
-    }
-
-    private fun urlTestOrGet(client: CommandClient, tag: String, url: String, timeoutMs: Int): Int {
-        CrashTrail.mark("before urlTestOutbound JNI tag=$tag")
-        val tested = try {
-            client.urlTestOutbound(tag, url, timeoutMs)
-        } catch (error: Throwable) {
-            CrashTrail.recordFailure("L7 urlTestOutbound", error)
-            null
-        }
-        if (tested != null) {
-            val failure = tested.error
-            if (!failure.isNullOrBlank()) {
-                error("urlTest $tag: $failure")
-            }
-            CrashTrail.mark("after urlTestOutbound JNI delay=${tested.delay}")
-            return tested.delay
-        }
-        CrashTrail.mark("before getURLViaOutbound tag=$tag")
-        val fetched = try {
-            client.getURLViaOutbound(tag, url, timeoutMs, GET_URL_LIMIT, HTTPHeaders())
-        } catch (error: Throwable) {
-            CrashTrail.recordFailure("L7 getURLViaOutbound", error)
-            throw error
-        }
-        if (fetched.status() !in 200..299) {
-            error("getURL $tag HTTP ${fetched.status()}")
-        }
-        CrashTrail.mark("after getURLViaOutbound status=${fetched.status()}")
-        return fetched.elapsedMs()
-    }
-
-    private fun emitFailed(intent: Long?, cause: ConnectionCause) {
-        val emitted = _events.tryEmit(EngineSignal(intent, EngineEvent.Failed(cause)))
-        if (!emitted) {
-            LerNetLog.w(TAG, "Failed event dropped: ${cause.labelRu()}")
-        }
+    private suspend fun emitFailed(intent: Long?, cause: ConnectionCause) {
+        _events.emit(EngineSignal(intent, EngineEvent.Failed(cause)))
     }
 
     companion object {
         private const val TAG = "LerNet.Libbox"
         private const val GRACEFUL_CLOSE_MS = 2_000L
-        private const val GET_URL_LIMIT = 2_048
         private const val READY_WAIT_NS = 8_000_000_000L
         private const val READY_POLL_MS = 50L
     }

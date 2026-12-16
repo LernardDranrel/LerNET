@@ -1,12 +1,14 @@
 package app.lernet.desktop.expert
 
+import app.lernet.engine.text.SchemaWords
 import app.lernet.routing.ConditionKind
 import app.lernet.routing.MatchJoin
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyBranchEditing
-import app.lernet.routing.policy.PolicyCanvasKeys
 import app.lernet.routing.policy.PolicyChannel
+import app.lernet.routing.policy.PolicyChannelLinks
+import app.lernet.routing.policy.PolicyEditing
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyOtherwise
 import app.lernet.routing.policy.PolicyProgramCompiler
@@ -16,48 +18,15 @@ import app.lernet.routing.policy.PolicyTree
 
 /** Editing preserves unrelated scopes, portable conditions, and stable channel identities. */
 object ExpertPolicyEditing {
-    fun tree(policy: NetworkPolicy, scope: PolicyScope): PolicyTree =
-        if (scope == PolicyScope.Device) {
-            policy.device
-        } else {
-            policy.trees.firstOrNull { it.scope == scope }
-                ?: PolicyTree(scope, defaultTarget = PolicyTarget.CurrentExit)
-        }
+    fun tree(policy: NetworkPolicy, scope: PolicyScope) = PolicyEditing.tree(policy, scope)
 
-    fun replaceTree(policy: NetworkPolicy, original: PolicyTree): NetworkPolicy {
-        val tree = PolicyBranchEditing.synchronizeDefault(original)
-        return if (tree.scope == PolicyScope.Device) {
-            policy.copy(device = tree)
-        } else {
-            policy.copy(
-                trees = policy.trees.filterNot { it.scope == tree.scope } + tree,
-            )
-        }
-    }
+    fun replaceTree(policy: NetworkPolicy, original: PolicyTree) = PolicyEditing.replaceTree(policy, original)
 
-    fun putNode(policy: NetworkPolicy, scope: PolicyScope, node: PolicyNode): NetworkPolicy {
-        val updatedTree = PolicyBranchEditing.putNode(tree(policy, scope), node)
-        return replaceTree(policy, updatedTree)
-    }
+    fun putNode(policy: NetworkPolicy, scope: PolicyScope, node: PolicyNode) = PolicyEditing.putNode(policy, scope, node)
 
-    fun ensureTargetTree(policy: NetworkPolicy, target: PolicyTarget): NetworkPolicy {
-        val scope = when (target) {
-            is PolicyTarget.Profile -> target.routeScope
-            is PolicyTarget.Folder -> target.routeScope
-            PolicyTarget.Direct, PolicyTarget.Block, PolicyTarget.CurrentExit, is PolicyTarget.Channel -> null
-        } ?: return policy
-        return if (scope == PolicyScope.Device || policy.trees.any { it.scope == scope }) {
-            policy
-        } else {
-            replaceTree(policy, tree(policy, scope))
-        }
-    }
+    fun ensureTargetTree(policy: NetworkPolicy, target: PolicyTarget) = PolicyEditing.ensureTargetTree(policy, target)
 
-    fun putChannel(policy: NetworkPolicy, channel: PolicyChannel): NetworkPolicy {
-        val withOwner = replaceTree(policy, tree(policy, channel.owner))
-        val updated = withOwner.copy(channels = withOwner.channels.filterNot { it.id == channel.id } + channel)
-        return ensureTargetTree(updated, channel.target)
-    }
+    fun putChannel(policy: NetworkPolicy, channel: PolicyChannel) = PolicyEditing.putChannel(policy, channel)
 
     fun descendants(tree: PolicyTree, nodeId: String): Set<String> {
         val removed = mutableSetOf<String>()
@@ -96,18 +65,7 @@ object ExpertPolicyEditing {
         return replaceTree(policy, updatedTree)
     }
 
-    fun deleteChannel(policy: NetworkPolicy, channelId: String): NetworkPolicy {
-        val compatibilityReference = (listOf(policy.device) + policy.trees).any {
-            it.defaultTarget == PolicyTarget.Channel(channelId)
-        }
-        if (channelReferenceCount(policy, channelId) > 0 || compatibilityReference) return policy
-        val key = PolicyCanvasKeys.channel(channelId)
-        return policy.copy(
-            channels = policy.channels.filterNot { it.id == channelId },
-            device = policy.device.copy(positions = policy.device.positions - key),
-            trees = policy.trees.map { it.copy(positions = it.positions - key) }
-        )
-    }
+    fun deleteChannel(policy: NetworkPolicy, channelId: String) = PolicyEditing.deleteChannel(policy, channelId)
 
     fun moveNode(policy: NetworkPolicy, scope: PolicyScope, nodeId: String, delta: Int): NetworkPolicy {
         val updatedTree = PolicyBranchEditing.moveNode(tree(policy, scope), nodeId, delta)
@@ -117,14 +75,8 @@ object ExpertPolicyEditing {
     fun validation(state: ExpertUiState): List<String> =
         PolicyProgramCompiler.compile(state.draft, state.inventory, RoutePlatform.WINDOWS).errors.map { it.message }.distinct()
 
-    fun channelReferenceCount(policy: NetworkPolicy, channelId: String): Int {
-        val target = PolicyTarget.Channel(channelId)
-        return (listOf(policy.device) + policy.trees).sumOf { tree ->
-            val explicitDefault = tree.nodes.any { it.parentId == null && !it.detached && PolicyOtherwise.isOtherwise(it) }
-            val defaultReference = if (tree.defaultTarget == target && !explicitDefault) 1 else 0
-            tree.nodes.count { it.target == target } + defaultReference
-        } + policy.channels.count { it.target == target }
-    }
+    fun channelReferenceCount(policy: NetworkPolicy, channelId: String): Int =
+        PolicyChannelLinks(policy, channelId).inputs.size
 
     fun inheritedProtection(tree: PolicyTree, parentId: String?): Boolean =
         PolicyBranchEditing.inheritedProtection(tree, parentId)
@@ -163,17 +115,19 @@ object ExpertPolicyEditing {
         is PolicyScope.Folder -> state.folders.firstOrNull { it.id == scope.id }?.name ?: "Удалённая папка"
     }
 
-    fun targetName(target: PolicyTarget, state: ExpertUiState): String = when (target) {
+    fun targetName(target: PolicyTarget, state: ExpertUiState): String = targetName(target, state, state.draft)
+
+    fun targetName(target: PolicyTarget, state: ExpertUiState, policy: NetworkPolicy): String = when (target) {
         PolicyTarget.Direct -> "Напрямую"
         PolicyTarget.Block -> "Блокировать трафик"
         PolicyTarget.CurrentExit -> "Выход этой схемы"
         is PolicyTarget.Profile -> "Конфиг: ${state.profiles.firstOrNull { it.id == target.id }?.name ?: "недоступен"}"
         is PolicyTarget.Folder -> "Папка: ${state.folders.firstOrNull { it.id == target.id }?.name ?: "недоступна"}"
-        is PolicyTarget.Channel -> "Канал: ${state.draft.channels.firstOrNull { it.id == target.id }?.name ?: "недоступен"}"
+        is PolicyTarget.Channel -> "Канал: ${policy.channels.firstOrNull { it.id == target.id }?.name ?: "недоступен"}"
     }
 
     fun conditionSummary(node: PolicyNode): String {
-        if (PolicyOtherwise.isOtherwise(node)) return app.lernet.engine.text.SchemaWords.OTHERWISE_HINT
+        if (PolicyOtherwise.isOtherwise(node)) return SchemaWords.OTHERWISE_HINT
         if (node.conditions.blocks.isEmpty()) return "Весь трафик этой ветки"
         val join = if (node.conditions.join == MatchJoin.AND) " И " else " ИЛИ "
         return node.conditions.blocks.joinToString(join) { block ->
@@ -186,6 +140,8 @@ object ExpertPolicyEditing {
         ConditionKind.GEOIP -> "Страна IP"
         ConditionKind.PRIVATE -> "Локальная сеть"
         ConditionKind.CIDR -> "IP / подсеть"
+        ConditionKind.PORT -> "Порт назначения"
+        ConditionKind.NETWORK -> "TCP, UDP или ICMP"
         ConditionKind.APP -> "Приложение Android"
         ConditionKind.PROCESS -> "Программа Windows"
         ConditionKind.CONNECTION_NETWORK -> "Сеть подключения"

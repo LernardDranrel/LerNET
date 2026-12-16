@@ -1,7 +1,5 @@
 package app.lernet.config.redact
 
-import java.io.IOException
-
 /**
  * Admission of one automatic journal line.
  * In: a known level, a known event, and only fields the caller already has.
@@ -72,6 +70,9 @@ data class DiagFact(
 
 object DiagnosticLevels {
     @Volatile var current: DiagLevel = DiagLevel.WARN
+
+    /** Sanitise side-channel diagnostics without consuming the journal's drop counters. */
+    fun safeText(text: String): String = privacy(current, text, keepAddress = false)
 
     fun apply(stored: String): DiagLevel {
         val level = when (stored) {

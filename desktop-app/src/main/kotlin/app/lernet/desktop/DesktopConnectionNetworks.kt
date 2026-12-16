@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,7 +48,7 @@ internal class DesktopConnectionNetworks(scope: CoroutineScope, resolveExecutabl
         val child = ProcessBuilder(executable.toString(), "lernet-network-info")
             .redirectError(ProcessBuilder.Redirect.DISCARD).start()
         return try {
-            kotlinx.coroutines.coroutineScope {
+            coroutineScope {
                 val output = async(Dispatchers.IO) { child.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } }
                 try {
                     check(runInterruptible { child.waitFor(5, TimeUnit.SECONDS) } && child.exitValue() == 0)
@@ -61,11 +62,13 @@ internal class DesktopConnectionNetworks(scope: CoroutineScope, resolveExecutabl
             child.outputStream.close()
         }
     }
-
 }
 
 @Serializable
-private data class NetworkReport(val current: PhysicalInterface = PhysicalInterface(), val interfaces: List<PhysicalInterface> = emptyList())
+private data class NetworkReport(
+    val current: PhysicalInterface = PhysicalInterface(),
+    val interfaces: List<PhysicalInterface> = emptyList()
+)
 
 @Serializable
 private data class PhysicalInterface(
@@ -82,7 +85,9 @@ private data class PhysicalInterface(
         profile = guid(profile), profileName = profileName,
     )
 
-    private fun guid(raw: String): String = runCatching { UUID.fromString(raw.trim().removeSurrounding("{", "}")).toString() }.getOrDefault("")
+    private fun guid(raw: String): String = runCatching {
+        UUID.fromString(raw.trim().removeSurrounding("{", "}")).toString()
+    }.getOrDefault("")
 }
 
 private val reportJson = Json { ignoreUnknownKeys = true }
@@ -101,7 +106,8 @@ internal fun decodeWindowsConnectionNetworks(raw: String): ConnectionNetworkInve
         },
         identityHint = when {
             current.transport.isEmpty() -> "Сейчас Windows не сообщает активную физическую сеть."
-            current.transport == "wifi" && current.ssid.isEmpty() -> "Windows скрывает имя текущей сети Wi-Fi. Проверьте доступ к местоположению в параметрах Windows."
+            current.transport == "wifi" && current.ssid.isEmpty() ->
+                "Windows скрывает имя текущей сети Wi-Fi. Проверьте доступ к местоположению в параметрах Windows."
             else -> ""
         },
     )

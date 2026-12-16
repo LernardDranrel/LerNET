@@ -1,10 +1,30 @@
 package app.lernet.ui.routes
 
+import androidx.compose.ui.geometry.Offset
 import app.lernet.config.repo.RuleNodeRecord
+import app.lernet.ui.controls.pcbWireHits
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class SchemaEdgesTest {
+    @Test
+    fun aCommonRailOffersEveryCoincidentWireButNotTheNextRowOrAnEmptyPath() {
+        fun link(id: String) = SchemaEdge(SchemaEdgeKind.TREE, CanvasIds.ROOT, CanvasIds.rule(id))
+        fun row(y: Float) = listOf(Offset(-20f, y), Offset(95f, y))
+        val paths = linkedMapOf(
+            link("far") to row(17f), link("first") to row(10f), link("near") to row(13f),
+            link("empty") to emptyList(), link("dot") to listOf(Offset(1f, 10f), Offset(1f, 10f)),
+            link("second") to row(10f)
+        )
+        val hit = Offset(1f, 10f)
+        for (tracks in listOf(paths, paths.toList().reversed().toMap())) {
+            val matches = pcbWireHits(hit, tracks, 24f, 3f)
+            assertThat(matches).containsExactly(link("first"), link("second"), link("near"))
+            assertThat(matches.last()).isEqualTo(link("near"))
+            assertThat(pcbWireHits(Offset(-90f, 10f), tracks, 24f, 3f)).isEmpty()
+        }
+    }
+
     @Test
     fun screenRectsFollowTheCanvasScaleAndOffset() {
         val world = SchemaEdges.worldRect(0f, 0f, 100f, 80f)
@@ -94,8 +114,10 @@ class SchemaEdgesTest {
         val rule = NodeRect(0f, 0f, 80f, 40f)
         val pipe = NodeRect(120f, 200f, 200f, 240f)
         val rects = mapOf(CanvasIds.rule("leaf") to rule, CanvasIds.pipe("video") to pipe)
-        val segment = SchemaEdges.segments(listOf(rule("leaf", pipeName = "video")), rects,
-            vertical = true, scale = 1f).single { it.edge.kind == SchemaEdgeKind.PIPE }
+        val segment = SchemaEdges.segments(
+            listOf(rule("leaf", pipeName = "video")), rects,
+            vertical = true, scale = 1f
+        ).single { it.edge.kind == SchemaEdgeKind.PIPE }
 
         assertThat(segment.orthogonal).isTrue()
         assertThat(SchemaEdges.pointAt(segment, 0.5f)).isEqualTo(100f to 120f)

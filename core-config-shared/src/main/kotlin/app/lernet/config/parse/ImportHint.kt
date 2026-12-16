@@ -2,7 +2,8 @@ package app.lernet.config.parse
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class GuessedMode {
     VLESS,
@@ -31,11 +32,11 @@ object ImportHint {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun detect(text: String): ImportGuess {
-        val trimmed = text.trim()
+        val trimmed = text.removePrefix("\uFEFF").trim()
         if (trimmed.isEmpty()) return ImportGuess.EMPTY
-        return fromVless(trimmed)
+        return fromUrl(trimmed)
             ?: fromJson(trimmed)
-            ?: fromUrl(trimmed)
+            ?: fromVless(trimmed)
             ?: fromBase64(trimmed)
             ?: ImportGuess(mode = null, soft = SoftHint.MAYBE_SUBSCRIPTION)
     }
@@ -55,7 +56,8 @@ object ImportHint {
         val trimmed = text.trim()
         val http = trimmed.startsWith("https://", ignoreCase = true) ||
             trimmed.startsWith("http://", ignoreCase = true)
-        return http && !trimmed.contains('\n') && !trimmed.contains(' ')
+        return http && trimmed.none { it.isWhitespace() || it.isISOControl() || it == '\\' } &&
+            trimmed.substringAfter("://").firstOrNull()?.let { it !in "/?#" } == true && trimmed.toHttpUrlOrNull() != null
     }
 
     /** Share links of any supported protocol: one link, or several (a pasted list = a subscription document). */
@@ -72,11 +74,14 @@ object ImportHint {
     }
 
     private fun fromJson(text: String): ImportGuess? {
-        if (!text.startsWith("{")) return null
-        val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
-        val bare = obj["type"] != null
-        val outbounds = obj["outbounds"] is JsonArray
-        if (!bare && !outbounds) return null
+        if (!text.startsWith("{") && !text.startsWith("[")) return null
+        val parsed = runCatching { json.parseToJsonElement(text) }.getOrNull()
+        val matches = when (parsed) {
+            is JsonArray -> parsed.any { it is JsonObject && "type" in it }
+            is JsonObject -> "type" in parsed || parsed["outbounds"] is JsonArray
+            else -> false
+        }
+        if (!matches) return null
         return ImportGuess(GuessedMode.JSON_PASTE, SoftHint.NONE)
     }
 

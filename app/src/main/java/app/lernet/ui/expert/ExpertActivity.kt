@@ -1,19 +1,17 @@
 package app.lernet.ui.expert
 
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentChoice
-import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.InstrumentSearch
-
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -21,19 +19,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,11 +42,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -56,20 +61,36 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.engine.policy.ExpertConnectionObservation
+import app.lernet.engine.policy.ExpertFlowPath
 import app.lernet.engine.policy.ExpertRuntimeState
 import app.lernet.engine.policy.FlowCounters
-import app.lernet.engine.policy.FlowInspection
 import app.lernet.engine.policy.FlowTrafficRate
 import app.lernet.engine.policy.FlowTrafficSampler
+import app.lernet.engine.site.TrafficEntry
+import app.lernet.engine.text.ExpertWords
+import app.lernet.engine.text.FlowStatus
 import app.lernet.ui.components.PanelCard
+import app.lernet.ui.controls.EmptySignalPanel
+import app.lernet.ui.controls.FlowDetailTabs
+import app.lernet.ui.controls.FlowDetailsLimit
+import app.lernet.ui.controls.FlowInspectionPanel
+import app.lernet.ui.controls.FlowTransferKey
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentChoice
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentSearch
 import app.lernet.ui.controls.InstrumentShapes
+import app.lernet.ui.controls.TrafficSummaryKey
+import app.lernet.ui.controls.recordedEndpoint
+import app.lernet.ui.controls.rememberDialogDecision
+import app.lernet.ui.controls.rememberFlowClock
+import app.lernet.ui.controls.rememberTrafficSummary
 import app.lernet.ui.routes.InstalledApplicationIcon
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** m6: one feed with one filter, the same chips as on Windows. */
@@ -78,6 +99,7 @@ internal enum class ExpertActivityFilter(val label: Int) {
     ACTIVE(R.string.expert_activity_active),
     LONG(R.string.expert_activity_long),
     CLOSED(R.string.expert_activity_closed),
+    FAILED(R.string.expert_activity_failed),
 }
 
 internal fun filterExpertConnections(
@@ -91,19 +113,28 @@ internal fun filterExpertConnections(
         ExpertActivityFilter.ACTIVE -> connection.active == true
         ExpertActivityFilter.LONG -> isLongLivedConnection(connection, nowMs)
         ExpertActivityFilter.CLOSED -> connection.active == false
+        ExpertActivityFilter.FAILED -> FlowStatus.failed(connection.state, connection.errorReason)
     }
     val search = query.trim()
     stateMatches &&
         (
             search.isEmpty() ||
-                listOfNotNull(connection.application, connection.destination, connection.domain)
+                (
+                    listOfNotNull(
+                        connection.application, connection.destination, connection.domain, connection.destinationIp,
+                        connection.sourceIp, connection.destinationPort?.toString(), connection.sourcePort?.toString(),
+                        connection.network, connection.sniffedProtocol, connection.processName, connection.protocol,
+                        recordedEndpoint(connection.destination, connection.destinationPort)
+                    ) + connection.packageNames
+                    )
                     .any { it.contains(search, ignoreCase = true) }
             )
 }
 
 internal fun isLongLivedConnection(connection: ExpertConnectionObservation, nowMs: Long): Boolean =
-    connection.active == true && connection.startedAtMs?.let { nowMs - it >= 30_000 } == true
+    FlowStatus.longLived(connection.startedAtMs, connection.active, connection.observedAtMs, nowMs)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ExpertActivity(
     runtime: ExpertRuntimeState,
@@ -111,140 +142,251 @@ internal fun ExpertActivity(
     onSimulate: (ExpertConnectionObservation, Boolean) -> Unit = { _, _ -> },
     onClear: () -> Unit = {},
     openPreview: (() -> Unit)? = null,
-    header: @Composable (FlowTrafficRate?) -> Unit = {},
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    var clear by remember(runtime.tun) { mutableStateOf(false) }
+    var protectedOnly by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf(ExpertActivityFilter.ALL) }
-    var detail by remember { mutableStateOf<ExpertConnectionObservation?>(null) }
-    val summary = app.lernet.ui.controls.rememberTrafficSummary<ExpertConnectionObservation> { detail = it }
-    var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(runtime.tun, runtime.connections.any { it.active == true }) {
-        now = System.currentTimeMillis()
-        if (runtime.connections.none { it.active == true }) return@LaunchedEffect
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1_000)
-        }
+    var detail by remember(runtime.historyChange, runtime.tun) { mutableStateOf<ExpertConnectionObservation?>(null) }
+    var openTransfers by remember { mutableStateOf(false) }
+    val summary = rememberTrafficSummary<ExpertConnectionObservation>(
+        runtime.historyChange, { it.copy(inspection = null) },
+    ) {
+        openTransfers = false
+        detail = it
     }
-    val connections = filterExpertConnections(runtime.connections, query, filter, now).sortedWith(
-        compareByDescending<ExpertConnectionObservation> { it.startedAtMs ?: 0L }
-            .thenByDescending { it.id.toLongOrNull() ?: 0L }
-    )
+    val now = rememberFlowClock(runtime.connections.any { it.active == true }, runtime.connections)
+    val clockForFilter = if (filter == ExpertActivityFilter.LONG) now else 0L
+    val connections = remember(runtime.connections, runtime.policyHistory, query, filter, protectedOnly, clockForFilter) {
+        filterExpertConnections(runtime.connections, query, filter, clockForFilter)
+            .let { if (protectedOnly) it.filter(runtime::protectedRule) else it }
+            .sortedWith(
+                compareByDescending<ExpertConnectionObservation> { it.startedAtMs ?: 0L }
+                    .thenByDescending { it.id.toLongOrNull() ?: 0L }
+            )
+    }
     val sampler = remember(runtime.tun) { FlowTrafficSampler() }
-    val current = runtime.connections.filter { runtime.tun != null && it.identity == runtime.tun }
+    val current = remember(runtime.tun, runtime.connections) {
+        runtime.connections.filter { runtime.tun != null && it.identity == runtime.tun }
+    }
     val rates = remember(runtime.connections, runtime.tun) {
-        sampler.update(current.map { FlowCounters(it.id, it.startedAtMs, it.observedAtMs, it.uploadedBytes, it.downloadedBytes) })
+        sampler.update(
+            current.filter { it.active == true && it.countersKnown }
+                .map { FlowCounters(it.id, it.startedAtMs, it.observedAtMs, it.uploadedBytes, it.downloadedBytes) }
+        )
     }
-    fun fresh(connection: ExpertConnectionObservation): Boolean = connection.observedAtMs?.let { now - it in 0L..6_000L } == true
-    val active = current.filter { it.active == true }
-    val totalRate = if (!runtime.connectionHistoryTruncated && active.isNotEmpty() && active.all { fresh(it) && it.id in rates }) {
-        FlowTrafficRate(active.sumOf { rates.getValue(it.id).upload }, active.sumOf { rates.getValue(it.id).download })
-    } else {
-        null
-    }
+    val active = connections.filter { it.active == true }
+    val fresh = active.filter { runtime.tun != null && it.identity == runtime.tun && FlowStatus.fresh(it.observedAtMs, now) }
+    val rateLabel = ExpertWords.selectedRate(
+        active.size, fresh.size,
+        fresh.mapNotNull { rates[it.id] }, runtime.connectionHistoryTruncated
+    )
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val panelHeight = (maxHeight * .85f).coerceIn(200.dp, 760.dp)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { header(totalRate) }
-            if (runtime.connections.isEmpty() && query.isEmpty() && filter == ExpertActivityFilter.ALL) {
+        LazyColumn(
+            Modifier.fillMaxSize().testTag("flow_feed"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (runtime.connections.isEmpty() && query.isEmpty() && filter == ExpertActivityFilter.ALL && !protectedOnly) {
                 item {
-                    app.lernet.ui.controls.EmptySignalPanel("Соединений пока нет",
-                        stringResource(R.string.expert_activity_empty), action = "Проверить путь на примере", onAction = openPreview)
+                    EmptySignalPanel(
+                        "Соединений пока нет",
+                        stringResource(R.string.expert_activity_empty), action = "Проверить путь на примере", onAction = openPreview
+                    )
                 }
                 return@LazyColumn
             }
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    InstrumentSearch(query, { query = it }, stringResource(R.string.expert_activity_search),
-                        Modifier.weight(1f), wellHeight = 46.dp)
-                    app.lernet.ui.controls.TrafficSummaryKey(summary, connections, { row ->
-                        app.lernet.engine.site.TrafficEntry(row.id, row.application ?: row.processName.orEmpty(),
-                            row.domain?.takeIf { it.isNotBlank() } ?: row.destinationIp ?: row.destination, row.decision,
-                            row.uploadedBytes, row.downloadedBytes, row.active, row.startedAtMs)
+                Row(
+                    Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    InstrumentSearch(
+                        query, { query = it }, stringResource(R.string.expert_activity_search),
+                        Modifier.weight(1f), wellHeight = 46.dp, inputModifier = Modifier.testTag("flow_search")
+                    )
+                    TrafficSummaryKey(summary, connections, { row ->
+                        val label = row.exit?.let { key ->
+                            val policy = runtime.recordedPolicy(row)
+                            exitTitle(key, bundle, policy)
+                        } ?: row.path?.title ?: row.decision
+                        TrafficEntry(
+                            row.id, row.application ?: row.processName.orEmpty(),
+                            row.domain?.takeIf { it.isNotBlank() } ?: row.destinationIp ?: row.destination, label,
+                            row.uploadedBytes, row.downloadedBytes, row.active, row.startedAtMs, row.policyRevision,
+                            failed = FlowStatus.failed(row.state, row.errorReason),
+                            blocked = row.path == ExpertFlowPath.BLOCK, countersKnown = row.countersKnown
+                        )
                     }, partial = runtime.connectionHistoryTruncated)
                 }
             }
             item {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                FlowRow(
+                    Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     ExpertActivityFilter.entries.forEach { option ->
-                        InstrumentChoice(filter == option, { filter = option }, label = { Text(stringResource(option.label)) })
+                        InstrumentChoice(
+                            filter == option, { filter = option }, label = { Text(stringResource(option.label)) },
+                            modifier = Modifier.testTag("flow_filter_${option.name}")
+                        )
+                    }
+                    InstrumentChoice(
+                        protectedOnly, { protectedOnly = !protectedOnly }, label = { Text("С защитой") },
+                        modifier = Modifier.testTag("flow_protected")
+                    )
+                }
+            }
+            if (connections.isEmpty() && (query.isNotEmpty() || filter != ExpertActivityFilter.ALL || protectedOnly)) {
+                item {
+                    InstrumentAuxKey(
+                        {
+                            query = ""
+                            filter = ExpertActivityFilter.ALL
+                            protectedOnly = false
+                        },
+                        Modifier.fillMaxWidth()
+                    ) { Text("Сбросить фильтры") }
+                }
+            }
+            if (runtime.connectionHistoryTruncated) {
+                item {
+                    Text(
+                        stringResource(R.string.expert_history_partial, runtime.connectionDroppedCount),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+            }
+            if (connections.isNotEmpty()) {
+                item(key = "measured") {
+                    Text(
+                        rateLabel, Modifier.testTag("flow_rate"), style = MaterialTheme.typography.bodySmall,
+                        color = if (rateLabel == ExpertWords.RATE_STALE) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+            item(key = "traffic") {
+                ActivityTrafficPanel(
+                    stringResource(R.string.expert_events_title), connections,
+                    Modifier.fillMaxWidth().heightIn(max = panelHeight),
+                    runtime.tun, anyRecorded = runtime.connections.isNotEmpty()
+                ) { connection ->
+                    ActivityTrafficRow(connection, runtime, rates, now) { data ->
+                        openTransfers = data
+                        detail = connection.copy(inspection = null)
                     }
                 }
             }
-            if (connections.isEmpty() && (query.isNotBlank() || filter != ExpertActivityFilter.ALL)) item {
-                InstrumentAuxKey({ query = ""; filter = ExpertActivityFilter.ALL }, Modifier.fillMaxWidth()) { Text("Сбросить фильтры") }
-            }
-            if (runtime.connectionHistoryTruncated) item {
-                Text(
-                    stringResource(R.string.expert_history_partial, runtime.connectionDroppedCount),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary
-                )
-            }
-            item(key = "traffic") {
-                ActivityTrafficPanel(stringResource(R.string.expert_events_title), connections,
-                    Modifier.fillMaxWidth().height(panelHeight), runtime.tun, anyRecorded = runtime.connections.isNotEmpty()) { connection ->
-                    ActivityTrafficRow(connection, runtime, rates, now) { detail = connection }
-                }
-            }
             item {
+                runtime.historyClearIssue?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.expert_history_limit, runtime.connectionHistoryLimit),
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    InstrumentAuxKey(onClear, enabled = runtime.connections.isNotEmpty()) { Text(stringResource(R.string.expert_history_clear)) }
+                    Text(
+                        stringResource(R.string.expert_history_limit, runtime.connectionHistoryLimit),
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
+                    )
+                    InstrumentAuxKey(
+                        { clear = true }, Modifier.testTag("flow_clear"),
+                        enabled = !runtime.historyClearing &&
+                            runtime.connections.any {
+                                runtime.tun == null || it.active == false || it.identity != runtime.tun
+                            }
+                    ) {
+                        Text(if (runtime.historyClearing) "Очищаем…" else stringResource(R.string.expert_history_clear))
+                    }
                 }
             }
         }
     }
-    detail?.let { selected ->
-        val connection = runtime.connections.firstOrNull { it.id == selected.id && it.identity == selected.identity }
-            ?: selected.copy(active = selected.active.takeIf { it == false })
+    if (clear) {
+        val decision = rememberDialogDecision()
+        val cancel = decision.once { clear = false }
         InstrumentDialog(
-            onDismissRequest = { detail = null }, title = { Text(stringResource(R.string.expert_flow_details)) },
-            text = {
-                Column(
-                    Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ExpertConnectionDetails(connection, runtime, bundle)
-                    InstrumentAuxKey({
-                        detail = null
-                        onSimulate(connection, false)
-                    }) { Text(stringResource(R.string.expert_flow_simulate)) }
-                    InstrumentAuxKey({
-                        detail = null
-                        onSimulate(connection, true)
-                    }) { Text(stringResource(R.string.expert_flow_path)) }
-                }
-            }, confirmButton = { InstrumentAuxKey({ detail = null }) { Text(stringResource(R.string.expert_close)) } }
+            cancel, title = { Text("Очистить завершённую историю?") },
+            scroll = rememberScrollState(), text = {
+                Text(
+                    ExpertWords.CLEAR_HISTORY_NOTICE
+                )
+            }, confirmButton = {
+                InstrumentAuxKey(
+                    decision.once {
+                        clear = false
+                        onClear()
+                    },
+                    Modifier.testTag("flow_clear_confirm")
+                ) { Text("Очистить") }
+            }, dismissButton = {
+                InstrumentAuxKey(cancel, Modifier.testTag("flow_clear_cancel")) { Text(stringResource(R.string.cancel)) }
+            }
         )
+    }
+    detail?.let { selected ->
+        ConnectionDialog(selected, runtime, bundle, openTransfers, { detail = null }, onSimulate)
     }
 }
 
 @Composable
-internal fun ExpertConnectionDetails(connection: ExpertConnectionObservation, runtime: ExpertRuntimeState, bundle: TransferBundle) {
-    var content by rememberSaveable(connection.identity, connection.id) { mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        InstrumentChoice(!content, { content = false }, label = { Text("Сведения") })
-        InstrumentChoice(content, { content = true }, label = { Text("Данные и передачи") })
-    }
+internal fun ConnectionDialog(
+    selected: ExpertConnectionObservation,
+    runtime: ExpertRuntimeState,
+    bundle: TransferBundle,
+    openTransfers: Boolean,
+    dismiss: () -> Unit,
+    onSimulate: ((ExpertConnectionObservation, Boolean) -> Unit)?,
+) {
+    val connection = runtime.connections.firstOrNull { it.id == selected.id && it.identity == selected.identity }
+        ?: selected.copy(active = selected.active.takeIf { it == false })
+    InstrumentDialog(
+        onDismissRequest = dismiss, title = { Text(stringResource(R.string.expert_flow_details)) },
+        scroll = rememberScrollState(), viewport = Modifier.heightIn(max = 460.dp),
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ExpertConnectionDetails(connection, runtime, bundle, openTransfers)
+                if (onSimulate != null) {
+                    InstrumentAuxKey({
+                        dismiss()
+                        onSimulate(connection.copy(inspection = null), false)
+                    }) { Text(stringResource(R.string.expert_flow_simulate)) }
+                    InstrumentAuxKey({
+                        dismiss()
+                        onSimulate(connection.copy(inspection = null), true)
+                    }) { Text(stringResource(R.string.expert_flow_path)) }
+                }
+            }
+        }, confirmButton = { InstrumentAuxKey(dismiss) { Text(stringResource(R.string.expert_close)) } }
+    )
+}
+
+@Composable
+internal fun ExpertConnectionDetails(
+    connection: ExpertConnectionObservation,
+    runtime: ExpertRuntimeState,
+    bundle: TransferBundle,
+    openTransfers: Boolean = false
+) {
+    var content by rememberSaveable(connection.identity, connection.id) { mutableStateOf(openTransfers) }
+    val now = rememberFlowClock(connection.active == true, connection.observedAtMs)
+    val status = FlowStatus.read(connection.active, connection.state, connection.errorReason, connection.observedAtMs, now)
+    FlowDetailTabs(content) { content = it }
+    if (connection.detailsLimited) FlowDetailsLimit()
     if (content) {
-        ActivityFlowContent(connection.inspection, connection.network, connection.sniffedProtocol)
+        key(connection.identity, connection.id) {
+            FlowInspectionPanel(
+                connection.inspection, connection.network,
+                connection.sniffedProtocol, connection.active, FlowStatus.fresh(connection.observedAtMs, now), connection.detailsLimited
+            )
+        }
         return
     }
     val unknown = stringResource(R.string.expert_value_unknown)
-    val policy = listOfNotNull(runtime.appliedPolicy, runtime.saved).firstOrNull { it.revision == connection.policyRevision }
+    val policy = runtime.recordedPolicy(connection)
     Text(connection.application ?: stringResource(R.string.expert_unknown_app))
-    Text(stringResource(R.string.expert_flow_source, endpointTitle(connection.sourceIp, connection.sourcePort, unknown)))
-    Text(stringResource(R.string.expert_flow_destination, endpointTitle(connection.destinationIp, connection.destinationPort, unknown)))
-    Text(connection.destination)
-    Text(stringResource(R.string.expert_flow_domain, connection.domain ?: unknown))
-    Text(stringResource(R.string.expert_flow_transport, connection.network ?: unknown, connection.sniffedProtocol ?: unknown))
-    Text("${connectionStateTitle(connection.active)} · ${connection.decision}")
+    Text("${connectionStateTitle(status)} · ${connection.decision}")
     connection.errorReason?.let { Text(flowErrorTitle(it), color = MaterialTheme.colorScheme.error) }
     connection.errorStage?.let {
         Text(
@@ -260,6 +402,11 @@ internal fun ExpertConnectionDetails(connection: ExpertConnectionObservation, ru
             style = MaterialTheme.typography.bodySmall
         )
     }
+    Text(stringResource(R.string.expert_flow_source, endpointTitle(connection.sourceIp, connection.sourcePort, unknown)))
+    Text(stringResource(R.string.expert_flow_destination, endpointTitle(connection.destinationIp, connection.destinationPort, unknown)))
+    Text(connection.destination)
+    Text(stringResource(R.string.expert_flow_domain, connection.domain ?: unknown))
+    Text(stringResource(R.string.expert_flow_transport, connection.network ?: unknown, connection.sniffedProtocol ?: unknown))
     connection.closeReason?.let {
         val resource = when (it) {
             "finished" -> R.string.expert_close_finished
@@ -272,16 +419,24 @@ internal fun ExpertConnectionDetails(connection: ExpertConnectionObservation, ru
     Text(stringResource(R.string.expert_connection_started, observationTimeTitle(connection.startedAtMs)))
     Text(stringResource(R.string.expert_flow_observed, observationTimeTitle(connection.observedAtMs)))
     Text(stringResource(R.string.expert_flow_updated, observationTimeTitle(connection.lastUpdateAtMs)))
-    Text(stringResource(R.string.expert_flow_closed, observationTimeTitle(connection.closedAtMs)))
-    Text(stringResource(R.string.expert_observation_bytes, connection.uploadedBytes, connection.downloadedBytes))
+    if (connection.active != true || connection.closedAtMs != null) {
+        Text(stringResource(R.string.expert_flow_closed, observationTimeTitle(connection.closedAtMs)))
+    }
+    Text(ExpertWords.volume(connection.uploadedBytes, connection.downloadedBytes, connection.countersKnown))
     Text(stringResource(R.string.expert_observation_revision, connection.policyRevision?.toString() ?: unknown))
     connection.exit?.let { Text(stringResource(R.string.expert_connection_exit, exitTitle(it, bundle, policy))) }
     if (policy == null) ExpertHint(R.string.expert_simulation_historical_limit)
-    val names = policy?.let { (listOf(it.device) + it.trees).flatMap { tree -> tree.nodes }.associateBy { it.id } }.orEmpty()
+    if (runtime.protectedRule(connection)) Text("На этом пути действует защищённое правило.")
+    val names = remember(policy) {
+        policy?.let { (listOf(it.device) + it.trees).flatMap { tree -> tree.nodes }.associateBy { it.id } }.orEmpty()
+    }
     connection.nodeIds.forEach { id -> Text(names[id]?.title?.ifBlank { stringResource(R.string.expert_rule_unnamed) } ?: id) }
 }
 
-private fun endpointTitle(ip: String?, port: Int?, unknown: String): String = "${ip ?: unknown}:${port?.toString() ?: unknown}"
+internal fun endpointTitle(ip: String?, port: Int?, unknown: String): String {
+    val host = ip?.let { if (':' in it && !it.startsWith('[')) "[$it]" else it } ?: unknown
+    return "$host:${port?.toString() ?: unknown}"
+}
 
 @Composable
 private fun flowErrorTitle(code: String): String {
@@ -315,46 +470,71 @@ private fun ActivityTrafficRow(
     runtime: ExpertRuntimeState,
     rates: Map<String, FlowTrafficRate>,
     now: Long,
-    onDetails: () -> Unit,
+    onDetails: (Boolean) -> Unit,
 ) {
     val details = stringResource(R.string.expert_flow_details)
-    PanelCard(Modifier.clip(InstrumentShapes.medium).clickable(role = Role.Button, onClickLabel = details, onClick = onDetails)) {
+    val status = FlowStatus.read(connection.active, connection.state, connection.errorReason, connection.observedAtMs, now)
+    PanelCard(
+        Modifier.testTag("flow_record").clip(InstrumentShapes.medium).clickable(
+            role = Role.Button,
+            onClickLabel = details,
+            onClick = { onDetails(false) }
+        )
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             InstalledApplicationIcon(connection.packageNames.singleOrNull())
             Text(
                 connection.application ?: stringResource(R.string.expert_unknown_app),
-                modifier = Modifier.weight(1f), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall,
             )
             Text("›", style = MaterialTheme.typography.titleMedium, modifier = Modifier.clearAndSetSemantics {})
         }
-        Text(connection.destination, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            recordedEndpoint(connection.destination, connection.destinationPort),
+            maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium
+        )
         Text(
             "${connection.network ?: stringResource(R.string.expert_value_unknown)} · " +
-                "${connectionStateTitle(connection.active)} · ${connection.decision}",
+                "${connectionStateTitle(status)} · ${connection.decision}",
+            color = when (status) {
+                FlowStatus.FAILED -> MaterialTheme.colorScheme.error
+                FlowStatus.STALE, FlowStatus.PENDING -> MaterialTheme.colorScheme.tertiary
+                else -> Color.Unspecified
+            },
             style = MaterialTheme.typography.bodySmall
         )
-        Text(
-            stringResource(R.string.expert_observation_bytes, connection.uploadedBytes, connection.downloadedBytes),
-            style = MaterialTheme.typography.labelSmall
-        )
-        rates[connection.id]?.takeIf {
-            connection.active == true &&
-                (connection.observedAtMs?.let { now - it in 0L..6_000L } == true) &&
-                connection.identity == runtime.tun
-        }?.let {
-            Text(stringResource(R.string.expert_flow_rate, it.upload, it.download), style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    ExpertWords.volume(
+                        connection.uploadedBytes,
+                        connection.downloadedBytes,
+                        connection.countersKnown
+                    ),
+                    style = MaterialTheme.typography.labelSmall
+                )
+                rates[connection.id]?.takeIf {
+                    connection.active == true &&
+                        FlowStatus.fresh(connection.observedAtMs, now) &&
+                        connection.identity == runtime.tun
+                }?.let {
+                    Text(ExpertWords.eventsRate(it.upload, it.download), style = MaterialTheme.typography.labelSmall)
+                }
+                val elapsed = FlowStatus.elapsedMs(
+                    connection.startedAtMs, connection.active, connection.observedAtMs, connection.closedAtMs, now
+                )
+                Text(
+                    if (elapsed == null) {
+                        stringResource(R.string.expert_flow_unknown_duration)
+                    } else {
+                        stringResource(R.string.expert_flow_duration, elapsed / 1_000)
+                    },
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+            FlowTransferKey(connection.inspection) { onDetails(true) }
         }
-        val started = connection.startedAtMs
-        val end = connection.closedAtMs ?: now.takeIf { connection.active == true }
-        Text(
-            if (started == null || end == null) {
-                stringResource(R.string.expert_flow_unknown_duration)
-            } else {
-                stringResource(R.string.expert_flow_duration, ((end - started).coerceAtLeast(0) / 1_000))
-            },
-            style = MaterialTheme.typography.labelSmall
-        )
     }
 }
 
@@ -370,8 +550,9 @@ private fun ActivityTrafficPanel(
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var live by rememberSaveable(identity) { mutableStateOf(true) }
+    val scrollable by remember(list) { derivedStateOf { list.canScrollBackward || list.canScrollForward } }
     LaunchedEffect(list.interactionSource) {
-        list.interactionSource.interactions.collect { if (it is DragInteraction.Start) live = false }
+        list.interactionSource.interactions.collect { if (it is DragInteraction.Start && scrollable) live = false }
     }
     LaunchedEffect(list) {
         snapshotFlow { list.isScrollInProgress && (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0) }
@@ -393,54 +574,89 @@ private fun ActivityTrafficPanel(
                         live = true
                     }
                 }
-            }, label = { Text(if (live) app.lernet.engine.text.ExpertWords.FOLLOW_ON_CHIP else app.lernet.engine.text.ExpertWords.FOLLOW_OFF_CHIP) })
+            }, modifier = Modifier.testTag("flow_follow"), label = {
+                Text(
+                    if (live) ExpertWords.FOLLOW_ON_CHIP else ExpertWords.FOLLOW_OFF_CHIP
+                )
+            })
         }
-        Row(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
             LazyColumn(
-                Modifier.weight(1f).fillMaxHeight(), state = list,
+                Modifier.fillMaxWidth().padding(end = if (scrollable) 45.dp else 0.dp).testTag("flow_list"), state = list,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (flows.isEmpty()) item { Text(if (anyRecorded) app.lernet.engine.text.ExpertWords.ACTIVITY_NO_MATCH else stringResource(R.string.expert_activity_empty)) }
+                if (flows.isEmpty()) {
+                    item {
+                        Text(
+                            if (anyRecorded) {
+                                ExpertWords.ACTIVITY_NO_MATCH
+                            } else {
+                                stringResource(
+                                    R.string.expert_activity_empty
+                                )
+                            }
+                        )
+                    }
+                }
                 items(flows, key = { "${it.identity}:${it.id}" }) { row(it) }
             }
-            ActivityScrollRail(list)
+            if (scrollable) {
+                Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+                    ActivityScrollRail(list) { live = false }
+                }
+            }
         }
         Text(
-            if (live) app.lernet.engine.text.ExpertWords.FOLLOW_ON else app.lernet.engine.text.ExpertWords.FOLLOW_OFF,
+            if (live) ExpertWords.FOLLOW_ON else ExpertWords.FOLLOW_OFF,
             style = MaterialTheme.typography.labelSmall
         )
     }
 }
 
 @Composable
-private fun ActivityScrollRail(list: LazyListState) {
+private fun ActivityScrollRail(list: LazyListState, suspendFollow: () -> Unit) {
     val scope = rememberCoroutineScope()
     val color = MaterialTheme.colorScheme.primary
+    fun jump(index: Int): Boolean {
+        val count = list.layoutInfo.totalItemsCount
+        if (count < 1) return false
+        suspendFollow()
+        scope.launch { list.scrollToItem(index.coerceIn(0, count - 1)) }
+        return true
+    }
     Canvas(
-        Modifier.width(48.dp).fillMaxHeight().semantics {
+        Modifier.width(48.dp).fillMaxHeight().testTag("flow_scroll_rail").semantics {
             contentDescription = "Прокрутка списка соединений"
             progressBarRangeInfo = ProgressBarRangeInfo(
                 list.firstVisibleItemIndex.toFloat(),
                 0f..(list.layoutInfo.totalItemsCount - 1).coerceAtLeast(1).toFloat()
             )
-            setProgress { target ->
-                val count = list.layoutInfo.totalItemsCount
-                if (count > 0) scope.launch { list.scrollToItem(target.toInt().coerceIn(0, count - 1)) }
-                count > 0
+            setProgress { target -> target.isFinite() && jump(target.toInt()) }
+        }.onPreviewKeyEvent {
+            if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val start = list.firstVisibleItemIndex
+            val step = (list.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
+            when (it.key) {
+                Key.MoveHome -> jump(0)
+                Key.MoveEnd -> jump(list.layoutInfo.totalItemsCount - 1)
+                Key.DirectionUp -> jump(start - 1)
+                Key.DirectionDown -> jump(start + 1)
+                Key.PageUp -> jump(start - step)
+                Key.PageDown -> jump(start + step)
+                else -> false
             }
         }.focusable().pointerInput(list) {
+            detectTapGestures { point ->
+                jump((point.y / size.height.coerceAtLeast(1) * (list.layoutInfo.totalItemsCount - 1)).toInt())
+            }
+        }.pointerInput(list) {
             var target = 0f
             detectVerticalDragGestures(onDragStart = { position ->
                 target = position.y
             }, onVerticalDrag = { change, delta ->
                 change.consume()
                 target = (target + delta).coerceIn(0f, size.height.toFloat())
-                val count = list.layoutInfo.totalItemsCount
-                if (count > 0) {
-                    scope.launch {
-                        list.scrollToItem((target / size.height.coerceAtLeast(1) * (count - 1)).toInt().coerceIn(0, count - 1))
-                    }
-                }
+                jump((target / size.height.coerceAtLeast(1) * (list.layoutInfo.totalItemsCount - 1)).toInt())
             })
         }
     ) {
@@ -462,69 +678,5 @@ private fun ActivityScrollRail(list: LazyListState) {
                 Size(6.dp.toPx(), thumb), CornerRadius(4.dp.toPx())
             )
         }
-    }
-}
-
-@Composable
-private fun ActivityFlowContent(inspection: FlowInspection?, network: String?, protocol: String?) {
-    var upload by rememberSaveable { mutableStateOf(true) }
-    var hex by rememberSaveable { mutableStateOf(false) }
-    if (inspection == null) {
-        Text("Данных пока нет: передачи ещё не наблюдались, либо ядро не поддерживает просмотр.")
-        return
-    }
-    val encrypted = inspection.encrypted(protocol)
-    if (!inspection.payloadAvailable) {
-        Text("Ядро передало только счётчики: содержимое и границы пакетов этого потока недоступны.",
-            style = MaterialTheme.typography.bodySmall)
-    }
-    Text(if (encrypted) "Защищено шифрованием TLS/QUIC" else "Наблюдаемые байты", style = MaterialTheme.typography.titleSmall)
-    Text(
-        if (encrypted) {
-            "Тело запросов скрыто. Ниже исходные байты, а не расшифрованные сообщения. Для расшифровки нужны ключи приложения или доверенный TLS-прокси."
-        } else {
-            "Первые ${FlowInspection.PREFIX_LIMIT} байт каждого направления: фрагмент, а не полный запрос. У открытого протокола видны заголовки и начало тела; бинарные данные смотри в HEX."
-        },
-        style = MaterialTheme.typography.bodySmall
-    )
-    Text("Просмотр в памяти текущей сессии. В обычный журнал содержимое не записывается.", style = MaterialTheme.typography.bodySmall)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        InstrumentChoice(upload, { upload = true }, label = { Text("↑ От программы") })
-        InstrumentChoice(!upload, { upload = false }, label = { Text("↓ К программе") })
-        InstrumentChoice(hex, { hex = !hex }, label = { Text("HEX") })
-    }
-    Text(
-        "Начало потока · ${inspection.bytes(upload).size}/${FlowInspection.PREFIX_LIMIT} байт",
-        style = MaterialTheme.typography.labelSmall
-    )
-    SelectionContainer {
-        Text(
-            if (inspection.bytes(upload).isEmpty()) {
-                "Содержимое не наблюдалось"
-            } else if (hex || encrypted) {
-                inspection.hex(upload)
-            } else {
-                inspection.text(upload)
-            },
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.bodySmall
-        )
-    }
-    Text("Последние передачи · ${inspection.transfers.size} из ${inspection.transferCount}", style = MaterialTheme.typography.titleSmall)
-    Text(
-        if (!inspection.payloadAvailable) {
-            "События счётчика; границы пакетов неизвестны."
-        } else if (network == "udp") {
-            "Строка — наблюдаемая UDP-датаграмма."
-        } else {
-            "Строка — чтение/запись TCP-потока, не отдельный пакет или сообщение."
-        },
-        style = MaterialTheme.typography.bodySmall
-    )
-    inspection.transfers.forEach { transfer ->
-        Text(
-            "${observationTimeTitle(transfer.atMs)} · ${if (transfer.upload) "↑" else "↓"} ${transfer.bytes} Б",
-            style = MaterialTheme.typography.bodySmall
-        )
     }
 }

@@ -3,7 +3,8 @@ package app.lernet.vpn
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
-import app.lernet.config.repo.ConfigRepository
+import app.lernet.LerNetApp
+import app.lernet.LibraryMonitor
 import app.lernet.engine.ConnectionController
 import app.lernet.engine.RunMode
 import app.lernet.engine.log.CrashTrail
@@ -17,7 +18,7 @@ class LerNetProxyService : Service() {
     lateinit var controller: ConnectionController
 
     @Inject
-    lateinit var repository: ConfigRepository
+    lateinit var monitor: LibraryMonitor
 
     private var platform: LibboxPlatform? = null
     private var tornDown = false
@@ -25,8 +26,9 @@ class LerNetProxyService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching { (application as? LerNetApp)?.logStore?.watchService(this) }
         CrashTrail.mark("ProxyService.onCreate")
-        DefaultNetworkMonitor.attach(this)
+        DefaultNetworkMonitor.attach(application)
         val next = LibboxPlatform(applicationContext, vpn = null, tunRequired = false)
         platform = next
         LibboxPlatformRegistry.register(next)
@@ -38,7 +40,7 @@ class LerNetProxyService : Service() {
         CrashTrail.mark("ProxyService.onStartCommand action=${intent?.action}")
         LerNetLog.i(TAG, "onStartCommand action=${intent?.action}")
         val status = statusNotification ?: ConnectionNotification(
-            this, CHANNEL_ID, NOTIFICATION_ID, RunMode.PROXY, controller, repository,
+            this, CHANNEL_ID, NOTIFICATION_ID, RunMode.PROXY, controller, monitor,
         ).also { statusNotification = it }
         startLernetForeground(NOTIFICATION_ID, status.initial())
         if (intent?.action == AndroidEngineProcessHost.ACTION_HARD_STOP) {
@@ -52,6 +54,7 @@ class LerNetProxyService : Service() {
 
     override fun onDestroy() {
         teardown("destroy")
+        runCatching { (application as? LerNetApp)?.logStore?.serviceStopped(this) }
         super.onDestroy()
     }
 

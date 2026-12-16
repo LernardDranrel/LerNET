@@ -26,14 +26,18 @@ internal fun ExpertBottomMenu(section: ExpertSection, onSection: (ExpertSection)
         ExpertSection.SIMULATION -> ExpertSection.SCHEMA
         else -> section
     }
-    WorkspaceSectionKeys(ExpertBottomSections, selected, titles::getValue, onSection,
-        glyph = { when (it) {
-            ExpertSection.OVERVIEW -> KeyGlyph.Deck
-            ExpertSection.SCHEMA -> KeyGlyph.Branch
-            else -> KeyGlyph.Pulse
-        } }, compact = true,
+    WorkspaceSectionKeys(
+        ExpertBottomSections, selected, titles::getValue, onSection,
+        glyph = {
+            when (it) {
+                ExpertSection.OVERVIEW -> KeyGlyph.Deck
+                ExpertSection.SCHEMA -> KeyGlyph.Branch
+                else -> KeyGlyph.Pulse
+            }
+        }, compact = true,
         modifier = Modifier.navigationBarsPadding()
             .testTag("expert_bottom_menu").semantics { contentDescription = description },
         tag = { "expert_tab_" + it.name.lowercase() },
-        reactivateSelected = selected != section)
+        reactivateSelected = selected != section
+    )
 }

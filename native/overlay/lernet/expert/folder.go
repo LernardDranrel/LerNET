@@ -19,13 +19,55 @@ type candidateHealth struct {
 	failedUntil         time.Time
 	transportGeneration int64
 	gate                *exitGate
-	// Recent record for the "stable" strategy; kept across samples, cleared with the network.
-	okCount, failCount int
+	recent              []healthObservation
+	okCount, failCount  int
 }
+
+type healthObservation struct {
+	at time.Time
+	ok bool
+}
+
+const (
+	stableWindow     = 30 * time.Minute
+	maxStableSamples = 4096
+)
+
+func (h *candidateHealth) dropOldest() {
+	if h.recent[0].ok {
+		h.okCount--
+	} else {
+		h.failCount--
+	}
+	h.recent = h.recent[1:]
+}
+
+func (h *candidateHealth) prune(now time.Time) {
+	for len(h.recent) > 0 && now.Sub(h.recent[0].at) > stableWindow {
+		h.dropOldest()
+	}
+}
+
+// History is distinct from readiness: a single missed check affects rank,
+// but only the configured failure threshold can retire a working exit.
+func (h *candidateHealth) observe(now time.Time, ok bool) {
+	h.prune(now)
+	if len(h.recent) >= maxStableSamples {
+		h.dropOldest()
+	}
+	h.recent = append(h.recent, healthObservation{at: now, ok: ok})
+	if ok {
+		h.okCount++
+	} else {
+		h.failCount++
+	}
+}
+
 type folderSelection struct {
-	done chan struct{}
-	tag  string
-	err  error
+	cancel context.CancelFunc
+	done   chan struct{}
+	tag    string
+	err    error
 }
 type folderGate struct {
 	ctx            context.Context
@@ -37,6 +79,8 @@ type folderGate struct {
 	pending        int
 	selection      *folderSelection
 	healthChecking bool
+	healthDone     chan struct{}
+	healthCancel   context.CancelFunc
 	failures       int
 	direct         adapter.Outbound
 	networkEpoch   int64
@@ -45,6 +89,7 @@ type folderGate struct {
 	nextBackup     time.Time
 	backupCursor   int
 	backupChecking bool
+	backupCancel   context.CancelFunc
 	// "fast" strategy: when a healthy exit was last left for a faster one.
 	lastFastSwitch time.Time
 }
@@ -56,6 +101,13 @@ func (f *folderGate) Dependencies() []string {
 	return append([]string(nil), f.options.CandidateTags...)
 }
 
+func (f *folderGate) currentReadyLocked() bool {
+	sample := f.health[f.selected]
+	return f.selected != "" && sample.latency > 0 && sample.gate != nil &&
+		time.Since(sample.checked) <= time.Duration(f.options.HealthTTLms)*time.Millisecond &&
+		!time.Now().Before(sample.failedUntil) && sample.gate.matchesGeneration(sample.transportGeneration)
+}
+
 func (f *folderGate) choose(ctx context.Context) (*exitGate, error) {
 	f.mu.Lock()
 	if f.pending >= f.options.MaxPendingFlows {
@@ -64,14 +116,12 @@ func (f *folderGate) choose(ctx context.Context) (*exitGate, error) {
 	}
 	f.pending++
 	defer func() { f.mu.Lock(); f.pending--; f.mu.Unlock() }()
-	if f.selected != "" {
-		sample := f.health[f.selected]
-		if sample.latency > 0 && sample.gate != nil && sample.gate.matchesGeneration(sample.transportGeneration) && time.Since(sample.checked) < time.Duration(f.options.HealthTTLms)*time.Millisecond && time.Now().After(sample.failedUntil) {
-			tag := f.selected
-			f.mu.Unlock()
-			return f.registry.gate(tag)
-		}
+	if f.currentReadyLocked() {
+		tag := f.selected
+		f.mu.Unlock()
+		return f.registry.gate(tag)
 	}
+	epoch := f.networkEpoch
 	w := f.selection
 	if w == nil {
 		w = &folderSelection{done: make(chan struct{})}
@@ -79,7 +129,7 @@ func (f *folderGate) choose(ctx context.Context) (*exitGate, error) {
 		// All callers share a native selection operation, but each keeps its own
 		// first-flow deadline. Selection itself has the same bounded global budget.
 		selectionCtx, cancel := context.WithTimeout(f.ctx, time.Duration(f.options.FirstFlowTimeoutMs)*time.Millisecond)
-		epoch := f.networkEpoch
+		w.cancel = cancel
 		go func() {
 			defer cancel()
 			tag, err := f.selectCandidate(selectionCtx)
@@ -116,6 +166,12 @@ func (f *folderGate) choose(ctx context.Context) (*exitGate, error) {
 	if w.err != nil {
 		return nil, w.err
 	}
+	f.mu.Lock()
+	current := epoch == f.networkEpoch
+	f.mu.Unlock()
+	if !current {
+		return nil, errors.New("network_changed_during_selection")
+	}
 	return f.registry.gate(w.tag)
 }
 
@@ -129,12 +185,34 @@ var candidateGap = func() time.Duration {
 func (f *folderGate) selectCandidate(ctx context.Context) (string, error) {
 	f.mu.Lock()
 	previous := f.selected
-	f.mu.Unlock()
+	epoch := f.networkEpoch
+	if health := f.healthDone; health != nil {
+		// Once proof has expired, reuse the active check instead of manufacturing
+		// a second simultaneous failure for the very same request.
+		f.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-health:
+		}
+		f.mu.Lock()
+		if epoch != f.networkEpoch {
+			f.mu.Unlock()
+			return "", errors.New("network_changed_during_selection")
+		}
+		if f.currentReadyLocked() {
+			tag := f.selected
+			f.mu.Unlock()
+			return tag, nil
+		}
+		previous = f.selected
+	}
 	tags := append([]string(nil), f.options.CandidateTags...)
+	stable := f.options.Strategy == "stable"
 	if !f.options.AutoSwap {
 		if previous != "" {
 			tags = []string{previous}
-		} else if f.options.PreferredTag != "" && f.options.Selection == "preferred" {
+		} else if !stable && f.options.PreferredTag != "" && f.options.Selection == "preferred" {
 			tags = []string{f.options.PreferredTag}
 		}
 	}
@@ -142,24 +220,31 @@ func (f *folderGate) selectCandidate(ctx context.Context) (string, error) {
 	if previous != "" {
 		preferred = previous
 	}
-	stable := f.options.Strategy == "stable"
+	var priority map[string]int
 	if stable {
-		// After a failure the exit with the cleanest record goes first, not the fastest one.
-		f.mu.Lock()
 		now := time.Now()
-		score := func(tag string) float64 {
+		scores := make(map[string]float64, len(tags))
+		for _, tag := range tags {
 			h := f.health[tag]
+			h.prune(now)
+			f.health[tag] = h
 			if now.Before(h.failedUntil) {
-				return -1
+				scores[tag] = -1
+			} else {
+				scores[tag] = float64(h.okCount+1) / float64(h.okCount+h.failCount+2)
 			}
-			return float64(h.okCount+1) / float64(h.okCount+h.failCount+2)
 		}
-		sort.SliceStable(tags, func(i, j int) bool { return score(tags[i]) > score(tags[j]) })
-		f.mu.Unlock()
-		if len(tags) > 0 && (previous == "" || tags[0] != previous) {
+		sort.SliceStable(tags, func(i, j int) bool { return scores[tags[i]] > scores[tags[j]] })
+		// Expired proof and a network change both call for a recheck, not a switch.
+		if len(tags) > 0 && (previous == "" || !f.health[previous].failedUntil.IsZero()) {
 			preferred = tags[0]
 		}
+		priority = make(map[string]int, len(tags))
+		for index, tag := range tags {
+			priority[tag] = index
+		}
 	}
+	f.mu.Unlock()
 	sort.SliceStable(tags, func(i, j int) bool { return tags[i] == preferred && tags[j] != preferred })
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -175,9 +260,9 @@ func (f *folderGate) selectCandidate(ctx context.Context) (string, error) {
 		defer func() { <-slots }()
 		f.mu.Lock()
 		sample := f.health[tag]
-		epoch := f.networkEpoch
+		validEpoch := f.networkEpoch == epoch
 		f.mu.Unlock()
-		if time.Now().Before(sample.failedUntil) {
+		if ctx.Err() != nil || !validEpoch || time.Now().Before(sample.failedUntil) {
 			results <- candidateResult{tag: tag}
 			return
 		}
@@ -187,20 +272,14 @@ func (f *folderGate) selectCandidate(ctx context.Context) (string, error) {
 			return
 		}
 		if err = gate.wake(ctx); err != nil {
-			f.failedEpoch(tag, epoch)
+			if ctx.Err() == nil && !errors.Is(err, ErrBusy) && !errors.Is(err, context.Canceled) {
+				f.failedEpoch(tag, epoch)
+			}
 			results <- candidateResult{tag: tag}
 			return
 		}
-		result := probeGate(ctx, gate, f.options.ProbeURL, f.options.ProbeTimeoutMs)
-		if probeNeedsRecovery(result) && ctx.Err() == nil {
-			if gate.recoverAt(ctx, result.transportGeneration) == nil {
-				result = probeGate(ctx, gate, f.options.ProbeURL, f.options.ProbeTimeoutMs)
-			}
-		}
+		result := f.probeCandidate(ctx, gate, epoch)
 		if result.HTTPSLatencyMs == nil {
-			if result.Reason != "exit_transport_changed" {
-				f.failedEpoch(tag, epoch)
-			}
 			results <- candidateResult{tag: tag}
 			return
 		}
@@ -264,14 +343,21 @@ func (f *folderGate) selectCandidate(ctx context.Context) (string, error) {
 				copy := result
 				preferredResult = &copy
 			}
-			if result.latency != nil && (best == "" || *result.latency < bestLatency) {
+			if result.latency != nil && (best == "" || stable && priority[result.tag] < priority[best] || !stable && *result.latency < bestLatency) {
 				best, bestLatency = result.tag, *result.latency
 			}
-			// Once a usable candidate answered, allow a small bounded comparison
-			// window. A hanging neighbour must not consume the original flow's
-			// entire connection budget after another candidate is already healthy.
+			// A slower working member may still be within its configured timeout.
+			// Keep a small part of the first-flow deadline for the actual dial.
 			if best != "" && settle == nil {
-				settleTimer = time.NewTimer(500 * time.Millisecond)
+				wait := 500 * time.Millisecond
+				if previous != "" && previous == preferred && preferredPending {
+					wait = max(wait, time.Duration(f.options.ProbeTimeoutMs)*time.Millisecond)
+				}
+				if deadline, ok := ctx.Deadline(); ok {
+					remaining := time.Until(deadline)
+					wait = min(wait, remaining-min(remaining/3, 500*time.Millisecond))
+				}
+				settleTimer = time.NewTimer(wait)
 				settle = settleTimer.C
 			}
 			if previous != "" && result.tag == previous && result.latency != nil {
@@ -301,35 +387,117 @@ func (f *folderGate) recordCandidateLocked(gate *exitGate, result ProbeResult, e
 	if gate.closed || gate.phase != "ready" || gate.transportGeneration != result.transportGeneration || f.networkEpoch != epoch || result.HTTPSLatencyMs == nil {
 		return false
 	}
-	previous := f.health[gate.tag]
-	f.health[gate.tag] = candidateHealth{latency: *result.HTTPSLatencyMs, checked: time.Now(), transportGeneration: result.transportGeneration, gate: gate,
-		okCount: previous.okCount + 1, failCount: previous.failCount}
+	sample := f.health[gate.tag]
+	sample.latency = *result.HTTPSLatencyMs
+	sample.checked = time.Now()
+	sample.transportGeneration = result.transportGeneration
+	sample.gate = gate
+	sample.failedUntil = time.Time{}
+	sample.observe(sample.checked, true)
+	f.health[gate.tag] = sample
 	return true
 }
 
-func (f *folderGate) failed(tag string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	sample := f.health[tag]
-	sample.latency = 0
-	sample.failCount++
-	sample.failedUntil = time.Now().Add(time.Duration(f.options.CooldownMs) * time.Millisecond)
-	f.health[tag] = sample
-}
 func (f *folderGate) failedEpoch(tag string, epoch int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if epoch != f.networkEpoch {
 		return
 	}
+	f.markFailureLocked(tag)
+}
+
+func (f *folderGate) failureThreshold() int {
+	if f.options.FailedChecksBeforeRecovery == 0 {
+		return 2
+	}
+	return f.options.FailedChecksBeforeRecovery
+}
+
+// A timed-out confirmation is evidence for ranking, but it does not permit
+// tearing down an existing transport or its open streams on the first miss.
+func (f *folderGate) candidateMiss(gate *exitGate, result ProbeResult, epoch int64) (valid, confirmed bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if f.networkEpoch != epoch || gate.closed || gate.phase != "ready" || gate.transportGeneration != result.transportGeneration {
+		return false, false
+	}
+	failures := gate.healthFailures
+	if f.selected == gate.tag {
+		f.failures = nextHealthFailures(f.failures, result)
+		failures = f.failures
+	}
+	if failures >= f.failureThreshold() || (f.selected != gate.tag && gate.active == 0) {
+		f.markFailureLocked(gate.tag)
+		return true, true
+	}
+	sample := f.health[gate.tag]
+	sample.observe(time.Now(), false)
+	f.health[gate.tag] = sample
+	return true, false
+}
+
+func (f *folderGate) probeCandidate(ctx context.Context, gate *exitGate, epoch int64) ProbeResult {
+	for attempt := 0; ; attempt++ {
+		result := probeGate(ctx, gate, f.options.ProbeURL, f.options.ProbeTimeoutMs)
+		if !probeNeedsRecovery(result) || ctx.Err() != nil {
+			return result
+		}
+		valid, confirmed := f.candidateMiss(gate, result, epoch)
+		if !valid {
+			return ProbeResult{Reason: "exit_transport_changed"}
+		}
+		if confirmed {
+			if gate.recoverAt(ctx, result.transportGeneration) == nil {
+				result = probeGate(ctx, gate, f.options.ProbeURL, f.options.ProbeTimeoutMs)
+				if ctx.Err() == nil && probeNeedsRecovery(result) {
+					f.failedProbe(gate, result, epoch)
+				}
+			}
+			return result
+		}
+		// At most one confirmation in this selection. Further checks retain
+		// their normal cadence even when a higher threshold was requested.
+		if attempt != 0 {
+			return result
+		}
+		gap := time.NewTimer(candidateGap())
+		select {
+		case <-ctx.Done():
+			gap.Stop()
+			return ProbeResult{Reason: "operation_cancelled"}
+		case <-gap.C:
+		}
+	}
+}
+
+// A completed probe can wait behind a transport replacement before the
+// selector obtains its lock. Never apply the old penalty to the new pool.
+func (f *folderGate) failedProbe(gate *exitGate, result ProbeResult, epoch int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if epoch == f.networkEpoch && !gate.closed && gate.phase == "ready" && gate.transportGeneration == result.transportGeneration {
+		f.markFailureLocked(gate.tag)
+	}
+}
+
+func (f *folderGate) markFailureLocked(tag string) {
+	now := time.Now()
 	sample := f.health[tag]
 	sample.latency = 0
-	sample.failCount++
-	sample.failedUntil = time.Now().Add(time.Duration(f.options.CooldownMs) * time.Millisecond)
+	sample.observe(now, false)
+	sample.failedUntil = now.Add(time.Duration(f.options.CooldownMs) * time.Millisecond)
 	f.health[tag] = sample
 }
 
 func (f *folderGate) fallback(ctx context.Context) adapter.Outbound {
+	if ctx.Err() != nil {
+		return nil
+	}
 	m := adapter.ContextFrom(ctx)
 	var out adapter.Outbound
 	if m != nil && !m.LerNETProtected && m.LerNETFallback == "direct" {
@@ -337,6 +505,43 @@ func (f *folderGate) fallback(ctx context.Context) adapter.Outbound {
 	}
 	emitFallback(m != nil && m.LerNETProtected, out)
 	return out
+}
+
+// A failed business dial is ambiguous. A service may refuse connections while
+// other streams on the same provider are healthy. Share at most one scheduled
+// HTTPS check within the original flow budget. Only a verified change in
+// transport, selection or availability warrants trying the selector again.
+func (f *folderGate) recheckDial(ctx context.Context, gate *exitGate, epoch, generation int64) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	f.mu.Lock()
+	if f.networkEpoch != epoch || f.pending >= f.options.MaxPendingFlows {
+		f.mu.Unlock()
+		return false
+	}
+	f.pending++
+	defer func() { f.mu.Lock(); f.pending--; f.mu.Unlock() }()
+	same := f.selected == gate.tag && f.health[gate.tag].transportGeneration == generation
+	f.mu.Unlock()
+
+	if same {
+		if done := f.checkHealth(); done != nil {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-done:
+			}
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if ctx.Err() != nil || epoch != f.networkEpoch {
+		return false
+	}
+	sample := f.health[gate.tag]
+	return f.selected != gate.tag || sample.transportGeneration != generation ||
+		sample.latency == 0 || !gate.matchesGeneration(generation)
 }
 
 func (f *folderGate) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
@@ -374,9 +579,10 @@ func (f *folderGate) DialContext(ctx context.Context, network string, destinatio
 		}
 		return finish(conn)
 	}
-	deadline := ctx
+	// The folder owns fallback. A member must never choose Direct ahead of it.
+	deadline := context.WithValue(ctx, folderMemberKey{}, true)
 	var last error
-	for attempt := 0; attempt < len(f.options.CandidateTags); attempt++ {
+	for attempt := 0; attempt <= len(f.options.CandidateTags); attempt++ {
 		gate, err := f.choose(deadline)
 		if err != nil {
 			last = err
@@ -384,22 +590,15 @@ func (f *folderGate) DialContext(ctx context.Context, network string, destinatio
 		}
 		f.mu.Lock()
 		epoch := f.networkEpoch
+		generation := f.health[gate.tag].transportGeneration
 		f.mu.Unlock()
 		conn, err := gate.DialContext(deadline, network, destination)
 		if err == nil {
 			return finish(conn)
 		}
-		if attempt == 0 && deadline.Err() == nil && gate.recover(deadline) == nil {
-			if retried, retryErr := gate.DialContext(deadline, network, destination); retryErr == nil {
-				return finish(retried)
-			} else {
-				err = retryErr
-			}
-		}
 		last = err
-		f.failedEpoch(gate.tag, epoch)
-		if !f.options.AutoSwap || deadline.Err() != nil {
-			break
+		if !f.recheckDial(deadline, gate, epoch, generation) {
+			return nil, err
 		}
 	}
 	if direct := f.fallback(ctx); direct != nil {
@@ -430,9 +629,9 @@ func (f *folderGate) ListenPacket(ctx context.Context, destination M.Socksaddr) 
 		transferred = true
 		return &budgetPacketConn{PacketConn: conn, budget: budget}, nil
 	}
-	deadline := ctx
+	deadline := context.WithValue(ctx, folderMemberKey{}, true)
 	var err error
-	for attempt := 0; attempt < len(f.options.CandidateTags); attempt++ {
+	for attempt := 0; attempt <= len(f.options.CandidateTags); attempt++ {
 		gate, chooseErr := f.choose(deadline)
 		err = chooseErr
 		if err != nil {
@@ -440,21 +639,15 @@ func (f *folderGate) ListenPacket(ctx context.Context, destination M.Socksaddr) 
 		}
 		f.mu.Lock()
 		epoch := f.networkEpoch
+		generation := f.health[gate.tag].transportGeneration
 		f.mu.Unlock()
 		var conn net.PacketConn
 		conn, err = gate.ListenPacket(deadline, destination)
 		if err == nil {
 			return finish(conn)
 		}
-		if attempt == 0 && deadline.Err() == nil && gate.recover(deadline) == nil {
-			conn, err = gate.ListenPacket(deadline, destination)
-			if err == nil {
-				return finish(conn)
-			}
-		}
-		f.failedEpoch(gate.tag, epoch)
-		if !f.options.AutoSwap || deadline.Err() != nil {
-			break
+		if !f.recheckDial(deadline, gate, epoch, generation) {
+			return nil, err
 		}
 	}
 	if direct := f.fallback(ctx); direct != nil {
@@ -469,15 +662,24 @@ func (f *folderGate) ListenPacket(ctx context.Context, destination M.Socksaddr) 
 }
 
 // Background checks do not wake a cold exit or reset its business idle timer.
-func (f *folderGate) checkHealth() {
+func (f *folderGate) checkHealth() <-chan struct{} {
 	f.mu.Lock()
 	tag := f.selected
-	if tag == "" || f.healthChecking || f.backupChecking || time.Now().Before(f.nextHealth) {
+	if f.healthChecking {
+		done := f.healthDone
 		f.mu.Unlock()
-		return
+		return done
+	}
+	if tag == "" || f.backupChecking || f.selection != nil || time.Now().Before(f.nextHealth) {
+		f.mu.Unlock()
+		return nil
 	}
 	f.nextHealth = time.Now().Add(healthInterval(f.options.ProbeMinIntervalMs, f.options.ProbeMaxIntervalMs))
 	f.healthChecking = true
+	done := make(chan struct{})
+	f.healthDone = done
+	ctx, cancel := context.WithCancel(f.ctx)
+	f.healthCancel = cancel
 	epoch := f.networkEpoch
 	f.mu.Unlock()
 	budget := f.options.ActiveProbeTimeoutMs
@@ -485,67 +687,74 @@ func (f *folderGate) checkHealth() {
 		budget = 4000
 	}
 	go func() {
+		defer close(done)
+		defer cancel()
+		defer func() {
+			f.mu.Lock()
+			if f.healthDone == done {
+				f.healthChecking = false
+				f.healthDone = nil
+				f.healthCancel = nil
+			}
+			f.mu.Unlock()
+		}()
 		gate, err := f.registry.gate(tag)
 		started := time.Now()
 		result := ProbeResult{Reason: "exit_unavailable"}
 		if err == nil {
-			result = probeGate(f.ctx, gate, f.options.ProbeURL, budget)
+			result = probeGate(ctx, gate, f.options.ProbeURL, budget)
 		}
 		measured := time.Since(started).Milliseconds()
 		host := probeHost(f.options.ProbeURL)
 		f.mu.Lock()
 		if f.selected != tag || f.networkEpoch != epoch {
-			f.healthChecking = false
 			f.mu.Unlock()
 			noteHealth("edge", "stale", "", "https", "", host, measured)
 			return
 		}
 		if result.HTTPSLatencyMs != nil {
-			if f.recordCandidateLocked(gate, result, epoch) {
+			valid := f.recordCandidateLocked(gate, result, epoch)
+			if valid {
 				f.failures = 0
 			}
-			f.healthChecking = false
 			f.mu.Unlock()
-			noteHealth("state", "ok", "", "https", "", host, *result.HTTPSLatencyMs)
+			if valid {
+				noteHealth("state", "ok", "", "https", "", host, *result.HTTPSLatencyMs)
+			} else {
+				noteHealth("edge", "stale", "", "https", "", host, measured)
+			}
 			return
 		}
 		if result.Reason == "exit_sleeping" || result.Reason == "operation_cancelled" || result.Reason == "exit_transport_changed" {
 			reason := result.Reason
-			f.healthChecking = false
 			f.mu.Unlock()
 			noteHealth("state", "skip", reason, "https", "", host, measured)
 			return
 		}
 		if gate != nil && !gate.matchesGeneration(result.transportGeneration) {
-			f.healthChecking = false
 			f.mu.Unlock()
 			noteHealth("edge", "stale", "", "https", "", host, measured)
 			return
 		}
 		if !probeNeedsRecovery(result) {
+			f.failures = nextHealthFailures(f.failures, result)
 			reason := result.Reason
-			f.healthChecking = false
 			f.mu.Unlock()
 			noteHealth("state", "skip", reason, "https", "", host, measured)
 			return
 		}
-		threshold := f.options.FailedChecksBeforeRecovery
-		if threshold == 0 {
-			threshold = 2
-		}
-		f.failures++
+		threshold := f.failureThreshold()
+		f.failures = nextHealthFailures(f.failures, result)
 		failures := f.failures
 		if f.failures < threshold {
-			f.healthChecking = false
+			sample := f.health[tag]
+			sample.observe(time.Now(), false)
+			f.health[tag] = sample
 			f.mu.Unlock()
 			noteHealth("state", "below", result.Reason, "https", "f"+itoa(failures), host, measured)
 			return
 		}
-		sample := f.health[tag]
-		sample.latency = 0
-		sample.failCount++
-		sample.failedUntil = time.Now().Add(time.Duration(f.options.CooldownMs) * time.Millisecond)
-		f.health[tag] = sample
+		f.markFailureLocked(tag)
 		f.mu.Unlock()
 		state := "f" + itoa(failures)
 		noteHealth("edge", "attempt", result.Reason, "https", state, host, measured)
@@ -553,43 +762,66 @@ func (f *folderGate) checkHealth() {
 		recovered := false
 		if gate == nil {
 			noteHealth("edge", "fail", "exit_unavailable", "recover", state, "", 0)
-		} else if err := gate.recoverAt(f.ctx, result.transportGeneration); err != nil {
+		} else if err := gate.recoverAt(ctx, result.transportGeneration); err != nil {
 			noteRecovery(err, state)
 		} else {
 			noteRecovery(nil, state)
 			recovered = true
 		}
-		if recovered {
-			result = probeGate(f.ctx, gate, f.options.ProbeURL, budget)
-			if result.HTTPSLatencyMs != nil {
-				noteHealth("state", "ok", "", "https", state, host, *result.HTTPSLatencyMs)
-			} else {
-				noteHealth("edge", "fail", result.Reason, "https", state, host, 0)
-			}
+		if !recovered {
+			return
 		}
+		result = probeGate(ctx, gate, f.options.ProbeURL, budget)
 		f.mu.Lock()
-		f.healthChecking = false
-		if f.selected == tag && f.networkEpoch == epoch && result.HTTPSLatencyMs != nil {
-			if f.recordCandidateLocked(gate, result, epoch) {
+		valid := f.selected == tag && f.networkEpoch == epoch
+		if valid && result.HTTPSLatencyMs != nil {
+			valid = f.recordCandidateLocked(gate, result, epoch)
+			if valid {
 				f.failures = 0
+			}
+		} else if valid && probeNeedsRecovery(result) {
+			valid = gate.matchesGeneration(result.transportGeneration)
+			if valid {
+				f.markFailureLocked(tag)
 			}
 		}
 		f.mu.Unlock()
+		switch {
+		case !valid:
+			noteHealth("edge", "stale", "", "https", state, host, 0)
+		case result.HTTPSLatencyMs != nil:
+			noteHealth("state", "ok", "", "https", state, host, *result.HTTPSLatencyMs)
+		default:
+			noteHealth("edge", "fail", result.Reason, "https", state, host, 0)
+		}
 	}()
+	return done
 }
 
 func (f *folderGate) invalidateNetwork() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.networkEpoch++
-	for tag, sample := range f.health {
-		sample.latency = 0
-		sample.failedUntil = time.Time{}
-		sample.okCount, sample.failCount = 0, 0
-		f.health[tag] = sample
+	// Never attach flows on the new network to work started on the old one.
+	if f.selection != nil {
+		f.selection.cancel()
+		f.selection = nil
 	}
+	if f.healthCancel != nil {
+		f.healthCancel()
+		f.healthCancel = nil
+		f.healthChecking = false
+		f.healthDone = nil
+	}
+	if f.backupCancel != nil {
+		f.backupCancel()
+		f.backupCancel = nil
+		f.backupChecking = false
+	}
+	clear(f.health)
 	f.failures = 0
 	f.nextBackup = time.Time{}
+	f.nextHealth = time.Time{}
 }
 
 // fastSwitchAllowed: a faster neighbour replaces a healthy exit only with a gain of at least
@@ -626,7 +858,7 @@ func (f *folderGate) checkBackup() {
 	}
 	f.mu.Lock()
 	now := time.Now()
-	if f.selected == "" || f.backupChecking || f.healthChecking || now.Before(f.nextBackup) {
+	if f.selected == "" || f.backupChecking || f.healthChecking || f.selection != nil || now.Before(f.nextBackup) {
 		f.mu.Unlock()
 		return
 	}
@@ -644,25 +876,35 @@ func (f *folderGate) checkBackup() {
 	tag := backups[f.backupCursor]
 	f.nextBackup = now.Add(backupCheckGap())
 	f.backupChecking = true
+	ctx, cancel := context.WithTimeout(f.ctx, time.Duration(f.options.ProbeTimeoutMs)*time.Millisecond)
+	f.backupCancel = cancel
 	epoch := f.networkEpoch
 	selected := f.selected
 	f.mu.Unlock()
 	go func() {
-		defer func() { f.mu.Lock(); f.backupChecking = false; f.mu.Unlock() }()
+		defer cancel()
+		defer func() {
+			f.mu.Lock()
+			if epoch == f.networkEpoch {
+				f.backupChecking = false
+				f.backupCancel = nil
+			}
+			f.mu.Unlock()
+		}()
 		gate, err := f.registry.gate(tag)
 		if err != nil || gate.coldExit() {
 			return
 		}
-		ctx, cancel := context.WithTimeout(f.ctx, time.Duration(f.options.ProbeTimeoutMs)*time.Millisecond)
-		defer cancel()
 		if err = gate.wake(ctx); err != nil {
-			f.failedEpoch(tag, epoch)
+			if ctx.Err() == nil && !errors.Is(err, ErrBusy) && !errors.Is(err, context.Canceled) {
+				f.failedEpoch(tag, epoch)
+			}
 			return
 		}
 		result := probeGate(ctx, gate, f.options.ProbeURL, f.options.ProbeTimeoutMs)
 		if result.HTTPSLatencyMs == nil {
-			if probeNeedsRecovery(result) {
-				f.failedEpoch(tag, epoch)
+			if f.ctx.Err() == nil && probeNeedsRecovery(result) {
+				f.failedProbe(gate, result, epoch)
 			}
 			return
 		}

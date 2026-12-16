@@ -1,5 +1,6 @@
 package app.lernet.desktop.protection
 
+import app.lernet.engine.compile.ConfigAssembler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -8,6 +9,7 @@ sealed interface SimpleGuardStatus {
     data object Off : SimpleGuardStatus
     data object Closed : SimpleGuardStatus
     data object Active : SimpleGuardStatus
+
     /** [reason] goes to the journal; [networkClosed] means the internet stays closed until Stop. */
     data class Unavailable(val reason: String, val networkClosed: Boolean = false) : SimpleGuardStatus
 }
@@ -26,7 +28,7 @@ class SimpleTunnelGuard internal constructor(
 ) {
     constructor() : this(
         openSession = { JnaWfpSession.openDynamic() },
-        adapterLuid = { WindowsAdapterLuid.byAlias(app.lernet.engine.compile.ConfigAssembler.WINDOWS_TUN_INTERFACE) },
+        adapterLuid = { WindowsAdapterLuid.byAlias(ConfigAssembler.WINDOWS_TUN_INTERFACE) },
         dhcpServicePath = { (System.getenv("SystemRoot") ?: "C:\\Windows") + "\\System32\\svchost.exe" },
     )
 

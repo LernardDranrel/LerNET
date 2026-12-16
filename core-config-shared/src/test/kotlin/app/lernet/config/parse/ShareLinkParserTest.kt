@@ -24,7 +24,10 @@ class ShareLinkParserTest {
     private fun JsonObject.str(key: String) = this[key]!!.jsonPrimitive.content
 
     @Test fun vmessBase64JsonWithWebSocketAndTls() {
-        val body = """{"v":"2","ps":"Германия","add":"de.example.com","port":"443","id":"11111111-1111-1111-1111-111111111111","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.example.com","path":"/ray?ed=2048","tls":"tls","sni":"cdn.example.com","fp":"firefox"}"""
+        val body = """{"v":"2","ps":"Германия","add":"de.example.com","port":"443",""" +
+            """"id":"11111111-1111-1111-1111-111111111111","aid":"0","scy":"auto",""" +
+            """"net":"ws","type":"none","host":"cdn.example.com","path":"/ray?ed=2048",""" +
+            """"tls":"tls","sni":"cdn.example.com","fp":"firefox"}"""
         val link = "vmess://" + Base64.getEncoder().encodeToString(body.toByteArray())
         val result = ShareLinkParser.parse(link) as ImportResult.Success
         assertThat(result.drafts.single().name).isEqualTo("Германия")
@@ -112,7 +115,9 @@ class ShareLinkParserTest {
     }
 
     @Test fun hysteria2WithObfsAndPortHopping() {
-        val result = ShareLinkParser.parse("hysteria2://user:pa%20ss@hy.example.com:443,20000-30000/?sni=real.example.com&obfs=salamander&obfs-password=ob&insecure=1#Hy") as ImportResult.Success
+        val result = ShareLinkParser.parse(
+            "hysteria2://user:pa%20ss@hy.example.com:443,20000-30000/?sni=real.example.com&obfs=salamander&obfs-password=ob&insecure=1#Hy"
+        ) as ImportResult.Success
         val obj = json.parseToJsonElement(result.drafts.single().outbounds.single().singBoxJson).jsonObject
         assertThat(obj.str("type")).isEqualTo("hysteria2")
         assertThat(obj.str("server_port")).isEqualTo("443")
@@ -125,13 +130,47 @@ class ShareLinkParserTest {
         assertThat(tls["alpn"]!!.jsonArray.single().jsonPrimitive.content).isEqualTo("h3")
     }
 
-    @Test fun hy2AliasAndPinIsReportedNotSilentlyDropped() {
-        val result = ShareLinkParser.parse("hy2://pw@h.example:443?pinSHA256=AB:CD") as ImportResult.Success
-        assertThat(result.unusedParts.single()).contains("pinSHA256")
+    @Test fun hy2PinsTheWholeLeafAndDoesNotConvertItToAnUnverifiedTlsConfig() {
+        val hex = "12ab".repeat(16)
+        val escaped = hex.uppercase().chunked(2).joinToString("%3A")
+        listOf(
+            "hy2://pw@one.example:443?pinSHA256=$escaped&insecure=1" to true,
+            "hysteria2://pw@one.example?insecure=false&PINSHA256=$hex" to false,
+            "hy2://pw@one.example?pinSHA256=$hex" to false,
+        ).forEach { (uri, pinOnly) ->
+            val obj = outbound(uri)
+            val pin = requireNotNull(obj["lernet_certificate"]).jsonObject
+            assertThat(pin.str("sha256")).isEqualTo(hex)
+            assertThat(pin.str("pin_only")).isEqualTo(pinOnly.toString())
+            val tls = obj.getValue("tls").jsonObject
+            assertThat(tls).doesNotContainKey("certificate_public_key_sha256")
+            assertThat(tls).doesNotContainKey("insecure")
+            assertThat(tls.str("server_name")).isEqualTo("one.example")
+        }
+    }
+
+    @Test fun aBrokenOrAmbiguousCertificatePinNeverDegradesIntoAnUnpinnedEndpoint() {
+        val valid = "ab".repeat(32)
+        val start = "hy2://PRIVATE@one.example?insecure=1&pinSHA256="
+        listOf(
+            "", "AB:CD", valid.drop(1), valid + "a", "zz".repeat(32), "%00$valid",
+            "ab::" + valid.drop(2), "$valid&pin%53HA256=", "$valid&INSECURE=0"
+        ).forEach { invalid ->
+            val reason = failure(start + invalid)
+            assertThat(reason).contains("pinSHA256")
+            assertThat(reason).doesNotContain("PRIVATE")
+            assertThat(reason).doesNotContain(valid)
+        }
+        val mixed = SubscriptionParser.parse(start + "short\n" + start + valid, "https://sub.example") as ImportResult.Success
+        assertThat(mixed.skipped).hasSize(1)
+        assertThat(mixed.drafts.single().outbounds.single().singBoxJson).contains("lernet_certificate")
     }
 
     @Test fun tuic() {
-        val obj = outbound("tuic://11111111-1111-1111-1111-111111111111:pw@[2001:db8::1]:443?congestion_control=bbr&udp_relay_mode=quic&alpn=h3&allow_insecure=1#T")
+        val obj = outbound(
+            "tuic://11111111-1111-1111-1111-111111111111:pw@[2001:db8::1]:443?" +
+                "congestion_control=bbr&udp_relay_mode=quic&alpn=h3&allow_insecure=1#T"
+        )
         assertThat(obj.str("type")).isEqualTo("tuic")
         assertThat(obj.str("server")).isEqualTo("2001:db8::1")
         assertThat(obj.str("uuid")).isEqualTo("11111111-1111-1111-1111-111111111111")

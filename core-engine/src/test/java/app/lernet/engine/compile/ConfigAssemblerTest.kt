@@ -3,11 +3,16 @@ package app.lernet.engine.compile
 import app.lernet.config.model.DnsPolicy
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.engine.RunMode
+import app.lernet.engine.compile.EnginePlatform
 import app.lernet.routing.CompiledRoute
 import app.lernet.routing.CompiledRule
+import app.lernet.routing.ConditionBlock
+import app.lernet.routing.ConditionKind
+import app.lernet.routing.ConnectionNetworkSelector
 import app.lernet.routing.MatchKind
 import app.lernet.routing.RouteAction
 import app.lernet.routing.RouteCompiler
+import app.lernet.routing.RuleConditions
 import app.lernet.routing.RuleMatch
 import app.lernet.routing.RuleNode
 import app.lernet.routing.Specificity
@@ -20,23 +25,30 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
-import app.lernet.engine.compile.EnginePlatform
 
 class ConfigAssemblerTest {
     @Test fun physicalNetworkOverridesTheImplicitLanShortcutAndProtectsNamesOnBothPlatforms() {
-        val selector = app.lernet.routing.ConnectionNetworkSelector("wifi", ssid = "CompanyOffice")
-        val conditions = app.lernet.routing.RuleConditions(blocks = listOf(
-            app.lernet.routing.ConditionBlock(app.lernet.routing.ConditionKind.CONNECTION_NETWORK, connection = selector)))
-        val branches = RouteCompiler.compile(listOf(
-            RuleNode("office", null, true, 0, RuleMatch(), RouteAction.DIRECT, conditions = conditions),
-            RuleNode("else", null, true, 1, RuleMatch(), RouteAction.BLOCK)))
+        val selector = ConnectionNetworkSelector("wifi", ssid = "CompanyOffice")
+        val conditions = RuleConditions(
+            blocks = listOf(
+                ConditionBlock(ConditionKind.CONNECTION_NETWORK, connection = selector)
+            )
+        )
+        val branches = RouteCompiler.compile(
+            listOf(
+                RuleNode("office", null, true, 0, RuleMatch(), RouteAction.DIRECT, conditions = conditions),
+                RuleNode("else", null, true, 1, RuleMatch(), RouteAction.BLOCK)
+            )
+        )
         for (platform in EnginePlatform.entries) {
             val assembled = ConfigAssembler.assemble(sampleOutbound(), branches, RunMode.FULL_VPN, "info", platform = platform)
             assertThat(assembled.errors).isEmpty()
             val config = Json.parseToJsonElement(assembled.json).jsonObject
             val rules = config.getValue("route").jsonObject.getValue("rules").jsonArray.map { it.jsonObject }
             assertThat(rules.none { "ip_is_private" in it }).isTrue()
-            assertThat(rules.any { it["lernet_network"] == selector.runtimeJson() && it["outbound"]?.jsonPrimitive?.content == "direct" }).isTrue()
+            assertThat(
+                rules.any { it["lernet_network"] == selector.runtimeJson() && it["outbound"]?.jsonPrimitive?.content == "direct" }
+            ).isTrue()
             val dns = config.getValue("dns").jsonObject
             val queries = dns.getValue("rules").jsonArray.map { it.jsonObject }
             assertThat(queries.first().getValue("lernet_network")).isEqualTo(selector.runtimeJson())
@@ -45,6 +57,50 @@ class ConfigAssemblerTest {
             assertThat(dns.getValue("disable_cache").jsonPrimitive.content).isEqualTo("true")
         }
     }
+
+    @Test fun restoredTunnelKeepsOnlyExplicitUplinkExceptionsAcrossBothPlatforms() {
+        val selector = ConnectionNetworkSelector("wifi", ssid = "Fixture")
+        val conditions = RuleConditions(
+            blocks = listOf(
+                ConditionBlock(ConditionKind.CONNECTION_NETWORK, connection = selector)
+            )
+        )
+        val nodes = listOf(
+            RuleNode("office", null, true, 0, RuleMatch(), RouteAction.DIRECT, conditions = conditions),
+            RuleNode("else", null, true, 1, RuleMatch(), RouteAction.PROXY)
+        )
+        val dnsJson = """{"servers":[{"type":"udp","tag":"private","server":"192.0.2.8"}],
+            "rules":[{"domain":["a.test"],"server":"private"},{"domain":["b.test"],"server":"dns-direct"}]}"""
+        for (platform in EnginePlatform.entries) {
+            val result = ConfigAssembler.assemble(
+                sampleOutbound(), RouteCompiler.compile(nodes), RunMode.FULL_VPN, "info",
+                dnsJson = dnsJson,
+                dnsPolicy = DnsPolicy.TUNNEL, defaults = EngineDefaults(directDnsServer = "9.9.9.9"), platform = platform
+            )
+            assertThat(result.errors).isEmpty()
+            fun check(encoded: String) {
+                val dns = Json.parseToJsonElement(encoded).jsonObject.getValue("dns").jsonObject
+                val rules = dns.getValue("rules").jsonArray.map { it.jsonObject }
+                assertThat(rules.map { it.getValue("server").jsonPrimitive.content }).containsExactly(
+                    DnsBlock.DIRECT_TAG, DnsBlock.TUNNEL_TAG, DnsBlock.TUNNEL_TAG, DnsBlock.TUNNEL_TAG
+                ).inOrder()
+                assertThat(rules.first()["lernet_network"]).isEqualTo(selector.runtimeJson())
+                assertThat(
+                    dns.getValue("servers").jsonArray.map { it.jsonObject }.filter { it["detour"] != null }
+                        .map { it.getValue("server").jsonPrimitive.content }
+                ).containsExactly("9.9.9.9", "9.9.9.9")
+            }
+            check(result.json)
+            val restored = DnsBlock.enforceCompiledRemote(result.json, result.proxyTag, DnsPolicy.TUNNEL, "9.9.9.9")
+            check(restored.json)
+            assertThat(restored.json == result.json).isTrue()
+            // A compiled session from an earlier build still contains both original DNS destinations.
+            val old = result.json.replaceFirst("\"server\":\"dns-tunnel\"", "\"server\":\"private\"")
+            assertThat(old == result.json).isFalse()
+            check(DnsBlock.enforceCompiledRemote(old, result.proxyTag, DnsPolicy.TUNNEL, "9.9.9.9").json)
+        }
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
@@ -97,6 +153,25 @@ class ConfigAssemblerTest {
         assertThat(ConfigAssembler.hasStandby(stripped)).isFalse()
         assertThat(json.parseToJsonElement(stripped).jsonObject["outbounds"]!!.jsonArray).hasSize(outbounds.size - 2)
         assertThat(ConfigAssembler.withoutStandby(stripped)).isEqualTo(stripped)
+    }
+
+    @Test fun unavailableStandbyNeverPreventsColdStartupOrDeletesThePrimaryTag() {
+        val active = sampleOutbound().copy(tag = "standby-1")
+        val ignored = List(6) { sampleOutbound().copy(id = "chain-$it", singBoxJson = """{"type":"vless","detour":"chain"}""") }
+        val candidate = sampleOutbound().copy(id = "good")
+        fun build(profiles: List<NormalizedOutbound>) = ConfigAssembler.assemble(
+            active, catchAllProxy(), RunMode.FULL_VPN, "warn", standby = profiles,
+        )
+        val proposal = build(ignored + candidate)
+        assertThat(proposal.standbyTags.keys).containsExactly("good")
+        assertThat(proposal.standbyTags["good"]).isNotEqualTo(active.tag)
+        val normal = build(emptyList())
+        val approved = proposal.checkOptionalRoutes({ error("No Boost") }, { false }) { normal }
+        assertThat(approved.standbyTags).isEmpty()
+        assertThat(approved.json).isEqualTo(normal.json)
+        assertThat(ConfigAssembler.withoutStandby(proposal.json)).isEqualTo(normal.json)
+        assertThat(ConfigAssembler.hasStandby(normal.json)).isFalse()
+        assertThat(ConfigAssembler.withoutStandby(normal.json)).isEqualTo(normal.json)
     }
 
     @Test
@@ -258,7 +333,13 @@ class ConfigAssemblerTest {
 
     @Test
     fun defaultDnsServersUse114TypedForm() {
-        val assembled = ConfigAssembler.assemble(sampleOutbound(), catchAllProxy(), RunMode.FULL_VPN, "warn", dnsPolicy = DnsPolicy.UNDERLAY)
+        val assembled = ConfigAssembler.assemble(
+            sampleOutbound(),
+            catchAllProxy(),
+            RunMode.FULL_VPN,
+            "warn",
+            dnsPolicy = DnsPolicy.UNDERLAY
+        )
         val servers = json.parseToJsonElement(assembled.json).jsonObject["dns"]!!.jsonObject["servers"]!!.jsonArray
         val types = servers.map { it.jsonObject["type"]!!.jsonPrimitive.content }
         assertThat(types).containsExactly("udp", "local").inOrder()
@@ -391,8 +472,8 @@ class ConfigAssemblerTest {
                 RunMode.FULL_VPN,
                 "info",
                 dnsJson = dns,
-            dnsPolicy = DnsPolicy.UNDERLAY,
-        )
+                dnsPolicy = DnsPolicy.UNDERLAY,
+            )
             assertThat(assembled.isValid).isTrue()
             assertUnderlayDns(assembled.json, assembled.notes)
             assertThat(assembled.notes.filter { it.startsWith("dns added") }.joinToString()).doesNotContain("detour=")

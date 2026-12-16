@@ -1,5 +1,6 @@
 package app.lernet.engine.text
 
+import app.lernet.engine.policy.BudgetNotice
 import app.lernet.engine.policy.VpnStatus
 import app.lernet.engine.policy.VpnTone
 
@@ -17,6 +18,7 @@ object HomeWords {
 
     const val TAP_CONNECT = "Нажмите, чтобы подключить"
     const val TAP_DISCONNECT = "Нажмите, чтобы отключить"
+    const val RESERVE_ACTIVE = "Работает резерв"
 
     // The config line (mockup m1).
     const val RULES = "Правила"
@@ -33,16 +35,35 @@ object HomeWords {
         PROXY_MODE.takeIf { proxyMode },
     ).joinToString(" · ")
 
+    /** Printed paper has room for a short stamp. The inspection carries the unabridged legend. */
+    fun paperSubtitle(folderName: String?, autoSwap: Boolean, proxyMode: Boolean): String {
+        if (!proxyMode && !autoSwap) return profileSubtitle(folderName, autoSwap, proxyMode)
+        return listOfNotNull(
+            folderName?.let { "«$it»" } ?: NO_FOLDER,
+            "авто".takeIf { folderName != null && autoSwap }, "прокси".takeIf { proxyMode }
+        ).joinToString(" · ")
+    }
+
     // The «Связь» card.
     const val LINK_TITLE = "Связь"
     const val CHECK = "Проверить"
     const val CHECKING_BUTTON = "Проверяем…"
+    const val CHECK_LIVE = "Проверить выход"
+    const val PATH_CHANGED = "Подключение изменилось. Повторите проверку."
     const val INTERNET = "Интернет через VPN"
+    const val INTERNET_PROXY = "Интернет через прокси"
     const val LAST_TUNNEL_CHECK = "Последняя проверка VPN"
+    const val LAST_PROXY_CHECK = "Последняя проверка прокси"
+    const val WAIT_NETWORK = "Ждём сеть"
+    const val WAIT_NETWORK_HINT = "Когда сеть вернётся, LerNET сам проверит выход."
+    const val WAIT_COUNTERS = "Ждём показания"
+    const val NO_COUNTERS = "Нет свежего замера"
     const val SERVER = "Сервер"
     const val SPEED = "Скорость"
     const val TOTAL = "Передано"
     const val PATH = "Путь до сервера"
+    const val TRACE_NOTICE = "Проверка запускается только по кнопке. Запросы к серверу могут идти мимо VPN."
+    const val TRACE_CHECK = "Проверить путь"
     const val CHECKING = "проверяем…"
     const val UNCHECKED = "не проверено"
     const val NO_ANSWER = "нет ответа"
@@ -53,6 +74,20 @@ object HomeWords {
 
     data class TunnelReading(val text: String, val tone: VpnTone = VpnTone.OFF)
 
+    const val DIAGNOSTIC_PATH = "Путь через выход"
+    const val PATH_BUSY = "Сеанс изменился или ядро занято. Повторите проверку, когда VPN выключен."
+    fun lastDiagnostic(millis: Long?) = millis?.let { TunnelReading(works(it), VpnTone.GOOD) }
+        ?: TunnelReading(NO_ANSWER, VpnTone.BAD)
+
+    /** Keep an explicit check separate when it disagrees with the status of the whole session. */
+    fun distinctCheck(reading: TunnelReading, measured: Boolean, millis: Long?): TunnelReading? {
+        if (!measured) return null
+        val last = lastDiagnostic(millis)
+        if (last == reading) return null
+        // A past answer is useful history. It cannot turn a pending or failed route green.
+        return if (millis != null) TunnelReading("был ответ за $millis мс") else last
+    }
+
     /** A profile probe can supply a duration. The session itself confirms whether traffic passed. */
     fun tunnelReading(status: VpnStatus, latencyMs: Long?): TunnelReading = when (status) {
         VpnStatus.ONLINE -> TunnelReading(latencyMs?.let(::works) ?: "работает", VpnTone.GOOD)
@@ -60,7 +95,9 @@ object HomeWords {
         VpnStatus.OFF, VpnStatus.FAILED -> TunnelReading(WHEN_CONNECTED)
         VpnStatus.STOPPING -> TunnelReading(status.text)
         VpnStatus.STARTING, VpnStatus.RECONNECTING, VpnStatus.CHECKING, VpnStatus.RETRYING -> TunnelReading(CHECKING)
-        VpnStatus.WAITING_NETWORK, VpnStatus.NO_CONFIG, VpnStatus.JAMMED, VpnStatus.ALL_SILENT, VpnStatus.STOP_FAILED ->
+        VpnStatus.WAITING_NETWORK -> TunnelReading(WAIT_NETWORK)
+        VpnStatus.RESERVE_WAIT -> TunnelReading("ожидается смена", VpnTone.WARNING)
+        VpnStatus.NO_CONFIG, VpnStatus.JAMMED, VpnStatus.ALL_SILENT, VpnStatus.STOP_FAILED ->
             TunnelReading(UNCHECKED)
     }
 
@@ -74,16 +111,17 @@ object HomeWords {
     fun attentionMore(n: Int) = "Ещё $n"
 
     // Hold and failure on the home (the status strip has its own short forms in [StatusWords]).
-    const val HOLDING = "Нет связи · VPN держим"
+    const val HOLDING = "Нет связи · ищем выход"
     const val FAILED = "Не удалось подключиться"
     const val OTHER_FOLDER = "Конфиг из другой папки"
     const val TURN_OFF = "Выключить VPN"
-    const val TURN_OFF_NOTE = "Выключить VPN можно только вручную. Тогда трафик пойдёт напрямую, и LerNET покажет это."
+    const val TURN_OFF_PROXY = "Выключить прокси"
+    const val TURN_OFF_NOTE = "Если выключить VPN, LerNET прекратит попытки восстановить связь."
     const val RETRY = "Повторить"
     const val OTHER_CONFIG = "Другой конфиг"
     const val DETAILS = "Подробнее"
     const val HIDE_DETAILS = "Скрыть"
-    const val PROXY_NOTE = "Включён режим прокси: через VPN идут только приложения, в которых указан этот прокси. Адрес и пароль — в Настройках."
+    const val PROXY_NOTE = "В режиме прокси через LerNET идут только приложения, в которых он указан. Адрес и пароль доступны в настройках."
 }
 
 /** Byte counts and speeds in the same units on both platforms: Б, КБ, МБ, ГБ with one decimal from КБ up. */
@@ -117,12 +155,18 @@ object StatusWords {
     const val RECONNECTING = "Переподключаемся…"
     const val OFF = "Отключено"
     const val FAILED = "Не удалось подключиться"
-    const val NO_LINK_HELD = "Нет связи · VPN держим"
-    const val HOLD = "Серверы не отвечают · VPN держим"
+    const val NO_LINK_HELD = "Нет связи · ищем выход"
+    const val HOLD = "Серверы не отвечают · проверим снова"
     const val JAMMED = "Ответы задерживаются · держим подключение"
     const val NO_REPLY = "Нет ответа через VPN"
+
     /** Short label when Expert owns the link (tray / notification title). */
     const val EXPERT = "Эксперт"
+    const val EXPERT_WAIT = "Своя схема · ждём сеть"
+    const val EXPERT_CHECK = "Своя схема · проверяем выход"
+    const val EXPERT_APPLY = "Своя схема · применяем изменения"
+    const val EXPERT_FAULT = "Своя схема · есть сбой"
+
     /** Tray tooltip and notification titles: «LerNET · …». */
     fun chrome(status: String) = "LerNET · $status"
 }
@@ -148,12 +192,17 @@ object ConfigCheckWords {
         tunnelMs: Long?,
         tunnelFailed: Boolean,
     ): Line? = when {
-        budgetWaitMs != null -> Line(app.lernet.engine.policy.BudgetNotice.short(budgetWaitMs), Tone.NEUTRAL)
+        budgetWaitMs != null -> Line(
+            BudgetNotice.short(budgetWaitMs), Tone.NEUTRAL,
+            BudgetNotice.clock(budgetWaitMs)
+        )
         checking -> Line(CHECKING, Tone.NEUTRAL)
         tunnelMs != null -> Line("Работает · $tunnelMs мс", Tone.OK, "VPN · $tunnelMs мс")
-        serverOk && tunnelFailed -> Line("Через VPN не работает", Tone.BAD, "Сбой VPN")
-        serverOk -> Line(serverMs?.let { "Сервер отвечает · $it мс" } ?: "Сервер отвечает", Tone.NEUTRAL,
-            serverMs?.let { "$it мс" } ?: "Отвечает")
+        tunnelFailed -> Line("Через VPN не работает", Tone.BAD, "Сбой VPN")
+        serverOk -> Line(
+            serverMs?.let { "Сервер отвечает · $it мс" } ?: "Сервер отвечает", Tone.NEUTRAL,
+            serverMs?.let { "$it мс" } ?: "Отвечает"
+        )
         serverChecked -> Line("Сервер не отвечает", Tone.BAD, "Нет ответа")
         else -> null
     }

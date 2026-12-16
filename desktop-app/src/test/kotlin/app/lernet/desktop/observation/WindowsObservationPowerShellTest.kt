@@ -2,13 +2,17 @@ package app.lernet.desktop.observation
 
 import app.lernet.engine.net.observation.SourceState
 import com.google.common.truth.Truth.assertThat
-import kotlinx.serialization.json.*
+import java.nio.charset.StandardCharsets
+import java.util.Base64
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.nio.charset.StandardCharsets
-import java.util.Base64
 
 /** Executes only fixture parsers and mocked Get-WinEvent. Never invokes netsh or real journals. */
 class WindowsObservationPowerShellTest {
@@ -22,12 +26,39 @@ class WindowsObservationPowerShellTest {
     private fun wfpFunctions(): String = requireNotNull(javaClass.getResourceAsStream("/observation.ps1"))
         .bufferedReader().use { it.readText() }.substringBefore("# Collect allowlisted sources only.")
 
+    @Test fun proxyInventoryExcludesCredentialsPathsAndTokensInAllScopes() {
+        val result =
+            execute(
+                wfpFunctions() + "\n" + """
+            @(
+                (Public-Endpoint 'https://PRIVATE:PRIVATE@proxy.test:8080/PRIVATE/key?PRIVATE#PRIVATE'),
+                (Public-Endpoint 'http=PRIVATE:PRIVATE@127.0.0.1:2080;https=socks5h://PRIVATE:PRIVATE@[::1]:9050'),
+                (Public-Endpoint 'http://proxy.test:80/PRIVATE/a;b;PRIVATE'),
+                (Public-Endpoint 'file:///C:/PRIVATE/path.pac'),
+                (Public-WinHttp '    Прокси-сервер : https://PRIVATE:PRIVATE@10.1.1.1:8443/PRIVATE'),
+                (Public-Bypass '*.test;<local>,127.0.0.0/8,https://proxy.test/PRIVATE?a=b')
+            ) | ConvertTo-Json -Compress
+                """.trimIndent()
+            )
+        assertThat(result.exitCode).isEqualTo(0)
+        assertThat(result.output).doesNotContain("PRIVATE")
+        val values = Json.parseToJsonElement(result.output).jsonArray.map { it.jsonPrimitive.content }
+        assertThat(values[0]).isEqualTo("https://[hidden]@proxy.test:8080")
+        assertThat(values[1]).isEqualTo("http=[hidden]@127.0.0.1:2080;https=socks5h://[hidden]@[::1]:9050")
+        assertThat(values[2]).isEqualTo("http://proxy.test:80")
+        assertThat(values[4]).contains("https://[hidden]@10.1.1.1:8443")
+        assertThat(values.last()).contains("*.test;<local>;127.0.0.0/8")
+    }
+
     @Test fun `stderr diagnostics never contaminate successful JSON`() {
-        val result = execute("""
+        val result =
+            execute(
+                """
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new(${ '$' }false)
             [Console]::Error.WriteLine('fixture diagnostics')
             Write-Output '{"state":"EMPTY","rows":[],"detail":"fixture"}'
-        """.trimIndent())
+                """.trimIndent()
+            )
         assertThat(result.exitCode).isEqualTo(0)
         assertThat(result.errorOutput).contains("fixture diagnostics")
         assertThat(WindowsNetworkObservation.parseSource(WindowsObservationDefinition("wfp", "WFP", ""), result).state)
@@ -49,16 +80,22 @@ class WindowsObservationPowerShellTest {
             <displayData><name>Правило приложения</name></displayData><layerKey>layer</layerKey>
             <action><type>FWP_ACTION_BLOCK</type></action><weight><type>FWP_UINT64</type><uint64>10</uint64></weight>
             <filterCondition><item><fieldKey>FWPM_CONDITION_IP_PROTOCOL</fieldKey><matchType>FWP_MATCH_EQUAL</matchType><conditionValue><uint8>6</uint8></conditionValue></item></filterCondition>
-            </item></filters></wfp>""".trimIndent()
-        for ((encoding, charset) in listOf("utf-8" to StandardCharsets.UTF_8, "utf-16" to StandardCharsets.UTF_16,
-            "utf-16" to StandardCharsets.UTF_16LE)) {
+            </item></filters></wfp>
+        """.trimIndent()
+        for ((encoding, charset) in listOf(
+            "utf-8" to StandardCharsets.UTF_8, "utf-16" to StandardCharsets.UTF_16,
+            "utf-16" to StandardCharsets.UTF_16LE
+        )) {
             val file = temp.newFile("fixture-${charset.name()}.xml")
             file.writeText(xml.replace("ENCODING", encoding), charset)
             val path = Base64.getEncoder().encodeToString(file.absolutePath.toByteArray(StandardCharsets.UTF_8))
-            val result = execute(wfpFunctions() + "\n" + """
+            val result =
+                execute(
+                    wfpFunctions() + "\n" + """
                 ${'$'}fixturePath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$path'))
                 @{rows=@(Read-WfpState ${'$'}fixturePath)} | ConvertTo-Json -Depth 6 -Compress
-            """.trimIndent())
+                    """.trimIndent()
+                )
             assertThat(result.exitCode).isEqualTo(0)
             val row = Json.parseToJsonElement(result.output).jsonObject["rows"]!!.jsonArray.single().jsonObject
             assertThat(row["ProviderName"]!!.jsonPrimitive.content).isEqualTo("Сетевой фильтр")
@@ -69,16 +106,22 @@ class WindowsObservationPowerShellTest {
     }
 
     @Test fun `unexpected XML and external DTD are failures instead of empty successful WFP`() {
-        for ((index, xml) in listOf("<differentDocument/>",
-            """<!DOCTYPE wfp [<!ENTITY external SYSTEM "file:///fixture-must-never-be-read">]><wfp><filters>&external;</filters></wfp>""").withIndex()) {
+        for ((index, xml) in listOf(
+            "<differentDocument/>",
+            """<!DOCTYPE wfp [<!ENTITY external SYSTEM "file:///fixture-must-never-be-read">]><wfp><filters>&external;</filters></wfp>"""
+        )
+            .withIndex()) {
             val file = temp.newFile("invalid-$index.xml")
             file.writeText(xml)
             val path = Base64.getEncoder().encodeToString(file.absolutePath.toByteArray(StandardCharsets.UTF_8))
-            val result = execute(wfpFunctions() + "\n" + """
+            val result =
+                execute(
+                    wfpFunctions() + "\n" + """
                 ${'$'}fixturePath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$path'))
                 try { ${'$'}fixtureRows = @(Read-WfpState ${'$'}fixturePath); @{accepted=${'$'}true} | ConvertTo-Json -Compress }
                 catch { @{accepted=${'$'}false;detail=(Read-FailureDetail ${'$'}_)} | ConvertTo-Json -Compress }
-            """.trimIndent())
+                    """.trimIndent()
+                )
             val envelope = Json.parseToJsonElement(result.output).jsonObject
             assertThat(envelope["accepted"]!!.jsonPrimitive.boolean).isFalse()
             val detail = envelope["detail"]!!.jsonPrimitive.content
@@ -90,10 +133,13 @@ class WindowsObservationPowerShellTest {
         val file = temp.newFile("broken.xml")
         file.writeText("<wfp><private>fixture-private-marker" + "x".repeat(100_000))
         val path = Base64.getEncoder().encodeToString(file.absolutePath.toByteArray(StandardCharsets.UTF_8))
-        val result = execute(wfpFunctions() + "\n" + """
+        val result =
+            execute(
+                wfpFunctions() + "\n" + """
             ${'$'}fixturePath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$path'))
             try { Read-WfpState ${'$'}fixturePath } catch { @{detail=(Read-FailureDetail ${'$'}_)} | ConvertTo-Json -Compress }
-        """.trimIndent())
+                """.trimIndent()
+            )
         val detail = Json.parseToJsonElement(result.output).jsonObject["detail"]!!.jsonPrimitive.content
         assertThat(detail).contains("XmlException")
         assertThat(detail).contains("line=")
@@ -103,13 +149,19 @@ class WindowsObservationPowerShellTest {
 
     @Test fun `malformed later XML retains complete filters and reports partial evidence`() {
         val file = temp.newFile("partial.xml")
-        file.writeText("<wfp><filters><item><filterId>42</filterId><filterKey>fixture</filterKey><action><type>FWP_ACTION_BLOCK</type></action></item></filters><broken>" + 0.toChar() + "</broken></wfp>")
+        file.writeText(
+            "<wfp><filters><item><filterId>42</filterId><filterKey>fixture</filterKey>" +
+                "<action><type>FWP_ACTION_BLOCK</type></action></item></filters><broken>" + 0.toChar() + "</broken></wfp>"
+        )
         val path = Base64.getEncoder().encodeToString(file.absolutePath.toByteArray(StandardCharsets.UTF_8))
-        val result = execute(wfpFunctions() + "\n" + """
+        val result =
+            execute(
+                wfpFunctions() + "\n" + """
             ${'$'}fixturePath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$path'))
             ${'$'}rows = @(Read-WfpState ${'$'}fixturePath)
             @{rows=${'$'}rows;partial=${'$'}script:wfpPartial;detail=${'$'}script:wfpDetail} | ConvertTo-Json -Depth 6 -Compress
-        """.trimIndent())
+                """.trimIndent()
+            )
         assertThat(result.exitCode).isEqualTo(0)
         val envelope = Json.parseToJsonElement(result.output).jsonObject
         assertThat(envelope["partial"]!!.jsonPrimitive.boolean).isTrue()

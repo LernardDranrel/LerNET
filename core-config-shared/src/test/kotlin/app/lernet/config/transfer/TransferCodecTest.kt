@@ -1,5 +1,11 @@
 package app.lernet.config.transfer
 
+import app.lernet.config.policy.PolicyMigration
+import app.lernet.routing.BoardShift
+import app.lernet.routing.policy.PolicyCanvasPoint
+import app.lernet.routing.policy.PolicyScope
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -8,10 +14,70 @@ class TransferCodecTest {
     private val sample = TransferBundle(
         scope = "group",
         groups = listOf(TransferGroup("folder", "Семья", listOf("profile"), autoSwap = true)),
-        profiles = listOf(TransferProfile("profile", "VPN", "VLESS",
-            listOf(TransferOutbound("out", "proxy", "vless", "{\"server\":\"example.org\"}")), "out")),
+        profiles = listOf(
+            TransferProfile(
+                "profile", "VPN", "VLESS",
+                listOf(TransferOutbound("out", "proxy", "vless", "{\"server\":\"example.org\"}")), "out"
+            )
+        ),
         rules = listOf(TransferRule("rule", "grp_folder", sortIndex = 0, action = "direct", geoip = listOf("ru"))),
     )
+
+    @Test fun theManualOffsetFollowsTheRuleAcrossBothArchiveFormatsAndExpertMigration() {
+        val moved = TransferPoint(44f, 139f, BoardShift(8f, -4f))
+        val rules = sample.rules.map { it.copy(position = moved) }
+        val text = TransferCodec.encode(sample.copy(rules = rules))
+        val parsed = TransferCodec.decode(text)
+        assertEquals(moved, parsed.rules.single().position)
+        val layout = TransferCodec.layoutFromPositions(parsed.rules, mapOf("rule" to "copy"))
+        assertEquals(moved, TransferCodec.pointInLayout(layout, "copy"))
+        val scheme = RouteScheme.vpn("Касса", rules, emptyMap())
+        val (copies, slots) = RouteScheme.decode(scheme.encode()).forVpnOwner("grp_target")
+        val key = "pin:rule:" + copies.single().id
+        assertEquals(moved.point(), slots[key])
+        val tree = PolicyMigration.migrate(parsed).saved.trees.single {
+            it.scope == PolicyScope.Folder("folder")
+        }
+        assertEquals(moved.point(), tree.positions["rule"])
+        assertThrows(IllegalArgumentException::class.java) {
+            TransferCodec.validate(
+                sample.copy(
+                    rules = rules.map {
+                        it.copy(
+                            position =
+                            moved.copy(shift = BoardShift(0f, Float.NaN))
+                        )
+                    }
+                )
+            )
+        }
+    }
+
+    @Test fun explicitPinsSurviveCopyAndTakePrecedenceOverPhysicalPixels() {
+        val raw = """{"pin:rule:rule":{"x":23,"y":44},"rule:rule":{"x":690,"y":1320},"pin:node-root":{"x":2,"y":3},"axis":{"x":1,"y":0}}"""
+        val copied = TransferCodec.remapCanvasLayout(raw, mapOf("rule" to "copy"))!!
+        assertEquals(false, copied.contains("pin:rule:rule"))
+        assertEquals(TransferPoint(23f, 44f), TransferCodec.pointInLayout(copied, "copy"))
+        val source = sample.copy(groups = listOf(sample.groups.single().copy(canvasLayout = raw)))
+        val tree = PolicyMigration.migrate(source).saved.trees.single {
+            it.scope == PolicyScope.Folder("folder")
+        }
+        assertEquals(PolicyCanvasPoint(23f, 44f), tree.positions["rule"])
+        assertEquals(PolicyCanvasPoint(2f, 3f), tree.positions["root"])
+    }
+
+    @Test fun partialLayoutsAndPortablePositionsAreMergedOnce() {
+        val layout = """{"pipe:Test":{"x":10,"y":25}}"""
+        val positions = sample.rules.map { it.copy(position = TransferPoint(-43.5f, 71f)) }
+        val copy = TransferCodec.layoutWithPositions(layout, positions, mapOf("rule" to "copy"))!!
+        val json = Json.parseToJsonElement(copy) as JsonObject
+        assertEquals(setOf("pipe:Test", "rule:copy", "pin:rule:copy"), json.keys)
+        assertEquals(json["rule:copy"], json["pin:rule:copy"])
+        assertEquals(TransferPoint(-43.5f, 71f), TransferCodec.pointInLayout(copy, "copy"))
+        val auto = """{"axis":{"x":1,"y":0},"rule:rule":{"x":60,"y":240}}"""
+        val legacy = TransferCodec.layoutWithPositions(auto, positions, mapOf("rule" to "copy"))!!
+        assertEquals(false, legacy.contains("pin:rule:copy"))
+    }
 
     @Test fun profilePropertiesSurviveArchivesAndManagedFieldsAreRejected() {
         val metadata = """{"experiment":{"level":2},"route":{"rules":[]}}"""
@@ -70,8 +136,12 @@ class TransferCodecTest {
         }
         val profile = sample.profiles.single().copy(id = "grp_folder")
         assertThrows(IllegalArgumentException::class.java) {
-            TransferCodec.encode(sample.copy(profiles = listOf(profile),
-                groups = listOf(sample.groups.single().copy(profileIds = listOf(profile.id)))))
+            TransferCodec.encode(
+                sample.copy(
+                    profiles = listOf(profile),
+                    groups = listOf(sample.groups.single().copy(profileIds = listOf(profile.id)))
+                )
+            )
         }
     }
 

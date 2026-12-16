@@ -1,27 +1,19 @@
 package app.lernet.ui.expert
 
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCheck
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentField
-
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -31,20 +23,28 @@ import app.lernet.R
 import app.lernet.config.policy.PolicyMigration
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.routing.RoutePlatform
-import app.lernet.routing.policy.DestinationRedirect
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyBranchEditing
+import app.lernet.routing.policy.PolicyEditing
+import app.lernet.routing.policy.PolicyLinkRules
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyOtherwise
 import app.lernet.routing.policy.PolicyProgramCompiler
 import app.lernet.routing.policy.PolicyScope
-import app.lernet.routing.policy.PolicyTarget
-import app.lernet.routing.policy.UnavailableFallback
+import app.lernet.ui.controls.DestinationEdit
+import app.lernet.ui.controls.DestinationRedirectEditor
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCheckLine
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.PolicyParentField
+import app.lernet.ui.controls.rememberExpertDismiss
 import app.lernet.ui.routes.ConditionsComposer
 import app.lernet.ui.routes.RuleEditorDialog
 import app.lernet.ui.routes.branchRuleCondition
-import app.lernet.ui.routes.branchRuleTitle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ExpertRuleEditor(
@@ -52,41 +52,51 @@ internal fun ExpertRuleEditor(
     scope: PolicyScope,
     bundle: TransferBundle,
     policy: NetworkPolicy,
-    onCommit: suspend (PolicyNode) -> String?,
+    onCommit: suspend (PolicyNode, NetworkPolicy) -> String?,
     onDismiss: () -> Unit,
+    formMemory: ExpertFormMemory = remember { ExpertFormMemory() },
 ) {
-    var edited by rememberSaveable(initial.id, stateSaver = ExpertNodeSaver) { mutableStateOf(initial) }
-    var address by rememberSaveable(initial.id) { mutableStateOf(initial.redirect?.address.orEmpty()) }
-    var port by rememberSaveable(initial.id) { mutableStateOf(initial.redirect?.port?.toString().orEmpty()) }
+    var edited by formMemory.rememberField(scope, initial.id) { initial }
+    var address by formMemory.rememberField(scope, initial.id) { initial.redirect?.address.orEmpty() }
+    var port by formMemory.rememberField(scope, initial.id) { initial.redirect?.port?.toString().orEmpty() }
     var errors by remember(initial.id) { mutableStateOf(emptyList<String>()) }
     var busy by remember(initial.id) { mutableStateOf(false) }
-    LaunchedEffect(edited, address, port) { errors = emptyList() }
-    val commitScope = androidx.compose.runtime.rememberCoroutineScope()
+    val commitScope = rememberCoroutineScope()
     val otherwise = PolicyOtherwise.isOtherwise(initial)
-    val tree = remember(policy, scope) { ExpertEdits.tree(policy, scope) }
-    val parent = tree.nodes.firstOrNull { it.id == edited.parentId }
-    val inheritedProtection = PolicyBranchEditing.inheritedProtection(tree, edited.parentId)
+    val tree = remember(policy, scope) { PolicyBranchEditing.displayTree(ExpertEdits.tree(policy, scope)) }
+    val links = remember(policy, scope) { PolicyLinkRules(policy, scope) }
+    val parent = tree.nodes.firstOrNull { it.id == edited.parentId && !edited.detached }
+    val inheritedProtection = links.protected || PolicyBranchEditing.inheritedProtection(tree, edited.parentId)
     val effectiveProtection = edited.protected || inheritedProtection
-    val hasChildren = tree.nodes.any { it.parentId == initial.id && !it.detached }
-    var redirectExpanded by rememberSaveable(initial.id) { mutableStateOf(initial.redirect != null) }
-    val invalidPort = stringResource(R.string.expert_invalid_port)
+    val hasChildren = tree.nodes.any { it.parentId == initial.id && it.enabled && !it.detached }
+    var redirectEnabled by formMemory.rememberField(scope, initial.id) { initial.redirect != null }
+    val redirect = DestinationEdit(redirectEnabled, address, port)
+    val dirty = edited != initial ||
+        redirectEnabled != (initial.redirect != null) ||
+        address != initial.redirect?.address.orEmpty() ||
+        port != initial.redirect?.port?.toString().orEmpty()
+    val close = rememberExpertDismiss(dirty, busy, onDismiss)
+    LaunchedEffect(edited, redirect) { errors = emptyList() }
     val missingCondition = stringResource(R.string.expert_otherwise_condition_required)
-    RuleEditorDialog(stringResource(if (otherwise) R.string.expert_otherwise_title else R.string.expert_editor_heading),
-        onDismiss = { if (!busy) onDismiss() }, errors = {
+    RuleEditorDialog(
+        stringResource(if (otherwise) R.string.expert_otherwise_title else R.string.expert_editor_heading),
+        onDismiss = close, errors = {
             if (errors.isNotEmpty()) {
                 Column(Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())) {
                     errors.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }, actions = {
-            InstrumentAuxKey(onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) }
+            InstrumentAuxKey(close, Modifier.testTag("expert_rule_cancel"), enabled = !busy) { Text(stringResource(R.string.cancel)) }
             InstrumentCommand(
                 onClick = {
-                    val parsedPort = port.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
-                    if (port.isNotBlank() && (parsedPort == null || parsedPort !in 1..65535)) {
-                        errors = listOf(invalidPort)
+                    if (busy) return@InstrumentCommand
+                    val issue = redirect.error
+                    if (issue != null) {
+                        errors = listOf(issue)
                     } else {
                         val clean = edited.copy(
+                            title = edited.title.trim(),
                             conditions = edited.conditions.copy(
                                 blocks = edited.conditions.blocks.map { block ->
                                     block.copy(
@@ -95,31 +105,31 @@ internal fun ExpertRuleEditor(
                                     )
                                 },
                             ),
-                            redirect = if (address.isBlank() && port.isBlank()) {
-                                null
-                            } else {
-                                DestinationRedirect(
-                                    address.trim().takeIf(String::isNotEmpty), parsedPort,
-                                )
-                            },
+                            redirect = redirect.redirect(),
                         )
                         if (!otherwise &&
                             clean.conditions.blocks.isEmpty() &&
-                            ExpertEdits.tree(policy, scope).nodes.none { it.id == initial.id }
+                            (initial.conditions.blocks.isNotEmpty() || tree.nodes.none { it.id == initial.id })
                         ) {
                             errors = listOf(missingCondition)
                         } else {
-                            val candidate = ExpertEdits.putNode(policy, scope, clean)
-                            errors = PolicyProgramCompiler.compile(
-                                candidate, PolicyMigration.inventory(bundle), RoutePlatform.ANDROID,
-                            ).errors.map { it.message }
-                            if (errors.isEmpty()) {
-                                busy = true
-                                commitScope.launch {
-                                    try {
-                                        val failure = onCommit(clean)
+                            busy = true
+                            commitScope.launch {
+                                try {
+                                    val (candidate, problems) = withContext(Dispatchers.Default) {
+                                        val next = ExpertEdits.putNode(policy, scope, clean)
+                                        next to PolicyProgramCompiler.compile(
+                                            next, PolicyMigration.inventory(bundle), RoutePlatform.ANDROID,
+                                        ).errors.map { it.message }.distinct()
+                                    }
+                                    if (problems.isNotEmpty()) {
+                                        errors = problems
+                                    } else {
+                                        val failure = onCommit(clean, candidate)
                                         if (failure == null) onDismiss() else errors = listOf(failure)
-                                    } finally { busy = false }
+                                    }
+                                } finally {
+                                    busy = false
                                 }
                             }
                         }
@@ -130,18 +140,17 @@ internal fun ExpertRuleEditor(
             ) { Text(stringResource(R.string.expert_editor_save_draft)) }
         },
     ) {
-        if (parent != null) {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text(stringResource(R.string.expert_editor_parent, branchRuleTitle(parent)),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(branchRuleCondition(parent), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+        PolicyParentField(tree, edited, !busy) { if (!busy) edited = it }
+        if (parent != null && !parent.otherwise) {
+            Text(
+                branchRuleCondition(parent),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         if (otherwise) {
             ExpertHint(R.string.expert_otherwise_hint)
-            if (initial.parentId != null && ExpertEdits.tree(policy, scope).nodes.none { it.id == initial.id }) {
+            if (initial.parentId != null && tree.nodes.none { it.id == initial.id }) {
                 ExpertHint(R.string.expert_otherwise_new_path_hint)
             }
         } else {
@@ -149,76 +158,58 @@ internal fun ExpertRuleEditor(
                 edited.title,
                 { if (!busy) edited = edited.copy(title = it) },
                 label = { Text(stringResource(R.string.expert_rule_title)) },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("expert_rule_title"), singleLine = true,
             )
             ExpertCheckRow(R.string.expert_rule_enabled, edited.enabled) {
                 if (!busy) edited = edited.copy(enabled = it)
             }
         }
         ExpertCheckRow(R.string.expert_rule_protected, effectiveProtection, enabled = !inheritedProtection && !busy) { enabled ->
-            val target = when (val target = edited.target) {
-                is PolicyTarget.Profile -> if (enabled) {
-                    target.copy(fallback = UnavailableFallback.BLOCK)
-                } else {
-                    target
-                }
-                is PolicyTarget.Folder -> if (enabled) {
-                    target.copy(fallback = UnavailableFallback.BLOCK)
-                } else {
-                    target
-                }
-                PolicyTarget.Direct -> if (enabled) PolicyTarget.Block else target
-                PolicyTarget.Block, PolicyTarget.CurrentExit, is PolicyTarget.Channel -> target
+            if (!busy) {
+                edited = edited.copy(
+                    protected = enabled,
+                    target =
+                    if (enabled) PolicyEditing.protectedTarget(edited.target) else edited.target
+                )
             }
-            if (!busy) edited = edited.copy(protected = enabled, target = target)
         }
-        if (inheritedProtection) ExpertHint(R.string.expert_protection_inherited)
-        else if (edited.protected) ExpertHint(R.string.expert_protected_hint)
-        if (initial.detached) ExpertHint(R.string.expert_detached)
+        if (inheritedProtection) {
+            ExpertHint(R.string.expert_protection_inherited)
+        } else if (edited.protected) {
+            ExpertHint(R.string.expert_protected_hint)
+        }
         if (!otherwise) {
             Text(stringResource(R.string.expert_editor_conditions), style = MaterialTheme.typography.titleMedium)
-            ConditionsComposer(edited.conditions, {
-                if (!busy) edited = edited.copy(conditions = it)
-            }, includeProcess = true, requireBlocks = false,
-                destination = if (hasChildren) "Дочерние правила" else targetTitle(edited.target, bundle, policy))
+            ConditionsComposer(
+                edited.conditions, {
+                    if (!busy) edited = edited.copy(conditions = it)
+                }, includeProcess = true, requireBlocks = false,
+                destination = if (hasChildren) "Дочерние правила" else targetTitle(edited.target, bundle, policy)
+            )
         }
         HorizontalDivider()
         Text(stringResource(R.string.expert_path), style = MaterialTheme.typography.titleMedium)
         if (hasChildren) {
             ExpertHint(R.string.expert_otherwise_child_exit_hint)
         } else {
-            ExpertTargetSelector(edited.target, scope, bundle, policy, effectiveProtection) {
+            ExpertTargetSelector(edited.target, scope, bundle, policy, effectiveProtection, links = links) {
                 if (!busy) edited = edited.copy(target = it)
             }
         }
-        if (!otherwise) {
-            HorizontalDivider()
-            InstrumentAuxKey({ redirectExpanded = !redirectExpanded }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(if (redirectExpanded) R.string.expert_editor_hide_redirect else R.string.expert_redirect))
+        HorizontalDivider()
+        DestinationRedirectEditor(redirect, { draft ->
+            if (!busy) {
+                redirectEnabled = draft.enabled
+                address = draft.address
+                port = draft.port
             }
-        }
-        if (!otherwise && redirectExpanded) {
-            ExpertHint(R.string.expert_redirect_hint)
-            InstrumentField(
-                address,
-                { if (!busy) address = it },
-                label = { Text(stringResource(R.string.expert_redirect_address)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth()
-            )
-            InstrumentField(
-                port, { if (!busy) port = it }, label = { Text(stringResource(R.string.expert_redirect_port)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth()
-            )
-        }
+        }, editable = !busy)
     }
 }
 
 @Composable
 internal fun ExpertCheckRow(label: Int, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    ListItem(
-        headlineContent = { Text(stringResource(label)) },
-        trailingContent = { InstrumentCheck(checked, onChange, enabled = enabled) },
-    )
+    InstrumentCheckLine(stringResource(label), checked, enabled, change = onChange)
 }
 
 @Composable

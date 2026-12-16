@@ -40,7 +40,10 @@ internal class SiteRoutePolicy private constructor(
         private val dnsProtocol = JsonObject(mapOf("action" to JsonPrimitive("hijack-dns"), "protocol" to JsonPrimitive("dns")))
         private val lanFallback = JsonObject(mapOf("ip_is_private" to JsonPrimitive(true), "outbound" to JsonPrimitive("direct")))
         private val preamble = listOf(sniff, dnsPort, dnsProtocol)
-        private val vpnTypes = setOf("vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "socks", "http", "ssh", "wireguard")
+        private val vpnTypes = setOf(
+            "vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "socks", "http", "ssh",
+            "wireguard"
+        )
 
         fun read(config: String, mode: RunMode, primaryTag: String, boostSelectors: Set<String>): SiteRoutePolicy? {
             val root = runCatching { Json.parseToJsonElement(config) as? JsonObject }.getOrNull() ?: return null

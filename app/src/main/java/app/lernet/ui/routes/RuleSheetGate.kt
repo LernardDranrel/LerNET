@@ -5,6 +5,7 @@ import app.lernet.routing.RuleConditions
 
 /** Blocks Done/Save when a real rule has no conditions or an empty block. */
 object RuleSheetGate {
+    const val PIPE_REQUIRED = "pipe_required"
     const val EMPTY_BLOCKS = "blocks_required"
 
     fun emptyBlock(kind: ConditionKind): String = "block_empty:${kind.name}"
@@ -20,6 +21,7 @@ object RuleSheetGate {
 
     /** Sheet-gate tokens must not become a canvas-wide freeze banner. */
     fun isSheetOnlyError(raw: String): Boolean {
+        if (raw == PIPE_REQUIRED) return true
         if (raw == EMPTY_BLOCKS || raw.endsWith(":$EMPTY_BLOCKS") || raw.endsWith(EMPTY_BLOCKS)) {
             return true
         }

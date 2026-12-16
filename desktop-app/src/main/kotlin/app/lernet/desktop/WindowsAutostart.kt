@@ -1,5 +1,6 @@
 package app.lernet.desktop
 
+import java.lang.Boolean.getBoolean
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,9 +17,19 @@ object WindowsAutostart {
 
     sealed interface Outcome {
         data object Done : Outcome
+
         /** Not a packaged LerNET.exe (development run): nothing to register. */
         data object NotInstalled : Outcome
         data class Failed(val message: String) : Outcome
+    }
+
+    data class Feedback(val requested: Boolean, val outcome: Outcome? = null) {
+        val label get() = when (outcome) {
+            null -> "Проверяем…"
+            is Outcome.Failed -> "Не подтверждено"
+            Outcome.NotInstalled -> "Недоступно"
+            Outcome.Done -> if (requested) "При входе" else "Вручную"
+        }
     }
 
     fun taskXml(executable: Path, userId: String, elevated: Boolean): String {
@@ -60,10 +71,12 @@ object WindowsAutostart {
             DesktopStore.studioPreview -> "LerNET\\StudioPreview-Autostart"
             DesktopStore.tapePreview -> "LerNET\\TapePreview-Autostart"
             DesktopStore.cassettePreview -> "LerNET\\CassettePreview-Autostart"
-            java.lang.Boolean.getBoolean("lernet.preview") -> "LerNET\\Preview-Autostart"
+            getBoolean("lernet.preview") -> "LerNET\\Preview-Autostart"
             else -> TASK_NAME
         }
-        val exists = schtasks("/Query", "/TN", taskName) == 0
+        val query = schtasks("/Query", "/TN", taskName)
+        if (query < 0) return Outcome.Failed("Windows не ответила на запрос о запуске при входе. Повторите попытку.")
+        val exists = query == 0
         if (!enabled) {
             if (!exists || schtasks("/Delete", "/TN", taskName, "/F") == 0) return Outcome.Done
             return Outcome.Failed("Не удалось выключить запуск при входе в систему. Запустите LerNET от имени администратора и повторите.")
@@ -73,9 +86,15 @@ object WindowsAutostart {
         val user = listOfNotNull(System.getenv("USERDOMAIN"), System.getenv("USERNAME")).joinToString("\\")
         val file = Files.createTempFile("lernet-autostart", ".xml")
         return try {
-            Files.write(file, byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + taskXml(executable, user, elevated).toByteArray(StandardCharsets.UTF_16LE))
-            if (schtasks("/Create", "/TN", taskName, "/XML", file.toString(), "/F") == 0) Outcome.Done
-            else Outcome.Failed("Не удалось включить запуск при входе в систему: Windows отказал в создании задачи.")
+            Files.write(
+                file,
+                byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + taskXml(executable, user, elevated).toByteArray(StandardCharsets.UTF_16LE)
+            )
+            if (schtasks("/Create", "/TN", taskName, "/XML", file.toString(), "/F") == 0) {
+                Outcome.Done
+            } else {
+                Outcome.Failed("Windows не разрешила включить запуск при входе в систему.")
+            }
         } finally {
             runCatching { Files.deleteIfExists(file) }
         }
@@ -94,7 +113,9 @@ object WindowsAutostart {
         if (!process.waitFor(20, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             -1
-        } else process.exitValue()
+        } else {
+            process.exitValue()
+        }
     }.getOrDefault(-1)
 
     private fun xml(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

@@ -38,15 +38,13 @@ class DurableRingFile(
         }
     }
 
-    /** A small recent window for UI and mirrors; the full journal stays on disk. */
+    /** A small recent window for UI; the full journal stays on disk. */
     @Synchronized
     fun readText(maxReadBytes: Int = DEFAULT_READ_MAX_BYTES): String {
         require(maxReadBytes > 0)
         if (!file.exists()) return ""
         RandomAccessFile(file, "r").use { input ->
-            val start = (input.length() - maxReadBytes.toLong()).coerceAtLeast(0L)
-            input.seek(start)
-            if (start > 0L) skipPartialLine(input)
+            seekTail(input, maxReadBytes.toLong())
             val count = (input.length() - input.filePointer).coerceAtMost(maxReadBytes.toLong()).toInt()
             val bytes = ByteArray(count)
             input.readFully(bytes)
@@ -63,35 +61,45 @@ class DurableRingFile(
     private fun rotate() {
         val parent = file.parentFile ?: error("ring file needs a parent: ${file.path}")
         val tmp = File(parent, "${file.name}.tmp")
-        RandomAccessFile(file, "r").use { input ->
-            val start = (input.length() - maxBytes.toLong() * 3 / 4).coerceAtLeast(0L)
-            input.seek(start)
-            if (start > 0L) skipPartialLine(input)
-            FileOutputStream(tmp).use { output ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    output.write(buffer, 0, read)
-                }
-                output.fd.sync()
+        try {
+            RandomAccessFile(file, "r").use { input ->
+                seekTail(input, maxBytes.toLong() * 3 / 4)
+                // Leave headroom for appends unless the newest row needs the whole budget.
+                if (input.filePointer == input.length()) seekTail(input, maxBytes.toLong())
+                writeTail(input, tmp)
             }
-        }
-        if (!tmp.renameTo(file)) {
-            tmp.inputStream().use { source ->
-                FileOutputStream(file).use { output ->
-                    source.copyTo(output)
-                    output.fd.sync()
-                }
-            }
+            DurableFile.replace(tmp, file)
+        } finally {
             tmp.delete()
         }
     }
 
-    private fun skipPartialLine(input: RandomAccessFile) {
+    private fun writeTail(input: RandomAccessFile, target: File) {
+        FileOutputStream(target).use { output ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                output.write(buffer, 0, read)
+            }
+            output.fd.sync()
+        }
+    }
+
+    /** The byte before the window decides whether its first line is already complete. */
+    private fun seekTail(input: RandomAccessFile, budget: Long) {
+        val start = (input.length() - budget.coerceAtLeast(0L)).coerceAtLeast(0L)
+        input.seek((start - 1).coerceAtLeast(0L))
+        if (start == 0L) return
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         while (true) {
-            val byte = input.read()
-            if (byte < 0 || byte == '\n'.code) return
+            val read = input.read(buffer)
+            if (read < 0) return
+            val end = (0 until read).firstOrNull { buffer[it] == '\n'.code.toByte() }
+            if (end != null) {
+                input.seek(input.filePointer - read + end + 1)
+                return
+            }
         }
     }
 

@@ -24,7 +24,7 @@ class LiveConnFormatTest {
         )
         assertThat(line).contains("org.telegram.messenger")
         assertThat(line).contains("10123")
-        assertThat(line).contains("telegram.org")
+        assertThat(line).contains("telegram.org (149.154.167.91:443)")
         assertThat(line).contains("r-yt")
         assertThat(line).contains("video2")
         assertThat(line).contains("ok")

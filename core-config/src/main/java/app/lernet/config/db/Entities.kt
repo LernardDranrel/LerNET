@@ -21,7 +21,9 @@ data class ProfileEntity(
     val sortIndex: Int = 0,
     val modeOverride: String? = null,
     val extensionsJson: String? = null,
-)
+) {
+    override fun toString(): String = "ProfileEntity(…)"
+}
 
 @Entity(
     tableName = "outbounds",
@@ -33,7 +35,9 @@ data class OutboundEntity(
     val tag: String,
     val type: String,
     val singBoxJson: String,
-)
+) {
+    override fun toString(): String = "OutboundEntity(…)"
+}
 
 @Entity(
     tableName = "rule_nodes",
@@ -67,7 +71,9 @@ data class GroupEntity(
     /** Set when the folder is a live subscription. Null for a folder the user owns. */
     val subscriptionUrl: String? = null,
     val connectionJson: String? = null,
-)
+) {
+    override fun toString(): String = "GroupEntity(…)"
+}
 
 @Entity(
     tableName = "group_members",

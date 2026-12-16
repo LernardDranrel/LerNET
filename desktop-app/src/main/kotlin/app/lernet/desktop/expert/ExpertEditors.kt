@@ -1,48 +1,28 @@
 package app.lernet.desktop.expert
 
-import app.lernet.ui.controls.LightGuideKey
-import app.lernet.ui.controls.PatchBayDialog
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCheck
-import app.lernet.ui.controls.InstrumentChoice
-import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.InstrumentSearch
-import app.lernet.ui.controls.InstrumentField
-import app.lernet.ui.controls.InstrumentKey
-import app.lernet.ui.controls.InstrumentMenu
-import app.lernet.ui.controls.InstrumentMenuItem
-import app.lernet.ui.controls.InstrumentSwitch
-
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lernet.config.model.FolderRemoval
 import app.lernet.config.subscription.SubscriptionFolders
 import app.lernet.desktop.RouteConditionsEditor
 import app.lernet.desktop.RouteEditorModal
@@ -50,12 +30,13 @@ import app.lernet.desktop.routeEditorStateSaver
 import app.lernet.routing.ConditionKind
 import app.lernet.routing.RouteCompiler
 import app.lernet.routing.RuleConditions
-import app.lernet.routing.policy.DestinationRedirect
-import app.lernet.routing.policy.ExitLifecyclePolicy
 import app.lernet.routing.policy.FolderPolicy
 import app.lernet.routing.policy.FolderSelection
+import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyChannel
-import app.lernet.routing.policy.PolicyDestinationAddress
+import app.lernet.routing.policy.PolicyChannelLinks
+import app.lernet.routing.policy.PolicyEditing
+import app.lernet.routing.policy.PolicyLinkRules
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyOtherwise
 import app.lernet.routing.policy.PolicyScope
@@ -64,6 +45,26 @@ import app.lernet.routing.policy.PolicyTree
 import app.lernet.routing.policy.ProfileExitPolicy
 import app.lernet.routing.policy.UnavailableFallback
 import app.lernet.routing.policy.normalized
+import app.lernet.ui.controls.ChoiceSheet
+import app.lernet.ui.controls.DestinationEdit
+import app.lernet.ui.controls.DestinationRedirectEditor
+import app.lernet.ui.controls.ExitTimingEditor
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentField
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentMenu
+import app.lernet.ui.controls.InstrumentMenuItem
+import app.lernet.ui.controls.InstrumentToggleRow
+import app.lernet.ui.controls.LightGuideKey
+import app.lernet.ui.controls.PatchBayDialog
+import app.lernet.ui.controls.PolicyChannelInputs
+import app.lernet.ui.controls.PolicyParentField
+import app.lernet.ui.controls.RemoveLibraryFolder
+import app.lernet.ui.controls.RemovePolicyChannel
+import app.lernet.ui.controls.portId
+import app.lernet.ui.controls.rememberExitTiming
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun ExpertModal(
@@ -73,21 +74,22 @@ internal fun ExpertModal(
     canSave: Boolean,
     saveText: String = "Готово",
     showCancel: Boolean = true,
+    modified: Boolean = false,
+    pending: Boolean = false,
     content: @Composable () -> Unit,
-) = RouteEditorModal(title, onDismiss, onSave, canSave, saveText, showCancel, content)
+) = RouteEditorModal(title, onDismiss, onSave, canSave, saveText, showCancel, modified, pending, content)
 
 @Composable
 internal fun ExpertRuleEditor(
     original: PolicyNode,
     tree: PolicyTree,
     state: ExpertUiState,
-    onIntent: (ExpertIntent) -> Unit,
     onDismiss: () -> Unit,
     pending: Boolean = false,
     onSave: (PolicyNode) -> Unit,
 ) {
     val otherwise = PolicyOtherwise.isOtherwise(original)
-    val structural = tree.nodes.any { it.parentId == original.id && !it.detached }
+    val structural = tree.nodes.any { it.parentId == original.id && it.enabled && !it.detached }
     var title by rememberSaveable(original.id) { mutableStateOf(original.title) }
     var parentId by rememberSaveable(original.id) { mutableStateOf(original.parentId) }
     var conditions by rememberSaveable(original.id, stateSaver = routeEditorStateSaver<RuleConditions>()) {
@@ -100,61 +102,58 @@ internal fun ExpertRuleEditor(
     var rewrite by rememberSaveable(original.id) { mutableStateOf(original.redirect != null) }
     var address by rememberSaveable(original.id) { mutableStateOf(original.redirect?.address.orEmpty()) }
     var port by rememberSaveable(original.id) { mutableStateOf(original.redirect?.port?.toString().orEmpty()) }
-    var apps by remember { mutableStateOf<Int?>(null) }
-    val inheritedProtection = ExpertPolicyEditing.inheritedProtection(tree, parentId)
+    val links = remember(state.draft, tree.scope) { PolicyLinkRules(state.draft, tree.scope) }
+    val inheritedProtection = links.protected || ExpertPolicyEditing.inheritedProtection(tree, parentId)
     val effectiveProtection = protected || inheritedProtection
+    val redirect = DestinationEdit(rewrite, address, port)
     val errors = RouteCompiler.validateConditions(original.id, conditions).map { it.message } + buildList {
-        if (!otherwise && conditions.blocks.isEmpty() && tree.nodes.none { it.id == original.id }) {
+        if (!otherwise && conditions.blocks.isEmpty() &&
+            (original.conditions.blocks.isNotEmpty() || tree.nodes.none { it.id == original.id })
+        ) {
             add("Добавь условие. Для оставшегося трафика используй ветку ИНАЧЕ.")
         }
-        if (rewrite && address.isBlank() && port.isBlank()) add("Укажи адрес или порт перенаправления.")
-        if (rewrite && address.isNotBlank() && PolicyDestinationAddress.normalize(address.trim()) == null) {
-            add("Укажи IP или имя назначения без схемы https:// и пути.")
-        }
-        if (rewrite && port.isNotBlank() && port.toIntOrNull()?.let { it in 1..65535 } != true) add("Порт должен быть от 1 до 65535.")
+        redirect.error?.let { add(it) }
         if (effectiveProtection && (target == PolicyTarget.Direct || targetFallback(target) == UnavailableFallback.DIRECT)) {
             add("Защищённая ветка не может иметь прямой выход или прямой запасной путь.")
         }
-        if (tree.nodes.any { it.parentId == original.id } &&
+        if (structural &&
             (target is PolicyTarget.Profile || target is PolicyTarget.Folder || target is PolicyTarget.Channel)
         ) {
             add("Ветка с детьми задаёт условия. Привязку к физическому выходу задай в конечной ветке.")
         }
     }
-    val descendants = ExpertPolicyEditing.descendants(tree, original.id)
+    val branch = original.copy(
+        title = title, parentId = parentId, conditions = conditions, target = target,
+        protected = protected, enabled = enabled, detached = detached
+    )
+    val modified = branch != original || rewrite != (original.redirect != null) ||
+        address != original.redirect?.address.orEmpty() || port != original.redirect?.port?.toString().orEmpty()
     fun save() {
-        onSave(
-            original.copy(
-                title = title.trim(), parentId = parentId, conditions = conditions, target = target,
-                protected = protected, enabled = enabled, detached = detached,
-                redirect = if (rewrite) DestinationRedirect(address.trim().takeIf(String::isNotBlank), port.toIntOrNull()) else null
-            )
-        )
+        if (!pending) onSave(branch.copy(title = title.trim(), redirect = redirect.redirect()))
     }
-    ExpertModal(if (otherwise) "Ветка ИНАЧЕ" else "Правило", onDismiss, ::save, errors.isEmpty() && !pending) {
+    ExpertModal(
+        if (otherwise) "Ветка ИНАЧЕ" else "Правило", onDismiss, ::save,
+        errors.isEmpty() && !pending && !state.busy, modified = modified, pending = pending
+    ) {
         EditorPersistenceNotice(state, pending)
-        InstrumentField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Название") }, singleLine = true)
-        if (!otherwise) {
-            ExpertSelect(
-                "Родитель",
-                listOf(null to "Корень схемы") + tree.nodes.filter { candidate ->
-                    candidate.id !in descendants &&
-                        (
-                            PolicyOtherwise.isOtherwise(candidate) ||
-                                (
-                                    candidate.target !is PolicyTarget.Profile &&
-                                        candidate.target !is PolicyTarget.Folder &&
-                                        candidate.target !is PolicyTarget.Channel
-                                    )
-                            )
-                }
-                    .map { it.id to it.title.ifBlank { "Без названия" } },
-                parentId
-            ) { parentId = it }
+        InstrumentField(
+            title,
+            { title = it },
+            Modifier.fillMaxWidth().testTag("expert_rule_title"),
+            label = { Text("Название") },
+            singleLine = true
+        )
+        PolicyParentField(tree, branch, !pending) { edited ->
+            if (!pending) {
+                parentId = edited.parentId
+                detached = edited.detached
+                protected = edited.protected
+                target = edited.target
+            }
         }
-        ExpertPolicyEditing.inactiveReason(original, tree, state)?.let {
+        ExpertPolicyEditing.inactiveReason(branch, tree, state)?.let {
             ExpertMessage("Ветка не выполняется на Windows", it, warning = true)
-            if (original.protected) {
+            if (effectiveProtection) {
                 ExpertMessage(
                     "Защита этой ветки здесь не действует",
                     "Неактивная ветка не проверяет трафик. Если причина — условие Android, добавь отдельную защищённую ветку " +
@@ -178,14 +177,16 @@ internal fun ExpertRuleEditor(
                 )
             }
         } else {
-            RouteConditionsEditor(conditions, { conditions = it }, ConditionKind.entries,
-                onPickProcesses = { apps = it },
-                destination = if (structural) "Дочерние правила" else ExpertPolicyEditing.targetName(target, state))
+            RouteConditionsEditor(
+                conditions, { conditions = it }, ConditionKind.entries,
+                exactProgramByDefault = true,
+                destination = if (structural) "Дочерние правила" else ExpertPolicyEditing.targetName(target, state)
+            )
         }
         HorizontalDivider(color = ExpertColors.border)
         if (inheritedProtection) {
             ExpertMessage(
-                "Прямой выход запрещён родительской веткой",
+                "Прямой выход запрещён входящей веткой",
                 "Изменить ограничение можно в её настройках."
             )
         }
@@ -195,7 +196,7 @@ internal fun ExpertRuleEditor(
                 "Это развилка. Выбери выход в конечных правилах или в её дочерней ветке ИНАЧЕ."
             )
         } else {
-            ExpertTargetEditor(target, tree.scope, state, effectiveProtection) { target = it }
+            ExpertTargetEditor(target, tree.scope, state, effectiveProtection, links = links) { if (!pending) target = it }
         }
         if (conditions.blocks.any { it.kind == ConditionKind.DOMAIN }) DomainRecognitionQualification()
         ExpertToggle(
@@ -204,49 +205,22 @@ internal fun ExpertRuleEditor(
             effectiveProtection, enabled = !inheritedProtection && !pending
         ) {
             protected = it
-            if (it && target == PolicyTarget.Direct) target = PolicyTarget.Block
-            if (it && targetFallback(target) == UnavailableFallback.DIRECT) target = withFallback(target, UnavailableFallback.BLOCK)
+            if (it) target = PolicyEditing.protectedTarget(target)
         }
-        ExpertToggle(
-            "Перенаправить назначение",
-            "Меняет адрес или порт, к которому подключается приложение. Это отдельная операция от выбора VPN.", rewrite
-        ) { rewrite = it }
-        if (rewrite) {
-            InstrumentField(
-                address, { address = it }, Modifier.fillMaxWidth(), label = {
-                    Text("Новый адрес или имя")
-                }, singleLine = true,
-                supportingText = { Text("IP или имя без https:// и пути. Пустое поле сохраняет исходный адрес.") }
-            )
-            InstrumentField(
-                port, { port = it }, Modifier.fillMaxWidth(), label = { Text("Новый порт") }, singleLine = true,
-                supportingText = { Text("Пустое поле сохраняет исходный порт.") }
-            )
-        }
+        DestinationRedirectEditor(redirect, { draft ->
+            if (!pending) {
+                rewrite = draft.enabled
+                address = draft.address
+                port = draft.port
+            }
+        }, editable = !pending)
         if (!otherwise) {
-            ExpertToggle("Ветка включена", "Выключенная ветка сохраняется в схеме и не участвует в выборе пути.", enabled) { enabled = it }
             ExpertToggle(
-                "Хранить отдельно от дерева",
-                "Отсоединённое правило можно редактировать, но оно не выполняется.", detached
-            ) { detached = it }
+                "Ветка включена", "Выключенная ветка сохраняется в схеме и не участвует в выборе пути.",
+                enabled, enabled = !pending
+            ) { enabled = it }
         }
         if (errors.isNotEmpty()) ExpertMessage("Проверь правило", errors.joinToString("\n"), error = true)
-    }
-    apps?.let { index ->
-        val block = conditions.blocks.getOrNull(index)
-        if (block != null) {
-            ExpertApplicationPicker(state, block.values.toSet(), onIntent, { apps = null }) { selected ->
-                conditions = conditions.copy(
-                    blocks = conditions.blocks.mapIndexed {
-                            current,
-                            value
-                        ->
-                        if (current == index) value.copy(values = selected.toList()) else value
-                    }
-                )
-                apps = null
-            }
-        }
     }
 }
 
@@ -257,66 +231,75 @@ internal fun ExpertTargetEditor(
     state: ExpertUiState,
     protected: Boolean,
     allowChannels: Boolean = true,
-    excludedChannelId: String? = null,
+    links: PolicyLinkRules = remember(state.draft, scope) { PolicyLinkRules(state.draft, scope) },
     onChange: (PolicyTarget) -> Unit,
 ) {
-    val options = buildList<Pair<String, String>> {
-        add("direct" to "Напрямую")
-        add("block" to "Блокировать трафик")
-        if (scope != PolicyScope.Device) add("current" to "Выход этой схемы")
-        state.folders.forEach { add("folder:${it.id}" to "Папка: ${it.name}") }
-        state.profiles.forEach { add("profile:${it.id}" to "Конфиг: ${it.name}") }
-        if (allowChannels) {
-            state.draft.channels.filter { it.owner == scope && it.id != excludedChannelId }
-                .forEach { add("channel:${it.id}" to "Канал: ${it.name}") }
+    val directory = rememberPolicyOwners(state)
+    val options = remember(directory, state.draft.channels, scope, links, allowChannels) {
+        directory.targets(state.draft, scope, links, allowChannels)
+    }
+    val key = portId(target)
+    val selected = remember(options, key) { options.firstOrNull { portId(it.first) == key } }
+    var patching by remember(options, target, protected) { mutableStateOf(false) }
+    Text("Куда направить", color = ExpertColors.muted, fontSize = 12.sp)
+    LightGuideKey(
+        selected?.second ?: "Выбрать выход", { patching = true },
+        Modifier.fillMaxWidth().testTag("expert_target")
+    )
+    if (patching) {
+        PatchBayDialog(
+            "Куда направить", options, selected?.first,
+            { !protected || it != PolicyTarget.Direct }, { patching = false }
+        ) { value ->
+            patching = false
+            if (portId(value) != key) onChange(value)
         }
     }
-    val key = app.lernet.ui.controls.portId(target)
-    var patching by remember { mutableStateOf(false) }
-    Text("Куда направить", color = ExpertColors.muted, fontSize = 12.sp)
-    LightGuideKey(options.firstOrNull { it.first == key }?.second ?: "Выбрать выход",
-        { patching = true }, Modifier.fillMaxWidth())
-    if (patching) PatchBayDialog("Куда направить", options, key,
-        { !protected || it != "direct" }, { patching = false }) { value ->
-        patching = false
-        onChange(
-            when {
-                value == "direct" -> PolicyTarget.Direct
-                value == "block" -> PolicyTarget.Block
-                value == "current" -> PolicyTarget.CurrentExit
-                value.startsWith("profile:") -> PolicyTarget.Profile(value.removePrefix("profile:"))
-                value.startsWith("folder:") -> PolicyTarget.Folder(value.removePrefix("folder:"), routeScope = null)
-                value.startsWith("channel:") -> PolicyTarget.Channel(value.removePrefix("channel:"))
-                else -> error("Unknown target option")
-            }
+    if (target == PolicyTarget.Direct) {
+        Text(
+            if (protected) {
+                "Прямой выход противоречит запрету этой ветки. Выбери VPN/прокси или блокировку."
+            } else {
+                "Трафик проходит через туннель и выходит через обычную сеть устройства, без выбранного VPN/прокси."
+            },
+            color = if (protected) ExpertColors.red else ExpertColors.muted, fontSize = 12.sp,
         )
     }
-    if (target == PolicyTarget.Direct) Text(
-        if (protected) "Прямой выход противоречит запрету этой ветки. Выбери VPN/прокси или блокировку."
-        else "Трафик проходит через туннель и выходит через обычную сеть устройства, без выбранного VPN/прокси.",
-        color = if (protected) ExpertColors.red else ExpertColors.muted, fontSize = 12.sp,
-    )
-    if (protected && target == PolicyTarget.Block) Text(
-        "Сейчас выбран запрет всего трафика этой ветки. Чтобы разрешить соединения, выбери конфиг, папку или канал с VPN/прокси.",
-        color = ExpertColors.muted, fontSize = 12.sp,
-    )
+    if (protected && target == PolicyTarget.Block) {
+        Text(
+            "Сейчас выбран запрет всего трафика этой ветки. Чтобы разрешить соединения, выбери конфиг, папку или канал с VPN/прокси.",
+            color = ExpertColors.muted, fontSize = 12.sp,
+        )
+    }
     when (target) {
         is PolicyTarget.Profile -> {
-            val profile = state.profiles.firstOrNull { it.id == target.id }
+            val owners = directory.childScopes(target)
             val scopeOptions = buildList<Pair<PolicyScope?, String>> {
-                add(null to "Только прокси, без дерева конфига")
-                add(PolicyScope.Profile(target.id) to "Собственное дерево конфига")
-                profile?.folderId?.let {
-                    add(PolicyScope.Folder(it) to "Дерево папки: ${ExpertPolicyEditing.scopeName(PolicyScope.Folder(it), state)}")
-                }
+                add(null to "Только выход, без дочерней схемы")
+                owners.filter(links::mayEnter).forEach { add(it to directory.name(it)) }
             }
-            ExpertSelect("Дочерняя схема", scopeOptions, target.routeScope) { onChange(target.copy(routeScope = it)) }
+            ExpertSelect("Дочерняя схема", scopeOptions, target.routeScope, tag = "expert_subtree") {
+                if (it != target.routeScope) onChange(target.copy(routeScope = it))
+            }
+            if (scopeOptions.size <= owners.size) {
+                Text(
+                    "Схемы с обратной ссылкой скрыты, чтобы не замкнуть путь.",
+                    color = ExpertColors.muted, fontSize = 12.sp
+                )
+            }
             FallbackSelector(target.fallback, protected) { onChange(target.copy(fallback = it)) }
         }
         is PolicyTarget.Folder -> {
+            val folder = PolicyScope.Folder(target.id)
+            val allowed = folder in directory.childScopes(target) && links.mayEnter(folder)
             ExpertToggle(
                 "Использовать дерево папки",
-                "Совпавший трафик продолжит путь по собственной схеме этой папки.", target.routeScope != null
+                if (allowed) {
+                    "Совпавший трафик продолжит путь по собственной схеме этой папки."
+                } else {
+                    "Нельзя направить трафик обратно в эту схему. Получится цикл."
+                },
+                target.routeScope != null, tag = "expert_subtree_folder", enabled = allowed || target.routeScope != null,
             ) {
                 onChange(target.copy(routeScope = if (it) PolicyScope.Folder(target.id) else null))
             }
@@ -339,8 +322,13 @@ internal fun ExpertTargetEditor(
     }
     if (childScope != null) {
         Text(
-            if (protected) "Запрет прямого выхода действует и в этом дереве. Правила «Напрямую» внутри него вызовут конфликт. Измени эти правила или используй VPN/прокси без дочернего дерева."
-            else "Трафик сначала проверяется по этому дереву. Его правила могут направить соединение напрямую, заблокировать или передать выбранному VPN/прокси.",
+            if (protected) {
+                "Запрет прямого выхода действует и в этом дереве. Правила «Напрямую» внутри него вызовут конфликт. " +
+                    "Измени эти правила или используй VPN/прокси без дочернего дерева."
+            } else {
+                "Трафик сначала проверяется по этому дереву. Его правила могут направить соединение напрямую, заблокировать или " +
+                    "передать выбранному VPN/прокси."
+            },
             color = ExpertColors.muted, fontSize = 12.sp,
         )
         InstrumentAuxKey({
@@ -349,7 +337,7 @@ internal fun ExpertTargetEditor(
                 is PolicyTarget.Folder -> onChange(target.copy(routeScope = null))
                 else -> Unit
             }
-        }) { Text("Использовать только VPN/прокси") }
+        }, Modifier.testTag("expert_subtree_clear")) { Text("Использовать только VPN/прокси") }
     }
 }
 
@@ -360,19 +348,24 @@ private fun FallbackSelector(current: UnavailableFallback, protected: Boolean, o
             Text("Если подключение недоступно, трафик будет заблокирован.", color = ExpertColors.muted, fontSize = 12.sp)
         } else {
             Text("Сохранённый прямой запасной путь противоречит запрету этой ветки.", color = ExpertColors.red, fontSize = 12.sp)
-            InstrumentAuxKey({ onChange(UnavailableFallback.BLOCK) }) { Text("Заменить прямой запасной путь блокировкой") }
+            InstrumentAuxKey(
+                { onChange(UnavailableFallback.BLOCK) },
+                Modifier.testTag("expert_fallback_fix")
+            ) { Text("Заменить прямой запасной путь блокировкой") }
         }
         return
     }
     ExpertSelect(
         "Если подключение недоступно",
         listOf(UnavailableFallback.BLOCK to "Блокировать трафик", UnavailableFallback.DIRECT to "Разрешить напрямую"),
-        current, onChange = onChange,
+        current, tag = "expert_fallback", onChange = onChange,
     )
-    if (current == UnavailableFallback.DIRECT) Text(
-        "При отказе подключения трафик пойдёт через обычную сеть устройства, без выбранного VPN/прокси.",
-        color = ExpertColors.muted, fontSize = 12.sp,
-    )
+    if (current == UnavailableFallback.DIRECT) {
+        Text(
+            "При отказе подключения трафик пойдёт через обычную сеть устройства, без выбранного VPN/прокси.",
+            color = ExpertColors.muted, fontSize = 12.sp,
+        )
+    }
 }
 
 @Composable
@@ -383,120 +376,95 @@ internal fun ExpertChannelEditor(
     onSave: (PolicyChannel) -> Unit,
     onDelete: () -> Unit,
     pending: Boolean = false,
+    current: NetworkPolicy = state.draft,
 ) {
-    var name by remember { mutableStateOf(original.name) }
-    var target by remember { mutableStateOf(original.target) }
-    var lifecycle by remember { mutableStateOf(original.lifecycle) }
-    var lifecycleValid by remember { mutableStateOf(true) }
-    val references = (listOf(state.draft.device) + state.draft.trees).flatMap { it.nodes }
-        .filter { it.target == PolicyTarget.Channel(original.id) }
-    val rootReference = (listOf(state.draft.device) + state.draft.trees).any { it.defaultTarget == PolicyTarget.Channel(original.id) }
-    val channelReferences = state.draft.channels.filter { it.target == PolicyTarget.Channel(original.id) }
+    var name by remember(original.id) { mutableStateOf(original.name) }
+    var target by remember(original.id) { mutableStateOf(original.target) }
+    val timing = rememberExitTiming(original.lifecycle, original.id)
+    val links = remember(current, original.id) { PolicyChannelLinks(current, original.id) }
+    val removable = !pending && !state.busy && links.inputs.isEmpty() && current.revision == state.draft.revision &&
+        current.channels.singleOrNull { it.id == original.id } == original
+    val owners = rememberPolicyOwners(state)
+    val existing = state.draft.channels.any { it.id == original.id }
+    var deleting by remember(original.id) { mutableStateOf(false) }
+    val modified = name != original.name || target != original.target || timing.modified
+    val direct = links.protected && (target == PolicyTarget.Direct || targetFallback(target) == UnavailableFallback.DIRECT)
     ExpertModal(
-        "Общий канал", onDismiss, { onSave(original.copy(name = name.trim(), target = target, lifecycle = lifecycle)) },
-        name.isNotBlank() && lifecycleValid && !pending
+        "Общий канал", onDismiss,
+        { timing.value()?.let { onSave(original.copy(name = name.trim(), target = target, lifecycle = it)) } },
+        canSave = name.isNotBlank() && timing.value() != null && !pending && !state.busy && !direct,
+        modified = modified, pending = pending,
     ) {
         EditorPersistenceNotice(state, pending)
-        InstrumentField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Название канала") }, singleLine = true)
+        Text(owners.name(original.owner), color = ExpertColors.muted, fontSize = 13.sp)
+        InstrumentField(
+            name,
+            { name = it },
+            Modifier.fillMaxWidth().testTag("expert_channel_name"),
+            label = { Text("Название канала") },
+            singleLine = true
+        )
         ExpertMessage(
             "Один физический выход",
             "Канал связан с ветками по идентификатору. Переименование не создаёт новое соединение и не разрывает связи."
         )
-        if (references.isEmpty() && !rootReference && channelReferences.isEmpty()) {
-            Text(
-                "Входящих веток пока нет.",
-                color = ExpertColors.muted
-            )
-        } else {
-            Text("Связанные ветки", color = ExpertColors.text, fontWeight = FontWeight.Medium)
-            references.forEach { Text(it.title.ifBlank { "Без названия" }, color = ExpertColors.muted) }
-            channelReferences.forEach { Text("Канал: ${it.name}", color = ExpertColors.muted) }
-            if (rootReference) Text("Также используется путём по умолчанию.", color = ExpertColors.muted)
+        if (existing) {
+            Text("Входящие связи", color = ExpertColors.text, fontWeight = FontWeight.Medium)
+            PolicyChannelInputs(links, owners)
         }
-        ExpertTargetEditor(target, original.owner, state, references.any { it.protected }, excludedChannelId = original.id) { target = it }
-        ExpertLifecycleEditor(lifecycle, { lifecycleValid = it }) { lifecycle = it }
-        if (references.isEmpty() && !rootReference && channelReferences.isEmpty() && state.draft.channels.any { it.id == original.id }) {
-            InstrumentAuxKey(onClick = onDelete) { Text("Удалить неиспользуемый канал", color = ExpertColors.red) }
-        } else if (references.isNotEmpty() || rootReference || channelReferences.isNotEmpty()) {
+        ExpertTargetEditor(target, original.owner, state, links.protected, links = links.rules) { if (!pending) target = it }
+        ExitTimingEditor(timing, enabled = !pending)
+        if (existing && links.inputs.isEmpty()) {
+            InstrumentAuxKey({ deleting = true }, Modifier.testTag("expert_channel_delete"), enabled = removable) {
+                Text("Удалить неиспользуемый канал", color = ExpertColors.red)
+            }
+        } else if (links.inputs.isNotEmpty()) {
             Text(
-                "Для удаления сначала переведи все входящие ветки и пути по умолчанию на другую цель.",
+                "Для удаления сначала переведите все входящие ветки и пути по умолчанию на другую цель.",
                 color = ExpertColors.muted, fontSize = 12.sp
             )
+        }
+    }
+    if (deleting) {
+        RemovePolicyChannel(original.name, { deleting = false }, removable) {
+            deleting = false
+            if (removable) onDelete()
         }
     }
 }
 
 @Composable
-internal fun ExpertLifecycleEditor(
-    value: ExitLifecyclePolicy,
-    onValidity: (Boolean) -> Unit = {},
-    onChange: (ExitLifecyclePolicy) -> Unit,
+internal fun ExpertSubscriptionUpdate(
+    folderId: String,
+    enabled: Boolean,
+    onRefreshing: (Boolean) -> Unit = {},
+    update: suspend () -> String,
 ) {
-    var idle by remember { mutableStateOf(ExpertLifecycleValues.seconds(value.idleTimeoutMs)) }
-    var firstFlow by remember { mutableStateOf(ExpertLifecycleValues.seconds(value.firstFlowTimeoutMs)) }
-    var startup by remember { mutableStateOf(ExpertLifecycleValues.seconds(value.startupTimeoutMs)) }
-    var pendingLimit by remember { mutableStateOf(value.maxPendingFlows.toString()) }
-    var advanced by remember { mutableStateOf(false) }
-    val idleMs = ExpertLifecycleValues.milliseconds(idle, 86_400_000)
-    val firstFlowMs = ExpertLifecycleValues.milliseconds(firstFlow, 45_000)
-    val startupMs = ExpertLifecycleValues.milliseconds(startup, 45_000)
-    val pendingCount = pendingLimit.toIntOrNull()?.takeIf { it in 1..1_000 }
-    val valid = (!value.coldStart || idleMs != null) && firstFlowMs != null && startupMs != null && pendingCount != null
-    LaunchedEffect(valid) { onValidity(valid) }
-    ExpertToggle(
-        "Холодный старт",
-        "Выход спит до первого пользовательского соединения. Проверки связи сами не будят выход.", value.coldStart
-    ) {
-        onChange(value.copy(coldStart = it))
+    var busy by remember(folderId) { mutableStateOf(false) }
+    var result by remember(folderId) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    InstrumentKey(onClick = {
+        if (enabled && !busy) {
+            busy = true
+            onRefreshing(true)
+            result = null
+            scope.launch {
+                try {
+                    result = update()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    result = "Не удалось обновить список. Повторите попытку."
+                } finally {
+                    busy = false
+                    onRefreshing(false)
+                }
+            }
+        }
+    }, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().testTag("expert_subscription_refresh_$folderId")) {
+        Text(if (busy) "Обновляем список…" else "Обновить список")
     }
-    InstrumentField(
-        idle, { raw ->
-            idle = raw
-            ExpertLifecycleValues.milliseconds(raw, 86_400_000)?.let { onChange(value.copy(idleTimeoutMs = it)) }
-        }, Modifier.fillMaxWidth(), label = { Text("Засыпать после тишины, секунд") }, singleLine = true,
-        enabled = value.coldStart, isError = value.coldStart && idleMs == null,
-        supportingText = { Text("1–86400 секунд. Например, 1800 секунд — 30 минут (по умолчанию). Живые соединения не закрываются ради сна.") }
-    )
-    InstrumentField(
-        firstFlow, { raw ->
-            firstFlow = raw
-            ExpertLifecycleValues.milliseconds(raw, 45_000)?.let { onChange(value.copy(firstFlowTimeoutMs = it)) }
-        }, Modifier.fillMaxWidth(), label = { Text("Сколько ждать первое соединение, секунд") }, singleLine = true,
-        isError = firstFlowMs == null, supportingText = { Text("1–45 секунд. Когда ожидание закончится, сработает правило отказа.") }
-    )
-    InstrumentAuxKey(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть ограничения очереди" else "Ограничения запуска и очереди") }
-    if (advanced) {
-        InstrumentField(
-            startup, { raw ->
-                startup = raw
-                ExpertLifecycleValues.milliseconds(raw, 45_000)?.let { onChange(value.copy(startupTimeoutMs = it)) }
-            }, Modifier.fillMaxWidth(), label = { Text("Ожидание запуска выхода, секунд") }, singleLine = true, isError = startupMs == null,
-            supportingText = { Text("1–45 секунд. Запуск и ожидание первого запроса имеют отдельные ограничения.") }
-        )
-        InstrumentField(
-            pendingLimit, { raw ->
-                pendingLimit = raw
-                raw.toIntOrNull()?.takeIf { it in 1..1_000 }?.let { onChange(value.copy(maxPendingFlows = it)) }
-            }, Modifier.fillMaxWidth(), label = { Text("Максимум запросов в очереди") }, singleLine = true, isError = pendingCount == null,
-            supportingText = { Text("1–1000 запросов. Переполнение обрабатывается правилом отказа.") }
-        )
-    }
-    if (!valid) {
-        ExpertMessage(
-            "Проверь ограничения",
-            "Время простоя: 1–86400 секунд; ожидание: 1–45 секунд; " +
-                "очередь: 1–1000 запросов. Можно указать до трёх знаков после запятой. Открой ограничения очереди для " +
-                "скрытых полей.",
-            error = true
-        )
-    }
-    Text(
-        (if (value.coldStart) "Таймер продлевается пользовательским трафиком. Живое соединение не закрывается ради сна. "
-        else "Холодный старт выключен: таймер сна не используется. ") +
-            "Пока выход просыпается, запрос ожидает не более ${value.firstFlowTimeoutMs / 1000} секунд; " +
-            "в очереди может быть до ${value.maxPendingFlows} запросов.",
-        color = ExpertColors.muted, fontSize = 13.sp
-    )
+    result?.let { Text(it, color = ExpertColors.text, fontSize = 13.sp) }
 }
 
 @Composable
@@ -506,42 +474,61 @@ internal fun ExpertFolderEditor(
     onDismiss: () -> Unit,
     pending: Boolean = false,
     onRename: ((String) -> Unit)? = null,
-    onDelete: (() -> Unit)? = null,
-    onRefresh: (() -> Unit)? = null,
+    onDelete: (suspend (FolderRemoval) -> String?)? = null,
+    onRefresh: (suspend () -> String)? = null,
     onSave: (FolderPolicy) -> Unit,
 ) {
-    var policy by remember { mutableStateOf(state.draft.folderPolicies.firstOrNull { it.folderId == folderId } ?: FolderPolicy(folderId)) }
-    var lifecycleValid by remember { mutableStateOf(true) }
+    val initial = remember(folderId) { state.draft.folderPolicies.firstOrNull { it.folderId == folderId } ?: FolderPolicy(folderId) }
+    var policy by remember(folderId) { mutableStateOf(initial) }
+    val timing = rememberExitTiming(policy.lifecycle, folderId)
     val folder = state.folders.firstOrNull { it.id == folderId }
     val subscription = SubscriptionFolders.owned(folder?.subscriptionUrl)
-    var folderName by remember(folderId) { mutableStateOf(folder?.name.orEmpty()) }
-    var confirmDelete by remember(folderId) { mutableStateOf(false) }
-    val members = state.profiles.filter { it.folderId == folderId }
-    ExpertModal("Политика папки", onDismiss, { onSave(policy) }, !pending && lifecycleValid) {
+    var folderName by remember(folderId, folder?.name) { mutableStateOf(folder?.name.orEmpty()) }
+    var confirmDelete by remember(folderId, folder, state.profiles) { mutableStateOf<FolderRemoval?>(null) }
+    var removalError by remember(folderId) { mutableStateOf<String?>(null) }
+    var removing by remember(folderId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val members = remember(state.profiles, folder, folderId) {
+        val profiles = state.profiles.associateBy { it.id }
+        folder?.members?.mapNotNull(profiles::get) ?: state.profiles.filter { it.folderId == folderId }
+    }
+    val namePending = subscription && onRename != null && folderName != folder?.name.orEmpty()
+    val missingPreferred = policy.preferredProfileId != null && members.none { it.id == policy.preferredProfileId }
+    val editable = !pending && !removing && !state.busy
+    ExpertModal(
+        "Политика папки", onDismiss, { timing.value()?.let { onSave(policy.copy(lifecycle = it)) } },
+        editable && timing.value() != null && !namePending && !missingPreferred && folder != null,
+        modified = policy != initial || timing.modified || namePending, pending = pending || removing
+    ) {
         EditorPersistenceNotice(state, pending)
-        if (subscription) {
-            InstrumentField(
-                folderName,
-                { folderName = it },
-                Modifier.fillMaxWidth(),
-                label = { Text("Название папки") },
-                singleLine = true,
-            )
-            val trimmed = folderName.trim()
-            if (onRename != null && trimmed.isNotEmpty() && trimmed != folder?.name) {
-                val rename = onRename
-                InstrumentAuxKey(onClick = { rename(trimmed) }, enabled = !pending) { Text("Переименовать") }
-            }
-            if (onRefresh != null) {
-                val refresh = onRefresh
-                InstrumentKey(onClick = refresh, enabled = !pending, modifier = Modifier.fillMaxWidth()) {
-                    Text("Обновить список")
+        if (folder == null) ExpertMessage("Папка недоступна", "Библиотека изменилась. Выберите папку заново.", warning = true)
+        if (subscription && folder != null) {
+            if (onRename != null) {
+                InstrumentField(
+                    folderName,
+                    { folderName = it },
+                    Modifier.fillMaxWidth().testTag("expert_subscription_name"), enabled = editable,
+                    label = { Text("Название папки") },
+                    singleLine = true,
+                )
+                val trimmed = folderName.trim()
+                if (trimmed.isNotEmpty() && trimmed.none(Char::isISOControl) && trimmed != folder.name) {
+                    val rename = onRename
+                    InstrumentAuxKey(onClick = { rename(trimmed) }, enabled = editable) { Text("Переименовать") }
                 }
+                if (namePending) InstrumentAuxKey({ folderName = folder.name }, enabled = editable) { Text("Вернуть имя") }
             }
+            if (onRefresh != null) ExpertSubscriptionUpdate(folderId, editable, update = onRefresh)
             if (onDelete != null) {
-                InstrumentAuxKey(onClick = { confirmDelete = true }, enabled = !pending) {
-                    Text("Удалить подписку", color = ExpertColors.red)
+                InstrumentAuxKey(onClick = {
+                    removalError = null
+                    confirmDelete = FolderRemoval(
+                        folder.id, folder.name, members.map { it.id }, folder.subscriptionUrl
+                    )
+                }, enabled = editable, modifier = Modifier.testTag("expert_subscription_delete")) {
+                    Text(if (removing) "Удаляем подписку…" else "Удалить подписку", color = ExpertColors.red)
                 }
+                removalError?.let { Text(it, color = ExpertColors.red) }
             }
             Text(
                 "Конфиги в этой папке приходят из подписки. Их нельзя менять или выносить. Можно скопировать себе.",
@@ -555,7 +542,7 @@ internal fun ExpertFolderEditor(
                 FolderSelection.STABLE to "Самый стабильный",
                 FolderSelection.LATENCY_AT_SELECTION to "Задержка при выборе",
             ),
-            policy.selection
+            policy.selection.normalized(), enabled = editable, tag = "expert_folder_strategy",
         ) { policy = policy.copy(selection = it) }
         ExpertMessage(folderStrategyTitle(policy.selection), folderStrategyText(policy.selection))
         ExpertSelect(
@@ -563,15 +550,21 @@ internal fun ExpertFolderEditor(
             listOf(null to "Первый доступный") + members.map {
                 it.id to it.name
             },
-            policy.preferredProfileId
+            policy.preferredProfileId, enabled = editable, tag = "expert_folder_preferred_pick",
         ) {
             policy = policy.copy(preferredProfileId = it)
+        }
+        if (missingPreferred) {
+            ExpertMessage(
+                "Конфига больше нет в папке",
+                "Выберите другой конфиг или «Первый доступный».", warning = true
+            )
         }
         ExpertToggle(
             "Автоматическая смена",
             "Когда активный выход перестаёт передавать данные, выбирается доступный сосед. " +
                 "Без этой опции повторяется текущий конфиг.",
-            policy.autoSwap
+            policy.autoSwap, enabled = editable,
         ) { policy = policy.copy(autoSwap = it) }
         ExpertMessage(
             "Измеряем весь путь",
@@ -589,27 +582,32 @@ internal fun ExpertFolderEditor(
         )
         HorizontalDivider(color = ExpertColors.border)
         Text("Холодный старт и сон папки", color = ExpertColors.text, fontWeight = FontWeight.SemiBold)
-        ExpertLifecycleEditor(policy.lifecycle, { lifecycleValid = it }) { policy = policy.copy(lifecycle = it) }
+        ExitTimingEditor(timing, enabled = editable)
         Text(
             "Эти настройки действуют для выхода папки. Если ветка использует отдельный канал, его настройки имеют приоритет.",
             color = ExpertColors.muted, fontSize = 12.sp
         )
     }
-    if (confirmDelete && onDelete != null) {
-        val remove = onDelete
-        InstrumentDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Удалить подписку") },
-            text = { Text("Папка и конфиги из подписки будут удалены. Скопированные себе конфиги останутся.") },
-            confirmButton = {
-                InstrumentAuxKey(onClick = {
-                    confirmDelete = false
-                    remove()
-                    onDismiss()
-                }) { Text("Удалить подписку") }
-            },
-            dismissButton = { InstrumentAuxKey(onClick = { confirmDelete = false }) { Text("Отмена") } },
-        )
+    val target = confirmDelete
+    if (target != null && onDelete != null) {
+        RemoveLibraryFolder(target, { confirmDelete = null }) {
+            confirmDelete = null
+            if (!removing) {
+                removing = true
+                scope.launch {
+                    try {
+                        removalError = onDelete(target)
+                        if (removalError == null) onDismiss()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        removalError = "Не удалось удалить подписку."
+                    } finally {
+                        removing = false
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -621,24 +619,23 @@ internal fun ExpertProfileLifecycleEditor(
     pending: Boolean = false,
     onSave: (ProfileExitPolicy) -> Unit,
 ) {
-    var policy by remember {
-        mutableStateOf(
-            state.draft.profilePolicies.firstOrNull { it.profileId == profileId }
-                ?: ProfileExitPolicy(profileId)
-        )
+    val policy = remember(profileId) {
+        state.draft.profilePolicies.firstOrNull { it.profileId == profileId } ?: ProfileExitPolicy(profileId)
     }
-    var valid by remember { mutableStateOf(true) }
-    ExpertModal("Холодный старт конфига", onDismiss, { onSave(policy) }, valid && !pending) {
+    val timing = rememberExitTiming(policy.lifecycle, profileId)
+    ExpertModal(
+        "Холодный старт конфига", onDismiss, { timing.value()?.let { onSave(policy.copy(lifecycle = it)) } },
+        timing.value() != null && !pending && !state.busy, modified = timing.modified, pending = pending
+    ) {
         EditorPersistenceNotice(state, pending)
         Text(
             state.profiles.firstOrNull { it.id == profileId }?.name ?: "Конфиг недоступен", color = ExpertColors.text,
             fontWeight = FontWeight.SemiBold
         )
-        ExpertLifecycleEditor(policy.lifecycle, { valid = it }) { policy = policy.copy(lifecycle = it) }
+        ExitTimingEditor(timing, enabled = !pending)
         ExpertMessage(
             "Самостоятельный выход конфига",
-            "При выборе через папку действуют настройки папки; " +
-                "при выборе отдельного канала — настройки канала. Сам конфиг не нужно помещать в канал ради холодного старта."
+            "Эти настройки действуют при прямом выборе кассеты. У папки и у канала свои настройки запуска."
         )
     }
 }
@@ -650,123 +647,72 @@ private fun EditorPersistenceNotice(state: ExpertUiState, pending: Boolean) {
 }
 
 @Composable
-internal fun <T> ExpertSelect(label: String, options: List<Pair<T, String>>, selected: T, disabledOptions: Set<T> = emptySet(), onChange: (T) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+internal fun <T> ExpertSelect(
+    label: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    disabledOptions: Set<T> = emptySet(),
+    enabled: Boolean = true,
+    tag: String? = null,
+    onChange: (T) -> Unit
+) {
+    // ChoiceSheet uses row indices for generic values. Never let a refresh
+    // silently bind an open option to another network interface.
+    var expanded by remember(options, selected, disabledOptions, enabled) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = ExpertColors.muted, fontSize = 12.sp)
         Box {
-            InstrumentKey(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+            InstrumentKey(
+                onClick = { expanded = true }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).then(if (tag == null) Modifier else Modifier.testTag(tag))
+            ) {
                 Text(options.firstOrNull { it.first == selected }?.second ?: "Сохранённое значение недоступно", Modifier.weight(1f))
                 Text("▾")
             }
-            InstrumentMenu(expanded, onDismissRequest = { expanded = false }) {
-                options.forEach { option ->
-                    InstrumentMenuItem(text = { Text(option.second) }, enabled = option.first !in disabledOptions, onClick = {
-                        expanded = false
-                        onChange(option.first)
-                    })
+            if (expanded && options.size > 6) {
+                ChoiceSheet(
+                    label, options.mapIndexed { i, option -> i.toString() to option.second },
+                    { expanded = false }, enabled = { options[it.toInt()].first !in disabledOptions },
+                    chosen = options.indexOfFirst { it.first == selected }.takeIf { it >= 0 }?.toString()
+                ) { key ->
+                    expanded = false
+                    onChange(options[key.toInt()].first)
                 }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ExpertToggle(title: String, explanation: String, value: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().toggleable(value, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = ExpertColors.text, fontWeight = FontWeight.Medium)
-            Text(explanation, color = ExpertColors.muted, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-        InstrumentSwitch(value, onCheckedChange = null, enabled = enabled)
-    }
-}
-
-@Composable
-private fun ExpertApplicationPicker(
-    state: ExpertUiState,
-    existing: Set<String>,
-    onIntent: (ExpertIntent) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (Set<String>) -> Unit,
-) {
-    var selected by remember { mutableStateOf(existing) }
-    var query by remember { mutableStateOf("") }
-    var runningOnly by remember { mutableStateOf(false) }
-    var installedOnly by remember { mutableStateOf(false) }
-    val applications = state.applications.filter { application ->
-        (!runningOnly || application.running) &&
-            (!installedOnly || application.installed) &&
-            (query.isBlank() || application.name.contains(query, true) || application.executable.contains(query, true))
-    }.distinctBy { it.executable.lowercase() }.sortedBy { it.name.lowercase() }
-    ExpertModal("Программы Windows", onDismiss, { onSave(selected) }, true, "Выбрать") {
-        InstrumentSearch(query, { query = it }, "Имя программы или путь", Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InstrumentChoice(runningOnly, { runningOnly = !runningOnly }, label = { Text("Запущенные") })
-            InstrumentChoice(installedOnly, { installedOnly = !installedOnly }, label = { Text("Установленные") })
-            InstrumentKey(onClick = {
-                runningOnly = false
-                installedOnly = false
-                query = ""
-                onIntent(ExpertIntent.ChooseExecutable)
-            }) { Text("Выбрать .exe") }
-        }
-        Text(
-            "Выбрано: ${selected.size}. Сохраняются имена процессов или полные пути, а не положение программы в списке.",
-            color = ExpertColors.muted, fontSize = 12.sp
-        )
-        if (applications.isEmpty()) ExpertEmpty("Программы не найдены", "Измени фильтр или укажи исполняемый файл вручную.")
-        if (applications.isNotEmpty()) {
-            LazyColumn(Modifier.fillMaxWidth().height(340.dp)) {
-                items(applications, key = { it.executable.lowercase() }) { app ->
-                    Row(
-                        Modifier.fillMaxWidth().toggleable(app.executable in selected, role = Role.Checkbox, onValueChange = { checked ->
-                            selected = if (checked) selected + app.executable else selected - app.executable
-                        }).padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        InstrumentCheck(app.executable in selected, onCheckedChange = null)
-                        if (app.icon != null) {
-                            Image(app.icon, contentDescription = null, modifier = Modifier.size(30.dp))
-                        } else {
-                            Surface(color = ExpertColors.blue.copy(alpha = .1f), shape = RoundedCornerShape(8.dp)) {
-                                Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        app.name.take(1),
-                                        color = ExpertColors.blue
-                                    )
-                                }
+            } else {
+                InstrumentMenu(expanded, onDismissRequest = { expanded = false }) {
+                    options.forEachIndexed { index, option ->
+                        InstrumentMenuItem(
+                            text = { Text(option.second) },
+                            trailingIcon = { if (option.first == selected) Text("✓") },
+                            modifier = Modifier.then(if (tag == null) Modifier else Modifier.testTag("$tag:$index")),
+                            enabled = option.first !in disabledOptions, onClick = {
+                                expanded = false
+                                onChange(option.first)
                             }
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(app.name, color = ExpertColors.text)
-                            Text(app.executable, color = ExpertColors.muted, fontSize = 12.sp)
-                        }
-                        if (app.running) ExpertTag("Запущена", ExpertColors.green)
+                        )
                     }
                 }
             }
         }
-        val absent = selected.filter { path -> state.applications.none { it.executable.equals(path, true) } }
-        if (absent.isNotEmpty()) {
-            ExpertMessage(
-                "Сохранённые пути вне каталога",
-                "Они сохраняются при выборе других программ. Можно снять отметку, чтобы удалить ненужный путь."
-            )
-            absent.forEach { path ->
-                Row(
-                    Modifier.fillMaxWidth().toggleable(true, role = Role.Checkbox, onValueChange = { selected = selected - path }),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    InstrumentCheck(true, onCheckedChange = null)
-                    Text(path, Modifier.weight(1f), color = ExpertColors.muted, fontSize = 13.sp)
-                }
-            }
+    }
+}
+
+@Composable
+internal fun ExpertToggle(
+    title: String,
+    explanation: String,
+    value: Boolean,
+    enabled: Boolean = true,
+    tag: String? = null,
+    onChange: (Boolean) -> Unit
+) {
+    InstrumentToggleRow(
+        value, onChange, Modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag)),
+        enabled, gap = 12.dp, padding = PaddingValues(vertical = 4.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = ExpertColors.text, fontWeight = FontWeight.Medium)
+            Text(explanation, color = ExpertColors.muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
 }
@@ -775,12 +721,6 @@ private fun targetFallback(target: PolicyTarget): UnavailableFallback? = when (t
     is PolicyTarget.Profile -> target.fallback
     is PolicyTarget.Folder -> target.fallback
     PolicyTarget.Direct, PolicyTarget.Block, PolicyTarget.CurrentExit, is PolicyTarget.Channel -> null
-}
-
-private fun withFallback(target: PolicyTarget, fallback: UnavailableFallback): PolicyTarget = when (target) {
-    is PolicyTarget.Profile -> target.copy(fallback = fallback)
-    is PolicyTarget.Folder -> target.copy(fallback = fallback)
-    PolicyTarget.Direct, PolicyTarget.Block, PolicyTarget.CurrentExit, is PolicyTarget.Channel -> target
 }
 
 internal fun folderStrategyTitle(selection: FolderSelection): String = when (selection.normalized()) {

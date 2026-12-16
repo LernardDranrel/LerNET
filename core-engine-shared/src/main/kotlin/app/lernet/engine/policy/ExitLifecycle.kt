@@ -6,6 +6,9 @@ enum class ExitPhase { SLEEPING, STARTING, READY, DEGRADED, FAILED, DRAINING }
 
 data class WakeTicket(val generation: Long)
 
+/** Object identity distinguishes two arrivals even when a native flow id is reused after a handover. */
+internal class FlowClaim(val id: String)
+
 sealed interface FlowAdmission {
     data object Ready : FlowAdmission
     data class Wake(val ticket: WakeTicket) : FlowAdmission
@@ -30,27 +33,35 @@ class ExitLifecycle(private val policy: ExitLifecyclePolicy, startedAtMs: Long =
     private var lastClockMs = startedAtMs
     private var lastUserActivityMs = startedAtMs
     private var wakeStartedAtMs = startedAtMs
-    private val pending = linkedMapOf<String, Long>()
-    private val active = mutableSetOf<String>()
+    private class Waiting(val since: Long, val claim: FlowClaim)
+    private val pending = linkedMapOf<String, Waiting>()
+    private val active = mutableMapOf<String, FlowClaim>()
 
     init {
         require(startedAtMs >= 0)
         require(policy.idleTimeoutMs > 0 && policy.firstFlowTimeoutMs > 0 && policy.startupTimeoutMs > 0 && policy.maxPendingFlows > 0)
     }
 
+    fun request(flowId: String, nowMs: Long): FlowAdmission = request(FlowClaim(flowId), nowMs)
+
     @Synchronized
-    fun request(flowId: String, nowMs: Long): FlowAdmission {
+    internal fun request(claim: FlowClaim, nowMs: Long): FlowAdmission {
+        val flowId = claim.id
         clock(nowMs)
         require(flowId.isNotBlank())
         if (phase == ExitPhase.DRAINING || phase == ExitPhase.FAILED) return FlowAdmission.Unavailable
         if (flowId in active || phase == ExitPhase.READY) {
-            active += flowId
+            active[flowId] = claim
             lastUserActivityMs = nowMs
             return FlowAdmission.Ready
         }
-        if (flowId in pending) return FlowAdmission.Wait(WakeTicket(generation))
+        val queued = pending[flowId]
+        if (queued != null) {
+            pending[flowId] = Waiting(queued.since, claim)
+            return FlowAdmission.Wait(WakeTicket(generation))
+        }
         if (pending.size >= policy.maxPendingFlows) return FlowAdmission.QueueFull
-        pending[flowId] = nowMs
+        pending[flowId] = Waiting(nowMs, claim)
         lastUserActivityMs = nowMs
         return if (phase == ExitPhase.SLEEPING || phase == ExitPhase.DEGRADED) {
             phase = ExitPhase.STARTING
@@ -77,15 +88,15 @@ class ExitLifecycle(private val policy: ExitLifecyclePolicy, startedAtMs: Long =
         clock(nowMs)
         if (ticket.generation != generation || phase != ExitPhase.STARTING) return WakeCompletion()
         val ready = success && nowMs - wakeStartedAtMs < policy.startupTimeoutMs
-        val expired = pending.filterValues { nowMs - it >= policy.firstFlowTimeoutMs }.keys.toSet()
+        val expired = pending.filterValues { nowMs - it.since >= policy.firstFlowTimeoutMs }.keys.toSet()
         val remaining = pending.keys - expired
-        pending.clear()
         phase = if (ready) ExitPhase.READY else ExitPhase.FAILED
         if (ready) {
-            active += remaining
+            for (id in remaining) active[id] = pending.getValue(id).claim
             if (remaining.isNotEmpty()) lastUserActivityMs = nowMs
         }
-        val rejected = expired + if (ready) emptySet() else remaining + active
+        pending.clear()
+        val rejected = expired + if (ready) emptySet() else remaining + active.keys
         if (!ready) active.clear()
         return WakeCompletion(if (ready) remaining else emptySet(), rejected)
     }
@@ -96,10 +107,16 @@ class ExitLifecycle(private val policy: ExitLifecyclePolicy, startedAtMs: Long =
         if (flowId in active) lastUserActivityMs = nowMs
     }
 
+    /** Cancellation belongs to the waiting caller. Native close notifications use the current id instead. */
+    @Synchronized
+    internal fun abandon(claim: FlowClaim, nowMs: Long) {
+        if (pending[claim.id]?.claim === claim || active[claim.id] === claim) closeFlow(claim.id, nowMs)
+    }
+
     @Synchronized
     fun closeFlow(flowId: String, nowMs: Long) {
         clock(nowMs)
-        if (active.remove(flowId) || pending.remove(flowId) != null) lastUserActivityMs = nowMs
+        if (active.remove(flowId) != null || pending.remove(flowId) != null) lastUserActivityMs = nowMs
     }
 
     /** Health probes do not wake an exit and do not extend its inactivity timer. */
@@ -116,10 +133,10 @@ class ExitLifecycle(private val policy: ExitLifecyclePolicy, startedAtMs: Long =
     @Synchronized
     fun tick(nowMs: Long): ExitTick {
         clock(nowMs)
-        val expired = pending.filterValues { nowMs - it >= policy.firstFlowTimeoutMs }.keys.toSet()
+        val expired = pending.filterValues { nowMs - it.since >= policy.firstFlowTimeoutMs }.keys.toSet()
         expired.forEach(pending::remove)
         if (phase == ExitPhase.STARTING && nowMs - wakeStartedAtMs >= policy.startupTimeoutMs) {
-            val rejected = expired + pending.keys + active
+            val rejected = expired + pending.keys + active.keys
             pending.clear()
             active.clear()
             phase = ExitPhase.FAILED

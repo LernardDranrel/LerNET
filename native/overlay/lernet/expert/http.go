@@ -35,6 +35,7 @@ type controlRequest struct {
 	Ingress           json.RawMessage           `json:"ingress,omitempty"`
 	Policy            json.RawMessage           `json:"policy,omitempty"`
 	Exits             json.RawMessage           `json:"exits,omitempty"`
+	FlowIDs           json.RawMessage           `json:"flow_ids,omitempty"`
 	Tag               string                    `json:"tag,omitempty"`
 	URL               string                    `json:"url,omitempty"`
 	TimeoutMs         int64                     `json:"timeout_ms,omitempty"`
@@ -148,6 +149,13 @@ func (s *ControlServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 			result = `{"running":false}`
 		}
+	case "/lernet/v1/clear_history":
+		if session == nil {
+			err = ErrStopped
+			break
+		}
+		err = session.ClearHistoryAt(req.InstanceID, req.InterfaceID, req.ExpectedRevision, string(req.FlowIDs))
+		result = `{"ok":true}`
 	case "/lernet/v1/wake", "/lernet/v1/sleep", "/lernet/v1/probe", "/lernet/v1/recover", "/lernet/v1/network_changed":
 		if session == nil {
 			err = ErrStopped

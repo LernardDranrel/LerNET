@@ -12,7 +12,8 @@ object ExpertServiceRestorer {
     fun shouldRestore(): Boolean = callbacks?.isDesired?.invoke() == true
 
     fun restore() {
-        callbacks?.restore?.invoke()
+        val owner = callbacks ?: return
+        if (owner.isDesired()) owner.restore()
     }
 
     fun revoked() {

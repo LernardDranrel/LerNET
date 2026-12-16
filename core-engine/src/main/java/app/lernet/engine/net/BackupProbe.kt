@@ -4,6 +4,7 @@ import app.lernet.config.net.LocalProxyAccess
 import app.lernet.config.net.LocalProxyHttp
 import app.lernet.engine.policy.BackupReach
 import app.lernet.engine.policy.ReachRoute
+import app.lernet.engine.probeSample
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -23,11 +24,14 @@ class TunnelFirstBackupProbe(private val direct: OutboundDialer, private val tim
         return when (route) {
             ReachRoute.SKIP -> null
             ReachRoute.TUNNEL -> withContext(Dispatchers.IO) {
-                val ok = runCatching { LocalProxyHttp.connectTunnel(tunnel!!, endpoint.host, endpoint.port, timeoutMs) }.isSuccess
+                val ok = probeSample {
+                    LocalProxyHttp.connectTunnel(tunnel!!, endpoint.host, endpoint.port, timeoutMs)
+                    Result.success(Unit)
+                }?.isSuccess ?: return@withContext null
                 BackupProbeResult(ok, if (ok) elapsed() else null, throughTunnel = true)
             }
             ReachRoute.DIRECT -> {
-                val ok = runCatching { direct.dial(endpoint, timeoutMs).isSuccess }.getOrDefault(false)
+                val ok = probeSample { direct.dial(endpoint, timeoutMs) }?.isSuccess ?: return null
                 BackupProbeResult(ok, if (ok) elapsed() else null, throughTunnel = false)
             }
         }

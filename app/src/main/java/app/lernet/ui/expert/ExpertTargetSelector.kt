@@ -1,21 +1,10 @@
 package app.lernet.ui.expert
 
-import app.lernet.ui.controls.PatchBayDialog
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.InstrumentKey
-import app.lernet.ui.controls.InstrumentRadio
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,16 +13,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.lernet.R
-import app.lernet.config.policy.PolicyMigration
 import app.lernet.config.transfer.TransferBundle
 import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.routing.policy.PolicyLinkRules
 import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
 import app.lernet.routing.policy.UnavailableFallback
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentRadioLine
+import app.lernet.ui.controls.PatchBayDialog
+import app.lernet.ui.controls.PolicyOwners
+import app.lernet.ui.controls.portId
 import app.lernet.ui.icons.LerNetSymbols
 
 @Composable
@@ -43,14 +39,17 @@ internal fun ExpertTargetSelector(
     bundle: TransferBundle,
     policy: NetworkPolicy,
     protected: Boolean,
-    includeChannels: Boolean = true,
+    links: PolicyLinkRules = remember(policy, scope) { PolicyLinkRules(policy, scope) },
     onChange: (PolicyTarget) -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
-    var chooseTree by remember { mutableStateOf(false) }
+    val directory = remember(bundle.groups, bundle.profiles, bundle.rules) { PolicyOwners.library(bundle) }
+    val choices = remember(directory, policy.channels, scope, links) { directory.targets(policy, scope, links) }
+    val selected = remember(choices, target) { choices.firstOrNull { portId(it.first) == portId(target) } }
+    var open by remember(target, choices, protected) { mutableStateOf(false) }
+    var chooseTree by remember(target, choices, protected, scope) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        InstrumentKey(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-            Text(targetTitle(target, bundle, policy), Modifier.weight(1f))
+        InstrumentKey(onClick = { open = true }, modifier = Modifier.fillMaxWidth().testTag("expert_target")) {
+            Text(selected?.second ?: targetTitle(target, bundle, policy), Modifier.weight(1f))
             Icon(LerNetSymbols.expandMore(), contentDescription = null)
         }
         if (target == PolicyTarget.Direct) {
@@ -64,44 +63,58 @@ internal fun ExpertTargetSelector(
         }
         if (target is PolicyTarget.Profile || target is PolicyTarget.Folder) {
             Text(stringResource(R.string.expert_use_target_tree), style = MaterialTheme.typography.labelLarge)
-            InstrumentKey({ chooseTree = true }, Modifier.fillMaxWidth()) {
-                Text(routeScope?.let { scopeTitle(it, bundle) } ?: stringResource(R.string.expert_no_child_tree), Modifier.weight(1f))
+            InstrumentKey({ chooseTree = true }, Modifier.fillMaxWidth().testTag("expert_subtree")) {
+                Text(routeScope?.let { directory.name(it) } ?: stringResource(R.string.expert_no_child_tree), Modifier.weight(1f))
                 Icon(LerNetSymbols.expandMore(), contentDescription = null)
             }
             if (routeScope != null) {
                 ExpertHint(if (protected) R.string.expert_protected_child_tree_hint else R.string.expert_target_tree_hint)
                 InstrumentAuxKey(onClick = {
-                    onChange(when (target) {
-                        is PolicyTarget.Profile -> target.copy(routeScope = null)
-                        is PolicyTarget.Folder -> target.copy(routeScope = null)
-                    })
-                }) { Text(stringResource(R.string.expert_skip_child_tree)) }
+                    onChange(
+                        when (target) {
+                            is PolicyTarget.Profile -> target.copy(routeScope = null)
+                            is PolicyTarget.Folder -> target.copy(routeScope = null)
+                        }
+                    )
+                }, modifier = Modifier.testTag("expert_subtree_clear")) { Text(stringResource(R.string.expert_skip_child_tree)) }
             } else {
                 ExpertHint(R.string.expert_only_selected_exit_hint)
             }
             if (chooseTree) {
-                val scopes = when (target) {
-                    is PolicyTarget.Profile -> listOf(PolicyScope.Profile(target.id)) +
-                        bundle.groups.filter { target.id in it.profileIds }.map { PolicyScope.Folder(it.id) }
-                    is PolicyTarget.Folder -> listOf(PolicyScope.Folder(target.id))
-                    else -> error("Target type is guarded")
-                }
+                val scopes = directory.childScopes(target)
                 InstrumentDialog(
                     onDismissRequest = { chooseTree = false }, title = { Text(stringResource(R.string.expert_use_target_tree)) },
-                    text = {
-                        Column {
-                            (listOf<PolicyScope?>(null) + scopes).forEach { owner ->
-                                InstrumentAuxKey(onClick = {
-                                    onChange(
-                                        when (target) {
-                                            is PolicyTarget.Profile -> target.copy(routeScope = owner)
-                                            is PolicyTarget.Folder -> target.copy(routeScope = owner)
-                                        }
-                                    )
-                                    chooseTree = false
-                                }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(owner?.let { scopeTitle(it, bundle) } ?: stringResource(R.string.expert_no_child_tree))
+                    scroll = rememberScrollState(), text = {
+                        Column(Modifier.fillMaxWidth()) {
+                            val safe = scopes.filter(links::mayEnter)
+                            (listOf<PolicyScope?>(null) + safe).forEach { owner ->
+                                val tag = when (owner) {
+                                    null -> "none"
+                                    is PolicyScope.Profile -> "profile"
+                                    is PolicyScope.Folder -> "folder"
+                                    PolicyScope.Device -> "device"
                                 }
+                                InstrumentRadioLine(
+                                    owner == routeScope,
+                                    owner?.let { directory.name(it) } ?: stringResource(R.string.expert_no_child_tree),
+                                    onClick = {
+                                        chooseTree = false
+                                        if (owner != routeScope) {
+                                            onChange(
+                                                when (target) {
+                                                    is PolicyTarget.Profile -> target.copy(routeScope = owner)
+                                                    is PolicyTarget.Folder -> target.copy(routeScope = owner)
+                                                }
+                                            )
+                                        }
+                                    }, modifier = Modifier.testTag("expert_subtree_" + tag)
+                                )
+                            }
+                            if (safe.size != scopes.size) {
+                                Text(
+                                    stringResource(R.string.expert_tree_cycle_explanation),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }, confirmButton = { InstrumentAuxKey({ chooseTree = false }) { Text(stringResource(R.string.cancel)) } }
@@ -112,17 +125,19 @@ internal fun ExpertTargetSelector(
                 is PolicyTarget.Folder -> target.fallback
             }
             fun selectFallback(choice: UnavailableFallback) {
-                onChange(when (target) {
-                    is PolicyTarget.Profile -> target.copy(fallback = choice)
-                    is PolicyTarget.Folder -> target.copy(fallback = choice)
-                })
+                onChange(
+                    when (target) {
+                        is PolicyTarget.Profile -> target.copy(fallback = choice)
+                        is PolicyTarget.Folder -> target.copy(fallback = choice)
+                    }
+                )
             }
             if (protected) {
                 if (fallback == UnavailableFallback.BLOCK) {
                     ExpertHint(R.string.expert_fallback_locked)
                 } else {
                     ExpertHint(R.string.expert_fallback_conflict)
-                    InstrumentAuxKey({ selectFallback(UnavailableFallback.BLOCK) }) {
+                    InstrumentAuxKey({ selectFallback(UnavailableFallback.BLOCK) }, Modifier.testTag("expert_fallback_fix")) {
                         Text(stringResource(R.string.expert_fix_fallback))
                     }
                 }
@@ -130,11 +145,9 @@ internal fun ExpertTargetSelector(
                 Text(stringResource(R.string.expert_fallback), style = MaterialTheme.typography.labelLarge)
                 UnavailableFallback.entries.forEach { choice ->
                     val title = if (choice == UnavailableFallback.BLOCK) R.string.expert_fallback_block else R.string.expert_fallback_direct
-                    ListItem(
-                        modifier = Modifier.selectable(selected = fallback == choice, role = Role.RadioButton,
-                            onClick = { selectFallback(choice) }),
-                        headlineContent = { Text(stringResource(title)) },
-                        leadingContent = { InstrumentRadio(selected = fallback == choice, onClick = null) },
+                    InstrumentRadioLine(
+                        fallback == choice, stringResource(title), { selectFallback(choice) },
+                        Modifier.testTag("expert_fallback_" + choice.name)
                     )
                 }
                 if (fallback == UnavailableFallback.DIRECT) ExpertHint(R.string.expert_fallback_direct_hint)
@@ -142,17 +155,12 @@ internal fun ExpertTargetSelector(
         }
     }
     if (open) {
-        val choices = buildList<PolicyTarget> {
-            add(PolicyTarget.Direct)
-            add(PolicyTarget.Block)
-            if (scope != PolicyScope.Device) add(PolicyTarget.CurrentExit)
-            bundle.groups.forEach { add(PolicyTarget.Folder(it.id)) }
-            bundle.profiles.forEach { add(PolicyTarget.Profile(it.id, PolicyMigration.effectiveScope(bundle, it.id))) }
-            if (includeChannels) policy.channels.filter { it.owner == scope }.forEach { add(PolicyTarget.Channel(it.id)) }
+        PatchBayDialog(
+            stringResource(R.string.expert_path), choices, selected?.first,
+            { !protected || it != PolicyTarget.Direct }, { open = false }
+        ) {
+            if (portId(it) != portId(target)) onChange(it)
+            open = false
         }
-        PatchBayDialog(stringResource(R.string.expert_path),
-            choices.map { it to targetTitle(it, bundle, policy) }, choices.firstOrNull {
-                app.lernet.ui.controls.portId(it) == app.lernet.ui.controls.portId(target) },
-            { !protected || it != PolicyTarget.Direct }, { open = false }) { onChange(it); open = false }
     }
 }

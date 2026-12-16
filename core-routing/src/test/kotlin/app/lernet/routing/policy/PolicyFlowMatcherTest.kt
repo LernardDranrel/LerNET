@@ -113,6 +113,25 @@ class PolicyFlowMatcherTest {
         assertEquals(PolicyMatchResult.UNKNOWN, match("""{"domain":["example.invalid"],"rule_set":["custom"]}""", input))
     }
 
+    @Test fun anEmptyListDoesNotTurnASeparateAddressFactIntoAnOpaqueRuleSet() {
+        val input = PolicySimulationInput(domain = "video.example", ruleSetMatches = mapOf("news" to true))
+        assertEquals(PolicyMatchResult.MATCH, match("""{"domain":["video.example"],"rule_set":[]}""", input))
+        assertEquals(PolicyMatchResult.MATCH, match("""{"rule_set":["news"],"domain_suffix":[]}""", input))
+        assertEquals(PolicyMatchResult.NO_MATCH, match("""{"domain":["video.example"],"rule_set":[],"invert":true}""", input))
+        assertEquals(PolicyMatchResult.UNKNOWN, match("""{"domain":["video.example"],"rule_set":["news"]}""", input))
+    }
+
+    @Test fun portTextOutsideTheSupportedGrammarIsMissingEvidence() {
+        val ip = PolicySimulationInput(destinationPort = 443, sourcePort = 32768)
+        for (invalid in listOf(
+            """{"port":["+443"]}""", """{"port_range":["+80:443"]}""",
+            """{"source_port_range":["-0:65535"]}""", """{"port":["٤٤٣"]}""",
+        )) {
+            assertEquals(invalid, PolicyMatchResult.UNKNOWN, match(invalid, ip))
+        }
+        assertEquals(PolicyMatchResult.MATCH, match("""{"port_range":[":000443"],"source_port_range":["32768:"]}""", ip))
+    }
+
     @Test fun `geo metadata and explicitly supplied rule set facts are simulated without loading databases`() {
         assertEquals(PolicyMatchResult.MATCH, match("""{"rule_set":["geoip-ru"]}""", PolicySimulationInput(geoCountry = "RU")))
         assertEquals(PolicyMatchResult.NO_MATCH, match("""{"rule_set":["geoip-ru"]}""", PolicySimulationInput(geoCountry = "DE")))
@@ -154,6 +173,28 @@ class PolicyFlowMatcherTest {
                 )
             ),
         )
+    }
+
+    @Test fun singleSitePasteAndBatchPreserveTheFamilyOfMappedV6Literals() {
+        val mapped = "::ffff:192.168.1.2"
+        val query = """{"ip_cidr":["::ffff:192.168.0.0/112"]}"""
+        val facts = PolicySimulationInput(destinationIp = mapped)
+        val form = requireNotNull(SimulationAddress.pasted("https://[$mapped]:9443/ignored"))
+        val batch = RouteTestSeries.parse("server.test = $mapped\n[::ffff:c0a8:102]:443", facts)
+        assertEquals(2, batch.rows.size)
+        assertEquals(9443, form.destinationPort)
+        for (input in listOf(facts, form) + batch.rows.map { it.input }) {
+            assertEquals(PolicyMatchResult.MATCH, match(query, input))
+            assertEquals(PolicyMatchResult.NO_MATCH, match("""{"ip_cidr":["192.168.1.0/24"]}""", input))
+            assertEquals(PolicyMatchResult.MATCH, match("""{"ip_is_private":true}""", input))
+        }
+    }
+
+    @Test fun anInvalidPrefixCannotDecideTheRouteEvenWhenItLooksLikeAnInteger() {
+        val ip = PolicySimulationInput(destinationIp = "192.0.2.19")
+        for (width in listOf("+24", "-0", "024", "999", "١٦", "1/2")) {
+            assertEquals(width, PolicyMatchResult.UNKNOWN, match("""{"ip_cidr":["192.0.2.0/$width"]}""", ip))
+        }
     }
 
     @Test fun `CIDR comparison handles IPv4 IPv6 boundary prefixes and literal families`() {

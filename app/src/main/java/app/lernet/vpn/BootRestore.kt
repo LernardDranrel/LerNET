@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import app.lernet.engine.redact.LerNetLog
+import app.lernet.settings.commitSetting
 import app.lernet.vpn.expert.ExpertServiceRestorer
 
 /** «Включать VPN после перезагрузки»: on by default, like «Запускать при входе в систему» on Windows. */
@@ -12,12 +13,16 @@ object BootRestorePreference {
     private const val FILE = "lernet_boot"
     private const val KEY = "restore_on_boot"
 
-    fun enabled(context: Context): Boolean =
+    fun read(context: Context): Boolean? = runCatching {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY, true)
+    }.getOrNull()
 
-    fun set(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY, enabled).apply()
-    }
+    fun enabled(context: Context): Boolean = read(context) == true
+
+    /** Run on the IO dispatcher. Only acknowledge a change after the disk write completes. */
+    @Synchronized fun set(context: Context, enabled: Boolean): Boolean = runCatching {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).commitSetting(KEY, enabled)
+    }.getOrDefault(false)
 }
 
 /**

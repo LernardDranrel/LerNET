@@ -1,13 +1,13 @@
 package app.lernet.desktop.observation
 
 import com.google.common.truth.Truth.assertThat
-import org.junit.Rule
-import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import java.io.Closeable
 import java.io.File
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class WindowsObservationTraceTest {
     @get:Rule val temp = TemporaryFolder()
@@ -42,6 +42,8 @@ class WindowsObservationTraceTest {
         fake.queryFile = File(temp.root, "foreign.etl").absolutePath
         assertThat(trace.stop().isFailure).isTrue()
         assertThat(trace.state.value.phase).isEqualTo(ObservationTracePhase.ERROR)
+        assertThat(trace.state.value.active).isTrue()
+        assertThat(trace.state.value.needsStop).isTrue()
         assertThat(fake.commands.none { it.contains("stop") }).isTrue()
         trace.close()
     }
@@ -116,6 +118,8 @@ class WindowsObservationTraceTest {
         fake.identityUnavailable = false
         timer.fire()
         assertThat(trace.state.value.phase).isEqualTo(ObservationTracePhase.FINISHED)
+        assertThat(trace.state.value.active).isFalse()
+        assertThat(trace.state.value.needsStop).isFalse()
         assertThat(fake.commands.count { it.contains("stop") }).isEqualTo(1)
         trace.close()
     }
@@ -135,11 +139,15 @@ class WindowsObservationTraceTest {
     }
 
     private fun recorder(runner: TraceRunner, scheduler: ManualScheduler) = WindowsObservationTrace(
-        temp.root, runner, scheduler = scheduler, clock = { 100 }, sessionId = { "test-id" })
+        temp.root, runner, scheduler = scheduler, clock = { 100 }, sessionId = { "test-id" }
+    )
 
     private class ManualScheduler : ObservationTraceScheduler, Closeable {
         var closed = false
-        override fun close() { closed = true; pending = null }
+        override fun close() {
+            closed = true
+            pending = null
+        }
         var delay: Long = 0
         var pending: (() -> Unit)? = null
         override fun schedule(delayMillis: Long, action: () -> Unit): Closeable {
@@ -147,7 +155,9 @@ class WindowsObservationTraceTest {
             pending = action
             return Closeable { if (pending === action) pending = null }
         }
-        fun fire() { pending?.also { pending = null }?.invoke() }
+        fun fire() {
+            pending?.also { pending = null }?.invoke()
+        }
     }
 
     private class TraceRunner : ObservationCommandRunner {
@@ -165,20 +175,38 @@ class WindowsObservationTraceTest {
             commands += arguments
             if (arguments.first().endsWith("logman.exe")) executable = arguments.first()
             return when {
-                arguments.contains("-EncodedCommand") -> ObservationCommandResult(0, buildJsonObject {
-                    put("state", if (identityUnavailable) "ERROR" else if (existing || created) "AVAILABLE" else "ABSENT")
-                    put("path", queryFile ?: "C:\\other.etl")
-                }.toString())
+                arguments.contains("-EncodedCommand") -> ObservationCommandResult(
+                    0,
+                    buildJsonObject {
+                        put(
+                            "state",
+                            if (identityUnavailable) {
+                                "ERROR"
+                            } else if (existing || created) {
+                                "AVAILABLE"
+                            } else {
+                                "ABSENT"
+                            }
+                        )
+                        put("path", queryFile ?: "C:\\other.etl")
+                    }.toString()
+                )
                 arguments.contains("providers") -> ObservationCommandResult(0, "Provider registered")
-                arguments.contains("query") -> if (existing || created)
-                    ObservationCommandResult(0, "Output file: ${queryFile ?: "C:\\other.etl"}\n") else ObservationCommandResult(1, "Absent")
+                arguments.contains("query") -> if (existing || created) {
+                    ObservationCommandResult(0, "Output file: ${queryFile ?: "C:\\other.etl"}\n")
+                } else {
+                    ObservationCommandResult(1, "Absent")
+                }
                 arguments.contains("create") -> {
                     created = createExitCode == 0 || createTimeout
                     queryFile = arguments[arguments.indexOf("-o") + 1]
                     if (createInterrupted) throw InterruptedException("Fake cancellation after start")
                     ObservationCommandResult(if (createTimeout) null else createExitCode, "", createTimeout)
                 }
-                arguments.contains("stop") -> { created = false; ObservationCommandResult(0, "Stopped") }
+                arguments.contains("stop") -> {
+                    created = false
+                    ObservationCommandResult(0, "Stopped")
+                }
                 else -> error("Unexpected fake command")
             }
         }

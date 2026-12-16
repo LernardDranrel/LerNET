@@ -10,4 +10,6 @@ data class Group(
     /** Set when this folder is a live subscription. The remote list owns [profileIds]. */
     val subscriptionUrl: String? = null,
     val connection: FolderConnection = FolderConnection(),
-)
+) {
+    override fun toString(): String = "Group(profiles=${profileIds.size})"
+}

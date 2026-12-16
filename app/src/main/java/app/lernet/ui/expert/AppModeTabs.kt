@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.lernet.R
+import app.lernet.ui.controls.InstrumentTabs
 import app.lernet.ui.controls.WorkspaceModeSwitch
 import app.lernet.ui.motion.rememberReduceMotion
 
@@ -35,5 +36,5 @@ fun AppModeTabs(expert: Boolean, onVpn: () -> Unit, onExpert: () -> Unit, modifi
 /** The same segmented button for any two or three choices (settings «Режим», events switch). */
 @Composable
 fun LerSegmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    app.lernet.ui.controls.InstrumentTabs(options.indices.toList(), selected, { options[it] }, onSelect, modifier)
+    InstrumentTabs(options.indices.toList(), selected, { options[it] }, onSelect, modifier)
 }

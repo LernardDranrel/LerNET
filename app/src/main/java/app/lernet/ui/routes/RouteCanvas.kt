@@ -1,5 +1,6 @@
 package app.lernet.ui.routes
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -15,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,10 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lernet.R
@@ -37,25 +40,26 @@ import app.lernet.routing.BoardPart
 import app.lernet.routing.BoardShift
 import app.lernet.routing.RouteBoardLayout
 import app.lernet.routing.RouteLayoutNode
-import app.lernet.ui.controls.InstrumentIconKey
-import app.lernet.ui.controls.KeyGlyph
-import app.lernet.ui.controls.KeyIcon
-import app.lernet.ui.controls.PcbProbeResult
 import app.lernet.ui.controls.PcbBranchKey
+import app.lernet.ui.controls.PcbDirectory
+import app.lernet.ui.controls.PcbFrame
+import app.lernet.ui.controls.PcbLocatorDialog
+import app.lernet.ui.controls.PcbProbeResult
 import app.lernet.ui.controls.PcbRulePanel
 import app.lernet.ui.controls.PcbSocket
 import app.lernet.ui.controls.RoutePcbModule
 import app.lernet.ui.controls.RoutePcbTerminal
 import app.lernet.ui.controls.clampPcbMount
-import app.lernet.ui.controls.pcbRuleReadout
 import app.lernet.ui.controls.pcbContextMenu
+import app.lernet.ui.controls.pcbEdgeInput
+import app.lernet.ui.controls.pcbRuleReadout
+import app.lernet.ui.controls.rememberBoardAlignment
 import app.lernet.ui.controls.rememberPcbPanelHeight
 import app.lernet.ui.motion.rememberReduceMotion
 import app.lernet.ui.theme.LerNetDimens
 import io.github.xingray.compose.infinitecanvas.CanvasMode
 import io.github.xingray.compose.infinitecanvas.CanvasNode
 import io.github.xingray.compose.infinitecanvas.CanvasNodeState
-import kotlin.math.roundToInt
 
 internal class LayoutCapture {
     var latest: Map<String, CanvasPoint> = emptyMap()
@@ -74,19 +78,22 @@ internal fun RouteCanvas(
     capture: LayoutCapture,
     onIntent: (RouteEditorIntent) -> Unit,
     modifier: Modifier = Modifier,
-    focusBranch: String? = null, initialSelection: String? = null,
+    focusBranch: String? = null,
+    initialSelection: String? = null,
     packet: PcbProbeResult? = null,
     workspace: PcbWorkspaceActions,
 ) {
     val canvas = rememberSchemaCanvasState(state.ownerId)
     val density = LocalDensity.current.density
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    var openChannel by remember(state.ownerId) { mutableStateOf<String?>(null) }
+    var openChannel by rememberSaveable(state.ownerId) { mutableStateOf<String?>(null) }
+    var movingChannel by rememberSaveable(state.ownerId) { mutableStateOf<String?>(null) }
     val holders = remember(state.ownerId) { mutableMapOf<String, CanvasNodeState>() }
     val visible = remember(state.nodes) { RouteFolders.attached(state.nodes) }
     val children = remember(visible) { visible.groupBy { it.parentId } }
     val inactive = remember(visible) { androidInactiveRuleIds(visible) }
-    val match = packet?.preview
+    val wiring = canvas.canvasMode == CanvasMode.Select && !state.routesLocked && !state.saving
+    val match = packet?.preview?.takeUnless { wiring }
     val hitRules = match?.nodeIds.orEmpty().toSet()
     val hitExit = match?.target
     val pipes = remember(visible, state.extraPipes) { CanvasGraph.pipeNames(visible, state.extraPipes) }
@@ -101,15 +108,20 @@ internal fun RouteCanvas(
     val titles = visible.associate { node -> node.id to ruleHeadline(node) }
     val panels = remember(visible, children, titles) {
         visible.associate { node ->
-            node.id to PcbRulePanel(titles.getValue(node.id), pcbRuleReadout(node.shownConditions(), node.isElseRule(),
-                children[node.id].orEmpty().map { titles.getValue(it.id) }))
+            node.id to PcbRulePanel(
+                titles.getValue(node.id),
+                pcbRuleReadout(
+                    node.shownConditions(), node.isElseRule(),
+                    children[node.id].orEmpty().map { titles.getValue(it.id) }
+                )
+            )
         }
     }
     val legacy = remember(order, socketKeys.size) { RouteBoardLayout.legacyPlacement(order, null, socketKeys.size, compact = true) }
     val ruleMounts = remember(legacy, state.layout) {
         legacy.rules.mapNotNull { (id, part) ->
             state.layout[CanvasIds.pin(CanvasIds.rule(id))]?.takeIf(CanvasPoint::isValid)?.let {
-                id to BoardShift(it.x - part.x, it.y - part.y)
+                id to it.displacement(part.x, part.y)
             }
         }.toMap()
     }
@@ -148,72 +160,122 @@ internal fun RouteCanvas(
         val anchor = Offset(part.x, part.y)
         if (CanvasIds.isRule(key)) return anchor
         val saved = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid) ?: return anchor
-        return anchor + clampPcbMount(Offset(saved.x, saved.y) - baseline(key, part))
+        val base = baseline(key, part)
+        val shift = saved.displacement(base.x, base.y)
+        return anchor + clampPcbMount(Offset(shift.x, shift.y))
     }
     val positions = parts.mapValues { (id, part) -> storedPosition(id, part) }
     fun holder(key: String): CanvasNodeState {
         val point = positions.getValue(key) * density
         return holders.getOrPut(key) { CanvasNodeState(point.x, point.y, fixed = true) }
     }
+    fun positioning(key: String): Map<PcbDirection, () -> Unit> {
+        val origin = baseline(key, parts[key] ?: return emptyMap())
+        val pin = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
+        val shift = pin?.displacement(origin.x, origin.y) ?: BoardShift.ZERO
+        val current = Offset(shift.x, shift.y)
+        return pcbPositionActions(Offset.Zero, if (CanvasIds.isRule(key)) current else clampPcbMount(current)) { next ->
+            onIntent(RouteEditorIntent.PinNode(key, CanvasPoint.mounted(origin.x, origin.y, next.x, next.y)))
+        }
+    }
     fun select(key: String, menu: Boolean) {
+        movingChannel = null
         onIntent(RouteEditorIntent.SelectCanvas(key))
         workspace.pick(key.takeIf(CanvasIds::isRule)?.let(CanvasIds::ruleKey), menu)
     }
-    fun card(key: String, tag: String, onClick: (() -> Unit)? = null, onMenu: (() -> Unit)? = null,
-        content: @Composable (Modifier) -> Unit): CanvasNode {
+    fun card(
+        key: String,
+        tag: String,
+        onClick: (() -> Unit)? = null,
+        onMenu: (() -> Unit)? = null,
+        content: @Composable (PcbFrame) -> Unit
+    ): CanvasNode {
         val part = parts.getValue(key)
         val model = holder(key)
         return CanvasNode(key, state = model, content = {
-            var face = Modifier.size(part.width.dp, part.height.dp).testTag(tag)
+            var face = Modifier.testTag(tag)
             if (onClick != null) {
                 face = face.pcbContextMenu(onMenu).clickable(onClick = onClick)
             }
-            content(face)
+            content(PcbFrame(part.width, part.height, face))
         })
     }
     val nodes = buildList {
-        add(card(CanvasIds.ROOT, "branch-map-root", { select(CanvasIds.ROOT, false) }, { select(CanvasIds.ROOT, true) }) { face ->
-            RoutePcbTerminal(SchemaWords.ROOT_TITLE, null, enabled = true, state.canvasSelection == CanvasIds.ROOT,
-                matched = false, face)
-        })
+        add(
+            card(CanvasIds.ROOT, "branch-map-root", { select(CanvasIds.ROOT, false) }, { select(CanvasIds.ROOT, true) }) { face ->
+                RoutePcbTerminal(
+                    SchemaWords.ROOT_TITLE, null, enabled = true, state.canvasSelection == CanvasIds.ROOT,
+                    matched = false, face.sized
+                )
+            }
+        )
         visible.forEach { node ->
             val id = CanvasIds.rule(node.id)
             if (id !in parts) return@forEach
-            add(card(id, "branch-map-node:" + node.id, { select(id, false) }, { select(id, true) }) { face ->
-                val otherwise = node.isElseRule()
-                val branching = node.id in children
-                RoutePcbModule(panels.getValue(node.id),
-                    if (branching) "ВЕТКИ" else routeTone(node.action, node.pipeName).socket.mark,
-                    if (otherwise) "↳" else RouteFolders.priorityRank(visible, node).toString(),
-                    node.enabled && node.id !in inactive, state.canvasSelection == id, node.id in hitRules, face)
-            })
+            add(
+                card(id, "branch-map-node:" + node.id, { select(id, false) }, { select(id, true) }) { face ->
+                    val otherwise = node.isElseRule()
+                    val branching = node.id in children
+                    RoutePcbModule(
+                        panels.getValue(node.id),
+                        if (branching) "ВЕТКИ" else routeTone(node.action, node.pipeName).socket.mark,
+                        if (otherwise) "↳" else RouteFolders.priorityRank(visible, node).toString(),
+                        node.enabled && node.id !in inactive, state.canvasSelection == id, node.id in hitRules, face
+                    )
+                }
+            )
         }
         sockets.keys.forEach { socket ->
-            add(card(socketKey(socket), "board-outlet:" + socket.name) { face ->
-                RoutePcbTerminal(socket.caption, socket, enabled = true, selected = false,
-                    hitExit?.let { it.channelId == null && PcbSocket.forTarget(it.target) == socket } == true, face)
-            })
+            add(
+                card(socketKey(socket), "board-outlet:" + socket.name) { face ->
+                    RoutePcbTerminal(
+                        socket.caption, socket, enabled = true, selected = false,
+                        hitExit?.let { it.channelId == null && PcbSocket.forTarget(it.target) == socket } == true, face.sized
+                    )
+                }
+            )
         }
         pipes.forEach { name ->
             val id = CanvasIds.pipe(name)
-            add(card(id, "branch-map-channel:" + name, {
-                workspace.clear()
-                onIntent(RouteEditorIntent.SelectCanvas(id))
-                openChannel = name
-            }) { face ->
-                RoutePcbTerminal(name, PcbSocket.CHANNEL, enabled = true, state.canvasSelection == id,
-                    hitExit?.channelId == name, face)
-            })
+            add(
+                card(
+                    id, "branch-map-channel:" + name, {
+                        movingChannel = null
+                        workspace.clear()
+                        onIntent(RouteEditorIntent.SelectCanvas(id))
+                        openChannel = name
+                    },
+                    if (state.routesLocked || state.saving) {
+                        null
+                    } else {
+                        (
+                            {
+                                workspace.clear()
+                                onIntent(RouteEditorIntent.SelectCanvas(id))
+                                movingChannel = name
+                            }
+                            )
+                    }
+                ) { face ->
+                    RoutePcbTerminal(
+                        name, PcbSocket.CHANNEL, enabled = true, state.canvasSelection == id,
+                        hitExit?.channelId == name, face.sized
+                    )
+                }
+            )
         }
     }
     LaunchedEffect(positions, density) {
         holders.keys.retainAll(parts.keys)
         positions.forEach { (id, p) ->
-            holders[id]?.let { node -> node.x = p.x * density; node.y = p.y * density }
+            holders[id]?.let { node ->
+                node.x = p.x * density
+                node.y = p.y * density
+            }
         }
     }
     LaunchedEffect(state.ownerId) { initialSelection?.let { onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it))) } }
-    androidx.compose.runtime.SideEffect {
+    SideEffect {
         capture.latest = buildMap {
             put(CanvasIds.AXIS, CanvasPoint(1f, 0f))
             put(CanvasIds.SYSTEM, CanvasPoint(40f, 8f))
@@ -225,10 +287,15 @@ internal fun RouteCanvas(
     val cards = parts.mapValues { (id, part) -> part.worldRect(positions.getValue(id)) }
     val bounds = layout.plate.worldRect()
     val openingBranch by rememberSaveable(state.ownerId, focusBranch) { mutableStateOf(focusBranch ?: initialSelection) }
-    val navigation = rememberAndroidPcbNavigation(state.ownerId, openingBranch, layout,
+    val navigation = rememberAndroidPcbNavigation(
+        state.ownerId, openingBranch, layout,
         bounds, viewportSize, density, canvas, ready = !state.loading,
-        onBranch = { workspace.clear(); onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it))) })
-    val (headers, headerBounds) = pcbLaneHeaders(layout, branchKeys, navigation, density)
+        onBranch = {
+            workspace.clear()
+            onIntent(RouteEditorIntent.SelectCanvas(CanvasIds.rule(it)))
+        }
+    )
+    val (headers, headerBounds) = pcbLaneHeaders(layout, branchKeys, navigation, density, cards.keys)
     val edges = remember(visible, sockets) {
         SchemaEdges.edges(visible).map { PcbBoardEdge(it.fromId, it.toId, it) } + sockets.flatMap { (socket, rules) ->
             rules.map { PcbBoardEdge(CanvasIds.rule(it.id), socketKey(socket)) }
@@ -240,11 +307,15 @@ internal fun RouteCanvas(
         val parent = edges.filter { it.editable?.kind == SchemaEdgeKind.TREE }.associateBy { it.to }
         generateSequence(selected) { parent[it]?.from }.take(visible.size + 1).toSet()
     }
+    val inspecting = state.selectedEdge?.takeIf { wiring && PcbBoardEdge(it.fromId, it.toId, it) in copper }
     val selectedTracks = edges.filterTo(mutableSetOf()) { edge ->
-        (edge.editable != null && edge.editable == state.selectedEdge) ||
+        if (inspecting != null) {
+            edge.editable == inspecting
+        } else {
             (edge.from in ancestors && edge.to in ancestors) || (edge.from == selected && edge.to in socketKeys)
+        }
     }
-    val result = packet?.preview
+    val result = match
     val packetNodes = result?.nodeIds.orEmpty().map(CanvasIds::rule).filter(cards::containsKey)
     val packetExit = result?.target?.let { exit ->
         exit.channelId?.let(CanvasIds::pipe) ?: socketKey(PcbSocket.forTarget(exit.target))
@@ -255,7 +326,9 @@ internal fun RouteCanvas(
     val reducedMotion = rememberReduceMotion()
     val progress = remember { Animatable(1f) }
     LaunchedEffect(packet?.run, reducedMotion, playback.isEmpty()) {
-        if (reducedMotion || playback.isEmpty()) progress.snapTo(1f) else {
+        if (reducedMotion || playback.isEmpty()) {
+            progress.snapTo(1f)
+        } else {
             progress.snapTo(0f)
             progress.animateTo(1f, tween((playback.size * 410).coerceIn(750, 2400), easing = LinearEasing))
         }
@@ -273,57 +346,196 @@ internal fun RouteCanvas(
     val origin = canvas.viewport.offset
     val screenCards = cards.mapValues { (_, card) -> card.project(screenFactor, origin) }
     val screenEdges = copper.mapNotNull { (edge, path) -> edge.editable?.let { it to path.map { p -> p * screenFactor + origin } } }.toMap()
-    val wiring = canvas.canvasMode == CanvasMode.Select && !state.routesLocked && !state.saving
+    val resources = LocalResources.current
+    val plan = if (wiring) {
+        remember(visible, selected, pipes, titles, resources, LocalConfiguration.current) {
+            PcbWirePlan(visible, selected, pipes, titles, resources)
+        }
+    } else {
+        null
+    }
+    val pins = remember(state.layout) { state.layout.filterKeys { it.startsWith("pin:") } }
+    val alignBoard = rememberBoardAlignment(state.ownerId, pins, !state.routesLocked && !state.saving) {
+        if (pins.isNotEmpty()) onIntent(RouteEditorIntent.ClearPins(state.ownerId, pins))
+        workspace.clear()
+        navigation.show(navigation.active)
+    }
+    var chooseInput by rememberSaveable(wiring, selected) { mutableStateOf(false) }
+    var candidates by remember(state.ownerId, wiring, visible) { mutableStateOf<List<SchemaEdge>?>(null) }
+    if (chooseInput && plan != null) {
+        WireInputPicker(
+            plan, { onIntent(RouteEditorIntent.Join(it)) },
+            if (screenEdges.isEmpty()) {
+                null
+            } else {
+                (
+                    {
+                        chooseInput = false
+                        candidates = screenEdges.keys.toList()
+                    }
+                    )
+            }
+        ) { chooseInput = false }
+    }
+    if (plan != null) {
+        candidates?.let { options ->
+            ExistingWirePicker(plan, options, { edge ->
+                candidates = null
+                onIntent(RouteEditorIntent.SelectEdge(edge))
+            }, { candidates = null })
+        }
+    }
+    LaunchedEffect(wiring, selected, pipes) {
+        if (!wiring && state.selectedEdge != null) onIntent(RouteEditorIntent.SelectEdge(null))
+        if (wiring || movingChannel !in pipes || movingChannel?.let(CanvasIds::pipe) != selected) movingChannel = null
+    }
+    BackHandler(enabled = movingChannel != null || wiring) {
+        when {
+            movingChannel != null -> movingChannel = null
+            chooseInput -> chooseInput = false
+            candidates != null -> candidates = null
+            inspecting != null -> onIntent(RouteEditorIntent.SelectEdge(null))
+            else -> canvas.switchMode(CanvasMode.Pan)
+        }
+    }
     Column(modifier.fillMaxSize()) {
-        if (state.cycleRejected) Text(stringResource(R.string.route_cycle), color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding))
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { viewportSize = it }
-            .pcbEdgeInput(screenCards.values.toList(), screenEdges, !wiring, state.selectedEdge) {
-                onIntent(RouteEditorIntent.SelectEdge(it))
-            }) {
+        if (state.cycleRejected) {
+            Text(
+                stringResource(R.string.route_cycle), color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = LerNetDimens.screenPadding)
+            )
+        }
+        Box(
+            Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { viewportSize = it }
+                .pcbEdgeInput(
+                    screenCards.values.toList(), screenEdges, !wiring, inspecting,
+                    LerNetDimens.iconButtonSize, plan
+                ) { hits ->
+                    if (hits.size > 1) {
+                        candidates = hits
+                    } else {
+                        onIntent(RouteEditorIntent.SelectEdge(hits.singleOrNull()))
+                    }
+                }
+        ) {
             PcbBoardLayer(canvas, density, bounds, layout, navigation.active, copper, lit, playback) { progress.value }
-            SchemaCanvas(canvas, nodes + headers, Modifier.fillMaxSize().testTag("expert-branch-map"), navigation,
+            SchemaCanvas(
+                canvas, nodes + headers, Modifier.fillMaxSize().testTag("expert-branch-map"), navigation,
                 cards.mapValues { (_, card) -> card.project(density) } + headerBounds,
-                onEmptyTap = { workspace.clear(); onIntent(RouteEditorIntent.SelectCanvas(null)) })
-            if (wiring) PcbWirePorts(screenCards, selected, viewportSize) {
-                val applied = CanvasGraph.applyLinks(state.nodes, setOf(it))
-                if (applied.nodes != state.nodes || applied.rejectedCycle || applied.rejectedTerminal) {
-                    onIntent(RouteEditorIntent.ApplyGraph(applied.nodes, applied.rejectedCycle, applied.rejectedTerminal))
+                onEmptyTap = if (wiring) {
+                    null
+                } else {
+                    (
+                        {
+                            movingChannel = null
+                            workspace.clear()
+                            onIntent(RouteEditorIntent.SelectCanvas(null))
+                        }
+                        )
+                }
+            )
+            if (plan != null && inspecting == null) {
+                PcbWirePorts(screenCards, plan, viewportSize) {
+                    onIntent(RouteEditorIntent.Join(it))
                 }
             }
-            if (navigation.active == null && viewportSize.height > 180f * density) {
-                BoardOverview(canvas, cards.values.map { it.project(density) }, viewportSize,
-                    Modifier.align(Alignment.BottomStart).padding(6.dp).size(95.dp, 57.dp))
+            if (!wiring && layout.rules.isNotEmpty() && navigation.active == null && viewportSize.height > 180f * density) {
+                BoardOverview(
+                    canvas, cards.values.map { it.project(density) }, viewportSize, navigation,
+                    Modifier.align(Alignment.BottomStart).padding(6.dp).size(95.dp, 57.dp)
+                )
             }
             if (!state.routesLocked) {
-                state.selectedEdge?.let { edge -> screenEdges[edge]?.let { path ->
-                    PcbEdgeBreakButton(edge, path) { onIntent(RouteEditorIntent.RequestBreakEdge(it)) }
-                } }
-                if (!wiring) selected?.let(screenCards::get)?.let { card ->
-                    val placement = selected?.takeIf { CanvasIds.isRule(it) && !state.saving }?.let { key ->
-                        val origin = baseline(key, parts.getValue(key))
-                        val pin = state.layout[CanvasIds.pin(key)]?.takeIf(CanvasPoint::isValid)
-                        val stored = pin?.let { Offset(it.x, it.y) } ?: origin
-                        pcbPositionActions(origin, stored) { onIntent(RouteEditorIntent.PinNode(key, CanvasPoint(it.x, it.y))) }
-                    }.orEmpty()
-                    workspace.selectionKeys(card, viewportSize, screenCards.values.filter { it != card }, placement)
+                inspecting?.let { edge ->
+                    screenEdges[edge]?.let { path ->
+                        PcbEdgeBreakButton(edge, path) { onIntent(RouteEditorIntent.RequestBreakEdge(it, requireSelection = true)) }
+                    }
+                }
+                if (!wiring && !state.saving && movingChannel != null) {
+                    PcbPlacementKeys(positioning(CanvasIds.pipe(movingChannel.orEmpty()))) { movingChannel = null }
+                } else if (!wiring) {
+                    selected?.let(screenCards::get)?.let { card ->
+                        val placement = selected.takeIf { CanvasIds.isRule(it) && !state.saving }?.let(::positioning).orEmpty()
+                        workspace.selectionKeys(card, viewportSize, screenCards.values.filter { it != card }, placement)
+                    }
                 }
             }
-            SchemaCanvasControls(canvas, onCenter = { workspace.clear(); navigation.show(null) }, frameLabel = "Вся плата",
-                onAlign = if (state.routesLocked || state.saving) null else ({
-                    if (state.layout.keys.any { it.startsWith("pin:") }) onIntent(RouteEditorIntent.ClearPins)
-                    workspace.clear()
-                    navigation.show(navigation.active)
-                }), modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
-                zoomAnchor = boardZoomAnchor(canvas, viewportSize, selected?.let(cards::get), density),
-                wiring = !state.routesLocked && !state.saving, afterZoom = navigation::constrain, workspace = workspace)
+            if (inspecting != null && plan != null) {
+                SelectedWireBar(
+                    remember(plan, inspecting) { plan.connection(inspecting).path },
+                    { onIntent(RouteEditorIntent.RequestBreakEdge(inspecting, requireSelection = true)) },
+                    { onIntent(RouteEditorIntent.SelectEdge(null)) },
+                    Modifier.align(Alignment.BottomCenter).padding(6.dp)
+                )
+            } else {
+                SchemaCanvasControls(
+                    canvas, onCenter = {
+                        workspace.clear()
+                        navigation.show(null)
+                    }, frameLabel = "Вся плата",
+                    onAlign = alignBoard.takeUnless { state.routesLocked || state.saving },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                    zoomAnchor = boardZoomAnchor(canvas, viewportSize, selected?.let(cards::get), density),
+                    wiring = !state.routesLocked && !state.saving, afterZoom = navigation::constrain, workspace = workspace,
+                    wireInputs = if (plan == null) null else ({ chooseInput = true }),
+                    viewportWidth = viewportSize.width / density,
+                    locator = if (layout.rules.isEmpty() && socketKeys.isEmpty()) {
+                        null
+                    } else {
+                        (
+                            { close ->
+                                PcbLocatorDialog(
+                                    layout, branchKeys,
+                                    PcbDirectory(
+                                        panels, order.associate { it.id to it.parentId }, sockets.keys.map(PcbSocket::caption) + pipes,
+                                    ),
+                                    onPart = { address ->
+                                        navigation.locate(address)
+                                        when {
+                                            address.rule != null -> select(CanvasIds.rule(requireNotNull(address.rule)), false)
+                                            address.input -> select(CanvasIds.ROOT, false)
+                                            else -> {
+                                                workspace.clear()
+                                                onIntent(RouteEditorIntent.SelectCanvas(null))
+                                            }
+                                        }
+                                    }, onFit = { navigation.pick(it, whole = true) }, onDismiss = close
+                                )
+                            }
+                            )
+                    }
+                )
+            }
         }
     }
     openChannel?.let { name ->
-        ChannelDetailsDialog(name, state.nodes, onDelete = if (name in state.extraPipes && state.nodes.none { it.pipeName == name }) ({
-            onIntent(RouteEditorIntent.RemovePipe(name))
-            openChannel = null
-        }) else null) {
+        ChannelDetailsDialog(
+            name, state.nodes, { onIntent(RouteEditorIntent.Edit(it)) },
+            onMove = if (state.routesLocked || state.saving || wiring) {
+                null
+            } else {
+                (
+                    {
+                        openChannel = null
+                        movingChannel = name
+                    }
+                    )
+            },
+            onDelete = if (!state.routesLocked &&
+                !state.saving &&
+                name in state.extraPipes &&
+                channelSources(state.nodes, name).isEmpty()
+            ) {
+                (
+                    {
+                        onIntent(RouteEditorIntent.RemovePipe(name))
+                        openChannel = null
+                    }
+                    )
+            } else {
+                null
+            }
+        ) {
             openChannel = null
         }
     }

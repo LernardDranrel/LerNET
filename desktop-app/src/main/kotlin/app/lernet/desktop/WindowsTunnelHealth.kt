@@ -1,38 +1,39 @@
 package app.lernet.desktop
 
+import app.lernet.config.net.AppTraffic
 import app.lernet.config.net.LocalProxyAccess
 import app.lernet.config.net.LocalProxyHttp
-import java.util.concurrent.TimeUnit
-import okhttp3.ConnectionPool
-import okhttp3.OkHttpClient
-import okhttp3.Request
-
 import app.lernet.engine.RunMode
 import app.lernet.engine.compile.ConfigAssembler
+import app.lernet.engine.policy.HealthEndpoint
+import app.lernet.engine.policy.HealthReply
 import app.lernet.engine.policy.RecheckJitter
 import app.lernet.engine.policy.TunnelProbeSchedule
+import app.lernet.engine.text.UserText
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import com.sun.jna.platform.win32.BaseTSD.SIZE_T
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.LongByReference
-import com.sun.jna.platform.win32.BaseTSD.SIZE_T
 import com.sun.jna.win32.StdCallLibrary
-import java.net.HttpURLConnection
+import java.io.InterruptedIOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
-import java.net.UnknownHostException
-import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Proxy
-import java.net.URI
-import java.net.URL
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
+import okhttp3.Dns
+import okhttp3.OkHttpClient
 
 internal data class TunnelHealthResult(
     val latencyMs: Long? = null,
     val error: String = "",
     val routeConflict: Boolean = false,
+    val httpStatus: Int? = null,
 ) {
     fun updateSchedule(schedule: TunnelProbeSchedule, now: Long): TunnelProbeSchedule.Verdict {
         val verdict = schedule.onResult(now, latencyMs != null && !routeConflict)
@@ -74,15 +75,23 @@ internal object WindowsRouteInspector {
             }
         }
         inspectExpertRoutes(samples.distinctBy { it.hostAddress }, index, luid, ::bestInterface, ::interfaceLuid, ::interfaceAlias)
-    }.getOrElse { app.lernet.engine.text.UserText.withReason("Не удалось подтвердить перехват маршрутов Windows", it) }
+    }.getOrElse { UserText.withReason("Не удалось подтвердить перехват маршрутов Windows", it) }
 
     internal fun inspectExpertRoutes(
-        destinations: List<InetAddress>, expectedIndex: Int, expectedLuid: Long,
-        indexFor: (InetAddress) -> Int, luidFor: (Int) -> Long, aliasFor: (Int) -> String,
+        destinations: List<InetAddress>,
+        expectedIndex: Int,
+        expectedLuid: Long,
+        indexFor: (InetAddress) -> Int,
+        luidFor: (Int) -> Long,
+        aliasFor: (Int) -> String,
     ): String? = destinations.firstNotNullOfOrNull { address ->
         val actual = indexFor(address)
-        if (actual == expectedIndex && luidFor(actual) == expectedLuid) null
-        else "Windows выбрала для ${address.hostAddress} интерфейс «${aliasFor(actual)}», а не туннель LerNET. Возможен конфликт маршрутов с другим VPN."
+        if (actual == expectedIndex && luidFor(actual) == expectedLuid) {
+            null
+        } else {
+            "Windows выбрала для ${address.hostAddress} интерфейс «${aliasFor(actual)}», а не туннель LerNET. " +
+                "Возможен конфликт маршрутов с другим VPN."
+        }
     }
 
     /** Bounded numeric samples include IPv4 /31 peers and IPv6 global/ULA neighbours. */
@@ -95,7 +104,9 @@ internal object WindowsRouteInspector {
             network[offset] = (network[offset].toInt() and (1 shl (7 - bit % 8)).inv()).toByte()
         }
         val hostBits = bits - prefix
-        val candidates = if (hostBits == 1) 0..1 else {
+        val candidates = if (hostBits == 1) {
+            0..1
+        } else {
             val reservedBroadcast = if (address is Inet4Address) 1 else 0
             1..minOf(3, (1 shl minOf(hostBits, 3)) - 1 - reservedBroadcast)
         }
@@ -111,12 +122,8 @@ internal object WindowsRouteInspector {
         return luid.value.also { check(it != 0L) { "Windows не передала LUID интерфейса $index" } }
     }
 
-    fun check(url: String, resolve: (String) -> Array<InetAddress> = InetAddress::getAllByName): String? {
-        val host = URI(url).host ?: error("У адреса проверки нет имени сервера")
-        val destinations = resolve(host)
-        check(destinations.isNotEmpty()) { "Не удалось определить адрес сервера проверки" }
-        return inspectRoutes(destinations.toList(), ::bestInterface, ::interfaceAlias)
-    }
+    fun check(destinations: List<InetAddress>): String? =
+        inspectRoutes(destinations, ::bestInterface, ::interfaceAlias)
 
     internal fun inspectRoutes(
         destinations: List<InetAddress>,
@@ -125,8 +132,11 @@ internal object WindowsRouteInspector {
     ): String? = destinations.firstNotNullOfOrNull { address ->
         val alias = aliasFor(indexFor(address))
         check(alias.isNotBlank()) { "Не удалось определить имя сетевого интерфейса" }
-        if (isLerNetInterface(alias)) null
-        else "Маршрут Windows к ${address.hostAddress} идёт через «$alias», не через LerNET"
+        if (isLerNetInterface(alias)) {
+            null
+        } else {
+            "Маршрут Windows к ${address.hostAddress} идёт через «$alias», не через LerNET"
+        }
     }
 
     // Java exposes the driver description (e.g. "sing-tun Tunnel"), not the
@@ -181,12 +191,32 @@ internal object WindowsTunnelHealth {
     private var cachedKey: Any? = null
     private var cachedClient: OkHttpClient? = null
 
+    @Volatile private var generation = 0L
+
+    // The TCP connection must use the exact addresses whose Windows routes we inspected.
+    // Structural equality retains a pooled connection while the checked address set stays the same.
+    private data class CheckedDns(val host: String, val addresses: List<InetAddress>) : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            if (!hostname.equals(host, ignoreCase = true)) throw UnknownHostException(hostname)
+            return addresses
+        }
+    }
+
     @Synchronized
-    private fun clientFor(access: LocalProxyAccess?, timeoutMs: Int): OkHttpClient {
+    private fun clientFor(access: LocalProxyAccess?, timeoutMs: Int, owner: Long): OkHttpClient? {
+        if (generation != owner || Thread.currentThread().isInterrupted) return null
         val key = listOf(access, timeoutMs)
         cachedClient?.takeIf { cachedKey == key }?.let { return it }
         drop()
         val base = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                // Once the call is registered with the dispatcher cancelAll covers it. This check also
+                // covers the gap before registration (a route lookup or TLS setup can block).
+                if (owner != generation || Thread.currentThread().isInterrupted) {
+                    throw InterruptedIOException(AppTraffic.PATH_CHANGED)
+                }
+                chain.proceed(chain.request())
+            }
             .connectionPool(ConnectionPool(1, KEEP_ALIVE_MIN, TimeUnit.MINUTES))
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
@@ -201,7 +231,15 @@ internal object WindowsTunnelHealth {
     }
 
     @Synchronized
-    fun drop() {
+    fun cancelActive() {
+        generation++
+        cachedClient?.dispatcher?.cancelAll()
+        drop()
+    }
+
+    @Synchronized
+    fun drop(expected: OkHttpClient? = null) {
+        if (expected != null && cachedClient !== expected) return
         cachedClient?.let {
             it.connectionPool.evictAll()
             it.dispatcher.executorService.shutdown()
@@ -214,20 +252,42 @@ internal object WindowsTunnelHealth {
         url: String,
         mode: RunMode,
         timeoutMs: Int = TunnelProbeSchedule.CHECK_TIMEOUT_MS.toInt(),
-        routeCheck: (String) -> String? = WindowsRouteInspector::check,
-        proxyAccess: LocalProxyAccess? = null
+        routeCheck: (List<InetAddress>) -> String? = WindowsRouteInspector::check,
+        proxyAccess: LocalProxyAccess? = null,
+        configure: (OkHttpClient) -> OkHttpClient = { it },
+        resolve: (String) -> List<InetAddress> = Dns.SYSTEM::lookup,
     ): TunnelHealthResult {
+        val owner = generation
+        fun changed() = TunnelHealthResult(error = AppTraffic.PATH_CHANGED)
+        val endpoint = HealthEndpoint.saved(url) ?: return TunnelHealthResult(error = "Проверьте адрес проверки связи")
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        var checked: CheckedDns? = null
         if (mode == RunMode.FULL_VPN) {
             val conflict = try {
-                routeCheck(url)
+                val addresses = resolve(endpoint.host).toList()
+                if (addresses.isEmpty()) throw UnknownHostException(endpoint.host)
+                if (owner != generation) return changed()
+                checked = CheckedDns(endpoint.host, addresses)
+                routeCheck(addresses)
             } catch (error: Exception) {
-                drop()
-                val stage = if (error is UnknownHostException) "Сбой DNS при проверке VPN"
-                    else "Не удалось проверить маршрут Windows через LerNET"
-                return TunnelHealthResult(error = app.lernet.engine.text.UserText.withReason(stage, error))
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                synchronized(this) {
+                    if (owner != generation) return changed()
+                    drop()
+                }
+                val stage = if (error is UnknownHostException) {
+                    "Сбой DNS при проверке VPN"
+                } else {
+                    "Не удалось проверить маршрут Windows через LerNET"
+                }
+                return TunnelHealthResult(error = UserText.withReason(stage, error))
             }
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             if (conflict != null) {
-                drop()
+                synchronized(this) {
+                    if (owner != generation) return changed()
+                    drop()
+                }
                 return TunnelHealthResult(error = conflict, routeConflict = true)
             }
         }
@@ -235,29 +295,35 @@ internal object WindowsTunnelHealth {
             // The local proxy requires a login and password; never fall back to a direct request.
             return TunnelHealthResult(error = "Нет данных для входа в локальный прокси")
         }
-        val client = clientFor(if (mode == RunMode.PROXY) proxyAccess else null, timeoutMs)
-        val start = System.nanoTime()
+        val client = clientFor(if (mode == RunMode.PROXY) proxyAccess else null, timeoutMs, owner) ?: return changed()
         return try {
-            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                if (response.code in 200..399) TunnelHealthResult((System.nanoTime() - start) / 1_000_000)
-                else TunnelHealthResult(error = "HTTP ${response.code}")
-            }
+            val configured = configure(client)
+            if (owner != generation || Thread.currentThread().isInterrupted) return changed()
+            val pinned = checked?.let { configured.newBuilder().dns(it).build() } ?: configured
+            val reply = HealthReply.measure(pinned, endpoint.url)
+            if (owner != generation) return changed()
+            TunnelHealthResult(reply.latencyMs, httpStatus = reply.httpStatus)
         } catch (error: Exception) {
-            TunnelHealthResult(error = app.lernet.engine.text.UserText.of(error, "нет ответа через VPN"))
-        }.also { if (it.latencyMs == null) drop() }
+            TunnelHealthResult(error = UserText.of(error, "нет ответа через VPN"))
+        }.also { if (it.latencyMs == null) drop(client) }
     }
 
     fun networkSignature(): String = NetworkInterface.getNetworkInterfaces().toList()
         .filter { iface ->
-            runCatching { iface.isUp && !iface.isLoopback && !iface.isVirtual &&
-                !WindowsRouteInspector.isLerNetInterface(
-                    runCatching { WindowsRouteInspector.interfaceAlias(iface.index) }.getOrNull()
-                ) }.getOrDefault(false)
+            runCatching {
+                iface.isUp &&
+                    !iface.isLoopback &&
+                    !iface.isVirtual &&
+                    !WindowsRouteInspector.isLerNetInterface(
+                        runCatching { WindowsRouteInspector.interfaceAlias(iface.index) }.getOrNull()
+                    )
+            }.getOrDefault(false)
         }
-        .map { iface ->
-            iface.name + ":" + iface.inetAddresses.toList()
+        .mapNotNull { iface ->
+            val addresses = iface.inetAddresses.toList()
                 .filterNot { it.isLoopbackAddress || it.isLinkLocalAddress }
-                .map { it.hostAddress }.sorted().joinToString(",")
+                .mapNotNull { it.hostAddress }.sorted()
+            if (addresses.isEmpty()) null else iface.name + ":" + addresses.joinToString(",")
         }
         .sorted().joinToString("|")
 }

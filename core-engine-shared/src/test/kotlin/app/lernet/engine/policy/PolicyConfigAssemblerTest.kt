@@ -10,9 +10,12 @@ import app.lernet.config.transfer.TransferBundle
 import app.lernet.config.transfer.TransferGroup
 import app.lernet.config.transfer.TransferOutbound
 import app.lernet.config.transfer.TransferProfile
+import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.compile.EnginePlatform
 import app.lernet.routing.ConditionBlock
 import app.lernet.routing.ConditionKind
+import app.lernet.routing.ConnectionNetworkSelector
+import app.lernet.routing.MatchJoin
 import app.lernet.routing.RuleConditions
 import app.lernet.routing.policy.DestinationRedirect
 import app.lernet.routing.policy.ExitLifecyclePolicy
@@ -21,6 +24,8 @@ import app.lernet.routing.policy.FolderSelection
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyBranchEditing
 import app.lernet.routing.policy.PolicyChannel
+import app.lernet.routing.policy.PolicyDnsMode
+import app.lernet.routing.policy.PolicyDnsSettings
 import app.lernet.routing.policy.PolicyHealthSettings
 import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyScope
@@ -32,8 +37,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,10 +47,74 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PolicyConfigAssemblerTest {
+    @Test fun lookupDoesNotConfuseItsOwnSocketWithTheFutureConnection() {
+        val port = ConditionBlock(ConditionKind.PORT, listOf("443", "8443:8445"))
+        val network = ConditionBlock(ConditionKind.NETWORK, listOf("tcp"))
+        val host = ConditionBlock(ConditionKind.DOMAIN, listOf("example.org"))
+        val blocked = PolicyNode(
+            "limit", target = PolicyTarget.Block,
+            conditions = RuleConditions(
+                MatchJoin.AND, listOf(port, network)
+            )
+        )
+        for (platform in EnginePlatform.entries) {
+            fun assemble(node: PolicyNode): JsonObject {
+                val policy = NetworkPolicy(device = PolicyTree(PolicyScope.Device, listOf(node), PolicyTarget.Direct))
+                val result = PolicyConfigAssembler.assemble(workspace(policy), platform)
+                assertTrue(result.errors.toString(), result.isValid)
+                val route = rules(result).first { "port_range" in it }
+                assertEquals(JsonPrimitive("tcp"), route.getValue("network").jsonArray.single())
+                val dns = root(result.policyJson).getValue("dns").jsonObject
+                val decisions = dns.getValue("rules").jsonArray
+                assertFalse(decisions.toString().contains("\"port_range\""))
+                assertFalse(decisions.toString().contains("\"network\""))
+                assertTrue(result.notes.any { it.contains("транспорт") })
+                return dns
+            }
+            val ordinary = assemble(blocked)
+            assertFalse(
+                ordinary.getValue("rules").jsonArray.any {
+                    it.jsonObject["action"] == JsonPrimitive("reject") && it.jsonObject.size == 1
+                }
+            )
+            val throughExit = assemble(
+                blocked.copy(
+                    target = PolicyTarget.Profile("de"), protected = true,
+                    conditions = blocked.conditions.copy(blocks = listOf(port, network, host))
+                )
+            )
+            val selected = throughExit.getValue("rules").jsonArray.map { it.jsonObject }
+                .first { "example.org" in it.toString() && it["server"] != null }
+            assertTrue(
+                throughExit.getValue("servers").jsonArray.any {
+                    it.jsonObject["tag"] == selected["server"] && "detour" in it.jsonObject
+                }
+            )
+        }
+    }
+
+    @Test fun currentDnsCanProveOneArmButCannotProveAnInvertedPacketCondition() {
+        val original = Json.parseToJsonElement(
+            """{"type":"logical","mode":"or","rules":[{"network":["udp"]},{"domain":["a.test"]}]}"""
+        ).jsonObject
+        val ordinary = requireNotNull(PolicyDnsProjection.forRoute(original, protected = false))
+        assertEquals(Json.parseToJsonElement("""{"domain":["a.test"]}"""), ordinary.condition)
+        assertTrue(requireNotNull(PolicyDnsProjection.forRoute(original, protected = true)).condition.isEmpty())
+        val inverted = JsonObject(original + ("invert" to JsonPrimitive(true)))
+        assertTrue(PolicyDnsProjection.forRoute(inverted, protected = false) == null)
+    }
+
     @Test fun networkRulesAlsoSelectTheDnsBranchAndIsolateEarlierAnswers() {
-        val wifi = app.lernet.routing.ConnectionNetworkSelector("wifi", ssid = "CompanyOffice")
-        val office = PolicyNode("office", conditions = RuleConditions(blocks = listOf(
-            ConditionBlock(ConditionKind.CONNECTION_NETWORK, connection = wifi))), target = PolicyTarget.Direct)
+        val wifi = ConnectionNetworkSelector("wifi", ssid = "CompanyOffice")
+        val office = PolicyNode(
+            "office",
+            conditions = RuleConditions(
+                blocks = listOf(
+                    ConditionBlock(ConditionKind.CONNECTION_NETWORK, connection = wifi)
+                )
+            ),
+            target = PolicyTarget.Direct
+        )
         val policy = NetworkPolicy(device = PolicyTree(PolicyScope.Device, listOf(office), PolicyTarget.Block))
         for (platform in EnginePlatform.entries) {
             val compiled = PolicyConfigAssembler.assemble(workspace(policy), platform)
@@ -53,11 +122,14 @@ class PolicyConfigAssemblerTest {
             val dns = root(compiled.policyJson).getValue("dns").jsonObject
             assertEquals(JsonPrimitive(true), dns["disable_cache"])
             val decisions = (dns.getValue("rules") as JsonArray).map { it.jsonObject }
-            val direct = decisions.indexOfFirst { it["lernet_network"] == wifi.runtimeJson() && it["server"] == JsonPrimitive("dns-direct") }
+            val direct = decisions.indexOfFirst {
+                it["lernet_network"] == wifi.runtimeJson() && it["server"] == JsonPrimitive("dns-direct")
+            }
             assertTrue(decisions.toString(), direct >= 0)
             assertTrue(decisions.drop(direct + 1).any { it["action"] == JsonPrimitive("reject") && "lernet_network" !in it })
         }
     }
+
     @Test
     fun `visible otherwise keeps empty Direct transparent on both platforms`() {
         val policy = NetworkPolicy(device = PolicyBranchEditing.displayTree(PolicyTree(PolicyScope.Device)))
@@ -92,7 +164,7 @@ class PolicyConfigAssemblerTest {
         EnginePlatform.entries.forEach { platform ->
             val config = PolicyConfigAssembler.assemble(
                 workspace(NetworkPolicy()), platform,
-                defaults = app.lernet.engine.compile.EngineDefaults(directDnsServer = "9.9.9.9")
+                defaults = EngineDefaults(directDnsServer = "9.9.9.9")
             )
             assertTrue(config.errors.toString(), config.isValid)
             val dns = root(config.policyJson).getValue("dns").jsonObject
@@ -115,8 +187,8 @@ class PolicyConfigAssemblerTest {
     @Test
     fun `custom business DNS is explicit and never changes service bootstrap DNS`() {
         val policy = NetworkPolicy(
-            dns = app.lernet.routing.policy.PolicyDnsSettings(
-                app.lernet.routing.policy.PolicyDnsMode.CUSTOM, "10.0.0.53"
+            dns = PolicyDnsSettings(
+                PolicyDnsMode.CUSTOM, "10.0.0.53"
             )
         )
         EnginePlatform.entries.forEach { platform ->
@@ -142,7 +214,7 @@ class PolicyConfigAssemblerTest {
                     )
                 )
             ),
-            dns = app.lernet.routing.policy.PolicyDnsSettings(app.lernet.routing.policy.PolicyDnsMode.CUSTOM, "10.0.0.53"),
+            dns = PolicyDnsSettings(PolicyDnsMode.CUSTOM, "10.0.0.53"),
         )
         EnginePlatform.entries.forEach { platform ->
             val config = PolicyConfigAssembler.assemble(workspace(policy), platform)
@@ -178,9 +250,17 @@ class PolicyConfigAssemblerTest {
     private fun workspace(policy: NetworkPolicy): PolicyWorkspace = PolicyMigration.migrate(legacy).copy(saved = policy, draft = policy)
 
     @Test fun generatedTunnelDnsFollowsTheChosenNetworkExitWithCustomOutboundTags() {
-        val selected = PolicyNode("travel", conditions = RuleConditions(blocks = listOf(ConditionBlock(
-            ConditionKind.CONNECTION_NETWORK, connection = app.lernet.routing.ConnectionNetworkSelector("cellular", simSlot = 2)))),
-            target = PolicyTarget.Profile("nl"))
+        val selected = PolicyNode(
+            "travel",
+            conditions = RuleConditions(
+                blocks = listOf(
+                    ConditionBlock(
+                        ConditionKind.CONNECTION_NETWORK, connection = ConnectionNetworkSelector("cellular", simSlot = 2)
+                    )
+                )
+            ),
+            target = PolicyTarget.Profile("nl")
+        )
         val policy = NetworkPolicy(device = PolicyTree(PolicyScope.Device, listOf(selected), PolicyTarget.Profile("de")))
         val profiles = legacy.profiles.map { profile ->
             val tagged = profile.outbounds.single().let {
@@ -782,6 +862,13 @@ class PolicyConfigAssemblerTest {
         assertEquals("3000", folderManifest.getValue("active_probe_timeout_ms").jsonPrimitive.content)
         assertEquals("2000", folderManifest.getValue("probe_min_interval_ms").jsonPrimitive.content)
         assertEquals("3", folderManifest.getValue("failed_checks_before_recovery").jsonPrimitive.content)
+        for (platform in listOf(EnginePlatform.ANDROID, EnginePlatform.WINDOWS)) {
+            val ordinary = PolicyConfigAssembler.assemble(workspace(policy.copy(folderPolicies = emptyList())), platform)
+            assertTrue(ordinary.errors.toString(), ordinary.isValid)
+            val actual = ordinary.exits.filter { it.profileId == "de" }
+            assertEquals(standaloneLife, actual.single { it.folderId == null }.lifecycle)
+            assertEquals(FolderPolicy("eu").lifecycle, actual.single { it.folderId == "eu" }.lifecycle)
+        }
     }
 
     @Test
@@ -919,6 +1006,15 @@ class PolicyConfigAssemblerTest {
         )
         assertTrue(valid.errors.toString(), valid.isValid)
         assertEquals("https://health.example/status?small=1", root(valid.exitManifestJson).getValue("probe_url").jsonPrimitive.content)
+        assertEquals(valid.probeUrl, root(valid.exitManifestJson).getValue("probe_url").jsonPrimitive.content)
+        assertFalse(valid.toString().contains("health.example"))
+        val mobile = PolicyConfigAssembler.assemble(
+            workspace(NetworkPolicy()), EnginePlatform.ANDROID,
+            probeUrl = "https://пример.рф:8443/path"
+        )
+        assertTrue(mobile.errors.toString(), mobile.isValid)
+        assertEquals("https://xn--e1afmkfd.xn--p1ai:8443/path", mobile.probeUrl)
+        assertEquals(mobile.probeUrl, root(mobile.exitManifestJson).getValue("probe_url").jsonPrimitive.content)
         listOf("http://health.example", "https://user:password@health.example", "https://health.example/#fragment").forEach { url ->
             val invalid = PolicyConfigAssembler.assemble(workspace(NetworkPolicy()), EnginePlatform.WINDOWS, probeUrl = url)
             assertFalse(invalid.isValid)

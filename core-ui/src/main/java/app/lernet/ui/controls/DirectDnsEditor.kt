@@ -1,12 +1,24 @@
 package app.lernet.ui.controls
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -15,6 +27,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.lernet.engine.text.SettingsWords
 import app.lernet.routing.policy.PolicyDnsSettings
 import kotlinx.coroutines.delay
 
@@ -24,24 +37,30 @@ fun DirectDnsEditor(server: String, onChange: (String) -> Unit) {
     var asText by rememberSaveable { mutableStateOf(false) }
     val error = if (PolicyDnsSettings.validIpv4(draft)) null else "IPv4 — четыре числа от 0 до 255 без ведущих нулей"
     Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text("Прямой DNS-сервер", color = LightGuide.muted, style = MaterialTheme.typography.labelLarge)
+        Text(SettingsWords.DIRECT_DNS, color = LightGuide.muted, style = MaterialTheme.typography.labelLarge)
         Box(Modifier.fillMaxWidth().heightIn(min = 90.dp), contentAlignment = Alignment.CenterStart) {
             if (asText) {
-                InstrumentField(draft, { draft = it.trim() }, Modifier.fillMaxWidth().testTag("settings_dns_address")
-                    .semantics { contentDescription = "Прямой DNS-сервер" }, singleLine = true, isError = error != null,
+                InstrumentField(
+                    draft, { draft = it.trim() },
+                    Modifier.fillMaxWidth().testTag("settings_dns_address")
+                        .semantics { contentDescription = SettingsWords.DIRECT_DNS },
+                    singleLine = true, isError = error != null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    supportingText = error?.let { { Text(it) } })
+                    supportingText = error?.let { { Text(it) } }
+                )
             } else {
-                DnsIpv4Field(draft, { draft = it }, enabled = true, label = null, maxRackWidth = 480.dp,
-                    showGestureHint = false, fieldError = error)
+                DnsIpv4Field(
+                    draft, { draft = it }, enabled = true, label = null, maxRackWidth = 480.dp,
+                    showGestureHint = false, fieldError = error
+                )
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("IPv4", Modifier.weight(1f), color = LightGuide.muted, style = MaterialTheme.typography.labelSmall)
-            Row(Modifier.heightIn(min = 44.dp).testTag("settings_dns_text_mode")
-                .toggleable(asText, role = Role.Checkbox) { asText = it },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                InstrumentCheck(asText, null)
+            InstrumentToggleRow(
+                asText, { asText = it }, Modifier.testTag("settings_dns_text_mode"),
+                role = Role.Checkbox, gap = 6.dp
+            ) {
                 Text("Ввести строкой", color = LightGuide.accent, style = MaterialTheme.typography.labelLarge)
             }
         }

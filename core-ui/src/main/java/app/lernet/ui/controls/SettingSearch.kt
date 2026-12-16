@@ -12,16 +12,26 @@ private fun SettingPanel.terms(platform: SettingsPlatform): List<String> {
             "XHTTP · один канал", "TLS · разделение первой записи", "Reality · обмен ключами", "Гибридный ключ",
         )
         SettingPanel.PROXY -> listOf("Логин и пароль", "Локальный адрес и порт", "Доступ к прокси", "Учётные данные")
-        SettingPanel.PROTECTION -> if (android) listOf("Блокировать соединения без VPN", "Постоянная VPN", "Настройки Android")
-            else listOf("Защита от утечек", "Трафик мимо VPN", "Не пускать DNS-запросы мимо VPN", "Строгий маршрут")
+        SettingPanel.PROTECTION -> if (android) {
+            listOf("Блокировать соединения без VPN", "Постоянная VPN", "Настройки Android")
+        } else {
+            listOf("Защита от утечек", "Трафик мимо VPN", "Не пускать DNS-запросы мимо VPN", "Строгий маршрут")
+        }
         SettingPanel.APPS -> listOf("Исключения", "Приложения напрямую", "Обход VPN", "Список программ")
-        SettingPanel.RECOVERY -> listOf("Анализ сети", "Переподключение") + if (android) listOf(
-            "Попытки перед сменой сервера", "Пауза без трафика", "Задержка между попытками", "Журнал запросов",
-        ) else listOf("Адрес проверки связи", "Проверочный URL", "Проверка HTTPS")
+        SettingPanel.RECOVERY -> listOf(
+            "Переподключение", "Смена сервера", "Попытки в короткой серии", "Пауза между попытками",
+            "Задержка между попытками", "Адрес проверки связи", "Проверочный URL", "Проверка HTTPS",
+            "Резерв при сбое", "Автоматическое восстановление",
+        ) + if (android) listOf("Ожидание ответа", "Пауза без трафика", "Анализ сети", "Журнал запросов") else emptyList()
         SettingPanel.LOGGING -> listOf(
-            "Сохранить журнал", "Размер журнала", "Отладка", "Подробность", "Предупреждения", "Записи для разработчика",
-        )
-        SettingPanel.INTEGRATION -> listOf("Автозапуск", "Поверх экрана", "Сигнал у края экрана", "Быстрая проверка")
+            "Размер журнала", "Отладка", "Подробность", "Предупреждения", "Записи для разработчика", "Сохранить журнал",
+        ) + if (android) listOf("Старые копии в Загрузках", "Удалить копии Download LerNET") else emptyList()
+        SettingPanel.INTEGRATION -> listOf("Автозапуск", "Поверх экрана", "Сигнал у края экрана", "Быстрая проверка") +
+            if (android) {
+                listOf("Вернуть VPN после перезагрузки", "Разрешение поверх окон")
+            } else {
+                listOf("Запускать при входе в систему")
+            }
         SettingPanel.APPEARANCE -> listOf(
             "Размер надписей", "Шрифт", "Масштаб", "Уменьшить анимацию", "Механика органов управления",
             "Учебный пульт", "Барабаны и катушки",
@@ -36,6 +46,9 @@ private val aliases = mapOf(
     "пароли" to "парол", "пароль" to "парол", "лог" to "журнал", "логи" to "журнал",
     "размеры" to "размер", "шрифта" to "шрифт", "анимации" to "анимаци", "анимация" to "анимаци",
     "приложение" to "приложени", "приложений" to "приложени", "исключить" to "исключен",
+    "журнала" to "журнал", "перезагрузка" to "перезагруз", "перезагрузки" to "перезагруз",
+    "копий" to "копи", "копии" to "копи", "загрузки" to "загруз", "попыток" to "попыт",
+    "попытки" to "попыт", "проверка" to "проверк", "проверки" to "проверк", "рекавери" to "восстанов",
     "reality" to "reality", "реалити" to "reality", "автостарт" to "автозапуск",
 )
 private fun words(raw: String): List<String> =
@@ -43,17 +56,23 @@ private fun words(raw: String): List<String> =
 
 internal data class SettingHit(val panel: SettingPanel, val matches: String)
 
-internal fun settingHits(raw: String, platform: SettingsPlatform): List<SettingHit> {
+/** Only fixed labels from the UI belong here. Never index a value supplied by the user. */
+internal fun settingHits(
+    raw: String,
+    platform: SettingsPlatform,
+    fieldLabels: Map<SettingPanel, List<String>> = emptyMap(),
+): List<SettingHit> {
     val query = words(raw).distinct()
     if (raw.isNotBlank() && query.isEmpty()) return emptyList()
     return SettingPanel.entries.mapNotNull { panel ->
-        val terms = panel.terms(platform)
-        val heading = words(panel.title + " " + panel.description)
+        val terms = (panel.terms(platform) + fieldLabels[panel].orEmpty()).distinct()
+        val title = panel.titleFor(platform)
+        val heading = words("$title ${panel.title} ${panel.description}")
         val index = terms.map(::words)
         fun score(tokens: List<String>) = query.count { needle -> tokens.any { it.startsWith(needle) } }
         if (score(heading + index.flatten()) != query.size) return@mapNotNull null
         val best = index.indices.maxByOrNull { score(index[it]) }
-        val hint = if (best != null && score(index[best]) > 0) terms[best] else panel.description
+        val hint = if (best != null && score(index[best]) > 0 && terms[best] != title) terms[best] else panel.description
         SettingHit(panel, hint)
     }
 }

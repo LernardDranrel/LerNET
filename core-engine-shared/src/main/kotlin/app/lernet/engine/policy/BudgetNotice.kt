@@ -7,9 +7,12 @@ package app.lernet.engine.policy
  */
 object BudgetNotice {
     /** Whole seconds left, at least 1 (a wait that is about to end still shows «1 с»). */
-    fun seconds(waitMs: Long): Int = ((waitMs.coerceAtLeast(1L) + 999L) / 1000L).toInt()
+    fun seconds(waitMs: Long): Int = ((waitMs.coerceAtLeast(1L) - 1L) / 1000L + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
-    /** Short form for one-line rows. */
+    /** A separate clock keeps the wait visible even beside a flag on a narrow shelf. */
+    fun clock(waitMs: Long): String = "Через ${seconds(waitMs)}\u00a0с"
+
+    /** The full reason is retained for assistive readers. */
     fun short(waitMs: Long): String = "Проверю через ${seconds(waitMs)} с, чтобы не привлекать внимание блокировщика"
 
     fun full(waitMs: Long, expert: Boolean): String =

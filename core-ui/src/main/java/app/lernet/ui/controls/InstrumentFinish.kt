@@ -2,15 +2,24 @@ package app.lernet.ui.controls
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -18,12 +27,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Machined surfaces used by the shell, service panels and instruments in the approved atlas. */
-val InstrumentShapes = androidx.compose.material3.Shapes(
+val InstrumentShapes = Shapes(
     extraSmall = RoundedCornerShape(3.dp), small = RoundedCornerShape(5.dp),
     medium = RoundedCornerShape(7.dp), large = RoundedCornerShape(9.dp), extraLarge = RoundedCornerShape(11.dp),
 )
@@ -47,8 +58,7 @@ fun Modifier.instrumentRail(): Modifier = drawWithCache {
 /** One contour for the fill, focus edge and clipping of a library object on either platform. */
 fun Modifier.libraryObjectSurface(selected: Boolean, lifted: Boolean = false, target: Boolean = false): Modifier {
     val shape = InstrumentShapes.medium
-    return clip(shape).indexedSelection(selected || lifted, target)
-
+    return clip(shape).semantics { this.selected = selected }.indexedSelection(selected || lifted, target)
 }
 
 /** Etched traces stay on the chassis, anchored to its edges while the instruments scroll. */
@@ -87,8 +97,10 @@ fun Modifier.instrumentDesk(): Modifier = drawWithCache {
     if (hasChip) {
         repeat(5) { pin ->
             val x = chip.x + chipWidth * (pin + 1) / 6f
-            trace.moveTo(x, chip.y - 3f * unit); trace.lineTo(x, chip.y)
-            trace.moveTo(x, chip.y + chipHeight); trace.lineTo(x, chip.y + chipHeight + 3f * unit)
+            trace.moveTo(x, chip.y - 3f * unit)
+            trace.lineTo(x, chip.y)
+            trace.moveTo(x, chip.y + chipHeight)
+            trace.lineTo(x, chip.y + chipHeight + 3f * unit)
         }
     }
     val copper = Color(0x387d9d89)
@@ -149,19 +161,25 @@ fun Modifier.instrumentPlate(fasteners: Boolean = false): Modifier = drawWithCac
     val flangeSize = Size((size.width - 2 * flange).coerceAtLeast(0f), (size.height - 2 * flange).coerceAtLeast(0f))
     val screws = if (fasteners && size.width >= 70.dp.toPx() && size.height >= 44.dp.toPx()) {
         val inset = 8.dp.toPx()
-        listOf(Offset(inset, inset), Offset(size.width - inset, inset),
-            Offset(inset, size.height - inset), Offset(size.width - inset, size.height - inset))
-    } else emptyList()
+        listOf(
+            Offset(inset, inset), Offset(size.width - inset, inset),
+            Offset(inset, size.height - inset), Offset(size.width - inset, size.height - inset)
+        )
+    } else {
+        emptyList()
+    }
     onDrawBehind {
         drawRoundRect(base, cornerRadius = corner)
         drawRoundRect(band, cornerRadius = corner)
-        drawLine(Color(0x9006090a), Offset(radius, size.height - inset),
-            Offset((size.width - radius).coerceAtLeast(radius), size.height - inset), pixel)
+        drawLine(
+            Color(0x9006090a), Offset(radius, size.height - inset),
+            Offset((size.width - radius).coerceAtLeast(radius), size.height - inset), pixel
+        )
         drawRoundRect(LightGuide.rim, Offset(inset, inset), inner, CornerRadius((radius - inset).coerceAtLeast(0f)), style = Stroke(pixel))
         if (hasFlange) {
             drawRoundRect(Color(0x485F6156), Offset(flange, flange), flangeSize, CornerRadius(radius - flange), style = Stroke(pixel))
         }
-        drawLine(Color(0x279eafb0), Offset(radius, pixel * 2), Offset((size.width-radius).coerceAtLeast(radius), pixel * 2), pixel)
+        drawLine(Color(0x279eafb0), Offset(radius, pixel * 2), Offset((size.width - radius).coerceAtLeast(radius), pixel * 2), pixel)
         for (center in screws) {
             val r = 3.9.dp.toPx()
             drawCircle(Color(0xff161b1c), r, center + Offset(0f, pixel))
@@ -174,25 +192,40 @@ fun Modifier.instrumentPlate(fasteners: Boolean = false): Modifier = drawWithCac
 
 @Composable
 fun InstrumentPlate(modifier: Modifier = Modifier, fasteners: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides LightGuide.ink) {
-        Column(modifier.fillMaxWidth().instrumentPlate(fasteners).padding(if (fasteners) 16.dp else 13.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
+    CompositionLocalProvider(LocalContentColor provides LightGuide.ink) {
+        Column(
+            modifier.fillMaxWidth().instrumentPlate(fasteners).padding(if (fasteners) 16.dp else 13.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp), content = content
+        )
     }
 }
 
 @Composable
 fun InstrumentHeading(title: String, parent: String? = null, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
-      val wide = maxWidth >= 460.dp
-      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 5.dp)) {
-        if (!parent.isNullOrBlank()) Text(parent, color = LightGuide.accent, style = MaterialTheme.typography.labelSmall)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text(title, Modifier.weight(1f), color = LightGuide.ink, fontWeight = FontWeight.Bold,
-                style = if (wide) MaterialTheme.typography.headlineMedium.copy(fontSize = 36.sp, lineHeight = 43.sp, letterSpacing = (-1).sp)
-                    else MaterialTheme.typography.headlineSmall.copy(fontSize = 27.sp, lineHeight = 32.sp, letterSpacing = (-.6).sp))
-            action?.invoke()
+        val wide = maxWidth >= 460.dp
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 5.dp)) {
+            if (!parent.isNullOrBlank()) Text(parent, color = LightGuide.accent, style = MaterialTheme.typography.labelSmall)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text(
+                    title, Modifier.weight(1f), color = LightGuide.ink, fontWeight = FontWeight.Bold,
+                    style = if (wide) {
+                        MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 36.sp,
+                            lineHeight = 43.sp,
+                            letterSpacing = (-1).sp
+                        )
+                    } else {
+                        MaterialTheme.typography.headlineSmall.copy(fontSize = 27.sp, lineHeight = 32.sp, letterSpacing = (-.6).sp)
+                    }
+                )
+                action?.invoke()
+            }
+            PrintedDivider()
         }
-        PrintedDivider()
-      }
     }
 }

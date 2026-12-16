@@ -9,17 +9,19 @@ import app.lernet.config.transfer.TransferProfile
 import app.lernet.engine.compile.ConfigAssembler
 import app.lernet.engine.compile.DnsBlock
 import app.lernet.engine.compile.DnsDependency
+import app.lernet.engine.compile.DnsGroupMode
 import app.lernet.engine.compile.EngineDefaults
 import app.lernet.engine.compile.EnginePlatform
 import app.lernet.engine.compile.TlsHandshake
 import app.lernet.engine.compile.XhttpMode
+import app.lernet.engine.text.UserText
 import app.lernet.routing.ConditionJson
+import app.lernet.routing.ConnectionNetworkSelector
 import app.lernet.routing.GeoRuleSets
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.policy.ExitLifecyclePolicy
 import app.lernet.routing.policy.FolderPolicy
 import app.lernet.routing.policy.FolderSelection
-import app.lernet.routing.policy.normalized
 import app.lernet.routing.policy.PolicyDestinationAddress
 import app.lernet.routing.policy.PolicyDnsMode
 import app.lernet.routing.policy.PolicyExit
@@ -29,8 +31,8 @@ import app.lernet.routing.policy.PolicyTarget
 import app.lernet.routing.policy.ProgramRule
 import app.lernet.routing.policy.UnavailableFallback
 import app.lernet.routing.policy.canonicalChannelPath
+import app.lernet.routing.policy.normalized
 import java.io.File
-import java.net.URI
 import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -40,6 +42,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -76,6 +79,7 @@ class PolicyAssembledConfig(
     val errors: List<String>,
     val notes: List<String> = emptyList(),
     val folders: List<PolicyFolderExit> = emptyList(),
+    val probeUrl: String = HealthEndpoint.DEFAULT,
 ) {
     val manifestJson: String get() = exitManifestJson
     val isValid: Boolean get() = errors.isEmpty()
@@ -135,13 +139,14 @@ object PolicyConfigAssembler {
             require(underlayInterface == null || underlayInterface.isNotBlank() && underlayInterface.none { it.isISOControl() }) {
                 "Некорректное имя физического адаптера"
             }
-            if (!validProbeUrl(probeUrl)) throw AssemblyProblem("Адрес проверки должен быть HTTPS без учётных данных и фрагмента")
+            val endpoint = HealthEndpoint.saved(probeUrl)
+                ?: throw AssemblyProblem("Нужен адрес HTTPS без логина, пароля и фрагмента")
             Builder(
                 workspace, program, platform, folderSelections, defaults, ruleSetDirectory, underlayInterface,
-                unavailableProfileIds, probeSchedule ?: ExpertProbeSchedule.fromHealth(workspace.saved.health), probeUrl
+                unavailableProfileIds, probeSchedule ?: ExpertProbeSchedule.fromHealth(workspace.saved.health), endpoint.url
             ).build()
         } catch (failure: AssemblyProblem) {
-            invalid(program, listOf(app.lernet.engine.text.UserText.of(failure, "Не удалось собрать схему")))
+            invalid(program, listOf(UserText.of(failure, "Не удалось собрать схему")))
         } catch (_: Exception) {
             // JSON parsers can include raw credentials in their exception text.
             invalid(program, listOf("Не удалось собрать схему: проверь формат конфигов и параметры выхода"))
@@ -284,9 +289,13 @@ object PolicyConfigAssembler {
                 put("final", DIRECT_DNS_TAG)
                 // Windows can select different upstreams for the same name (NRPT/multiple adapters).
                 // The OS keeps its own cache; never mix those answers in a generation-wide cache.
-                if (platform == EnginePlatform.WINDOWS || program.rules.any {
-                        containsField(it.condition, setOf(app.lernet.routing.ConnectionNetworkSelector.FIELD))
-                    }) put("disable_cache", true)
+                if (platform == EnginePlatform.WINDOWS ||
+                    program.rules.any {
+                        containsField(it.condition, setOf(ConnectionNetworkSelector.FIELD))
+                    }
+                ) {
+                    put("disable_cache", true)
+                }
                 put("timeout", "30s")
                 put("reverse_mapping", true)
             }
@@ -328,7 +337,7 @@ object PolicyConfigAssembler {
             return if (errors.isEmpty()) {
                 PolicyAssembledConfig(
                     combined.toString(), ingress.toString(), policy.toString(), manifest.toString(),
-                    program, physical.values.toList(), emptyList(), notes.toList(), folderExits.values.toList(),
+                    program, physical.values.toList(), emptyList(), notes.toList(), folderExits.values.toList(), probeUrl,
                 )
             } else {
                 invalid(program, errors)
@@ -529,7 +538,20 @@ object PolicyConfigAssembler {
         }
 
         private fun dnsRulesFor(rule: ProgramRule, resolution: Resolution): List<JsonObject> {
-            val projection = PolicyDnsProjection.project(rule.condition)
+            // The DNS question has no knowledge of the future connection's port or transport.
+            if (containsField(rule.condition, PolicyDnsProjection.packetFields)) {
+                notes += when {
+                    !rule.protected ->
+                        "Порт и транспорт известны только при соединении. Для DNS учитываются лишь условия, которые " +
+                            "можно проверить заранее."
+                    resolution.tag == null ->
+                        "Порт и транспорт до ответа DNS неизвестны. Защищённый запрет может заблокировать DNS и для других соединений."
+                    else ->
+                        "Порт и транспорт до ответа DNS неизвестны. Для таких имён DNS пойдёт через защищённый выход, в том числе " +
+                            "для других соединений."
+                }
+            }
+            val projection = PolicyDnsProjection.forRoute(rule.condition, rule.protected) ?: return emptyList()
             if (projection.inexact && !rule.protected && rule.target.target != PolicyTarget.Block) return emptyList()
             if (projection.inexact) {
                 if (containsField(rule.condition, setOf("ip_cidr", "ip_is_private", "rule_set"))) {
@@ -767,7 +789,12 @@ object PolicyConfigAssembler {
             if (members.isEmpty() || members.size > 64 || members.any { it !is JsonPrimitive || !it.isString || it.content.isBlank() }) {
                 throw AssemblyProblem("DNS: группа должна содержать от 1 до 64 идентификаторов серверов")
             }
-            return members.map { it.jsonPrimitive.content }
+            val names = members.map { it.jsonPrimitive.content }
+            if (names.distinct().size != names.size) throw AssemblyProblem("DNS: в группе повторяется сервер")
+            if (DnsGroupMode.read((source["mode"] as? JsonPrimitive)?.contentOrNull.orEmpty()) == null) {
+                throw AssemblyProblem("DNS: выберите поддерживаемый режим группы")
+            }
+            return names
         }
 
         private fun validateDnsGroups(sources: List<JsonObject>) {
@@ -890,14 +917,7 @@ object PolicyConfigAssembler {
         is JsonPrimitive -> false
     }
 
-    fun validProbeUrl(raw: String): Boolean = runCatching {
-        val uri = URI(raw)
-        uri.scheme == "https" &&
-            !uri.host.isNullOrBlank() &&
-            uri.userInfo == null &&
-            uri.fragment == null &&
-            (uri.port == -1 || uri.port in 1..65535)
-    }.getOrDefault(false)
+    fun validProbeUrl(raw: String): Boolean = HealthEndpoint.saved(raw) != null
 
     fun physicalTag(profileId: String, channelPath: List<String>, folderId: String? = null): String =
         "exit-" + digest(identity(profileId, channelPath) + folderId?.let { "folder:${it.length}:$it" }.orEmpty())
@@ -1022,10 +1042,31 @@ object PolicyConfigAssembler {
 
 internal data class PolicyDnsCondition(val condition: JsonObject, val inexact: Boolean)
 
-/** IP/country matches are unknown before an answer. Protected predicates conservatively overmatch. */
+/** IP, application identity and the eventual socket are unknown at lookup. Never route on DNS's own UDP/53. */
 internal object PolicyDnsProjection {
     private val addressFields = setOf("ip_cidr", "ip_is_private", "rule_set")
-    private val unknownFields = addressFields + setOf("package_name", "process_name", "process_path")
+    val packetFields = setOf("port", "port_range", "network", "protocol", "source_port", "source_port_range")
+    private val unknownFields = addressFields + packetFields + setOf("package_name", "process_name", "process_path")
+
+    /**
+     * A protected route must catch every possible matching lookup. In an ordinary rule, a
+     * port-only rejection must not disable name resolution for the whole device. Retain the
+     * independently testable arms of an OR. Unknown under inversion stays unknown.
+     */
+    fun forRoute(condition: JsonObject, protected: Boolean): PolicyDnsCondition? {
+        return project(if (protected) condition else withoutPacketTests(condition) ?: return null)
+    }
+
+    private fun withoutPacketTests(condition: JsonObject): JsonObject? {
+        if (condition.keys.any { it in packetFields }) return null
+        val rules = condition["rules"] as? JsonArray ?: return condition
+        val parts = rules.mapNotNull { withoutPacketTests(it.jsonObject) }
+        if (parts == rules) return condition
+        if (parts.isEmpty() || condition["invert"] == JsonPrimitive(true)) return null
+        if (condition["mode"] == JsonPrimitive("and") && parts.size != rules.size) return null
+        if (parts.size == 1) return parts.single()
+        return JsonObject(condition + ("rules" to JsonArray(parts)))
+    }
 
     fun project(condition: JsonObject): PolicyDnsCondition {
         if (condition["type"]?.jsonPrimitive?.contentOrNull == "logical") {

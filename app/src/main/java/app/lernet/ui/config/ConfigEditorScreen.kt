@@ -1,23 +1,5 @@
 package app.lernet.ui.config
 
-import app.lernet.ui.controls.instrumentDesk
-import app.lernet.ui.controls.InstrumentHeading
-import app.lernet.ui.controls.InstrumentNumberField
-import app.lernet.ui.controls.NetworkHostField
-import app.lernet.ui.controls.ProfileExtensionsEditor
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentDialog
-import app.lernet.ui.controls.InstrumentField
-import app.lernet.ui.controls.InstrumentIconKey
-import app.lernet.ui.controls.InstrumentKey
-import app.lernet.ui.controls.InstrumentMenu
-import app.lernet.ui.controls.InstrumentMenuItem
-import app.lernet.ui.controls.InstrumentRadio
-
-import app.lernet.ui.controls.ProfileProperty
-import app.lernet.ui.controls.ProfileDirectory
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,48 +7,84 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import app.lernet.R
 import app.lernet.config.model.DnsPolicy
 import app.lernet.engine.compile.ConfigNotes
-import app.lernet.engine.compile.DnsDraft
-import app.lernet.engine.compile.DnsServerDraft
 import app.lernet.engine.compile.FieldView
-import app.lernet.engine.compile.TlsHandshake
+import app.lernet.engine.compile.OwnedOutbound
+import app.lernet.engine.compile.ProfilePart
 import app.lernet.engine.compile.TruthFieldId
+import app.lernet.engine.site.RequestEndpoint
+import app.lernet.ui.components.InstrumentMessages
 import app.lernet.ui.components.PanelCard
+import app.lernet.ui.components.copyUserText
+import app.lernet.ui.controls.CompactLabel
+import app.lernet.ui.controls.DnsServersEditor
+import app.lernet.ui.controls.EffectiveConfigPanel
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.InstrumentHeading
+import app.lernet.ui.controls.InstrumentIconKey
+import app.lernet.ui.controls.InstrumentKey
+import app.lernet.ui.controls.InstrumentNumberField
+import app.lernet.ui.controls.NetworkHostField
+import app.lernet.ui.controls.ProfileCertificate
+import app.lernet.ui.controls.ProfileChanges
+import app.lernet.ui.controls.ProfileConflictDialog
+import app.lernet.ui.controls.ProfileDirectory
+import app.lernet.ui.controls.ProfileDnsChoices
+import app.lernet.ui.controls.ProfileExitChooser
+import app.lernet.ui.controls.ProfileExtensionsEditor
+import app.lernet.ui.controls.ProfileInactiveIssue
+import app.lernet.ui.controls.ProfileJsonPanel
+import app.lernet.ui.controls.ProfileNameAndMode
+import app.lernet.ui.controls.ProfilePathDialog
+import app.lernet.ui.controls.ProfileProperty
+import app.lernet.ui.controls.ProfileTransport
+import app.lernet.ui.controls.SubscriptionPreview
+import app.lernet.ui.controls.instrumentDesk
+import app.lernet.ui.controls.profileReading
 import app.lernet.ui.icons.LerNetSymbols
 import app.lernet.ui.layout.rememberCompactMetrics
 import app.lernet.ui.layout.rememberThumbZoneBottomPadding
+import app.lernet.ui.nav.LocalWorkspaceSpace
 import app.lernet.ui.theme.LerNetDimens
 import app.lernet.ui.theme.lernetButton
 import app.lernet.ui.theme.lernetPrimaryAction
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,11 +94,12 @@ fun ConfigEditorScreen(
     onBack: () -> Unit,
     onOpenRoutes: () -> Unit,
     events: SharedFlow<ConfigEditorEvent>,
+    onOpenCopy: ((String) -> Unit)? = null,
 ) {
     var page by rememberSaveable { mutableStateOf(ProfileProperty.DETAILS) }
     var pendingExit by remember { mutableStateOf<ConfigExit?>(null) }
     val requestExit: (ConfigExit) -> Unit = { destination ->
-        if (state.saving) {
+        if (state.busy) {
             Unit
         } else if (state.dirty) {
             pendingExit = destination
@@ -91,29 +110,63 @@ fun ConfigEditorScreen(
             }
         }
     }
-    val back = { if (page != ProfileProperty.DETAILS) page = ProfileProperty.DETAILS else requestExit(ConfigExit.BACK) }
-    BackHandler(enabled = page != ProfileProperty.DETAILS || state.saving || state.dirty, onBack = back)
-    LaunchedEffect(state.fieldError) {
-        when (state.fieldError) {
-            ConfigFieldError.DNS -> page = ProfileProperty.DNS
-            ConfigFieldError.EXTENSIONS -> page = ProfileProperty.EXTENSIONS
-            ConfigFieldError.SERVER, ConfigFieldError.PORT -> page = ProfileProperty.SERVER
-            null -> Unit
+    val back: () -> Unit = {
+        if (!state.busy) {
+            if (page != ProfileProperty.DETAILS) page = ProfileProperty.DETAILS else requestExit(ConfigExit.BACK)
         }
+    }
+    BackHandler(enabled = page != ProfileProperty.DETAILS || state.busy || state.dirty, onBack = back)
+    fun destinationFor(problem: ProfilePart?): ProfileProperty = when (problem) {
+        ProfilePart.DNS -> ProfileProperty.DNS
+        ProfilePart.EXTENSIONS -> ProfileProperty.EXTENSIONS
+        ProfilePart.NAME, ProfilePart.RUN_MODE -> ProfileProperty.DETAILS
+        ProfilePart.OUTBOUND, ProfilePart.SOURCE -> ProfileProperty.PREVIEW
+        null -> page
+        else -> ProfileProperty.SERVER
+    }
+    LaunchedEffect(state.fieldError) { if (state.subscriptionUrl == null) page = destinationFor(state.fieldError) }
+    ProfileInactiveIssue(state.exits, state.inactiveIssue, { onIntent(ConfigEditorIntent.DismissInactiveIssue) }, {
+        onIntent(ConfigEditorIntent.SelectExit(it))
+        page = ProfileProperty.SERVER
+    }, { part, id -> onIntent(ConfigEditorIntent.Restore(part, id)) })
+    state.pathReview?.let { shown ->
+        val close = { onIntent(ConfigEditorIntent.DismissPathReview(shown)) }
+        ProfilePathDialog(shown, state.fields, !state.busy && !state.previewPending, close) {
+            close()
+            page = ProfileProperty.PREVIEW
+        }
+    }
+    state.review?.let { review ->
+        ProfileConflictDialog(
+            review,
+            stay = { onIntent(ConfigEditorIntent.Answer.Stay(review)) },
+            reload = { onIntent(ConfigEditorIntent.Answer.Reload(review)) },
+            combine = { choices ->
+                onIntent(ConfigEditorIntent.Answer.Combine(review, choices))
+                page = ProfileProperty.DETAILS
+            }
+        )
     }
     pendingExit?.let { destination ->
         InstrumentDialog(
             onDismissRequest = { pendingExit = null },
             title = { Text(stringResource(R.string.cfg_unsaved_title)) },
-            text = { Text(stringResource(R.string.cfg_unsaved_body)) },
+            scroll = rememberScrollState(), text = { Text(stringResource(R.string.cfg_unsaved_body)) },
             confirmButton = {
                 InstrumentAuxKey(onClick = {
                     pendingExit = null
-                    if (destination == ConfigExit.BACK) onBack() else onOpenRoutes()
-                }) { Text(stringResource(R.string.routes_leave)) }
+                    if (destination == ConfigExit.BACK) {
+                        onBack()
+                    } else {
+                        onIntent(ConfigEditorIntent.Reload)
+                        onOpenRoutes()
+                    }
+                }, modifier = Modifier.testTag("profile_discard")) { Text(stringResource(R.string.routes_leave)) }
             },
             dismissButton = {
-                InstrumentAuxKey(onClick = { pendingExit = null }) { Text(stringResource(R.string.cancel)) }
+                InstrumentAuxKey(onClick = { pendingExit = null }, modifier = Modifier.testTag("profile_stay")) {
+                    Text(stringResource(R.string.cancel))
+                }
             },
         )
     }
@@ -121,12 +174,24 @@ fun ConfigEditorScreen(
     val saved = stringResource(R.string.cfg_saved)
     val saveFailed = stringResource(R.string.cfg_save_failed)
     val copied = stringResource(R.string.cfg_subscription_copied)
+    val copyFailed = stringResource(R.string.cfg_subscription_copy_failed)
+    val openCopy = stringResource(R.string.cfg_open_copy)
+    val open by rememberUpdatedState(onOpenCopy)
+    val canOpen by rememberUpdatedState(state.canUseSubscription)
+    LaunchedEffect(state.canUseSubscription) {
+        if (!state.canUseSubscription) snackbar.currentSnackbarData?.takeIf { it.visuals.actionLabel != null }?.dismiss()
+    }
     LaunchedEffect(events) {
-        events.collect { event ->
+        // A previous save receipt must not delay the action for a newly created copy.
+        events.collectLatest { event ->
             when (event) {
                 ConfigEditorEvent.Saved -> snackbar.showSnackbar(saved)
                 ConfigEditorEvent.SaveFailed -> snackbar.showSnackbar(saveFailed)
-                ConfigEditorEvent.Copied -> snackbar.showSnackbar(copied)
+                ConfigEditorEvent.CopyFailed -> snackbar.showSnackbar(copyFailed)
+                is ConfigEditorEvent.Copied -> {
+                    val choice = snackbar.showSnackbar(copied, actionLabel = openCopy.takeIf { open != null })
+                    if (choice == SnackbarResult.ActionPerformed && canOpen) open?.invoke(event.profileId)
+                }
             }
         }
     }
@@ -134,29 +199,85 @@ fun ConfigEditorScreen(
         ProfileDnsDialog(onIntent)
     }
     val metrics = rememberCompactMetrics()
+    val space = LocalWorkspaceSpace.current
+    val hasCommand = !state.loading && !state.missing && (state.dirty || state.saving)
+    val commit: @Composable (Modifier) -> Unit = { button ->
+        InstrumentCommand(
+            onClick = {
+                if (state.subscriptionUrl == null) page = destinationFor(state.previewIssue)
+                onIntent(ConfigEditorIntent.Save)
+            },
+            enabled = !state.busy &&
+                (state.subscriptionUrl == null || !state.previewPending && state.previewIssue == null),
+            modifier = button.testTag("profile_save"),
+        ) {
+            val issue = state.previewIssue
+            val label = when {
+                state.saving -> stringResource(R.string.saving)
+                state.subscriptionUrl != null && state.previewPending -> stringResource(R.string.cfg_checking_exit)
+                state.subscriptionUrl != null && issue != null -> stringResource(R.string.cfg_invalid_exit)
+                state.subscriptionUrl != null -> stringResource(R.string.cfg_save_exit)
+                issue == ProfilePart.OUTBOUND -> stringResource(R.string.cfg_check_assembly)
+                issue != null -> stringResource(R.string.cfg_check_field, issue.title)
+                else -> stringResource(R.string.cfg_save)
+            }
+            if (space.short) {
+                CompactLabel(
+                    label,
+                    when {
+                        state.saving || state.subscriptionUrl != null && state.previewPending -> "Ждём…"
+                        issue != null -> "Проверить"
+                        else -> stringResource(R.string.cfg_save)
+                    }
+                )
+            } else {
+                Text(label)
+            }
+        }
+    }
     Scaffold(
-        modifier = Modifier.instrumentDesk(), containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
-        snackbarHost = { SnackbarHost(snackbar) },
+        modifier = Modifier.instrumentDesk(), containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        snackbarHost = { InstrumentMessages(snackbar) },
         topBar = {
-            Row(Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                InstrumentIconKey(back, enabled = !state.saving) { Icon(LerNetSymbols.arrowBack(), stringResource(R.string.back)) }
-                InstrumentHeading(if (page == ProfileProperty.DETAILS) state.profileName.ifBlank { page.title } else page.title,
-                    if (page == ProfileProperty.DETAILS) "Конфиг" else state.profileName)
+            val title = if (page == ProfileProperty.DETAILS) state.profileName.ifBlank { page.title } else page.title
+            if (space.short) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically
+                ) {
+                    InstrumentIconKey(back, Modifier.size(48.dp), enabled = !state.busy) {
+                        Icon(LerNetSymbols.arrowBack(), stringResource(R.string.back))
+                    }
+                    Box(Modifier.weight(1f)) {
+                        CompactLabel(
+                            title,
+                            when (page) {
+                                ProfileProperty.DETAILS -> "Кассета"
+                                ProfileProperty.DNS -> "DNS"
+                                ProfileProperty.PREVIEW -> "Сборка"
+                                ProfileProperty.EXTENSIONS -> "Свойства"
+                                ProfileProperty.SERVER -> "Сервер"
+                            },
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    if (hasCommand) commit(Modifier.widthIn(min = 108.dp, max = 196.dp).heightIn(min = 48.dp))
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = metrics.gutter, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically
+                ) {
+                    InstrumentIconKey(back, enabled = !state.busy) { Icon(LerNetSymbols.arrowBack(), stringResource(R.string.back)) }
+                    InstrumentHeading(title, if (page == ProfileProperty.DETAILS) "Конфиг" else state.profileName)
+                }
             }
         },
         bottomBar = {
-            if (!state.loading && !state.missing && state.subscriptionUrl == null && (state.dirty || state.saving)) {
-                InstrumentCommand(
-                    onClick = { onIntent(ConfigEditorIntent.Save) },
-                    enabled = !state.saving,
-                    modifier = Modifier
-                        .padding(horizontal = metrics.gutter)
-                        .padding(bottom = rememberThumbZoneBottomPadding())
-                        .lernetPrimaryAction(),
-                ) {
-                    Text(stringResource(if (state.saving) R.string.saving else R.string.cfg_save))
-                }
+            if (hasCommand && !space.short) {
+                val gap = if (space.footer) 6.dp else rememberThumbZoneBottomPadding()
+                commit(Modifier.padding(horizontal = metrics.gutter).padding(bottom = gap).lernetPrimaryAction())
             }
         },
     ) { padding ->
@@ -166,12 +287,30 @@ fun ConfigEditorScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) { CircularProgressIndicator() }
-            state.missing -> Text(
-                stringResource(R.string.cfg_missing),
-                modifier = Modifier.padding(padding).padding(metrics.gutter),
-            )
-            else -> androidx.compose.runtime.key(page) {
-                ConfigBody(state, page, { page = it }, onIntent, { requestExit(ConfigExit.ROUTES) }, Modifier.padding(padding))
+            state.missing -> Column(
+                Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                    .padding(metrics.gutter).testTag("profile_missing")
+            ) {
+                PanelCard {
+                    Text(
+                        stringResource(if (state.loadFailed) R.string.cfg_load_failed else R.string.cfg_missing),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        state.subscriptionNote
+                            ?: stringResource(if (state.loadFailed) R.string.cfg_retry_read else R.string.cfg_missing_body)
+                    )
+                    InstrumentKey({ onIntent(ConfigEditorIntent.Reload) }, Modifier.fillMaxWidth().testTag("profile_retry")) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+            else -> key(page) {
+                ConfigBody(
+                    state, page, { page = it }, onIntent, { requestExit(ConfigExit.ROUTES) },
+                    copyOffered = snackbar.currentSnackbarData?.visuals?.actionLabel != null,
+                    modifier = Modifier.padding(padding)
+                )
             }
         }
     }
@@ -184,15 +323,22 @@ private fun ProfileDnsDialog(onIntent: (ConfigEditorIntent) -> Unit) {
     InstrumentDialog(
         onDismissRequest = { onIntent(ConfigEditorIntent.DismissProfileDns) },
         title = { Text(stringResource(R.string.cfg_dns_warning_title)) },
+        scroll = rememberScrollState(),
         text = { Text(stringResource(R.string.cfg_dns_warning_body)) },
         confirmButton = {
-            InstrumentAuxKey(onClick = { onIntent(ConfigEditorIntent.ConfirmProfileDns) }) {
+            InstrumentCommand(
+                onClick = { onIntent(ConfigEditorIntent.ConfirmProfileDns) },
+                modifier = Modifier.testTag("profile_dns_confirm")
+            ) {
                 Text(stringResource(R.string.cfg_dns_warning_confirm))
             }
         },
         dismissButton = {
-            InstrumentAuxKey(onClick = { onIntent(ConfigEditorIntent.DismissProfileDns) }) {
-                Text(stringResource(R.string.cfg_keep_system))
+            InstrumentAuxKey(
+                onClick = { onIntent(ConfigEditorIntent.DismissProfileDns) },
+                modifier = Modifier.testTag("profile_dns_cancel")
+            ) {
+                Text(stringResource(R.string.cancel))
             }
         },
     )
@@ -200,9 +346,12 @@ private fun ProfileDnsDialog(onIntent: (ConfigEditorIntent) -> Unit) {
 
 @Composable
 private fun ConfigBody(
-    state: ConfigEditorUiState, page: ProfileProperty, open: (ProfileProperty) -> Unit,
+    state: ConfigEditorUiState,
+    page: ProfileProperty,
+    open: (ProfileProperty) -> Unit,
     onIntent: (ConfigEditorIntent) -> Unit,
     onOpenRoutes: () -> Unit,
+    copyOffered: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val metrics = rememberCompactMetrics()
@@ -211,31 +360,75 @@ private fun ConfigBody(
         modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(metrics.gutter),
+            .testTag("profile_body")
+            .padding(horizontal = metrics.gutter, vertical = if (LocalWorkspaceSpace.current.short) 5.dp else metrics.gutter),
         verticalArrangement = Arrangement.spacedBy(LerNetDimens.itemGap),
     ) {
+        if (state.loadFailed) Text(stringResource(R.string.cfg_load_failed), color = MaterialTheme.colorScheme.error)
+        if (state.subscriptionUrl != null && page == ProfileProperty.PREVIEW) {
+            SubscriptionPreview(
+                requireNotNull(state.exits).active.number, state.fields, state.previewPending,
+                state.assembleError == null && state.engineJson.isNotBlank()
+            )
+            return@Column
+        }
+        if (state.subscriptionUrl != null || page == ProfileProperty.DETAILS || page == ProfileProperty.SERVER) {
+            ProfileExitChooser(
+                state.exits, state.server, state.port,
+                !state.busy, state.subscriptionUrl != null
+            ) {
+                onIntent(ConfigEditorIntent.SelectExit(it))
+            }
+        }
         if (state.subscriptionUrl != null) {
-            SubscriptionCard(state, onIntent)
-            Text("${state.server}:${state.port}", style = MaterialTheme.typography.bodyMedium)
+            state.assembleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            ProfileChanges(state.changes, state.exits) { part, id -> onIntent(ConfigEditorIntent.Restore(part, id)) }
+            SubscriptionCard(state, onIntent, copyOffered)
+            ProfileCertificate(state.exits?.source, state.certificate)
+            if (state.exits?.multiple != true) {
+                val address = RequestEndpoint.format(state.server, state.port.toIntOrNull() ?: 0)
+                Text(address, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (state.fields.isNotEmpty()) EffectiveConfigPanel(state.fields)
             return@Column
         }
         when (page) {
             ProfileProperty.DETAILS -> {
+                ProfileChanges(state.changes, state.exits) { part, id -> onIntent(ConfigEditorIntent.Restore(part, id)) }
                 ProfileDirectory(open) { part ->
-                    app.lernet.ui.controls.profileReading(part, state.server, state.dnsPolicy.name, state.dnsServers.size,
-                        state.assembleError == null && state.engineJson.isNotBlank(), state.extensions)
+                    profileReading(
+                        part, state.server, state.dnsPolicy.name, state.dnsServers.size,
+                        state.assembleError == null && state.engineJson.isNotBlank(), state.extensions, state.previewPending
+                    )
                 }
-                RoutesCard(byId[TruthFieldId.ROUTE_PREFIX], onOpenRoutes)
-                LocalDefaultsCard(state, onIntent, byId)
+                PanelCard {
+                    ProfileNameAndMode(
+                        state.profileName, { onIntent(ConfigEditorIntent.Name(it)) },
+                        state.modeOverride, { onIntent(ConfigEditorIntent.OverrideMode(it)) }, state.defaultMode.name
+                    )
+                }
+                RoutesCard(byId[TruthFieldId.ROUTE_PREFIX], !state.busy, onOpenRoutes)
+                LocalDefaultsCard(byId)
             }
-            ProfileProperty.SERVER -> {
+            ProfileProperty.SERVER -> key(state.exits?.source?.outboundId) {
                 NodeCard(state, onIntent)
-                DisguiseCard(state, onIntent, byId[TruthFieldId.REALITY])
+                ProfileTransport(
+                    state.protocol, state.hasTls, state.transportType,
+                    state.sni, { onIntent(ConfigEditorIntent.Sni(it)) },
+                    state.fingerprint, { onIntent(ConfigEditorIntent.Fingerprint(it)) },
+                    state.path, { onIntent(ConfigEditorIntent.Path(it)) },
+                    state.mode, { onIntent(ConfigEditorIntent.Mode(it)) },
+                    state.reality || byId[TruthFieldId.REALITY]?.effectiveValue == OwnedOutbound.REALITY_PRESENT,
+                    state.exits?.source?.owned, state.utlsDisabled
+                )
+                ProfileCertificate(state.exits?.source, state.certificate) {
+                    onIntent(ConfigEditorIntent.Certificate(it))
+                }
             }
             ProfileProperty.DNS -> DnsCard(state, onIntent, byId[TruthFieldId.DNS])
             ProfileProperty.PREVIEW -> {
-                app.lernet.ui.controls.EffectiveConfigPanel(state.fields)
-                EngineCard(state, onIntent)
+                EffectiveConfigPanel(state.fields)
+                EngineCard(state)
             }
             ProfileProperty.EXTENSIONS -> ProfileExtensionsEditor(state.extensions) { onIntent(ConfigEditorIntent.Extensions(it)) }
         }
@@ -243,22 +436,40 @@ private fun ConfigBody(
 }
 
 @Composable
-private fun SubscriptionCard(state: ConfigEditorUiState, onIntent: (ConfigEditorIntent) -> Unit) {
+private fun SubscriptionCard(state: ConfigEditorUiState, onIntent: (ConfigEditorIntent) -> Unit, copyOffered: Boolean) {
     PanelCard {
         SectionTitle(stringResource(R.string.cfg_subscription), stringResource(R.string.cfg_subscription_why))
         state.subscriptionNote?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (state.dirty) Text(stringResource(R.string.cfg_selection_pending), color = MaterialTheme.colorScheme.tertiary)
         InstrumentKey(
             onClick = { onIntent(ConfigEditorIntent.RefreshSubscription) },
-            enabled = !state.subscriptionBusy && !state.saving,
-            modifier = Modifier.lernetButton().testTag("cfg-subscription-refresh"),
+            enabled = state.canUseSubscription,
+            modifier = Modifier.fillMaxWidth().lernetButton().testTag("cfg-subscription-refresh"),
         ) {
-            Text(stringResource(if (state.subscriptionBusy) R.string.cfg_subscription_busy else R.string.expert_subscription_refresh))
+            Text(
+                stringResource(
+                    if (state.subscriptionWork == EditorSubscriptionWork.REFRESH) {
+                        R.string.cfg_subscription_busy
+                    } else {
+                        R.string.expert_subscription_refresh
+                    }
+                )
+            )
         }
         InstrumentKey(
             onClick = { onIntent(ConfigEditorIntent.CopySubscription) },
-            modifier = Modifier.lernetButton().testTag("cfg-subscription-copy"),
+            enabled = state.canUseSubscription && !copyOffered,
+            modifier = Modifier.fillMaxWidth().lernetButton().testTag("cfg-subscription-copy"),
         ) {
-            Text(stringResource(R.string.expert_subscription_copy))
+            Text(
+                stringResource(
+                    if (state.subscriptionWork == EditorSubscriptionWork.COPY) {
+                        R.string.cfg_copying
+                    } else {
+                        R.string.expert_subscription_copy
+                    }
+                )
+            )
         }
     }
 }
@@ -267,63 +478,16 @@ private fun SubscriptionCard(state: ConfigEditorUiState, onIntent: (ConfigEditor
 private fun NodeCard(state: ConfigEditorUiState, onIntent: (ConfigEditorIntent) -> Unit) {
     PanelCard {
         SectionTitle(stringResource(R.string.cfg_node), stringResource(R.string.cfg_node_why))
-        NetworkHostField(stringResource(R.string.cfg_server), state.server,
-            { onIntent(ConfigEditorIntent.Server(it)) }, if (state.fieldError == ConfigFieldError.SERVER) stringResource(R.string.cfg_server_error) else null)
-        InstrumentNumberField(stringResource(R.string.cfg_port), state.port,
-            { onIntent(ConfigEditorIntent.Port(it)) }, 1..65535,
-            error = if (state.fieldError == ConfigFieldError.PORT) stringResource(R.string.cfg_port_error) else null)
-    }
-}
-
-@Composable
-private fun DisguiseCard(
-    state: ConfigEditorUiState,
-    onIntent: (ConfigEditorIntent) -> Unit,
-    reality: FieldView?,
-) {
-    PanelCard {
-        SectionTitle(stringResource(R.string.cfg_disguise), stringResource(R.string.cfg_disguise_why))
-        InstrumentField(
-            value = state.sni,
-            onValueChange = { onIntent(ConfigEditorIntent.Sni(it)) },
-            label = { Text(stringResource(R.string.cfg_sni)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
+        NetworkHostField(
+            stringResource(R.string.cfg_server), state.server,
+            { onIntent(ConfigEditorIntent.Server(it)) },
+            if (state.fieldError == ProfilePart.SERVER) stringResource(R.string.cfg_server_error) else null
         )
-        if (reality != null) {
-            ConfigOverrideRow(reality, stringResource(R.string.cfg_reality))
-        }
-        if (state.hasTls) {
-            // Shown as written in the profile: «chrome» from an old import stays until changed here.
-            val defaultLabel = stringResource(R.string.cfg_fingerprint_default, TlsHandshake.DEFAULT_FINGERPRINT)
-            ChoiceField(
-                label = stringResource(R.string.cfg_fingerprint),
-                value = state.fingerprint,
-                options = (TlsHandshake.CHOICES + state.fingerprint).distinct(),
-                onSelect = { onIntent(ConfigEditorIntent.Fingerprint(it)) },
-                hint = stringResource(R.string.cfg_fingerprint_help),
-                blankLabel = defaultLabel,
-            )
-        }
-        if (state.hasTransport) {
-            InstrumentField(
-                value = state.path,
-                onValueChange = { onIntent(ConfigEditorIntent.Path(it)) },
-                label = { Text(stringResource(R.string.cfg_path)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-        }
-        // Как на Windows во вкладке «Удалённый сервер»: режим XHTTP у сервера, не в «Дополнительно».
-        if (state.transportType == "xhttp" || state.transportType == "splithttp") {
-            ChoiceField(
-                label = stringResource(R.string.cfg_mode),
-                value = state.mode,
-                options = app.lernet.engine.compile.XhttpMode.choices(state.mode),
-                onSelect = { onIntent(ConfigEditorIntent.Mode(it)) },
-                hint = stringResource(R.string.cfg_mode_help),
-            )
-        }
+        InstrumentNumberField(
+            stringResource(R.string.cfg_port), state.port,
+            { onIntent(ConfigEditorIntent.Port(it)) }, 1..65535,
+            error = if (state.fieldError == ProfilePart.PORT) stringResource(R.string.cfg_port_error) else null
+        )
     }
 }
 
@@ -338,7 +502,15 @@ private fun DnsCard(
         if (dns != null) {
             ConfigOverrideRow(dns, stringResource(R.string.cfg_dns_servers))
         }
-        PolicyChoice(state.dnsPolicy, onIntent)
+        ProfileDnsChoices(state.dnsPolicy, state.exits?.initial?.draft?.dnsRows ?: state.dnsServers, state.dnsServers) { choice ->
+            onIntent(
+                when (choice) {
+                    DnsPolicy.TUNNEL -> ConfigEditorIntent.TunnelDns
+                    DnsPolicy.UNDERLAY -> ConfigEditorIntent.KeepSystemDns
+                    DnsPolicy.PROFILE -> ConfigEditorIntent.RequestProfileDns
+                }
+            )
+        }
         if (state.configChanges.isNotEmpty()) {
             Column(Modifier.testTag("config_dns_changes"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(ConfigNotes.HEADER, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodyMedium)
@@ -348,46 +520,19 @@ private fun DnsCard(
             }
         }
         if (state.dnsPolicy == DnsPolicy.PROFILE) {
-            app.lernet.ui.controls.DnsServersEditor(state.dnsServers) { onIntent(ConfigEditorIntent.DnsRows(it)) }
+            DnsServersEditor(state.dnsServers) { onIntent(ConfigEditorIntent.DnsRows(it)) }
         }
     }
 }
 
 @Composable
-private fun PolicyChoice(policy: DnsPolicy, onIntent: (ConfigEditorIntent) -> Unit) {
-    RadioLine(
-        selected = policy == DnsPolicy.TUNNEL,
-        label = stringResource(R.string.cfg_dns_tunnel),
-        onClick = { onIntent(ConfigEditorIntent.TunnelDns) },
-    )
-    RadioLine(
-        selected = policy == DnsPolicy.UNDERLAY,
-        label = stringResource(R.string.cfg_keep_system),
-        onClick = { onIntent(ConfigEditorIntent.KeepSystemDns) },
-    )
-    RadioLine(
-        selected = policy == DnsPolicy.PROFILE,
-        label = stringResource(R.string.cfg_use_profile),
-        onClick = { onIntent(ConfigEditorIntent.RequestProfileDns) },
-    )
-}
-
-@Composable
-private fun RadioLine(selected: Boolean, label: String, onClick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        InstrumentRadio(selected = selected, onClick = onClick)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun RoutesCard(prefix: FieldView?, onOpenRoutes: () -> Unit) {
+private fun RoutesCard(prefix: FieldView?, enabled: Boolean, onOpenRoutes: () -> Unit) {
     PanelCard {
         SectionTitle(stringResource(R.string.cfg_routes), stringResource(R.string.cfg_routes_why))
         if (prefix != null) {
             ConfigOverrideRow(prefix, stringResource(R.string.cfg_route_prefix))
         }
-        InstrumentAuxKey(onClick = onOpenRoutes, modifier = Modifier.lernetButton()) {
+        InstrumentAuxKey(onClick = onOpenRoutes, enabled = enabled, modifier = Modifier.fillMaxWidth().lernetButton()) {
             Text(stringResource(R.string.cfg_routes_open))
         }
     }
@@ -395,8 +540,6 @@ private fun RoutesCard(prefix: FieldView?, onOpenRoutes: () -> Unit) {
 
 @Composable
 private fun LocalDefaultsCard(
-    state: ConfigEditorUiState,
-    onIntent: (ConfigEditorIntent) -> Unit,
     byId: Map<TruthFieldId, FieldView>,
 ) {
     PanelCard {
@@ -416,88 +559,24 @@ private fun TruthLine(byId: Map<TruthFieldId, FieldView>, id: TruthFieldId, labe
 }
 
 @Composable
-private fun EngineCard(state: ConfigEditorUiState, onIntent: (ConfigEditorIntent) -> Unit) {
-    val clipboard = LocalClipboardManager.current
-    PanelCard {
-        Text(stringResource(R.string.cfg_engine), style = MaterialTheme.typography.titleMedium)
-        state.assembleError?.let { error ->
-            Text(
-                stringResource(R.string.cfg_assemble_error, error),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        InstrumentAuxKey(onClick = { onIntent(ConfigEditorIntent.ToggleEngine) }, modifier = Modifier.lernetButton()) {
-            val label = if (state.showEngine) R.string.cfg_engine_hide else R.string.cfg_engine_show
-            Text(stringResource(label))
-        }
-        InstrumentKey(
-            onClick = { clipboard.setText(AnnotatedString(state.fullEngineJson)) },
-            enabled = state.fullEngineJson.isNotBlank() && state.assembleError == null
-        ) {
-            Icon(LerNetSymbols.copy(), contentDescription = null)
-            Text(stringResource(R.string.cfg_copy_json))
-        }
-        Text(
-            stringResource(R.string.cfg_json_secret_hint),
-            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
-        )
-        if (state.showEngine) {
-            SelectionContainer {
-                Text(
-                    state.fullEngineJson.ifBlank { stringResource(R.string.cfg_unset) },
-                    style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace
-                )
-            }
-        }
+private fun EngineCard(state: ConfigEditorUiState) {
+    val context = LocalContext.current
+    if (state.previewPending) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        return
     }
-}
-
-@Composable
-private fun ChoiceField(
-    label: String,
-    value: String,
-    options: List<String>,
-    onSelect: (String) -> Unit,
-    hint: String,
-    blankLabel: String? = null,
-) {
-    val blank = blankLabel ?: stringResource(R.string.cfg_system_defined)
-    var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        Box {
-            InstrumentKey(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(value.ifBlank { blank }, modifier = Modifier.weight(1f))
-                Icon(LerNetSymbols.expandMore(), contentDescription = null)
-            }
-            InstrumentMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                options.forEach { option ->
-                    InstrumentMenuItem(
-                        text = { Text(option.ifBlank { blank }) },
-                        onClick = {
-                            onSelect(option)
-                            expanded = false
-                        }
-                    )
-                }
-            }
-        }
+    state.assembleError?.let { error ->
         Text(
-            hint, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            stringResource(R.string.cfg_assemble_error, error), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium
         )
+        return
     }
+    ProfileJsonPanel(state.fullEngineJson) { raw -> context.copyUserText(raw) }
 }
 
 @Composable
 private fun SectionTitle(title: String, why: String) {
     Text(title, style = MaterialTheme.typography.titleMedium)
     Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-private fun errorText(actual: ConfigFieldError?, expected: ConfigFieldError, message: Int): (@Composable () -> Unit)? {
-    if (actual != expected) return null
-    return { Text(stringResource(message)) }
 }

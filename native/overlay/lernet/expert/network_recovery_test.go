@@ -2,10 +2,45 @@ package expert
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/sagernet/sing-box/adapter"
 	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/dialer"
 )
+
+func TestNetworkFactsCannotMoveToANewerEpochOrSurviveAPause(t *testing.T) {
+	mux := &switchRouter{}
+	s := &Session{running: true, flows: newFlowHistory(4), mux: mux, ack: Ack{InstanceID: "one", InterfaceID: "tun", Revision: 7}}
+	s.directFamilies = &directFamilySnapshot{
+		at: time.Now().Add(time.Hour), value: dialer.LerNETDirectFamilies{Interface: "old", IPv4: "available"},
+		epoch: func() int64 {
+			// A physical change races the native read. This sample still belongs to epoch zero.
+			return mux.networkEpoch.Add(1) - 1
+		},
+	}
+	read := func() (int64, bool) {
+		var status map[string]any
+		if err := json.Unmarshal([]byte(s.Status()), &status); err != nil {
+			t.Fatal(err)
+		}
+		return int64(status["network_epoch"].(float64)), status["direct_families"] != nil
+	}
+	if epoch, present := read(); present && epoch != 0 {
+		t.Errorf("a previous route was reported on network %d", epoch)
+	}
+	s.directFamilies.epoch = mux.networkEpoch.Load
+	s.directFamilies.lastEpoch = mux.networkEpoch.Load()
+	if epoch, present := read(); !present || epoch != 1 {
+		t.Errorf("missing valid snapshot for network %d", epoch)
+	}
+	s.setNetworkReasonLocked("expert_underlay_unavailable")
+	if _, present := read(); present {
+		t.Error("old local routes remained visible while network admission was paused")
+	}
+}
 
 type recoveryRouter struct {
 	adapter.Router

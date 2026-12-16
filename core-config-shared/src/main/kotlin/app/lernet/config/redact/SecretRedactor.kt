@@ -1,28 +1,143 @@
 package app.lernet.config.redact
 
+/** Shared by the preview, the on-disk journal, caught failures and the last export boundary. */
 object SecretRedactor {
-    private val uuid =
+    private val uuid = Regex("""(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}""")
+    private const val keys = "uuid|username|password|passwd|passphrase|private[-_]?key|public[-_]?key|pbk|sid|" +
+        "short[-_]?id|(?:access[-_]?|refresh[-_]?|x-auth-)?token|auth(?:[-_]?str)?|(?:proxy-)?authorization|" +
+        "(?:set-)?cookie|(?:x-)?api[-_]?key|client[-_]?secret|secret|pre[-_]?shared[-_]?key|psk|" +
+        "subscription[-_]?url|ssid|bssid|login|user|credentials|health[-_]?url|bypass[-_]?apps|" +
+        "proxy[-_]?(?:user(?:name)?|pass(?:word|wd)?|credentials|url)|(?:obfs|private[-_]?key)[-_]?password"
+    private val field = Regex("""(?i)(["']|(?<![\w-]))($keys)\1\s*[:=]\s*""")
+    private val escapedField = Regex("""(?i)\\"(?:$keys)\\+"\s*[:=]""")
+    private val labelInStream = Regex(field.pattern + "|" + escapedField.pattern + """\s*""")
+    private val encodedName = Regex("""(?i)"((?:[\w-]|\\u00[0-9a-f]{2}){1,40})\\*"\s*[:=]""")
+    private val escapedAscii = Regex("""(?i)\\u00([0-9a-f]{2})""")
+    private val lineHeaders = setOf("authorization", "proxy-authorization", "cookie", "set-cookie")
+    private val freeText = setOf(
+        "ssid", "user", "username", "login", "password", "passwd", "passphrase", "auth", "authstr", "secret", "credentials",
+        "proxyuser", "proxyusername", "proxypass", "proxypasswd", "proxypassword", "proxycredentials", "obfspassword", "privatekeypassword",
+    )
+    private val shareUri =
         Regex(
-            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            """(?i)\b(vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|""" +
+                """socks[45]h?|socks|ssh|wireguard|wg|anytls|shadowtls|naive\+https?)://[^\s"']+"""
         )
-    private val quotedSecrets =
-        Regex(
-            """"(uuid|password|private_key|private-key|pbk|public_key|public-key|sid|short_id|token|auth|subscription_url|subscriptionUrl)"\s*:\s*"[^"]*"""",
-            RegexOption.IGNORE_CASE,
-        )
-    /** Share links of every protocol LerNET imports carry the key in the link itself. */
-    private val shareUri = Regex("""\b(vless|vmess|trojan|ss|hysteria2|hy2|tuic)://[^\s"']+""", RegexOption.IGNORE_CASE)
-    private val labeledSecrets =
-        Regex("""(?i)(?<![\"])\b(pbk|sid|short_id|subscription_url|subscriptionUrl)\s*[:=]\s*([^\s\"',}]+)""")
+    private val webUri = Regex("""(?i)\b(https?|wss?|ftp)://[^\s"']+""")
+    private val authority = Regex("""(?:[\p{L}0-9._-]+|\[[0-9a-fA-F:.]+])(?::\d{1,5})?""")
+    private val bearer = Regex("""(?i)\b(Bearer|Basic)[ \t]+[A-Za-z0-9._~+/\-=]+""")
+    private val privateKey = Regex("""-----BEGIN (?:[A-Z0-9]{1,32} ){0,6}PRIVATE KEY-----""")
 
-    fun redact(text: String): String {
-        var out = quotedSecrets.replace(text) { match ->
-            val key = match.value.substringBefore(":").trim().trim('"')
-            """"$key":"***""""
+    internal fun nextValue(text: String, from: Int): Int? =
+        labelInStream.find(text, from)?.let { it.range.last + 1 }
+
+    /** Decode only a recognised field name, never the displayed value or the user's source file. */
+    internal fun normaliseLabels(raw: String): String {
+        if ("\\u00" !in raw) return raw
+        return encodedName.replace(raw) { match ->
+            val label = match.groupValues[1]
+            val decoded = escapedAscii.replace(label) { it.groupValues[1].toInt(16).toChar().toString() }
+            if (field.matches("\"$decoded\":")) match.value.replaceRange(1, label.length + 1, decoded) else match.value
         }
-        out = labeledSecrets.replace(out) { match -> "${match.groupValues[1]}:***" }
-        out = shareUri.replace(out) { match -> "${match.groupValues[1].lowercase()}://***" }
-        out = uuid.replace(out, "***")
-        return out
+    }
+
+    fun redact(text: String): String = redactLabels(normaliseLabels(text))
+
+    private fun redactLabels(text: String): String {
+        if (text.isEmpty()) return ""
+        // Nested JSON printed as a string may have several levels of quoting. Do not retain ambiguous fragments.
+        if (("\\\"" in text && escapedField.containsMatchIn(text)) || ("-----BEGIN" in text && privateKey.containsMatchIn(text))) {
+            return "***"
+        }
+        var out = if ("://" in text) {
+            val shared = shareUri.replace(text) { match -> match.groupValues[1].lowercase() + "://***" }
+            webUri.replace(shared) { match ->
+                val rest = match.value.substringAfter("://")
+                val head = rest.takeWhile { it !in "/?#\\" }
+                val host = head.substringAfterLast('@').takeIf { authority.matches(it) } ?: "***"
+                val tail = rest.drop(head.length)
+                match.groupValues[1] + "://" + host + when (tail) {
+                    "", "/", "/dns-query", "/generate_204" -> tail
+                    else -> "/***"
+                }
+            }
+        } else {
+            text
+        }
+        if ('=' in out || ':' in out) out = maskFields(out)
+        if (' ' in out || '\t' in out) out = bearer.replace(out) { it.groupValues[1] + " ***" }
+        return if ('-' in out) uuid.replace(out, "***") else out
+    }
+
+    private fun maskFields(text: String): String {
+        var match = field.find(text) ?: return text
+        val out = StringBuilder(text.length)
+        var at = 0
+        var lineEnd = -1
+        while (true) {
+            val start = match.range.last + 1
+            val key = match.groupValues[2]
+            val quote = match.groupValues[1]
+            out.append(text, at, match.range.first)
+            // A bare SSID, passphrase or display name may itself contain spaces, commas and '='.
+            // Stop only for another labelled secret. A network name or HTTP header consumes the line.
+            val bare = when (text.getOrNull(start)) {
+                '"', '\'', '{', '[' -> false
+                else -> true
+            }
+            val name = key.lowercase()
+            val free = name.replace("-", "").replace("_", "") in freeText
+            when {
+                quote.isNotEmpty() -> out.append(match.value).append(quote).append("***").append(quote)
+                free && !bare -> out.append(key).append(":\"***\"")
+                else -> out.append(key).append(":***")
+            }
+            at = if (quote.isEmpty() && (name in lineHeaders || (bare && free))) {
+                if (lineEnd < start) {
+                    lineEnd = text.indexOfAny(charArrayOf('\r', '\n'), start).takeIf { it >= 0 } ?: text.length
+                }
+                if (name in lineHeaders || name == "ssid") {
+                    lineEnd
+                } else {
+                    val next = field.find(text, start)?.range?.first
+                    if (next != null && next < lineEnd && next > start && text[next - 1].isWhitespace()) next - 1 else lineEnd
+                }
+            } else {
+                endOfValue(text, start)
+            }
+            if (at >= text.length) break
+            match = field.find(text, at) ?: break
+        }
+        return out.append(text, at, text.length).toString()
+    }
+
+    /** Scan once, without recursion or a backtracking expression for long escaped JSON strings. */
+    private fun endOfValue(text: String, start: Int): Int {
+        var i = start
+        var depth = 0
+        var quote: Char? = null
+        while (i < text.length) {
+            val c = text[i]
+            if (quote != null) {
+                if (c == '\\' && i + 1 < text.length) {
+                    i++
+                } else if (c == quote) {
+                    if (depth == 0) return i + 1
+                    quote = null
+                }
+            } else {
+                when {
+                    (c == '"' || c == '\'') && (depth > 0 || i == start) -> quote = c
+                    c == '[' || c == '{' -> depth++
+                    c == ']' || c == '}' -> {
+                        if (depth == 0) return i
+                        if (--depth == 0) return i + 1
+                    }
+                    depth == 0 && (c.isWhitespace() || c in ",\"'") -> return i
+                }
+            }
+            i++
+        }
+        return i
     }
 }

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_write_failed">Не удалось сохранить параметр «%1$s». Проверьте свободное место и повторите.</string>
+    <string name="settings_write_open">Открыть раздел «%1$s»</string>
+    <string name="settings_write_short">Не удалось сохранить «%1$s».</string>
+    <string name="settings_write_action">Настройки</string>
+    <string name="settings_write_health">Адрес проверки связи</string>
+    <string name="settings_write_fragment">Разделение записей TLS</string>
+    <string name="settings_write_share">Обмен ключами Reality</string>
+    <string name="settings_write_policy">Режим DNS</string>
+    <string name="settings_write_dns">Прямой DNS-сервер</string>
+    <string name="settings_write_proxy">Данные для входа в прокси</string>
+    <string name="settings_write_scale">Масштаб интерфейса</string>
+    <string name="settings_write_motion">Уменьшение движения</string>
+    <string name="settings_saving_apps">Сохраняем изменения для следующего подключения VPN…</string>
+</resources>

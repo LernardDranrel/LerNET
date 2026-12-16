@@ -1,11 +1,6 @@
 package app.lernet.desktop.observation
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import app.lernet.engine.text.UserText
 import java.io.Closeable
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -13,6 +8,12 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 internal enum class ObservationTracePhase { IDLE, STARTING, RECORDING, STOPPING, FINISHED, ERROR }
 
@@ -24,7 +25,13 @@ internal data class ObservationTraceState(
     val file: File? = null,
     val startedAt: Long? = null,
     val endsAt: Long? = null,
-)
+    val needsStop: Boolean = false,
+) {
+    val active: Boolean get() = needsStop ||
+        phase == ObservationTracePhase.STARTING ||
+        phase == ObservationTracePhase.RECORDING ||
+        phase == ObservationTracePhase.STOPPING
+}
 
 internal fun interface ObservationTraceScheduler {
     fun schedule(delayMillis: Long, action: () -> Unit): Closeable
@@ -48,7 +55,9 @@ internal class WindowsObservationTrace(
     private var closed = false
     private var stopRetries = 0
 
-    init { require(durationMillis in 30_000..60_000) { "Trace duration must be 30–60 seconds" } }
+    init {
+        require(durationMillis in 30_000..60_000) { "Trace duration must be 30–60 seconds" }
+    }
 
     @Synchronized
     fun start(): Result<File> {
@@ -59,13 +68,17 @@ internal class WindowsObservationTrace(
         require(suffix.matches(Regex("[a-zA-Z0-9-]{1,80}")))
         val name = "LerNET-observe-$suffix"
         val file = File(outputDirectory, "$name.etl").absoluteFile
-        mutableState.value = ObservationTraceState(ObservationTracePhase.STARTING,
-            "Готовим локальную запись", "Проверяем отдельную сессию LerNET; чужие записи продолжат работать.", name, file)
+        mutableState.value = ObservationTraceState(
+            ObservationTracePhase.STARTING,
+            "Готовим локальную запись", "Проверяем отдельную сессию LerNET; чужие записи продолжат работать.", name, file
+        )
         return try {
             check(outputDirectory.isDirectory || outputDirectory.mkdirs()) { "Не удалось создать папку для записи." }
             // Probe this exact name, never enumerate or stop someone else's recording.
             val existing = identity(name)
-            check(existing.status == "ABSENT") { "Windows не подтвердила свободное имя и доступ к сведениям сессии. Чужая запись не изменена." }
+            check(existing.status == "ABSENT") {
+                "Windows не подтвердила свободное имя и доступ к сведениям сессии. Чужая запись не изменена."
+            }
             val provider = command("query", "providers", "Microsoft-Windows-TCPIP")
             check(!provider.timedOut && provider.exitCode == 0) { "Источник TCP/IP недоступен на этой Windows." }
             val seconds = durationMillis / 1_000
@@ -73,8 +86,10 @@ internal class WindowsObservationTrace(
             // Remember the attempt before spawning logman: cancellation can interrupt its waiter
             // after Windows has already created the ETW session. Cleanup still requires CIM proof.
             attempted = OwnedSession(name, file)
-            val created = command("create", "trace", name, "-p", "Microsoft-Windows-TCPIP", "0xffffffffffffffff", "5",
-                "-o", file.absolutePath, "-f", "bincirc", "-max", "32", "-rf", runFor, "-ets")
+            val created = command(
+                "create", "trace", name, "-p", "Microsoft-Windows-TCPIP", "0xffffffffffffffff", "5",
+                "-o", file.absolutePath, "-f", "bincirc", "-max", "32", "-rf", runFor, "-ets"
+            )
             if (created.timedOut || created.exitCode != 0) {
                 // A timed-out controller command could have started the session. Reconcile only if
                 // Windows proves that this UUID session writes to our exact file.
@@ -83,8 +98,13 @@ internal class WindowsObservationTrace(
                     owned = OwnedSession(name, actual)
                     stop()
                 }
-                error(if (created.timedOut) "Windows не подтвердила запуск записи вовремя." else
-                    "Windows отказала в запуске записи (код ${created.exitCode}). Проверьте права администратора.")
+                error(
+                    if (created.timedOut) {
+                        "Windows не подтвердила запуск записи вовремя."
+                    } else {
+                        "Windows отказала в запуске записи (код ${created.exitCode}). Проверьте права администратора."
+                    }
+                )
             }
             owned = OwnedSession(name, file)
             attempted = null
@@ -93,17 +113,28 @@ internal class WindowsObservationTrace(
             owned = OwnedSession(name, actual)
             stopRetries = 0
             val now = clock()
-            mutableState.value = ObservationTraceState(ObservationTracePhase.RECORDING,
+            mutableState.value = ObservationTraceState(
+                ObservationTracePhase.RECORDING,
                 "Записываем события TCP/IP", "Теперь повторите сбой. Запись завершится сама; полный захват пакетов не включён.",
-                name, actual, now, now + durationMillis)
+                name, actual, now, now + durationMillis
+            )
             deadline = scheduler.schedule(durationMillis) { stop() }
             Result.success(actual)
         } catch (error: Exception) {
             if ((owned != null || attempted != null) && mutableState.value.phase != ObservationTracePhase.ERROR) stop()
-            mutableState.value = mutableState.value.copy(phase = ObservationTracePhase.ERROR,
+            mutableState.value = mutableState.value.copy(
+                phase = ObservationTracePhase.ERROR,
+                needsStop = owned != null || attempted != null,
                 title = if (owned == null && attempted == null) "Запись не началась" else "Windows не подтвердила остановку",
-                detail = if (owned == null && attempted == null) app.lernet.engine.text.UserText.of(error, "Windows не предоставила запись.") else
-                    "${app.lernet.engine.text.UserText.of(error, "Запись не получена.")} ${mutableState.value.detail}")
+                detail = if (owned == null && attempted == null) {
+                    UserText.of(
+                        error,
+                        "Windows не предоставила запись."
+                    )
+                } else {
+                    "${UserText.of(error, "Запись не получена.")} ${mutableState.value.detail}"
+                }
+            )
             Result.failure(error)
         }
     }
@@ -111,22 +142,32 @@ internal class WindowsObservationTrace(
     @Synchronized
     fun stop(): Result<File?> {
         val session = owned ?: attempted ?: return Result.success(mutableState.value.file)
-        mutableState.value = mutableState.value.copy(phase = ObservationTracePhase.STOPPING,
-            title = "Завершаем запись", detail = "Останавливаем только сессию, созданную этим окном.")
+        mutableState.value = mutableState.value.copy(
+            phase = ObservationTracePhase.STOPPING,
+            needsStop = true, title = "Завершаем запись", detail = "Останавливаем только сессию, созданную этим окном."
+        )
         return try {
             stopOwned()
             deadline?.close()
             deadline = null
-            mutableState.value = mutableState.value.copy(phase = ObservationTracePhase.FINISHED,
-                title = "Запись завершена", detail = if (mutableState.value.file?.isFile == true)
+            mutableState.value = mutableState.value.copy(
+                phase = ObservationTracePhase.FINISHED,
+                needsStop = false, title = "Запись завершена",
+                detail = if (mutableState.value.file?.isFile == true) {
                     "Локальный ETL готов. Он содержит системные события и адреса соединений; никакой файл не отправлен."
-                else "Сессия остановлена, но ожидаемый ETL пока не найден. LerNET не подменяет отсутствие файла успешным результатом.")
+                } else {
+                    "Сессия остановлена, но ожидаемый ETL пока не найден. LerNET не подменяет отсутствие файла успешным результатом."
+                }
+            )
             if (closed) (scheduler as? Closeable)?.close()
             Result.success(mutableState.value.file ?: session.file)
         } catch (error: Exception) {
-            mutableState.value = mutableState.value.copy(phase = ObservationTracePhase.ERROR,
-                title = "Windows не подтвердила остановку", detail =
-                    "${app.lernet.engine.text.UserText.of(error, "Запись не остановлена.")} Сессия: ${session.name}. Чужие записи не затронуты.")
+            mutableState.value = mutableState.value.copy(
+                phase = ObservationTracePhase.ERROR,
+                needsStop = true, title = "Windows не подтвердила остановку",
+                detail =
+                "${UserText.of(error, "Запись не остановлена.")} Сессия: ${session.name}. Чужие записи не затронуты."
+            )
             if (stopRetries++ < 3) {
                 deadline?.close()
                 deadline = scheduler.schedule(2_000) { stop() }
@@ -144,7 +185,11 @@ internal class WindowsObservationTrace(
     private fun stopOwned() {
         val session = owned ?: attempted ?: return
         val identity = identity(session.name)
-        if (identity.status == "ABSENT") { owned = null; attempted = null; return }
+        if (identity.status == "ABSENT") {
+            owned = null
+            attempted = null
+            return
+        }
         val actual = ownedFile(identity, session.file)
         check(actual != null) { "Принадлежность сессии LerNET не подтверждена; остановка отменена." }
         mutableState.value = mutableState.value.copy(file = actual)
@@ -174,18 +219,26 @@ internal class WindowsObservationTrace(
                 else { @{state='AVAILABLE';path=[string]${ '$' }session.LocalFilePath} | ConvertTo-Json -Compress }
             } catch { @{state='ERROR';path=''} | ConvertTo-Json -Compress }
         """.trimIndent()
-        val result = runner.run(listOf(File(systemDirectory, "WindowsPowerShell/v1.0/powershell.exe").absolutePath,
-            "-NoProfile", "-NonInteractive", "-EncodedCommand",
-            Base64.getEncoder().encodeToString(script.toByteArray(StandardCharsets.UTF_16LE))), 5_000)
+        val result = runner.run(
+            listOf(
+                File(systemDirectory, "WindowsPowerShell/v1.0/powershell.exe").absolutePath,
+                "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                Base64.getEncoder().encodeToString(script.toByteArray(StandardCharsets.UTF_16LE))
+            ),
+            5_000
+        )
         if (result.timedOut || result.exitCode != 0) return SessionIdentity("ERROR", "")
         return try {
             val parsed = Json.parseToJsonElement(result.output.trim().removePrefix("\uFEFF")) as JsonObject
             SessionIdentity(parsed["state"]?.jsonPrimitive?.content.orEmpty(), parsed["path"]?.jsonPrimitive?.content.orEmpty())
-        } catch (_: Exception) { SessionIdentity("ERROR", "") }
+        } catch (_: Exception) {
+            SessionIdentity("ERROR", "")
+        }
     }
 
     private fun command(vararg arguments: String) = runner.run(
-        listOf(File(systemDirectory, "logman.exe").absolutePath) + arguments, 5_000)
+        listOf(File(systemDirectory, "logman.exe").absolutePath) + arguments, 5_000
+    )
 
     @Synchronized
     override fun close() {
@@ -200,7 +253,6 @@ internal class WindowsObservationTrace(
 
     private data class OwnedSession(val name: String, val file: File)
     private data class SessionIdentity(val status: String, val filePath: String)
-
 }
 
 private class DaemonTraceScheduler : ObservationTraceScheduler, Closeable {
@@ -211,5 +263,7 @@ private class DaemonTraceScheduler : ObservationTraceScheduler, Closeable {
         val future = executor.schedule(action, delayMillis, TimeUnit.MILLISECONDS)
         return Closeable { future.cancel(false) }
     }
-    override fun close() { executor.shutdown() }
+    override fun close() {
+        executor.shutdown()
+    }
 }

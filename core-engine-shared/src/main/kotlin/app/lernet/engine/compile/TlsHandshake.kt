@@ -1,5 +1,6 @@
 package app.lernet.engine.compile
 
+import app.lernet.config.model.OutboundTls
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -9,8 +10,10 @@ import kotlinx.serialization.json.jsonPrimitive
 enum class RealityKeyShare(val storage: String) {
     /** As the fingerprint carries it (core default). */
     AUTO(""),
+
     /** X25519MLKEM768 required. */
     HYBRID("hybrid"),
+
     /** Short ClientHello without ML-KEM; only Xray servers older than 26.9.8 accept it. */
     CLASSICAL("classical"),
     ;
@@ -29,8 +32,8 @@ enum class RealityKeyShare(val storage: String) {
  *   Reality gets it too: Go's own TLS hello is a rare non-browser shape, and LerNET then shows one
  *   browser shape for every TLS outbound;
  * - opt-in `record_fragment`: the first TLS message is split into several TLS records;
- * - opt-in Reality `key_share`.
- * Values written in the profile itself win.
+ * An explicit opt-out is kept for ordinary TLS. REALITY requires uTLS in this core.
+ * The application does not replace a disabled TLS section or a platform-specific engine.
  */
 object TlsHandshake {
     const val DEFAULT_FINGERPRINT = "firefox"
@@ -38,21 +41,19 @@ object TlsHandshake {
     /** Fingerprints offered in the config editors; "" = [DEFAULT_FINGERPRINT]. Others typed in a profile are kept. */
     val CHOICES = listOf("", "firefox", "chrome", "safari", "edge", "ios", "android", "random")
 
-    /** TCP-TLS outbounds; QUIC-based ones (hysteria2, tuic) have no uTLS or record fragmentation. */
-    private val TCP_TLS_TYPES = setOf("vless", "vmess", "trojan", "anytls", "http")
-
     fun apply(outbound: JsonObject, defaults: EngineDefaults): JsonObject {
         val type = outbound["type"]?.jsonPrimitive?.contentOrNull
-        if (type !in TCP_TLS_TYPES) return outbound
+        if (!OutboundTls.supportsFingerprint(type)) return outbound
         val tls = outbound["tls"] as? JsonObject ?: return outbound
-        if (tls["enabled"]?.jsonPrimitive?.contentOrNull == "false") return outbound
+        if (!OutboundTls.enabled(tls) || !OutboundTls.goEngine(tls)) return outbound
         val next = tls.toMutableMap()
         val utls = tls["utls"] as? JsonObject
-        val utlsOn = utls != null && utls["enabled"]?.jsonPrimitive?.contentOrNull != "false"
-        if (!utlsOn) {
-            next["utls"] = JsonObject(mapOf("enabled" to JsonPrimitive(true), "fingerprint" to JsonPrimitive(DEFAULT_FINGERPRINT)))
-        } else if (utls?.get("fingerprint")?.jsonPrimitive?.contentOrNull.isNullOrBlank()) {
-            next["utls"] = JsonObject(utls!!.toMutableMap().apply { put("fingerprint", JsonPrimitive(DEFAULT_FINGERPRINT)) })
+        if ("utls" !in tls || OutboundTls.disabledUtls(tls) && OutboundTls.realityEnabled(tls)) {
+            next["utls"] = JsonObject(
+                utls.orEmpty() + mapOf("enabled" to JsonPrimitive(true), "fingerprint" to JsonPrimitive(DEFAULT_FINGERPRINT))
+            )
+        } else if (utls != null && OutboundTls.enabled(utls) && utls["fingerprint"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) {
+            next["utls"] = JsonObject(utls.toMutableMap().apply { put("fingerprint", JsonPrimitive(DEFAULT_FINGERPRINT)) })
         }
         if (defaults.tlsRecordFragment && "record_fragment" !in tls && "fragment" !in tls) {
             next["record_fragment"] = JsonPrimitive(true)

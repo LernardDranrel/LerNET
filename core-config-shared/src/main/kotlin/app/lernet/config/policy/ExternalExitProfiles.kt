@@ -40,6 +40,9 @@ class ExternalExitRequest(
     val binding: VerifiedInterfaceBinding? = null,
     val dnsServer: String? = null,
 ) {
+    val serverAddress: String
+        get() = if (':' in host && !host.startsWith('[')) "[$host]:$port" else "$host:$port"
+
     override fun toString(): String = "ExternalExitRequest(kind=$kind)"
 }
 
@@ -50,9 +53,24 @@ object ExternalExitProfiles {
         "Интерфейс Windows сохранён. На Android этот выход недоступен, и трафик его ветки блокируется."
     private val guidPattern = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
+    private val canonicalJson = Json { encodeDefaults = true }
+
     fun fingerprint(profile: TransferProfile): String = MessageDigest.getInstance("SHA-256")
-        .digest(Json { encodeDefaults = true }.encodeToString(profile).toByteArray(Charsets.UTF_8))
+        .digest(canonicalJson.encodeToString(profile).toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
+
+    fun validateEditor(request: ExternalExitRequest, authentication: Boolean): List<String> {
+        val errors = validate(request)
+        return if (authentication &&
+            request.kind != ExternalExitKind.CORPORATE_INTERFACE &&
+            request.username.isEmpty() &&
+            request.password.isEmpty()
+        ) {
+            errors + "Введите имя пользователя или выключите авторизацию."
+        } else {
+            errors
+        }
+    }
 
     fun validate(request: ExternalExitRequest): List<String> = buildList {
         if (!text(request.name.trim(), 120, empty = false)) add("Название должно содержать от 1 до 120 символов без управляющих знаков")
@@ -99,6 +117,9 @@ object ExternalExitProfiles {
             "Конфиг и выход должны иметь корректные идентификаторы"
         }
         require(existing == null || existing.id == profileId) { "Редактирование должно сохранять идентификатор конфига" }
+        require(existing?.subscriptionUrl.isNullOrBlank()) {
+            "Этот конфиг обновляется по подписке. Создайте независимую копию для редактирования."
+        }
         val previous = existing?.let {
             requireNotNull(describe(it)) { "Этот выход содержит расширенные настройки. Используйте редактор JSON." }
         }
@@ -179,13 +200,22 @@ object ExternalExitProfiles {
         return runCatching {
             val outbound = profile.outbounds.singleOrNull { it.id == profile.selectedOutboundId } ?: return null
             val raw = Json.parseToJsonElement(outbound.singBoxJson) as? JsonObject ?: return null
-            if (raw["type"]?.jsonPrimitive?.contentOrNull != outbound.type ||
+            if (raw["type"]?.jsonPrimitive?.isString != true ||
+                raw["type"]?.jsonPrimitive?.contentOrNull != outbound.type ||
+                "tag" in raw &&
+                raw["tag"]?.jsonPrimitive?.isString != true ||
                 raw["tag"]?.jsonPrimitive?.contentOrNull?.let { it != outbound.tag } == true
             ) {
                 return null
             }
             val kind = when (raw["type"]?.jsonPrimitive?.contentOrNull) {
-                "socks" -> if (raw["version"]?.jsonPrimitive?.contentOrNull in setOf(null, "5")) ExternalExitKind.SOCKS5 else return null
+                "socks" -> if ("version" !in raw ||
+                    raw["version"]?.jsonPrimitive?.let { it.isString && it.contentOrNull == "5" } == true
+                ) {
+                    ExternalExitKind.SOCKS5
+                } else {
+                    return null
+                }
                 "http" -> ExternalExitKind.HTTP
                 "direct" -> if (INTERFACE_FIELD in raw) ExternalExitKind.CORPORATE_INTERFACE else return null
                 else -> return null
@@ -204,6 +234,8 @@ object ExternalExitProfiles {
                 (
                     tls.keys.any { it !in setOf("enabled", "server_name") } ||
                         tls["enabled"]?.jsonPrimitive?.let { it.isString || it.booleanOrNull == null } == true ||
+                        "server_name" in tls &&
+                        tls["server_name"]?.jsonPrimitive?.isString != true ||
                         tls["server_name"]?.jsonPrimitive?.contentOrNull?.let { it != raw["server"]?.jsonPrimitive?.contentOrNull } == true
                     )
             ) {

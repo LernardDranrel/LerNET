@@ -5,7 +5,6 @@ import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import app.lernet.R
 import app.lernet.engine.log.CrashTrail
 import app.lernet.engine.net.AllowedAppsGuard
 import app.lernet.engine.net.CidrPrefix
@@ -57,7 +56,7 @@ object TunEstablisher {
                 "dns=${snapshot.dnsServers.size}",
         )
         dump(snapshot, options)
-        val planned = TunRoutePlan.plan(
+        val planned = TunRoutePlan.forVpnService(
             OpenTunInput(
                 autoRoute = snapshot.autoRoute,
                 api33 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
@@ -87,7 +86,7 @@ object TunEstablisher {
     ): ParcelFileDescriptor {
         val mtu = options.mtu.takeIf { it > 0 } ?: snapshot.mtu
         val builder = service.Builder()
-            .setSession(service.getString(R.string.app_name))
+            .setSession(service.lerNetLabel)
             .setMtu(mtu)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
@@ -115,26 +114,26 @@ object TunEstablisher {
                 LerNetLog.i(TAG, "Builder.addDnsServer $server")
             }
             val allowed = mutableListOf<String>()
-            snapshot.includePackages.forEach { pkg ->
+            snapshot.includePackages.forEachIndexed { index, pkg ->
                 runCatching { builder.addAllowedApplication(pkg) }
-                    .onFailure { LerNetLog.w(TAG, "addAllowedApplication failed: $pkg ${it.message}", it) }
+                    .onFailure { LerNetLog.w(TAG, "addAllowedApplication #$index failed (${it.javaClass.simpleName})") }
                     .onSuccess {
                         allowed += pkg
-                        LerNetLog.i(TAG, "Builder.addAllowedApplication $pkg")
+                        LerNetLog.i(TAG, "Builder.addAllowedApplication #$index")
                     }
             }
             // Without a single accepted package Android would capture every app: refuse instead.
             AllowedAppsGuard.requireSomeAllowed(snapshot.includePackages, allowed)
             val excluded = snapshot.excludePackages.toMutableSet()
-            excluded.forEach { pkg ->
+            excluded.forEachIndexed { index, pkg ->
                 runCatching { builder.addDisallowedApplication(pkg) }
-                    .onFailure { LerNetLog.w(TAG, "addDisallowedApplication failed: $pkg ${it.message}", it) }
-                    .onSuccess { LerNetLog.i(TAG, "Builder.addDisallowedApplication $pkg") }
+                    .onFailure { LerNetLog.w(TAG, "addDisallowedApplication #$index failed (${it.javaClass.simpleName})") }
+                    .onSuccess { LerNetLog.i(TAG, "Builder.addDisallowedApplication #$index") }
             }
             if (!captureAllApplications && snapshot.includePackages.isEmpty() && packageName !in excluded) {
                 runCatching { builder.addDisallowedApplication(packageName) }
-                    .onFailure { LerNetLog.w(TAG, "addDisallowedApplication failed: ${it.message}", it) }
-                    .onSuccess { LerNetLog.i(TAG, "Builder.addDisallowedApplication $packageName") }
+                    .onFailure { LerNetLog.w(TAG, "Excluding this app failed (${it.javaClass.simpleName})") }
+                    .onSuccess { LerNetLog.i(TAG, "Builder excluded this app") }
             }
         } else {
             LerNetLog.w(TAG, "autoRoute=false — not installing default routes (SFA same)")
@@ -169,9 +168,9 @@ object TunEstablisher {
         }
         CrashTrail.mark("after Builder.establish fd=${pfd?.fd ?: -1}")
         if (pfd == null) {
-            CrashTrail.mark(VpnGuard.crumbEstablishFailed())
+            CrashTrail.mark(VpnGuard.ESTABLISH_FAILED_CRUMB)
             LerNetLog.e(TAG, VpnGuard.ESTABLISH_NULL)
-            VpnRuntime.signalRevoked(VpnGuard.crumbEstablishFailed())
+            VpnRuntime.signalRevoked(VpnGuard.ESTABLISH_FAILED_CRUMB)
         }
         return VpnGuard.requireEstablished(pfd)
     }
@@ -265,8 +264,8 @@ object TunEstablisher {
                 "exclude4=${snapshot.inet4RouteExclude.joinToString { it.label() }} " +
                 "exclude6=${snapshot.inet6RouteExclude.joinToString { it.label() }} " +
                 "dns=${snapshot.dnsServers.joinToString()} " +
-                "includePkg=${snapshot.includePackages.joinToString()} " +
-                "excludePkg=${snapshot.excludePackages.joinToString()} " +
+                "includePkg=${snapshot.includePackages.size} " +
+                "excludePkg=${snapshot.excludePackages.size} " +
                 "httpProxy=${snapshot.httpProxyEnabled}",
         )
         if (snapshot.dnsMode == Libbox.DNSModeDisabled) {

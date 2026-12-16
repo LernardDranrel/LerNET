@@ -6,15 +6,18 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import app.lernet.LibraryMonitor
 import app.lernet.config.db.LerNetDatabase
 import app.lernet.config.repo.ConfigRepository
 import app.lernet.engine.ConnectionController
 import app.lernet.engine.UnavailableBoxEngine
+import app.lernet.settings.SettingsStore
 import app.lernet.vpn.expert.ExpertServiceRestorer
 import app.lernet.vpn.expert.ExpertVpnSession
 import app.lernet.vpn.expert.ExpertVpnToken
 import app.lernet.vpn.expert.RetainedTunDescriptor
 import com.google.common.truth.Truth.assertThat
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.Executors
@@ -46,7 +49,7 @@ import org.robolectric.shadows.ShadowVpnService
 class LerNetVpnServiceStopTest {
     private val reservations = mutableListOf<ExpertVpnToken>()
     private val descriptors = mutableListOf<ParcelFileDescriptor>()
-    private val files = mutableListOf<java.io.File>()
+    private val files = mutableListOf<File>()
     private val databases = mutableListOf<LerNetDatabase>()
     private val controllerScopes = mutableListOf<CoroutineScope>()
 
@@ -310,11 +313,16 @@ class LerNetVpnServiceStopTest {
         val database = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext(), LerNetDatabase::class.java,
         ).build().also(databases::add)
-        service.repository = ConfigRepository(
+        val repository = ConfigRepository(
             database.profileDao(), database.outboundDao(), database.ruleNodeDao(),
             database.groupDao(), database.groupMemberDao(), database = database,
         )
         val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).also(controllerScopes::add)
+        service.monitor = LibraryMonitor(
+            repository,
+            SettingsStore(service.applicationContext),
+            controllerScope
+        )
         service.controller = ConnectionController(UnavailableBoxEngine(), controllerScope)
     }
 

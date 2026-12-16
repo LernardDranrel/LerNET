@@ -29,16 +29,21 @@
     <application
         android:name=".LerNetApp"
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/backup_exclusions"
+        android:icon="@mipmap/ic_lernet"
         android:label="${lernetAppLabel}"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:roundIcon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_lernet"
         android:supportsRtl="true"
         android:theme="@style/Theme.LerNet"
         android:usesCleartextTraffic="true">
 
+        <!-- The workspace is Compose-only and measures each new viewport. Keep open editors,
+             including unsaved secrets, in memory during rotation and window resizing. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:launchMode="singleTask"
             android:exported="true"
             android:theme="@style/Theme.LerNet"
@@ -49,7 +54,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Only an app-created notification may ask the launcher to connect. -->
+        <activity-alias
+            android:name="app.lernet.vpn.ConnectLast"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
         <activity android:name=".vpn.QuickPanelActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:excludeFromRecents="true" android:taskAffinity="${applicationId}.quickpanel"
             android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
 

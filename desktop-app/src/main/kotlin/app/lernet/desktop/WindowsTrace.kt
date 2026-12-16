@@ -1,14 +1,17 @@
 package app.lernet.desktop
 
 import app.lernet.engine.net.LocalGeoIp
-import app.lernet.engine.net.RipeStatHopDetails
 import app.lernet.ui.routes.TraceReplyParser
+import java.net.IDN
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.UnknownHostException
+import java.nio.file.Path
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -25,100 +28,162 @@ data class TraceHop(
     val registeredTo: String? = null,
 )
 
+enum class TraceOutcome { IDLE, RUNNING, REACHED, PARTIAL, SILENT, FAILED, CANCELLED, NETWORK_CHANGED, TIMEOUT }
+
 data class TraceSnapshot(
     val target: String = "",
     val running: Boolean = false,
     val hops: List<TraceHop> = emptyList(),
     val message: String = "",
+    val outcome: TraceOutcome = TraceOutcome.IDLE,
+    val finishedAt: Long? = null,
+    val resolvedAddress: String? = null,
 )
 
-class WindowsTracer : AutoCloseable {
+/** Only the explicit path button runs tracert. Country lookup is local. Slow DNS and stdout
+ * reads have a common deadline and each worker can publish only to the generation it owns. */
+class WindowsTracer internal constructor(
+    private val resolve: (String) -> InetAddress = ::resolveTraceTarget,
+    private val start: (InetAddress) -> Process = ::startTrace,
+    private val country: (String) -> String? = localTraceIndex::country,
+    private val limitMs: Long = 100_000,
+) : AutoCloseable {
     private val guard = Any()
     private var generation = 0L
     private var closed = false
     private val mutable = MutableStateFlow(TraceSnapshot())
     val state: StateFlow<TraceSnapshot> = mutable
-    private val geo = LocalGeoIp { javaClass.getResourceAsStream("/hop-geoip.idx") ?: error("Нет индекса стран") }
-    private val details = RipeStatHopDetails()
-    private val enrichPool = Executors.newFixedThreadPool(4) { job -> Thread(job, "lernet-hop-info").apply { isDaemon = true } }
+    private val workers = Executors.newFixedThreadPool(2) { task -> Thread(task, "lernet-windows-trace").apply { isDaemon = true } }
+    private val timer = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "lernet-trace-deadline").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
     private var process: Process? = null
+    private var task: Future<*>? = null
+    private var deadline: Future<*>? = null
 
     fun trace(host: String) {
-        val ticket = synchronized(guard) {
+        synchronized(guard) {
             if (closed) return
-            process?.destroy()
-            process = null
-            mutable.value = TraceSnapshot(target = host, running = true, message = "Определяем маршрут")
-            ++generation
-        }
-        thread(name = "lernet-windows-trace", isDaemon = true) {
-            try {
-                val resolved = InetAddress.getAllByName(host)
-                val address = resolved.filterIsInstance<Inet4Address>().firstOrNull() ?: resolved.filterIsInstance<Inet6Address>().firstOrNull()
-                    ?: error("Адрес сервера не определён")
-                val family = if (address is Inet4Address) "-4" else "-6"
-                val target = address.hostAddress
-                val running = synchronized(guard) {
-                    if (generation != ticket || closed) return@thread
-                    ProcessBuilder("tracert", family, "-d", "-h", "24", "-w", "1200", target)
-                        .redirectErrorStream(true).start().also { process = it }
+            stopLocked()
+            val ticket = generation
+            mutable.value = TraceSnapshot(
+                target = host, running = true,
+                outcome = TraceOutcome.RUNNING, message = "Определяем маршрут"
+            )
+            deadline = timer.schedule({
+                synchronized(guard) {
+                    if (ticket == generation && mutable.value.running && !closed) {
+                        stopLocked()
+                        complete(TraceOutcome.TIMEOUT, "Истекло время проверки. Показаны полученные ответы.")
+                    }
                 }
-                running.inputStream.bufferedReader().useLines { lines ->
-                    lines.forEach { line ->
-                        val hop = parseLine(line) ?: return@forEach
-                        synchronized(guard) {
-                            if (generation != ticket || closed) return@forEach
-                            mutable.update { state ->
-                                state.copy(hops = (state.hops.filterNot { it.number == hop.number } + hop).sortedBy { it.number },
-                                    message = "Узел ${hop.number}")
-                            }
-                            if (hop.ip != null) enrichPool.submit { enrich(hop, ticket) }
+            }, limitMs, TimeUnit.MILLISECONDS)
+            task = workers.submit { walk(host, ticket) }
+        }
+    }
+
+    private fun walk(host: String, ticket: Long) {
+        var owned: Process? = null
+        try {
+            val address = resolve(host)
+            synchronized(guard) {
+                if (ticket != generation || closed) return
+                mutable.update { it.copy(resolvedAddress = address.hostAddress) }
+            }
+            val running = start(address)
+            owned = running
+            synchronized(guard) {
+                if (ticket != generation || closed) return
+                process = running
+            }
+            running.inputStream.bufferedReader(Charsets.ISO_8859_1).useLines { lines ->
+                for (line in lines) {
+                    val hop = parseLine(decodeTraceLine(line)) ?: continue
+                    val region = hop.ip?.let { ip -> runCatching { country(ip) }.getOrNull() }
+                    synchronized(guard) {
+                        if (ticket != generation || closed) return
+                        mutable.update { state ->
+                            state.copy(
+                                hops = (
+                                    state.hops.filterNot { it.number == hop.number } +
+                                        hop.copy(country = region)
+                                    ).sortedBy { it.number },
+                                message = "Узел ${hop.number}"
+                            )
                         }
                     }
                 }
-                if (!running.waitFor(2, TimeUnit.SECONDS)) running.destroyForcibly()
-                update(ticket) { state ->
-                    val reached = state.hops.any { hop -> hop.ip?.let(TraceReplyParser::literalAddress) == address }
-                    val message = when {
-                        reached -> "Маршрут до сервера найден"
-                        state.hops.isEmpty() -> "Узлы маршрута не получены"
-                        else -> "Сервер не ответил на tracert. Показаны промежуточные узлы"
-                    }
-                    state.copy(running = false, message = message)
-                }
-            } catch (error: Exception) {
-                update(ticket) { it.copy(running = false,
-                    message = app.lernet.engine.text.UserText.of(error, "Не удалось проверить маршрут до сервера")) }
-            } finally {
-                synchronized(guard) { if (generation == ticket) { process?.destroy(); process = null } }
             }
+            val exited = running.waitFor(2, TimeUnit.SECONDS)
+            synchronized(guard) {
+                if (ticket != generation || closed) return
+                val hops = mutable.value.hops
+                when {
+                    !exited -> complete(TraceOutcome.TIMEOUT, "Завершение проверки задержалось. Показаны полученные ответы.")
+                    running.exitValue() != 0 -> complete(TraceOutcome.FAILED, "Windows не завершила проверку пути.")
+                    hops.any { hop -> hop.ip?.let(TraceReplyParser::literalAddress) == address } ->
+                        complete(TraceOutcome.REACHED, "Маршрут до сервера найден")
+                    hops.none { it.ip != null } -> complete(TraceOutcome.SILENT, "Ответов ICMP нет. Это не доказывает сбой VPN.")
+                    else -> complete(TraceOutcome.PARTIAL, "Сервер не ответил на tracert. Показаны промежуточные узлы.")
+                }
+            }
+        } catch (failure: Exception) {
+            synchronized(guard) {
+                if (ticket == generation && !closed) {
+                    complete(
+                        TraceOutcome.FAILED,
+                        when (failure) {
+                            is UnknownHostException -> "Не удалось получить IP сервера. Проверьте адрес и DNS."
+                            else -> "Не удалось проверить маршрут. Проверьте адрес и доступность tracert в Windows."
+                        }
+                    )
+                }
+            }
+        } finally {
+            synchronized(guard) {
+                if (ticket == generation) {
+                    process = null
+                    task = null
+                    deadline?.cancel(false)
+                    deadline = null
+                }
+            }
+            owned?.let { if (it.isAlive) it.destroyForcibly() }
         }
     }
 
-    private fun enrich(hop: TraceHop, ticket: Long) {
-        val ip = hop.ip ?: return
-        val country = runCatching { geo.country(ip) }.getOrNull()
-        if (country != null) replace(hop.number, ticket) { it.copy(country = country) }
-        if (!synchronized(guard) { generation == ticket && !closed }) return
-        val info = details.lookup(ip) ?: return
-        replace(hop.number, ticket) { it.copy(asn = info.asn, holder = info.holder, prefix = info.prefix,
-            ptr = info.ptr, registeredTo = info.registeredTo) }
+    private fun complete(outcome: TraceOutcome, note: String) {
+        mutable.update { it.copy(running = false, outcome = outcome, message = note, finishedAt = System.currentTimeMillis()) }
     }
 
-    private fun replace(number: Int, ticket: Long, transform: (TraceHop) -> TraceHop) {
-        update(ticket) { state -> state.copy(hops = state.hops.map { if (it.number == number) transform(it) else it }) }
-    }
-
-    private fun update(ticket: Long, transform: (TraceSnapshot) -> TraceSnapshot) {
-        synchronized(guard) { if (generation == ticket && !closed) mutable.update(transform) }
+    private fun stopLocked() {
+        generation++
+        deadline?.cancel(false)
+        deadline = null
+        task?.cancel(true)
+        task = null
+        process?.destroyForcibly()
+        process = null
     }
 
     fun cancel() {
         synchronized(guard) {
-            generation++
-            process?.destroy()
-            process = null
-            if (mutable.value.running) mutable.update { it.copy(running = false, message = "Измерение остановлено") }
+            stopLocked()
+            if (mutable.value.running) complete(TraceOutcome.CANCELLED, "Измерение остановлено")
+        }
+    }
+
+    fun networkChanged() {
+        synchronized(guard) {
+            if (closed || mutable.value.target.isBlank()) return
+            stopLocked()
+            mutable.update {
+                it.copy(
+                    running = false, outcome = TraceOutcome.NETWORK_CHANGED,
+                    finishedAt = it.finishedAt ?: System.currentTimeMillis(),
+                    message = "Сеть изменилась. Показаны данные прежнего пути. Повторите проверку."
+                )
+            }
         }
     }
 
@@ -127,7 +192,8 @@ class WindowsTracer : AutoCloseable {
             closed = true
             cancel()
         }
-        enrichPool.shutdownNow()
+        timer.shutdownNow()
+        workers.shutdownNow()
     }
 
     companion object {
@@ -135,3 +201,30 @@ class WindowsTracer : AutoCloseable {
             ?.takeIf { it.hop <= 24 }?.let { TraceHop(it.hop, it.address, it.millis) }
     }
 }
+
+private val localTraceIndex = LocalGeoIp {
+    requireNotNull(WindowsTracer::class.java.getResourceAsStream("/hop-geoip.idx"))
+}
+
+private fun resolveTraceTarget(host: String): InetAddress {
+    val name = host.removeSurrounding("[", "]")
+    TraceReplyParser.literalAddress(name)?.let { return it }
+    require(name.length in 1..253 && !name.startsWith("-") && name.none { it.isWhitespace() || it in ":/@%" })
+    val addresses = InetAddress.getAllByName(IDN.toASCII(name, IDN.USE_STD3_ASCII_RULES))
+    return addresses.filterIsInstance<Inet4Address>().firstOrNull()
+        ?: addresses.filterIsInstance<Inet6Address>().firstOrNull() ?: throw UnknownHostException()
+}
+
+private fun startTrace(address: InetAddress): Process {
+    val family = if (address is Inet4Address) "-4" else "-6"
+    val command = Path.of(requireNotNull(System.getenv("SystemRoot")), "System32", "tracert.exe")
+    return ProcessBuilder(command.toString(), family, "-d", "-h", "24", "-w", "1200", address.hostAddress)
+        .redirectErrorStream(true).start()
+}
+
+// IPs, times and ordinal numbers are ASCII. Recognize local millisecond units without
+// depending on the GUI's code page, including a Russian OEM console and UTF-8 output.
+private val traceUnits = listOf("IBM866", "windows-1251", "UTF-8").mapNotNull { name ->
+    runCatching { String("мс".toByteArray(charset(name)), Charsets.ISO_8859_1) }.getOrNull()
+}
+private fun decodeTraceLine(raw: String) = traceUnits.fold(raw) { line, unit -> line.replace(unit, "ms") }

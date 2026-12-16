@@ -4,7 +4,7 @@ import app.lernet.config.model.ProfileSource
 
 object SubscriptionParser {
     fun parse(body: String, subscriptionUrl: String, updateIntervalHours: Int? = null): ImportResult {
-        val trimmed = body.trim()
+        val trimmed = body.removePrefix("\uFEFF").trim()
         val jsonOrEmpty = when {
             trimmed.isEmpty() ->
                 ImportResult.Failure(listOf(FieldError("subscription", "Пустой ответ подписки")))
@@ -19,17 +19,22 @@ object SubscriptionParser {
         }
         if (jsonOrEmpty != null) return jsonOrEmpty
         val decoded = decodeMaybeBase64(trimmed)
-        val lines = decoded.lines().map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("#") && !it.startsWith("//") }
-        if (lines.isEmpty()) {
-            return ImportResult.Failure(listOf(FieldError("subscription", "В подписке нет серверов")))
-        }
         val drafts = mutableListOf<ImportedProfileDraft>()
         val skipped = mutableListOf<SkippedLine>()
-        lines.forEachIndexed { index, line ->
+        // Index original lines, including blanks and comments. Keep the same library limit as archives.
+        decoded.lineSequence().forEachIndexed { index, raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) return@forEachIndexed
+            if (drafts.size + skipped.size >= 10_000) {
+                return ImportResult.Failure(listOf(FieldError("subscription", "В списке больше 10 000 записей")))
+            }
             when (val result = parseLine(line, index, subscriptionUrl)) {
                 is ImportResult.Success -> drafts += result.drafts
                 is ImportResult.Failure -> skipped += SkippedLine(index + 1, result.errors.joinToString("; ") { it.message })
             }
+        }
+        if (drafts.isEmpty() && skipped.isEmpty()) {
+            return ImportResult.Failure(listOf(FieldError("subscription", "В подписке нет серверов")))
         }
         if (drafts.isEmpty()) {
             val reason = ImportReport.skipped(skipped) ?: "Не удалось разобрать ни одного сервера"
@@ -49,12 +54,17 @@ object SubscriptionParser {
                 subscriptionUrl = subscriptionUrl,
             )
         else -> {
-            val scheme = line.substringBefore("://", "").takeIf { it.isNotBlank() && it.length <= 16 && line.contains("://") }
+            val scheme = line.substringBefore("://", "").takeIf { it.matches(Regex("[a-zA-Z][a-zA-Z0-9+.-]{0,15}")) }
             ImportResult.Failure(
                 listOf(
                     FieldError(
                         "line[$index]",
-                        if (scheme != null) "ссылки «$scheme://» не поддерживаются" else "строка не похожа ни на ссылку на сервер, ни на JSON-конфиг",
+                        if (scheme != null) {
+                            "ссылки «$scheme://» не поддерживаются"
+                        } else {
+                            "строка не похожа ни на ссылку на сервер, " +
+                                "ни на JSON-конфиг"
+                        },
                     ),
                 ),
             )

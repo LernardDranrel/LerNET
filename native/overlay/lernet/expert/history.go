@@ -2,6 +2,7 @@ package expert
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -48,7 +49,7 @@ type Flow struct {
 	ProcessName     string                  `json:"process_name,omitempty"`
 	Packages        []string                `json:"packages,omitempty"`
 	Outbound        string                  `json:"outbound,omitempty"`
-	Rule            string                  `json:"rule,omitempty"`
+	Limited         bool                    `json:"limited,omitempty"`
 	NodeIDs         []string                `json:"node_ids,omitempty"`
 	State           string                  `json:"state"`
 	Reason          string                  `json:"reason,omitempty"`
@@ -92,11 +93,86 @@ func newFlowHistory(limit int) *flowHistory {
 func (h *flowHistory) add(revision int64, m adapter.InboundContext, out adapter.Outbound) *Flow {
 	return h.addRecord(revision, m, out, "connecting", "", false)
 }
+
+// Both platforms cap their local control responses at two million bytes. A
+// bounded number of streams is insufficient to guarantee that size. Keep each
+// flow's identity, path, times and counters. Remove optional data only from the
+// copy returned by snapshotStatus, never from a live socket or its routing facts.
+const maxStatusBytes = 2_000_000
+
+func fitHistorySnapshot(rows []Flow, over int) {
+	// Prefer recent samples and active sockets. Mark every reduced view explicitly.
+	for _, closed := range []bool{true, false} {
+		for i := range rows {
+			if over <= 0 {
+				return
+			}
+			f := &rows[i]
+			if f.Closed != closed || f.Inspection == nil {
+				continue
+			}
+			over -= len(Encode(f.Inspection)) + len(`,"inspection":`)
+			if !f.Limited {
+				over += len(`,"limited":true`)
+			}
+			f.Inspection = nil
+			f.Limited = true
+		}
+	}
+	// Unusually large process metadata and very deep routes can overflow
+	// the budget without payloads. Omit complete attributes, never a partial
+	// path that could appear to show the wrong process or rule.
+	for _, paths := range []bool{false, true} {
+		for _, closed := range []bool{true, false} {
+			for i := range rows {
+				if over <= 0 {
+					return
+				}
+				f := &rows[i]
+				if f.Closed != closed {
+					continue
+				}
+				original := len(Encode(f))
+				if original <= 1_000 {
+					continue
+				}
+				f.Limited = true
+				f.Process, f.Packages = "", nil
+				if f.Domain == f.Destination {
+					f.Domain = ""
+				}
+				if paths {
+					f.NodeIDs, f.PhysicalNetwork = nil, nil
+					f.ProcessName = ""
+				}
+				over -= original - len(Encode(f))
+			}
+		}
+	}
+}
+
+func historyList(values []string, count int) ([]string, bool) {
+	if len(values) > count {
+		return nil, false
+	}
+	remaining := 16 * 1024
+	for _, value := range values {
+		remaining -= len(value)
+		if len(value) > 512 || remaining < 0 {
+			return nil, false
+		}
+	}
+	return append([]string(nil), values...), true
+}
+
 func (h *flowHistory) addRecord(revision int64, m adapter.InboundContext, out adapter.Outbound, state, reason string, closed bool) *Flow {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.nextID++
-	f := &Flow{ID: h.nextID, Revision: revision, StartedMs: h.clock().UnixMilli(), Network: m.Network, Source: m.Source.String(), Destination: m.Destination.String(), Rule: m.RouteRule, NodeIDs: append([]string(nil), m.LerNETNodeIDs...), State: "connecting"}
+	// rule.String() can contain an entire list of unrelated domains. Only
+	// the matched node path belongs in an individual flow observation.
+	nodes, complete := historyList(m.LerNETNodeIDs, 256)
+	f := &Flow{ID: h.nextID, Revision: revision, StartedMs: h.clock().UnixMilli(), Network: m.Network, Source: m.Source.String(), Destination: m.Destination.String(), Limited: !complete, NodeIDs: nodes, State: "connecting"}
 	if m.LerNETPhysical != nil {
 		sample := *m.LerNETPhysical
 		f.PhysicalNetwork = &sample
@@ -129,7 +205,13 @@ func (h *flowHistory) addRecord(revision int64, m adapter.InboundContext, out ad
 			f.ProcessName = filepath.Base(f.Process)
 		}
 		f.ProcessID = m.ProcessInfo.ProcessID
-		f.Packages = append([]string(nil), m.ProcessInfo.AndroidPackageNames...)
+		packages, complete := historyList(m.ProcessInfo.AndroidPackageNames, 128)
+		f.Packages = packages
+		f.Limited = f.Limited || !complete
+		if len(f.Process) > 16*1024 {
+			f.Process = ""
+			f.Limited = true
+		}
 	}
 	if len(h.entries) == h.limit {
 		// Completed records yield to live flows, even if an older live flow is quiet.
@@ -220,6 +302,61 @@ func (h *flowHistory) decision(f *Flow, outbound, reason string) {
 	}
 	h.mu.Unlock()
 }
+
+// ClearHistoryAt removes only records explicitly selected by the owner of the
+// current revision. Active traffic and streams from a newer poll remain intact.
+func (s *Session) ClearHistoryAt(instance, interfaceID string, revision int64, rawIDs string) error {
+	if len(rawIDs) == 0 || len(rawIDs) > 16*1024 {
+		return ErrConflict
+	}
+	var ids []int64
+	if err := json.Unmarshal([]byte(rawIDs), &ids); err != nil || len(ids) == 0 || len(ids) > 500 {
+		return ErrConflict
+	}
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	if !s.running || instance == "" || interfaceID == "" || instance != s.ack.InstanceID ||
+		interfaceID != s.ack.InterfaceID || revision != s.ack.Revision || s.flows == nil {
+		return ErrConflict
+	}
+	return s.flows.clearClosed(ids)
+}
+
+func (h *flowHistory) clearClosed(ids []int64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	selection := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 || id > h.nextID || selection[id] {
+			return ErrConflict
+		}
+		selection[id] = true
+	}
+	// A repeated request for evicted rows is harmless. Never partially carry
+	// out a request that includes a live connection.
+	for _, row := range h.entries {
+		if selection[row.ID] && !row.Closed {
+			return ErrConflict
+		}
+	}
+	retained := h.entries[:0]
+	for _, row := range h.entries {
+		if !selection[row.ID] {
+			retained = append(retained, row)
+			continue
+		}
+		if view := row.Inspection; view != nil {
+			clear(view.UploadPrefix)
+			clear(view.DownloadPrefix)
+			clear(view.Transfers)
+			row.Inspection = nil
+		}
+	}
+	clear(h.entries[len(retained):])
+	h.entries = retained
+	return nil
+}
+
 func (h *flowHistory) snapshot() []Flow {
 	result, _ := h.snapshotStatus()
 	return result

@@ -1,6 +1,8 @@
 package app.lernet.config.net
 
+import java.net.URLEncoder
 import java.security.SecureRandom
+import java.util.Random
 
 /**
  * Login and password of a LerNET listener on this device (127.0.0.1).
@@ -27,8 +29,8 @@ class LocalProxyAccess(
 
     override fun hashCode(): Int = (port * 31 + username.hashCode()) * 31 + password.hashCode()
 
-    /** Never prints the password: snapshots and logs may be shared. */
-    override fun toString(): String = "LocalProxyAccess($address, user=$username, password=***)"
+    /** Both the login and password are private. Copy the full URL only on explicit request. */
+    override fun toString(): String = "LocalProxyAccess($address)"
 
     companion object {
         const val HOST = "127.0.0.1"
@@ -37,7 +39,7 @@ class LocalProxyAccess(
         private val random = SecureRandom()
 
         /** Fresh random login and password; called for every connection. */
-        fun random(port: Int, rng: java.util.Random = random): LocalProxyAccess =
+        fun random(port: Int, rng: Random = random): LocalProxyAccess =
             LocalProxyAccess(port, "lernet-" + token(6, rng), token(20, rng))
 
         /** User's own persistent pair from the settings, or a random one if they left it empty. */
@@ -54,9 +56,9 @@ class LocalProxyAccess(
         /** Printable ASCII without spaces and ':' keeps every proxy client happy. */
         fun valid(value: String): Boolean = value.length in 1..64 && value.all { it in '!'..'~' && it != ':' }
 
-        private fun token(length: Int, rng: java.util.Random): String =
+        private fun token(length: Int, rng: Random): String =
             buildString(length) { repeat(length) { append(ALPHABET[rng.nextInt(ALPHABET.length)]) } }
 
-        private fun encode(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+        private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     }
 }

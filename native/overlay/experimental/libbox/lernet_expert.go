@@ -77,6 +77,12 @@ func (s *ExpertSession) WakeExitAt(instance, interfaceID string, revision int64,
 	}
 	return nil
 }
+func (s *ExpertSession) ClearHistoryAt(instance, interfaceID string, revision int64, ids string) error {
+	if err := s.session.ClearHistoryAt(instance, interfaceID, revision, ids); err != nil {
+		return errors.New(expert.ErrorCode(err))
+	}
+	return nil
+}
 func (s *ExpertSession) SleepExitAt(instance, interfaceID string, revision int64, tag string) error {
 	if err := s.session.SleepExitAt(instance, interfaceID, revision, tag); err != nil {
 		return errors.New(expert.ErrorCode(err))

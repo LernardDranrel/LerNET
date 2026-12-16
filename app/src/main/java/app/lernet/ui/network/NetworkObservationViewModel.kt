@@ -1,16 +1,28 @@
 package app.lernet.ui.network
 
-import app.lernet.config.net.AppTraffic
-import java.util.concurrent.TimeUnit
-import okhttp3.OkHttpClient
-import okhttp3.Request
-
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.lernet.engine.net.observation.*
+import app.lernet.config.net.AppTraffic
+import app.lernet.engine.net.LocalAsn
 import app.lernet.engine.net.LocalGeoIp
+import app.lernet.engine.net.NetworkOrigin
+import app.lernet.engine.net.observation.NetworkReportFile
+import app.lernet.engine.net.observation.NetworkRouteSelection
+import app.lernet.engine.net.observation.NetworkSnapshot
+import app.lernet.engine.net.observation.ReportContents
+import app.lernet.engine.net.observation.ReportFileReader
+import app.lernet.engine.text.UserText
+import app.lernet.ui.controls.IpCheckPath
+import app.lernet.ui.controls.ipCheckPath
+import app.lernet.ui.isPickedDocument
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,42 +31,67 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import java.net.HttpURLConnection
-import java.net.URL
-import java.io.InputStream
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 data class NetworkObservationUiState(
     val snapshot: NetworkSnapshot? = null,
     val previous: NetworkSnapshot? = null,
+    val anchor: NetworkSnapshot? = null,
     val collecting: Boolean = false,
     val checkingIp: Boolean = false,
     val externalIp: String? = null,
     val externalIpAt: Long? = null,
+    val ipSource: IpCheckPath? = null,
     val countryCode: String? = null,
+    val origin: NetworkOrigin? = null,
     val ipError: String? = null,
     val notice: String? = null,
-)
+    val preparingReport: Boolean = false,
+    val reportReadyAt: Long? = null,
+    val writingReport: Boolean = false,
+) {
+    val baseline: NetworkSnapshot? get() = anchor ?: previous
+}
 
 class NetworkObservationViewModel @JvmOverloads constructor(
     application: Application,
-    private val collectSnapshot: () -> NetworkSnapshot = { AndroidNetworkCollector(SystemRadioReader(application), ConnectivityNetworkReader(application)).collect() },
+    private val collectSnapshot: () -> NetworkSnapshot = {
+        AndroidNetworkCollector(SystemRadioReader(application), ConnectivityNetworkReader(application)).collect()
+    },
     private val openIpConnection: () -> HttpURLConnection = { URL(IP_URL).openConnection() as HttpURLConnection },
+    private val routedClient: OkHttpClient? = null,
 ) : AndroidViewModel(application) {
     private val mutable = MutableStateFlow(NetworkObservationUiState())
     val state = mutable.asStateFlow()
     private var refreshJob: Job? = null
     private val ipLock = Any()
+
     /** Cancels the running IP request: disconnect or OkHttp cancel. */
     private var ipCancel: (() -> Unit)? = null
     private var exportJob: Job? = null
     private var ipJob: Job? = null
-    @Volatile private var ipGeneration = 0L
-    private val reportJson = Json { prettyPrint = true }
-    private val geoIp = LocalGeoIp { application.assets.open("hop-geoip.idx") }
 
-    init { refresh() }
+    @Volatile private var ipGeneration = 0L
+    val reports = ReportFileReader(viewModelScope)
+    private val geoIp = LocalGeoIp { application.assets.open("hop-geoip.idx") }
+    private val networkIndex = LocalAsn { application.assets.open(LocalAsn.FILE_NAME) }
+
+    private var ipPath: AppTraffic.Binding? = null
+
+    init {
+        viewModelScope.launch {
+            AppTraffic.bindings.collect {
+                if (ipPath?.current == false) invalidateIpCheck(AppTraffic.PATH_CHANGED)
+            }
+        }
+        refresh()
+    }
+
+    fun toggleBaseline() {
+        val state = mutable.value
+        if (!state.collecting) mutable.value = state.copy(anchor = if (state.anchor == null) state.snapshot else null)
+    }
 
     fun refresh() {
         if (refreshJob?.isActive == true) return
@@ -63,32 +100,48 @@ class NetworkObservationViewModel @JvmOverloads constructor(
         refreshJob = viewModelScope.launch {
             try {
                 val snapshot = withContext(Dispatchers.IO) { collectSnapshot() }
-                mutable.value = mutable.value.copy(snapshot = snapshot, previous = mutable.value.snapshot,
-                    externalIp = null, externalIpAt = null, countryCode = null, ipError = null)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                mutable.value = mutable.value.copy(
+                    snapshot = snapshot, previous = mutable.value.snapshot,
+                    externalIp = null, externalIpAt = null, countryCode = null, origin = null, ipError = null
+                )
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutable.value = mutable.value.copy(notice = app.lernet.engine.text.UserText.withReason("Снимок не обновлён", error).trimEnd('.') + ". Показаны ранее полученные данные; попробуйте обновить ещё раз.")
-            } finally { mutable.value = mutable.value.copy(collecting = false) }
+                val next = if (mutable.value.snapshot == null) "Попробуйте ещё раз." else "Оставили предыдущий снимок. Попробуйте ещё раз."
+                mutable.value = mutable.value.copy(
+                    notice = UserText.withReason("Снимок не обновлён", error).trimEnd('.') + ". " + next
+                )
+            } finally {
+                mutable.value = mutable.value.copy(collecting = false)
+            }
         }
     }
 
-    /** Only a user action can reach the external observer, over Android's current default path. */
-    fun checkExternalIp() {
+    /** Freeze the path on the user action, before handing work to the IO dispatcher. */
+    fun checkExternalIp() = checkExternalIp(AppTraffic.bind())
+
+    fun checkExternalIp(binding: AppTraffic.Binding) {
         if (mutable.value.checkingIp || mutable.value.collecting) return
-        val generation = ipGeneration
-        mutable.value = mutable.value.copy(checkingIp = true, ipError = null, externalIp = null, externalIpAt = null, countryCode = null)
+        if (!binding.current) return invalidateIpCheck(AppTraffic.PATH_CHANGED)
+        if (binding.route == AppTraffic.Route.Closed) return invalidateIpCheck(AppTraffic.CLOSED_MESSAGE)
+        val generation = ++ipGeneration
+        ipPath = binding
+        mutable.value = mutable.value.copy(
+            checkingIp = true, ipError = null, externalIp = null, externalIpAt = null,
+            ipSource = binding.route.ipCheckPath(), countryCode = null, origin = null
+        )
         ipJob = viewModelScope.launch {
             try {
                 val ip = withContext(Dispatchers.IO) {
-                    // VPN on: only through LerNET's internal listener to the VPN server, never directly.
-                    if (AppTraffic.routed) return@withContext readRoutedIp(generation)
+                    // Use a separate pool for the current system tunnel and the authenticated listener.
+                    binding.requireCurrent()
+                    if (binding.route != AppTraffic.Route.Direct) return@withContext readRoutedIp(generation, binding)
                     val connection = openIpConnection()
                     val cancel = { connection.disconnect() }
                     try {
                         currentCoroutineContext().ensureActive()
                         synchronized(ipLock) {
-                            if (generation != ipGeneration) throw kotlinx.coroutines.CancellationException("Снимок обновлён")
+                            if (generation != ipGeneration) throw CancellationException("Снимок обновлён")
                             ipCancel = cancel
                         }
                         connection.connectTimeout = 30_000
@@ -96,6 +149,7 @@ class NetworkObservationViewModel @JvmOverloads constructor(
                         connection.instanceFollowRedirects = false
                         connection.useCaches = false
                         connection.setRequestProperty("Cache-Control", "no-cache")
+                        binding.requireCurrent()
                         require(connection.responseCode == 200) { "HTTP ${connection.responseCode}" }
                         connection.inputStream.use(::readExternalIp)
                     } finally {
@@ -103,67 +157,166 @@ class NetworkObservationViewModel @JvmOverloads constructor(
                         synchronized(ipLock) { if (ipCancel === cancel) ipCancel = null }
                     }
                 }
-                val country = withContext(Dispatchers.IO) { runCatching { geoIp.country(ip) }.getOrNull() }
-                if (generation == ipGeneration) mutable.value = mutable.value.copy(externalIp = ip, externalIpAt = System.currentTimeMillis(), countryCode = country)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
+                binding.requireCurrent()
+                val (country, network) = withContext(Dispatchers.IO) {
+                    val origin = try {
+                        networkIndex.find(ip)
+                    } catch (_: IOException) {
+                        null
+                    }
+                    runCatching { geoIp.country(ip) }.getOrNull() to origin
+                }
+                binding.requireCurrent()
+                if (generation == ipGeneration) {
+                    mutable.value = mutable.value.copy(
+                        externalIp = ip,
+                        externalIpAt = System.currentTimeMillis(),
+                        countryCode = country, origin = network
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                if (generation == ipGeneration) mutable.value = mutable.value.copy(ipError = app.lernet.engine.text.UserText.withReason("Адрес не получен", error))
-            } finally { if (generation == ipGeneration) mutable.value = mutable.value.copy(checkingIp = false) }
+                if (generation == ipGeneration) {
+                    ipPath = null
+                    mutable.value = mutable.value.copy(
+                        ipError = if (!binding.current) {
+                            AppTraffic.PATH_CHANGED
+                        } else {
+                            UserText.withReason("Адрес не получен", error)
+                        }
+                    )
+                }
+            } finally {
+                if (generation == ipGeneration) mutable.value = mutable.value.copy(checkingIp = false)
+            }
         }
     }
 
-    private var preparedReport: NetworkSnapshot? = null
-
-    fun prepareExport(contents: ReportContents): Long? {
-        val state = mutable.value
-        val current = state.snapshot ?: return null
-        val report = current.copy(baseline = state.previous, changes = observationChanges(state.previous, current))
-        preparedReport = contents.select(report)
-        return current.finishedAt
+    fun openReport(uri: Uri) {
+        reports.open {
+            if (!uri.isPickedDocument()) {
+                null
+            } else {
+                getApplication<Application>().contentResolver.openInputStream(uri)
+            }
+        }
     }
 
-    fun cancelExport() { preparedReport = null }
+    private var preparedReport: NetworkReportFile.Prepared? = null
+
+    /** Freeze both captures and validate the whole file before presenting Android's document picker. */
+    fun prepareExport(contents: ReportContents, reviewed: NetworkObservationUiState = mutable.value) {
+        val state = mutable.value
+        if (state.preparingReport || state.writingReport || preparedReport != null) return
+        if (state.collecting || state.snapshot !== reviewed.snapshot || state.baseline !== reviewed.baseline) {
+            mutable.value = state.copy(notice = "Снимок или сравнение изменились. Проверьте состав отчёта ещё раз.")
+            return
+        }
+        val current = state.snapshot ?: return
+        val baseline = state.baseline?.takeIf { contents.comparison && it !== current }
+        mutable.value = state.copy(preparingReport = true, notice = null)
+        exportJob = viewModelScope.launch {
+            try {
+                preparedReport = withContext(Dispatchers.IO) {
+                    val report = contents.select(
+                        current.copy(
+                            baseline = baseline, changes = observationChanges(baseline, current)
+                        )
+                    )
+                    NetworkReportFile.prepare(report)
+                }
+                mutable.value = mutable.value.copy(reportReadyAt = current.finishedAt, preparingReport = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val text = if (failure is NetworkReportFile.Invalid) {
+                    failure.problem.exportHint
+                } else {
+                    "Не удалось подготовить отчёт. Обновите снимок и повторите."
+                }
+                mutable.value = mutable.value.copy(preparingReport = false, notice = text)
+            }
+        }
+    }
+
+    /** The ViewModel outlives a rotation. Only one picker may claim its result. */
+    fun claimReport(): Long? {
+        val time = mutable.value.reportReadyAt ?: return null
+        mutable.value = mutable.value.copy(reportReadyAt = null)
+        return time
+    }
+
+    fun cancelExport(failed: Boolean = false) {
+        if (mutable.value.writingReport) return
+        exportJob?.cancel()
+        preparedReport = null
+        mutable.value = mutable.value.copy(
+            reportReadyAt = null, preparingReport = false,
+            notice = if (failed) "Не удалось открыть окно сохранения. Выберите состав отчёта ещё раз." else null
+        )
+    }
 
     fun export(uri: Uri) {
-        val snapshot = preparedReport ?: run {
-            mutable.value = mutable.value.copy(notice = "Снимок обновился. Выберите состав отчёта ещё раз.")
+        if (mutable.value.writingReport) return
+        val report = preparedReport
+        if (report == null || mutable.value.reportReadyAt != null || !uri.isPickedDocument()) {
+            cancelExport()
+            mutable.value = mutable.value.copy(notice = "Отчёт не записан. Выберите состав и файл ещё раз.")
             return
         }
         preparedReport = null
-        if (exportJob?.isActive == true) return
+        mutable.value = mutable.value.copy(writingReport = true, notice = null)
         exportJob = viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching {
-                val json = reportJson.encodeToString(snapshot)
-                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(json) }
-                    ?: error("Файл не удалось открыть")
-            } }
-            mutable.value = mutable.value.copy(notice = if (result.isSuccess) "Снимок сохранён в выбранный файл"
-                else app.lernet.engine.text.UserText.withReason("Не удалось сохранить", result.exceptionOrNull()))
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+                        ?: error("Document unavailable")
+                    output.buffered().use(report::writeTo)
+                }
+                mutable.value = mutable.value.copy(notice = "Снимок сохранён в выбранный файл")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                mutable.value = mutable.value.copy(notice = UserText.withReason("Не удалось сохранить", failure))
+            } finally {
+                mutable.value = mutable.value.copy(writingReport = false)
+            }
         }
     }
 
-    private fun invalidateIpCheck() {
+    private fun invalidateIpCheck(message: String? = null) {
+        ipPath = null
         val connection = synchronized(ipLock) {
             ipGeneration++
             ipCancel.also { ipCancel = null }
         }
         ipJob?.cancel()
         connection?.invoke()
-        mutable.value = mutable.value.copy(checkingIp = false, externalIp = null, externalIpAt = null, countryCode = null, ipError = null)
+        mutable.value = mutable.value.copy(
+            checkingIp = false, externalIp = null, externalIpAt = null, countryCode = null, origin = null,
+            ipSource = null, ipError = message
+        )
     }
 
-    override fun onCleared() { invalidateIpCheck(); super.onCleared() }
+    override fun onCleared() {
+        preparedReport = null
+        reports.close()
+        invalidateIpCheck()
+        super.onCleared()
+    }
 
-    private suspend fun readRoutedIp(generation: Long): String {
+    private suspend fun readRoutedIp(generation: Long, binding: AppTraffic.Binding): String {
         val request = Request.Builder().url(IP_URL).header("Cache-Control", "no-cache").build()
-        val call = AppTraffic.client(ipClient).newCall(request)
+        val call = binding.client(routedClient ?: ipClient).newCall(request)
         val cancel = { call.cancel() }
         try {
             currentCoroutineContext().ensureActive()
             synchronized(ipLock) {
-                if (generation != ipGeneration) throw kotlinx.coroutines.CancellationException("Снимок обновлён")
+                if (generation != ipGeneration) throw CancellationException("Снимок обновлён")
                 ipCancel = cancel
             }
+            binding.requireCurrent()
             return call.execute().use { response ->
                 require(response.code == 200) { "HTTP ${response.code}" }
                 val body = response.body ?: error("Пустой ответ")

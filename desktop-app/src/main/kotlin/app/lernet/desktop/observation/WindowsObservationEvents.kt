@@ -3,14 +3,15 @@ package app.lernet.desktop.observation
 import app.lernet.engine.net.observation.EvidenceRow
 import app.lernet.engine.net.observation.ObservationSource
 import app.lernet.engine.net.observation.SourceState
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
+import app.lernet.engine.text.UserText
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /** Existing journals only: this reader never enables a log, auditing, or network activity. */
 internal class WindowsObservationEvents(
@@ -27,64 +28,122 @@ internal class WindowsObservationEvents(
         val pathData = Base64.getEncoder().encodeToString(file.absolutePath.toByteArray(StandardCharsets.UTF_8))
         val script = "\$tracePath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$pathData'))\n" +
             COMMON_SCRIPT + "\n" + TRACE_SCRIPT
-        return execute(script, now, "trace-events", "События короткой записи",
-            "События TCP/IP из локального ETL. Видны только поля, которые предоставил источник Windows; это не расшифровка трафика.")
+        return execute(
+            script, now, "trace-events", "События короткой записи",
+            "События TCP/IP из локального ETL. Видны только поля, которые предоставил источник Windows; это не расшифровка трафика."
+        )
     }
 
     private fun execute(script: String, now: Long, id: String, title: String, explanation: String): ObservationSource {
         val result = try {
-            runner.run(listOf(File(systemDirectory, "WindowsPowerShell/v1.0/powershell.exe").absolutePath,
-                "-NoProfile", "-NonInteractive", "-EncodedCommand",
-                Base64.getEncoder().encodeToString(script.toByteArray(StandardCharsets.UTF_16LE))), 35_000)
+            runner.run(
+                listOf(
+                    File(systemDirectory, "WindowsPowerShell/v1.0/powershell.exe").absolutePath,
+                    "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                    Base64.getEncoder().encodeToString(script.toByteArray(StandardCharsets.UTF_16LE))
+                ),
+                35_000
+            )
         } catch (error: Exception) {
-            return ObservationSource(id, title, explanation, SourceState.ERROR,
-                detail = app.lernet.engine.text.UserText.withReason("Не удалось прочитать источник", error), capturedAt = now)
+            return ObservationSource(
+                id, title, explanation, SourceState.ERROR,
+                detail = UserText.withReason("Не удалось прочитать источник", error),
+                capturedAt = now, complete = false
+            )
         }
-        if (result.timedOut) return ObservationSource(id, title, explanation, SourceState.TIMEOUT,
-            detail = "Чтение журнала заняло больше 35 секунд.", capturedAt = now)
-        observationOutputProblem(result)?.let { return ObservationSource(id, title, explanation, SourceState.ERROR,
-            detail = it, capturedAt = now, complete = false) }
+        if (result.timedOut) {
+            return ObservationSource(
+                id, title, explanation, SourceState.TIMEOUT,
+                detail = "Чтение журнала заняло больше 35 секунд.", capturedAt = now, complete = false
+            )
+        }
+        observationOutputProblem(result)?.let {
+            return ObservationSource(
+                id, title, explanation, SourceState.ERROR,
+                detail = it, capturedAt = now, complete = false
+            )
+        }
         return parse(result.output, id, title, explanation, now)
     }
 
-    internal fun parse(output: String, id: String = "events", title: String = "Что заметила Windows",
-        explanation: String = "Существующие события Windows", now: Long = System.currentTimeMillis()): ObservationSource {
-        return try {
-            val envelope = Json.parseToJsonElement(output.trim().removePrefix("\uFEFF")) as JsonObject
-            val rows = (envelope["rows"] as? JsonArray).orEmpty().take(250).mapNotNull { value ->
-                val row = value as? JsonObject ?: return@mapNotNull null
-                val fields = (row["fields"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.content.take(1_024) }.orEmpty()
-                EvidenceRow(row.string("id"), row.string("title"), fields)
-            }
-            val statuses = (envelope["channels"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-            val available = statuses.count { it.string("state") in setOf("AVAILABLE", "EMPTY") }
-            val missing = statuses.filter { it.string("state") !in setOf("AVAILABLE", "EMPTY") }
-            val complete = missing.isEmpty() && rows.size < 250 && statuses.none {
-                it["complete"]?.jsonPrimitive?.booleanOrNull == false
-            }
-            val status = when {
-                available > 0 -> if (rows.isEmpty()) SourceState.EMPTY else SourceState.AVAILABLE
-                statuses.isNotEmpty() && statuses.all { it.string("state") == "ACCESS_DENIED" } -> SourceState.ACCESS_DENIED
-                statuses.isNotEmpty() && statuses.all { it.string("state") == "UNSUPPORTED" } -> SourceState.UNSUPPORTED
-                else -> SourceState.ERROR
-            }
-            val detail = if (missing.isEmpty()) "Прочитано источников: $available. Показано событий: ${rows.size} (выборка ограничена)." else
-                "Прочитано источников: $available. Недоступны: " + missing.joinToString("; ") { "${it.string("name")}: ${it.string("detail")}" }
-            val channelRows = statuses.map { channel -> EvidenceRow("channel:${channel.string("name")}", channel.string("name"),
-                mapOf("Статус источника" to channel.string("state"), "Описание" to channel.string("detail"))) }
-            ObservationSource(id, title, explanation, status, rows + channelRows, detail, now, complete = complete)
-        } catch (error: Exception) {
-            ObservationSource(id, title, explanation, SourceState.ERROR,
-                detail = observationJsonProblem(error), capturedAt = now, complete = false)
+    internal fun parse(
+        output: String,
+        id: String = "events",
+        title: String = "Что заметила Windows",
+        explanation: String = "Существующие события Windows",
+        now: Long = System.currentTimeMillis()
+    ): ObservationSource = try {
+        val envelope = Json.parseToJsonElement(output.trim().removePrefix("\uFEFF")) as JsonObject
+        fun JsonObject.completeFlag() = if ("complete" !in this) {
+            true
+        } else {
+            requireNotNull((get("complete") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull)
         }
+        var clipped = !envelope.completeFlag()
+        val received = envelope["rows"] as JsonArray
+        val rows = received.take(250).map { value ->
+            val row = value as JsonObject
+            val fields = (row["fields"] as JsonObject).mapValues { (key, field) ->
+                require(key.isNotBlank() && key.length <= 256 && field is JsonPrimitive && field.isString)
+                if (field.content.length > 1_024) clipped = true
+                field.content.take(1_024)
+            }
+            val recordId = row.string("id")
+            val recordTitle = row.string("title")
+            require(recordId.isNotBlank() && recordTitle.isNotBlank() && fields.size <= 256)
+            EvidenceRow(recordId, recordTitle, fields)
+        }
+        val statuses = (envelope["channels"] as JsonArray).map { it as JsonObject }
+        require(statuses.size in 1..64 && statuses.distinctBy { it.string("name") }.size == statuses.size)
+        val allStatusesComplete = statuses.map {
+            require(it.string("name").isNotBlank() && it.string("state") in SourceState.entries.map { state -> state.name })
+            it.completeFlag()
+        }.all { it }
+        val available = statuses.count { it.string("state") in setOf("AVAILABLE", "EMPTY") }
+        val missing = statuses.filter { it.string("state") !in setOf("AVAILABLE", "EMPTY") }
+        require(rows.isNotEmpty() || statuses.none { it.string("state") == "AVAILABLE" })
+        require(rows.isEmpty() || statuses.any { it.string("state") != "EMPTY" })
+        val complete = missing.isEmpty() && !clipped && received.size < 250 && allStatusesComplete
+        val status = when {
+            available > 0 -> if (rows.isEmpty()) SourceState.EMPTY else SourceState.AVAILABLE
+            statuses.all { it.string("state") == "ACCESS_DENIED" } -> SourceState.ACCESS_DENIED
+            statuses.all { it.string("state") == "UNSUPPORTED" } -> SourceState.UNSUPPORTED
+            statuses.all { it.string("state") == "TIMEOUT" } -> SourceState.TIMEOUT
+            else -> SourceState.ERROR
+        }
+        val detail = buildString {
+            append("Прочитано журналов · $available из ${statuses.size}. Событий · ${rows.size}.")
+            if (missing.isNotEmpty()) append(" Недоступны " + missing.joinToString { it.string("name") } + ".")
+            if (clipped) append(" Часть полей сокращена.")
+            if (received.size >= 250 || statuses.any { it.string("state") == "AVAILABLE" && !it.completeFlag() }) {
+                append(" Показана ограниченная выборка.")
+            }
+        }
+        val channelRows = statuses.map { channel ->
+            EvidenceRow(
+                "channel:${channel.string("name")}", channel.string("name"),
+                mapOf("Статус источника" to channel.string("state"), "Описание" to channel.string("detail"))
+            )
+        }
+        ObservationSource(id, title, explanation, status, rows + channelRows, detail, now, complete = complete)
+    } catch (error: Exception) {
+        ObservationSource(
+            id, title, explanation, SourceState.ERROR,
+            detail = observationJsonProblem(error), capturedAt = now, complete = false
+        )
     }
 
-    private fun JsonObject.string(key: String) = this[key]?.jsonPrimitive?.content.orEmpty()
+    private fun JsonObject.string(key: String) = requireNotNull(
+        (this[key] as? JsonPrimitive)?.takeIf {
+            it.isString && it.content.length <= 1_024
+        }?.content
+    )
 
     companion object {
         // Do not use Message: arbitrary event text can contain command lines or secrets.
         private val COMMON_SCRIPT = """
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+            ${ '$' }script:eventClipped = ${ '$' }false
             ${'$'}ErrorActionPreference = 'Stop'
             ${'$'}ProgressPreference = 'SilentlyContinue'
             ${'$'}WarningPreference = 'SilentlyContinue'
@@ -101,7 +160,11 @@ internal class WindowsObservationEvents(
                 if (${ '$' }xml.Event.System.Execution.ProcessID) { ${ '$' }fields['PID источника'] = [string]${ '$' }xml.Event.System.Execution.ProcessID }
                 foreach (${ '$' }item in @(${ '$' }xml.Event.EventData.Data)) {
                     ${'$'}name = [string]${'$'}item.Name
-                    if (${ '$' }allowFields -contains ${ '$' }name) { ${ '$' }fields[${ '$' }name] = ([string]${ '$' }item.'#text').Substring(0, [Math]::Min(1024, ([string]${ '$' }item.'#text').Length)) }
+                    if (${ '$' }allowFields -contains ${ '$' }name) {
+                        ${ '$' }text = [string]${ '$' }item.'#text'
+                        if (${ '$' }text.Length -gt 1024) { ${ '$' }script:eventClipped = ${ '$' }true }
+                        ${ '$' }fields[${ '$' }name] = ${ '$' }text.Substring(0, [Math]::Min(1024, ${ '$' }text.Length))
+                    }
                 }
                 ${'$'}title = [string]${'$'}event.ProviderName + ' · ' + [string]${'$'}event.Id
                 if (${ '$' }event.Id -eq 5157 -and ${ '$' }event.ProviderName -eq 'Microsoft-Windows-Security-Auditing') { ${ '$' }title = 'Windows заблокировала соединение · 5157' }
@@ -160,7 +223,7 @@ internal class WindowsObservationEvents(
                     ${'$'}channels.Add(@{name=${'$'}spec.name;state=${'$'}state;detail=($(if(${ '$' }state -eq 'ACCESS_DENIED'){'Не хватает прав для чтения.'}elseif(${ '$' }state -eq 'UNSUPPORTED'){'Журнал отсутствует.'}else{'Windows не предоставила журнал.'}) + ' ' + (Failure-Detail ${ '$' }_));complete=${ '$' }false})
                 }
             }
-            [ordered]@{channels=${ '$' }channels.ToArray(); rows=@(${ '$' }rows.ToArray() | Sort-Object { ${ '$' }_.fields['Время UTC'] } -Descending | Select-Object -First 250)} | ConvertTo-Json -Depth 8 -Compress
+            [ordered]@{complete=(-not ${ '$' }script:eventClipped);channels=${ '$' }channels.ToArray(); rows=@(${ '$' }rows.ToArray() | Sort-Object { ${ '$' }_.fields['Время UTC'] } -Descending | Select-Object -First 250)} | ConvertTo-Json -Depth 8 -Compress
         """.trimIndent()
 
         private val TRACE_SCRIPT = """
@@ -173,7 +236,7 @@ internal class WindowsObservationEvents(
                 if (${ '$' }_.FullyQualifiedErrorId -match 'NoMatchingEventsFound') { ${ '$' }state = 'EMPTY' }
                 ${'$'}channels.Add(@{name='ETL TCP/IP';state=${'$'}state;detail=('Windows не декодировала события; исходный ETL сохранён. ' + (Failure-Detail ${ '$' }_));complete=(${ '$' }state -eq 'EMPTY')})
             }
-            [ordered]@{channels=${ '$' }channels.ToArray();rows=${ '$' }rows.ToArray()} | ConvertTo-Json -Depth 8 -Compress
+            [ordered]@{complete=(-not ${ '$' }script:eventClipped);channels=${ '$' }channels.ToArray();rows=${ '$' }rows.ToArray()} | ConvertTo-Json -Depth 8 -Compress
         """.trimIndent()
     }
 }

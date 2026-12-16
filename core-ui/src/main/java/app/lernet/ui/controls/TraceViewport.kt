@@ -10,10 +10,12 @@ import kotlin.math.min
 internal data class RouteMapCamera(val zoom: Float = 1f, val focus: Offset = Offset(.5f, .5f)) {
     fun zoomBy(factor: Float) = copy(zoom = (zoom * factor).coerceIn(1f, MAX_ZOOM))
 
-    fun pan(delta: Offset, world: Size) = copy(focus = Offset(
-        (focus.x - delta.x / world.width).coerceIn(0f, 1f),
-        (focus.y - delta.y / world.height).coerceIn(0f, 1f),
-    ))
+    fun pan(delta: Offset, world: Size) = copy(
+        focus = Offset(
+            (focus.x - delta.x / world.width).coerceIn(0f, 1f),
+            (focus.y - delta.y / world.height).coerceIn(0f, 1f),
+        )
+    )
 
     fun project(view: Size): RouteMapProjection {
         val width = min(view.width, view.height * 2f) * zoom
@@ -47,14 +49,16 @@ internal data class TraceLeg(
     val from: RouteMapHop,
     val to: RouteMapHop,
     val segments: List<Pair<MapPosition, MapPosition>>,
+    /** Index in the measured points. Repeated locations advance the clock without adding a fake line. */
+    val step: Int,
 ) {
     val hasGap get() = to.number != from.number + 1
 }
 
 /** Connect the observed map points in trace order. A gap carries no measured intermediate position. */
 internal fun mappedLegs(hops: List<RouteMapHop>): List<TraceLeg> = hops.filter { it.position != null }
-    .zipWithNext().mapNotNull { (from, to) ->
+    .zipWithNext().mapIndexedNotNull { step, (from, to) ->
         val start = requireNotNull(from.position)
         val end = requireNotNull(to.position)
-        if (start == end) null else TraceLeg(from, to, mapSegments(start, end))
+        if (start == end) null else TraceLeg(from, to, mapSegments(start, end), step)
     }

@@ -19,6 +19,7 @@ internal object DesktopSubscriptions {
                 outbounds = profile.outbounds.map { it.model() },
                 selectedOutboundId = profile.selectedOutboundId,
                 extensionsJson = profile.extensionsJson,
+                dnsJson = profile.dnsJson,
             )
         }
 
@@ -37,9 +38,11 @@ internal object DesktopSubscriptions {
         drafts: List<ImportedProfileDraft>,
         url: String,
         origins: Map<String, SubscriptionOrigin>,
+        incomplete: Boolean = false,
+        reviewedPlan: RefreshPlan? = null,
     ): Installed {
         val existing = configs(saved, url)
-        val plan = SubscriptionRefresh.planIfPresent(existing, drafts, origins)
+        val plan = reviewedPlan ?: SubscriptionRefresh.planIfPresent(existing, drafts, origins, incomplete)
         if (plan == null) {
             val fresh = drafts.map {
                 StoredProfile.fromDraft(it.copy(subscriptionUrl = url)).copy(dnsPolicy = saved.defaultDnsPolicy)
@@ -56,6 +59,7 @@ internal object DesktopSubscriptions {
 
     /** Returns the new state and the ids of added configs, in plan order. The folder matches the remote list. */
     fun apply(saved: StoredState, url: String, plan: RefreshPlan): Pair<StoredState, List<String>> {
+        plan.requireCurrent(configs(saved, url))
         val updates = plan.updates.associateBy { it.id }
         val added = plan.adds.map { draft ->
             StoredProfile.fromDraft(draft.copy(subscriptionUrl = url)).copy(dnsPolicy = saved.defaultDnsPolicy)
@@ -69,6 +73,7 @@ internal object DesktopSubscriptions {
                 outbounds = update.outbounds.map { StoredOutbound(it.id, it.tag, it.type, it.singBoxJson) },
                 selectedOutboundId = update.selectedOutboundId,
                 extensionsJson = update.extensionsJson,
+                dnsJson = update.dnsJson,
             )
         } + added
         val selected = when {
@@ -87,12 +92,18 @@ internal object DesktopSubscriptions {
     /** Folder membership becomes exactly the profiles that carry [url]. */
     fun place(saved: StoredState, url: String): StoredState {
         val ids = saved.profiles.filter { it.subscriptionUrl == url }.map { it.id }
+        val grouped = saved.profiles.groupBy({ it.groupId }, { it.id })
         val views = saved.groups.map { group ->
-            FolderView(group.id, group.name, saved.profiles.filter { it.groupId == group.id }.map { it.id }, group.subscriptionUrl)
+            FolderView(group.id, group.name, grouped[group.id].orEmpty(), group.subscriptionUrl)
         }
         if (ids.isEmpty()) {
             val marked = views.firstOrNull { it.subscriptionUrl == url } ?: return saved
-            return saved.copy(profiles = saved.profiles.map { if (it.groupId == marked.id) it.copy(groupId = null) else it })
+            return saved.copy(
+                profiles = saved.profiles.map { if (it.groupId == marked.id) it.copy(groupId = null) else it },
+                groups = saved.groups.map { group ->
+                    if (group.id != marked.id) group else group.copy(connection = group.connection.copy(countries = emptyMap()))
+                }
+            )
         }
         val plan = SubscriptionFolders.adopt(url, ids, views)
         val folderId = plan.folderId ?: UUID.randomUUID().toString()
@@ -109,7 +120,18 @@ internal object DesktopSubscriptions {
                 else -> profile
             }
         }
-        return saved.copy(groups = groups, profiles = profiles)
+        return saved.copy(
+            groups = groups.map { group ->
+                if (group.id != folderId) {
+                    group
+                } else {
+                    group.copy(
+                        connection = group.connection.copy(countries = group.connection.countries.filterKeys { it in members })
+                    )
+                }
+            },
+            profiles = profiles
+        )
     }
 
     data class Installed(

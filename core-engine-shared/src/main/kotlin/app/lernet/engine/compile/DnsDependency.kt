@@ -51,6 +51,9 @@ object DnsDependency {
         val dnsTags = servers.mapNotNull(::tagOf).filter { it.isNotBlank() }.toSet()
         val outbounds = outboundObjects(root)
         val problems = serverEdges(servers, dnsTags, outbounds).toMutableList()
+        servers.mapNotNull(::tagOf).groupingBy { it }.eachCount().filterValues { it > 1 }.keys.forEach {
+            problems += "duplicate dns server tag[$it]"
+        }
         val outboundTags = (root["outbounds"] as? JsonArray)?.mapNotNull { tagOf(it as? JsonObject ?: return@mapNotNull null) }.orEmpty()
         outboundTags.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.forEach { tag ->
             problems += "duplicate outbound tag[$tag]"
@@ -110,6 +113,17 @@ object DnsDependency {
         }
     }
 
+    /** sing-box accepts a scalar or a list of member tags. An address is never a reference. */
+    internal fun groupRefs(server: JsonObject): List<String> {
+        if (server["type"] != JsonPrimitive("group")) return emptyList()
+        val members = when (val input = server["servers"]) {
+            is JsonArray -> input
+            is JsonPrimitive -> listOf(input)
+            else -> emptyList()
+        }
+        return members.map { (it as? JsonPrimitive)?.takeIf { member -> member.isString }?.content.orEmpty() }
+    }
+
     fun tagOf(obj: JsonObject): String? =
         obj["tag"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
 
@@ -123,6 +137,19 @@ object DnsDependency {
     ): List<String> = buildList {
         servers.forEach { server ->
             val tag = tagOf(server) ?: "?"
+            if (server["type"] == JsonPrimitive("group")) {
+                val members = groupRefs(server)
+                if (members.size !in 1..DnsGroupOptions.LIMIT || members.any(String::isBlank)) {
+                    add("dns group[$tag] needs 1..64 member tags")
+                }
+                if (members.distinct().size != members.size) add("duplicate server in dns group[$tag]")
+                if (DnsGroupMode.read((server["mode"] as? JsonPrimitive)?.contentOrNull.orEmpty()) == null) {
+                    add("unsupported dns group mode[$tag]")
+                }
+                members.filter { it.isNotBlank() && it !in dnsTags }.distinct().forEach { missing ->
+                    add("dependency[$missing] not found for group[$tag]")
+                }
+            }
             resolverRef(server)?.let { ref ->
                 if (ref !in dnsTags) add("dependency[$ref] not found for server[$tag]")
             }
@@ -159,32 +186,46 @@ object DnsDependency {
         return objects.mapNotNull { outbound -> tagOf(outbound)?.let { it to outbound } }.toMap()
     }
 
+    /** Iterative DFS also covers group → member → domain_resolver → group. */
     private fun resolverCycles(servers: List<JsonObject>): List<String> {
-        val nextOf = mutableMapOf<String, String>()
-        servers.forEach { server ->
-            val tag = tagOf(server) ?: return@forEach
-            val ref = resolverRef(server) ?: return@forEach
-            nextOf.putIfAbsent(tag, ref)
+        val dependencies = buildMap {
+            for (row in servers) {
+                val tag = tagOf(row) ?: continue
+                put(tag, listOfNotNull(resolverRef(row)) + groupRefs(row))
+            }
         }
         val problems = mutableListOf<String>()
-        val seen = mutableSetOf<String>()
-        nextOf.keys.forEach { start ->
-            if (start in seen) return@forEach
-            val stack = mutableListOf<String>()
-            val index = mutableMapOf<String, Int>()
-            var node: String? = start
-            while (node != null && node !in seen) {
-                val existing = index[node]
-                if (existing != null) {
-                    val cycle = stack.subList(existing, stack.size).toList() + node
-                    problems += "resolver cycle ${cycle.joinToString("->")}"
-                    break
-                }
-                index[node] = stack.size
-                stack += node
-                node = nextOf[node]
+        val complete = mutableSetOf<String>()
+        for (start in dependencies.keys) {
+            if (start in complete) continue
+            val path = mutableListOf<String>()
+            val visiting = mutableMapOf<String, Int>()
+            val cursors = ArrayDeque<Iterator<String>>()
+            fun enter(tag: String) {
+                visiting[tag] = path.size
+                path.add(tag)
+                cursors.addLast(dependencies[tag].orEmpty().iterator())
             }
-            seen += stack
+            enter(start)
+            while (cursors.isNotEmpty()) {
+                val cursor = cursors.last()
+                if (!cursor.hasNext()) {
+                    cursors.removeLast()
+                    val tag = path.removeAt(path.lastIndex)
+                    visiting.remove(tag)
+                    complete.add(tag)
+                    continue
+                }
+                val next = cursor.next()
+                if (next in complete) continue
+                val at = visiting[next]
+                if (at == null) {
+                    enter(next)
+                } else {
+                    val cycle = path.subList(at, path.size).take(16) + next
+                    problems += "resolver cycle ${cycle.joinToString("->")}"
+                }
+            }
         }
         return problems
     }

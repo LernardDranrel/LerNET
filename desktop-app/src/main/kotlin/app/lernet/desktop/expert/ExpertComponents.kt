@@ -1,13 +1,5 @@
 package app.lernet.desktop.expert
 
-import app.lernet.ui.controls.InstrumentAuxKey
-import app.lernet.ui.controls.InstrumentCard
-import app.lernet.ui.controls.InstrumentCommand
-import app.lernet.ui.controls.InstrumentDialog
-
-import app.lernet.ui.controls.LightGuide
-
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -19,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,13 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +43,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lernet.config.policy.ExternalExitKind
 import app.lernet.engine.policy.ExitPhase
+import app.lernet.engine.text.TrafficUnits
+import app.lernet.ui.controls.InstrumentAuxKey
+import app.lernet.ui.controls.InstrumentCard
+import app.lernet.ui.controls.InstrumentCommand
+import app.lernet.ui.controls.InstrumentDialog
+import app.lernet.ui.controls.LightGuide
+import app.lernet.ui.controls.PrintedDivider
+import app.lernet.ui.controls.rememberDialogDecision
 
 internal object ExpertColors {
     val background = LightGuide.background
@@ -78,13 +76,18 @@ internal fun ExpertPanel(
         modifier.animateContentSize(tween(if (reducedMotion) 0 else 180)),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (title.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    title, Modifier.weight(1f), color = ExpertColors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                )
-                trailing()
+            if (title.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        title, Modifier.weight(1f), color = ExpertColors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                    trailing()
+                }
             }
-            if (title.isNotEmpty()) app.lernet.ui.controls.PrintedDivider()
+            if (title.isNotEmpty()) PrintedDivider()
             content()
         }
     }
@@ -138,63 +141,41 @@ internal fun ExpertMessage(
 }
 
 @Composable
-internal fun ExpertEmpty(title: String, explanation: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        NetworkGlyph(ExpertColors.muted)
-        Spacer(Modifier.height(12.dp))
-        Text(title, color = ExpertColors.text, fontWeight = FontWeight.Medium)
-        Text(explanation, Modifier.padding(top = 8.dp).widthIn(max = 560.dp), color = ExpertColors.muted, fontSize = 13.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    }
-}
-
-@Composable
-internal fun NetworkGlyph(color: Color = ExpertColors.blue) {
-    Canvas(Modifier.size(36.dp).semantics { contentDescription = "Схема сети" }) {
-        val root = Offset(size.width * .5f, size.height * .18f)
-        val left = Offset(size.width * .2f, size.height * .78f)
-        val right = Offset(size.width * .8f, size.height * .78f)
-        val middle = size.height * .47f
-        listOf(left, right).forEach { endpoint ->
-            drawLine(color, root, Offset(root.x, middle), 2.dp.toPx(), StrokeCap.Round)
-            drawLine(color, Offset(root.x, middle), Offset(endpoint.x, middle), 2.dp.toPx(), StrokeCap.Round)
-            drawLine(color, Offset(endpoint.x, middle), endpoint, 2.dp.toPx(), StrokeCap.Round)
-        }
-        listOf(root, left, right).forEach { drawCircle(color, 4.dp.toPx(), it) }
-    }
-}
-
-@Composable
 internal fun ExpertConfirm(
     title: String,
     body: String,
     confirmText: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    pending: Boolean = false,
+    enabled: Boolean = true,
 ) {
+    val decision = rememberDialogDecision(Triple(title, body, enabled && !pending))
+    val cancel = { if (!pending && decision.close()) onDismiss() }
+    val confirm = { if (!pending && enabled && decision.close()) onConfirm() }
     InstrumentDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = cancel,
+        // Enter belongs to the focused control, including «Отмена».
         modifier = Modifier.onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) {
-                false
+            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                cancel()
+                true
             } else {
-                when (event.key) {
-                    Key.Escape -> {
-                        onDismiss()
-                        true
-                    }
-                    Key.Enter, Key.NumPadEnter -> {
-                        onConfirm()
-                        true
-                    }
-                    else -> false
-                }
+                false
             }
         },
-        title = { Text(title) },
-        text = { Text(body) },
-        confirmButton = { InstrumentCommand(onClick = onConfirm) { Text(confirmText) } },
-        dismissButton = { InstrumentAuxKey(onClick = onDismiss) { Text("Отмена") } },
+        title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        scroll = rememberScrollState(), text = { Text(body) },
+        confirmButton = {
+            InstrumentCommand(onClick = confirm, modifier = Modifier.testTag("expert_confirm"), enabled = enabled && !pending) {
+                Text(confirmText)
+            }
+        },
+        dismissButton = {
+            InstrumentAuxKey(onClick = cancel, modifier = Modifier.testTag("expert_cancel"), enabled = !pending) {
+                Text("Отмена")
+            }
+        },
     )
 }
 
@@ -270,7 +251,7 @@ internal fun DomainRecognitionQualification() {
     )
 }
 
-internal fun formatTraffic(bytes: Long): String = app.lernet.engine.text.TrafficUnits.bytes(bytes)
+internal fun formatTraffic(bytes: Long): String = TrafficUnits.bytes(bytes)
 
 /** Planet mark: the folder is a list served from the internet, not a folder the user filled. */
 @Composable

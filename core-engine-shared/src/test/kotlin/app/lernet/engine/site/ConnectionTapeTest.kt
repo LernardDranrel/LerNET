@@ -1,19 +1,26 @@
 package app.lernet.engine.site
 
-import org.junit.Assert.*
+import app.lernet.engine.policy.VpnStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectionTapeTest {
     @Test fun aSelectedProxyCannotOverrideTheActualSessionState() {
-        val failed = app.lernet.engine.policy.VpnStatus.FAILED
+        val failed = VpnStatus.FAILED
         assertEquals("Ошибка", failed.exitLabel(proxy = true))
-        assertEquals("Нет ответа", app.lernet.engine.policy.VpnStatus.NO_REPLY.exitLabel(proxy = true))
-        assertEquals("Через прокси", app.lernet.engine.policy.VpnStatus.ONLINE.exitLabel(proxy = true))
-        assertEquals("Через VPN", app.lernet.engine.policy.VpnStatus.ONLINE.exitLabel(proxy = false))
+        assertEquals("Нет ответа", VpnStatus.NO_REPLY.exitLabel(proxy = true))
+        assertEquals("Через прокси", VpnStatus.ONLINE.exitLabel(proxy = true))
+        assertEquals("Через VPN", VpnStatus.ONLINE.exitLabel(proxy = false))
     }
 
-    private val request = SiteObservation("one", requireNotNull(SiteAddress.parse("radio.example")), SiteRoute.VPN,
-        "Кассета", "Музыка", 120, 400, 0, false, port = 443, transport = "TCP")
+    private val request = SiteObservation(
+        "one", requireNotNull(SiteAddress.parse("radio.example")), SiteRoute.VPN,
+        "Кассета", "Музыка", 120, 400, 0, false, port = 443, transport = "TCP"
+    )
 
     @Test fun noFabricatedOutcomes() {
         assertEquals(TransferMark.SILENT, request.mark)
@@ -52,13 +59,15 @@ class ConnectionTapeTest {
 
     @Test fun onlyComparableAddressesWithStrictlyOrderedClocksHaveNeighbours() {
         val other = requireNotNull(SiteAddress.parse("another.example"))
-        val tape = ConnectionTape.capture(listOf(
-            request.copy(id = "later", startedAtMs = 200, transport = "tcp"),
-            request.copy(id = "udp", startedAtMs = 160, transport = "UDP"),
-            request.copy(id = "port", startedAtMs = 156, port = 80),
-            request.copy(id = "host", startedAtMs = 125, address = other),
-            request, request.copy(id = "tied"), request.copy(id = "missing", startedAtMs = null),
-        ))!!
+        val tape = ConnectionTape.capture(
+            listOf(
+                request.copy(id = "later", startedAtMs = 200, transport = "tcp"),
+                request.copy(id = "udp", startedAtMs = 160, transport = "UDP"),
+                request.copy(id = "port", startedAtMs = 156, port = 80),
+                request.copy(id = "host", startedAtMs = 125, address = other),
+                request, request.copy(id = "tied"), request.copy(id = "missing", startedAtMs = null),
+            )
+        )!!
         assertEquals(0, tape.silentRun(2))
         assertEquals(null to 6, tape.neighbours(2))
         assertEquals(null to null, tape.neighbours(0))

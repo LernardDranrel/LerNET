@@ -32,7 +32,11 @@ internal class UnderlayCallbackState<N, C, L> {
         return true
     }
 
-    fun clear() { selected = null; capabilities = null; link = null }
+    fun clear() {
+        selected = null
+        capabilities = null
+        link = null
+    }
 
     fun snapshot(): Facts<N, C, L>? = complete()
 

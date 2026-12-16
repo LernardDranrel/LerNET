@@ -32,31 +32,42 @@ object SimpleGuardPlan {
                     providerKey = "", sublayerKey = SUBLAYER_KEY, persistent = false,
                 )
             }
-            add("core:${corePath.lowercase(Locale.ROOT)}", ProtectionAction.PERMIT, 1000,
-                listOf(ProtectionCondition.Application(corePath)))
+            add(
+                "core:${corePath.lowercase(Locale.ROOT)}", ProtectionAction.PERMIT, 1000,
+                listOf(ProtectionCondition.Application(corePath))
+            )
             if (tunLuid != null) {
                 add(tunId(tunLuid), ProtectionAction.PERMIT, 900, listOf(ProtectionCondition.Interface(tunLuid, layer.outbound)))
             }
             add("loopback", ProtectionAction.PERMIT, 850, listOf(ProtectionCondition.Loopback))
             (if (layer.ipv6) LOCAL_V6 else LOCAL_V4).forEach { (address, prefix) ->
-                add("lan:$address/$prefix", ProtectionAction.PERMIT, 800, listOf(
-                    ProtectionCondition.RemoteSubnet(address, prefix),
-                    ProtectionCondition.RemotePortNot(53),
-                ))
+                add(
+                    "lan:$address/$prefix", ProtectionAction.PERMIT, 800,
+                    listOf(
+                        ProtectionCondition.RemoteSubnet(address, prefix),
+                        ProtectionCondition.RemotePortNot(53),
+                    )
+                )
             }
             dhcpServicePath?.takeIf(::validPath)?.let { path ->
-                add("dhcp", ProtectionAction.PERMIT, 700, listOf(
-                    ProtectionCondition.Application(path), ProtectionCondition.Protocol(17),
-                    ProtectionCondition.Port(if (layer.ipv6) 546 else 68, local = true),
-                    ProtectionCondition.Port(if (layer.ipv6) 547 else 67, local = false),
-                ))
+                add(
+                    "dhcp", ProtectionAction.PERMIT, 700,
+                    listOf(
+                        ProtectionCondition.Application(path), ProtectionCondition.Protocol(17),
+                        ProtectionCondition.Port(if (layer.ipv6) 546 else 68, local = true),
+                        ProtectionCondition.Port(if (layer.ipv6) 547 else 67, local = false),
+                    )
+                )
             }
             if (layer.ipv6) {
-                (133..136).forEach { type ->
-                    add("ndp:$type", ProtectionAction.PERMIT, 700, listOf(
-                        ProtectionCondition.Protocol(58), ProtectionCondition.Port(type, local = true),
-                        ProtectionCondition.Port(0, local = false),
-                    ))
+                for (type in 133..136) {
+                    add(
+                        "ndp:$type", ProtectionAction.PERMIT, 700,
+                        listOf(
+                            ProtectionCondition.Protocol(58), ProtectionCondition.Port(type, local = true),
+                            ProtectionCondition.Port(0, local = false),
+                        )
+                    )
                 }
             }
             add("block", ProtectionAction.BLOCK, 100, emptyList())

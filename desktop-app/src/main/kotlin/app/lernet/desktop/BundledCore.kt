@@ -1,6 +1,7 @@
 package app.lernet.desktop
 
 import app.lernet.config.store.replaceSyncedFile
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -9,7 +10,7 @@ import java.security.MessageDigest
 /** Install the exact, checked release bytes beside the working configuration. */
 object BundledCore {
     private val files = mapOf(
-        "sing-box.exe" to "34952A63E9E1426C6CCEF338E58F6B9981CE639F3D4A62C7EFA30E5B5DDC325A",
+        "sing-box.exe" to "1EF5C2C08042E2120942C34E3D3F930ADC824EECAAA7D421D6955E7336428C65",
         "libcronet.dll" to "3217C6260FBCA5F16072E0B79735742F40109A63BB0FF88FD6B96DD6B54A2928",
         "wintun.dll" to "E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE",
     )
@@ -29,7 +30,7 @@ object BundledCore {
                 stream.use { Files.copy(it, temp, StandardCopyOption.REPLACE_EXISTING) }
                 check(sha256(temp) == expected) { "Контрольная сумма $name не совпала" }
                 replaceSyncedFile(temp, target)
-            } catch (failure: java.nio.file.FileSystemException) {
+            } catch (failure: FileSystemException) {
                 // Another process may already be using the same verified file on Windows.
                 if (!Files.isRegularFile(target) || sha256(target) != expected) throw failure
             } finally {

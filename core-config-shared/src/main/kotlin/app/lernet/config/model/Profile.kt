@@ -16,5 +16,7 @@ data class Profile(
     val modeOverride: String? = null,
     val extensionsJson: String? = null,
 ) {
+    override fun toString(): String = "Profile(source=$source, exits=${outbounds.size})"
+
     fun selectedOutbound(): NormalizedOutbound? = outbounds.firstOrNull { it.id == selectedOutboundId }
 }

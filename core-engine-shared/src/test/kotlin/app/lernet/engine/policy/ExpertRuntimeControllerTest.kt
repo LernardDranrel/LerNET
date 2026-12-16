@@ -1,21 +1,34 @@
 package app.lernet.engine.policy
 
+import app.lernet.engine.text.UserText
 import app.lernet.routing.RoutePlatform
 import app.lernet.routing.policy.ExitLifecyclePolicy
 import app.lernet.routing.policy.FolderPolicy
 import app.lernet.routing.policy.FolderSelection
 import app.lernet.routing.policy.NetworkPolicy
+import app.lernet.routing.policy.PolicyBranchEditing
+import app.lernet.routing.policy.PolicyCanvasKeys
+import app.lernet.routing.policy.PolicyCanvasPoint
 import app.lernet.routing.policy.PolicyChannel
+import app.lernet.routing.policy.PolicyDnsMode
+import app.lernet.routing.policy.PolicyDnsSettings
+import app.lernet.routing.policy.PolicyEditing
 import app.lernet.routing.policy.PolicyExit
 import app.lernet.routing.policy.PolicyHealthSettings
 import app.lernet.routing.policy.PolicyInventory
+import app.lernet.routing.policy.PolicyNode
 import app.lernet.routing.policy.PolicyProgram
 import app.lernet.routing.policy.PolicyScope
 import app.lernet.routing.policy.PolicyTarget
 import app.lernet.routing.policy.PolicyTree
 import app.lernet.routing.policy.ProfileExitPolicy
+import app.lernet.routing.policy.UnavailableFallback
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -79,27 +92,105 @@ class ExpertRuntimeControllerTest {
         assertFalse(controller.state.value.desiredEnabled)
     }
 
+    @Test fun aStopReportedWhileStartIsAcknowledgingMustNotBecomeAnOnlineTunnel() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val backend = FakeBackend().apply { startGate = gate }
+        val runtime = controller(backend)
+        val start = async { runtime.handle(ExpertIntent.Start) }
+        runCurrent()
+        assertEquals(1, backend.starts)
+        val owner = backend.startAck.identity
+        runtime.onBackendEvent(ExpertBackendEvent.TunnelLost(owner, "core stopped before ACK"))
+        runtime.onBackendEvent(ExpertBackendEvent.TunnelLost(TunIdentity("old"), "unrelated loss"))
+        gate.complete(Unit)
+        start.await()
+        val state = runtime.state.value
+        assertEquals(ExpertSessionPhase.FAILED, state.phase)
+        assertNull(state.appliedRevision)
+        assertNull(state.runningSinceEpochMs)
+        assertTrue(state.desiredEnabled)
+        assertEquals(listOf(owner), backend.stops)
+        assertNull(state.tun)
+        backend.startAck = ExpertTunnelAck(TunIdentity("next"), 0)
+        runtime.handle(ExpertIntent.Start)
+        assertEquals(ExpertSessionPhase.RUNNING, runtime.state.value.phase)
+    }
+
+    @Test fun aDifferentLostTunnelDoesNotBlockANewAcknowledgement() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val backend = FakeBackend().apply { startGate = gate }
+        val runtime = controller(backend)
+        val start = async { runtime.handle(ExpertIntent.Start) }
+        runCurrent()
+        runtime.onBackendEvent(ExpertBackendEvent.TunnelLost(TunIdentity("old"), "unrelated loss"))
+        gate.complete(Unit)
+        start.await()
+        assertEquals(ExpertSessionPhase.RUNNING, runtime.state.value.phase)
+        assertTrue(backend.stops.isEmpty())
+    }
+
+    @Test fun aLostTunnelIsNotProofOfCleanupOrPermissionToOpenAnotherOne() = runTest {
+        val backend = FakeBackend()
+        val runtime = controller(backend)
+        runtime.handle(ExpertIntent.Start)
+        val owner = requireNotNull(runtime.state.value.tun)
+        runtime.onBackendEvent(ExpertBackendEvent.NetworkStatus(owner, 0, "Нет сети", recovering = true))
+        runtime.onBackendEvent(ExpertBackendEvent.TunnelLost(owner, "core stopped password=private-ember"))
+        val lost = runtime.state.value
+        assertEquals(ExpertSessionPhase.FAILED, lost.phase)
+        assertTrue(lost.desiredEnabled)
+        assertEquals(owner, lost.tun)
+        assertNull(lost.appliedRevision)
+        assertNull(lost.runningSinceEpochMs)
+        assertFalse(lost.networkRecovering)
+        assertTrue(lost.networkReason.orEmpty().contains("Остановить"))
+        assertFalse(lost.toString().contains("private-ember"))
+        runtime.handle(ExpertIntent.Start)
+        assertEquals(1, backend.starts)
+        backend.stopFailure = "close not confirmed"
+        runtime.handle(ExpertIntent.Stop)
+        assertEquals(owner, backend.stops.single())
+        assertEquals(ExpertSessionPhase.FAILED, runtime.state.value.phase)
+        runtime.handle(ExpertIntent.Start)
+        assertEquals(1, backend.starts)
+        backend.stopFailure = null
+        runtime.handle(ExpertIntent.Stop)
+        assertNull(runtime.state.value.tun)
+        assertEquals(listOf(owner, owner), backend.stops)
+        backend.startAck = ExpertTunnelAck(TunIdentity("next"), 0)
+        runtime.handle(ExpertIntent.Start)
+        runtime.onBackendEvent(ExpertBackendEvent.TunnelLost(owner, "late failure"))
+        assertEquals(2, backend.starts)
+        assertEquals(ExpertSessionPhase.RUNNING, runtime.state.value.phase)
+        assertEquals(TunIdentity("next"), runtime.state.value.tun)
+        assertNull(runtime.state.value.networkReason)
+    }
 
     @Test fun `checked semantic edits preserve queue running policy and durable error evidence`() = runTest {
         var diskFail = false
         val writes = mutableListOf<NetworkPolicy>()
         val backend = FakeBackend()
-        val controller = controller(backend, persist = ExpertPolicyPersistence { _, draft ->
-            if (diskFail) error("disk unavailable")
-            writes += draft
-        })
+        val controller = controller(
+            backend,
+            persist = ExpertPolicyPersistence { _, draft ->
+                if (diskFail) error("disk unavailable")
+                writes += draft
+            }
+        )
         controller.handle(ExpertIntent.Start)
         val base = controller.state.value.draft
         val applied = controller.state.value.appliedPolicy
-        val a = app.lernet.routing.policy.PolicyNode("a", target = PolicyTarget.Block)
-        val b = app.lernet.routing.policy.PolicyNode("b", target = PolicyTarget.Direct)
+        val a = PolicyNode("a", target = PolicyTarget.Block)
+        val b = PolicyNode("b", target = PolicyTarget.Direct)
         controller.handle(ExpertIntent.EditChecked(base, base.copy(device = base.device.copy(nodes = listOf(a)))))
         controller.handle(ExpertIntent.EditChecked(base, base.copy(device = base.device.copy(nodes = listOf(b)))))
         assertEquals(setOf("a", "b"), controller.state.value.draft.device.nodes.map { it.id }.toSet())
         assertEquals(applied, controller.state.value.appliedPolicy)
         assertEquals(1, backend.starts)
         val current = controller.state.value.draft
-        val next = current.copy(dns = app.lernet.routing.policy.PolicyDnsSettings(app.lernet.routing.policy.PolicyDnsMode.CUSTOM, "9.9.9.9"))
+        val next = current.copy(
+            dns = PolicyDnsSettings(PolicyDnsMode.CUSTOM, "9.9.9.9")
+        )
         diskFail = true
         controller.handle(ExpertIntent.EditChecked(current, next))
         assertTrue(controller.state.value.draftPersistenceError != null)
@@ -111,15 +202,60 @@ class ExpertRuntimeControllerTest {
         assertEquals(applied, controller.state.value.appliedPolicy)
     }
 
+    @Test fun firstManualMountPersistsOnAnUnusedProfileOrFolderWithoutRevivingADeletedOwner() = runTest {
+        val writes = mutableListOf<NetworkPolicy>()
+        val controller = controller(FakeBackend(), persist = ExpertPolicyPersistence { _, draft -> writes += draft })
+        val before = controller.state.value.draft
+        val point = PolicyCanvasPoint(72f, 93f)
+        val root = PolicyCanvasKeys.ROOT
+        val scope = PolicyScope.Profile("a")
+        val folder = PolicyScope.Folder("folder")
+        controller.handle(ExpertIntent.UpdateLayout(PolicyScope.Profile("deleted"), mapOf(root to point)))
+        controller.handle(ExpertIntent.UpdateLayout(PolicyScope.Folder("deleted"), mapOf(root to point)))
+        controller.handle(ExpertIntent.UpdateLayout(PolicyScope.Profile("b"), mapOf("deleted" to point)))
+        assertEquals(before, controller.state.value.draft)
+        controller.handle(ExpertIntent.UpdateLayout(scope, mapOf(root to point)))
+        val fallback = PolicyBranchEditing.displayTree(
+            PolicyEditing.tree(before, folder)
+        ).nodes.single()
+        controller.handle(ExpertIntent.UpdateLayout(folder, mapOf(fallback.id to point)))
+        val after = controller.state.value.draft
+        assertEquals(setOf(scope, folder), after.trees.map { it.scope }.toSet())
+        assertEquals(mapOf(root to point), after.trees.single { it.scope == scope }.positions)
+        val board = after.trees.single { it.scope == folder }
+        assertEquals(listOf(fallback), board.nodes)
+        assertEquals(mapOf(fallback.id to point), board.positions)
+        assertTrue(after.trees.all { it.defaultTarget == PolicyTarget.CurrentExit })
+        assertEquals(before.device, after.device)
+        assertEquals(before, controller.state.value.saved)
+        assertEquals(after, writes.last())
+    }
+
+    @Test fun alignCommandCannotDiscardAPositionAddedWhileTheConfirmationWasOpen() = runTest {
+        val controller = controller(FakeBackend())
+        val key = PolicyCanvasKeys.ROOT
+        val first = PolicyCanvasPoint(23f, 64f)
+        controller.handle(ExpertIntent.UpdateLayout(PolicyScope.Device, mapOf(key to first)))
+        val approved = controller.state.value.editorVersion
+        val second = first.copy(x = 325f)
+        controller.handle(ExpertIntent.UpdateLayout(PolicyScope.Device, mapOf(key to second)))
+        val reset = ExpertIntent.UpdateLayout(PolicyScope.Device, clear = true)
+        val late = runCatching { controller.handle(reset, approved) }
+        assertTrue(late.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(mapOf(key to second), controller.state.value.draft.device.positions)
+        controller.handle(reset, controller.state.value.editorVersion)
+        assertTrue(controller.state.value.draft.device.positions.isEmpty())
+    }
+
     @Test fun `canvas intent retains newly edited rule and does not restart or apply running tunnel`() = runTest {
         val backend = FakeBackend()
         val controller = controller(backend)
         controller.handle(ExpertIntent.Start)
         val applied = controller.state.value.appliedPolicy
-        val node = app.lernet.routing.policy.PolicyNode("new", target = PolicyTarget.Block)
+        val node = PolicyNode("new", target = PolicyTarget.Block)
         val current = controller.state.value.draft
         controller.handle(ExpertIntent.Edit(current.copy(device = current.device.copy(nodes = listOf(node)))))
-        val point = app.lernet.routing.policy.PolicyCanvasPoint(33f, 44f)
+        val point = PolicyCanvasPoint(33f, 44f)
         controller.handle(ExpertIntent.UpdateLayout(PolicyScope.Device, mapOf("new" to point)))
         assertEquals(listOf(node), controller.state.value.draft.device.nodes)
         assertEquals(point, controller.state.value.draft.device.positions["new"])
@@ -153,6 +289,21 @@ class ExpertRuntimeControllerTest {
         assertNull(controller.state.value.directNetwork)
         controller.onBackendEvent(ExpertBackendEvent.DirectNetworkSnapshot(facts.copy(networkEpoch = 1), TunIdentity("tun"), 0))
         assertEquals(1L, controller.state.value.directNetwork?.networkEpoch)
+        controller.onBackendEvent(ExpertBackendEvent.NetworkStatus(TunIdentity("tun"), 0, "Нет доступа к сети", true))
+        assertNull(controller.state.value.directNetwork)
+        val late = ExpertBackendEvent.DirectNetworkSnapshot(
+            facts.copy(networkEpoch = 1, observedAtMs = 180),
+            TunIdentity("tun"), 0
+        )
+        controller.onBackendEvent(late)
+        assertNull(controller.state.value.directNetwork)
+        controller.onBackendEvent(ExpertBackendEvent.NetworkChanged(TunIdentity("tun"), 0, 2))
+        controller.onBackendEvent(ExpertBackendEvent.NetworkStatus(TunIdentity("tun"), 0, null))
+        controller.onBackendEvent(late)
+        assertNull(controller.state.value.directNetwork)
+        val fresh = late.facts.copy(networkEpoch = 2, interfaceName = "Wi-Fi")
+        controller.onBackendEvent(late.copy(facts = fresh))
+        assertEquals(fresh, controller.state.value.directNetwork)
     }
 
     @Test fun `confirmed tunnel start records the wall clock for the uptime counter`() = runTest {
@@ -166,6 +317,54 @@ class ExpertRuntimeControllerTest {
         controller.handle(ExpertIntent.Start)
         assertEquals(ExpertSessionPhase.RUNNING, controller.state.value.phase)
         assertEquals(1_700_000_000_000, controller.state.value.runningSinceEpochMs)
+        assertEquals(1_700_000_000_000L, controller.state.value.reasons.last().atMs)
+        controller.handle(ExpertIntent.Stop)
+        assertNull(controller.state.value.runningSinceEpochMs)
+    }
+
+    @Test fun `shared checks show the time of the reply even after wall clock changes`() = runTest {
+        var wall = 1_755_000_000_990L
+        val backend = FakeBackend()
+        val runtime = controller(backend, wallClock = { wall })
+        runtime.handle(ExpertIntent.Start)
+        val key = ExpertExitKey("a")
+        val status = ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY))
+        runtime.onBackendEvent(status)
+        val checkedAt = wall
+        runtime.onBackendEvent(ExpertBackendEvent.Health(key, ExpertProbeResult(15)))
+        assertEquals(checkedAt, runtime.state.value.exits.single().lastCheckMs)
+        advanceTimeBy(800)
+        wall -= 60_000
+        runtime.onBackendEvent(status)
+        val stillChecked = runtime.state.value.exits.single()
+        assertEquals(checkedAt, stillChecked.lastCheckMs)
+        assertEquals(15L, stillChecked.latencyMs)
+        repeat(2) { runtime.onBackendEvent(ExpertBackendEvent.Health(key, ExpertProbeResult(null))) }
+        runtime.onBackendEvent(status)
+        assertEquals(ExitPhase.DEGRADED, runtime.state.value.exits.single().phase)
+        assertEquals(wall, runtime.state.value.exits.single().lastCheckMs)
+        assertEquals(wall, runtime.state.value.reasons.last().atMs)
+        assertTrue(runtime.state.value.reasons.first().sequence < runtime.state.value.reasons.last().sequence)
+        runtime.onBackendEvent(ExpertBackendEvent.ExitStatus(status.state.copy(phase = ExitPhase.SLEEPING)))
+        assertNull(runtime.state.value.exits.single().lastCheckMs)
+    }
+
+    @Test fun `cold exit separates last response from the sample retained for ranking`() = runTest {
+        var wall = 1_755_000_000_990L
+        val runtime = controller(FakeBackend(), coldPolicy(), wallClock = { wall })
+        runtime.handle(ExpertIntent.Start)
+        val key = ExpertExitKey("a", "channel")
+        runtime.requestExit(PolicyExit(PolicyTarget.Profile("a", routeScope = null), "channel"), "request")
+        runtime.onBackendEvent(ExpertBackendEvent.Health(key, ExpertProbeResult(25)))
+        val healthy = runtime.state.value.exits.single()
+        assertEquals(wall, healthy.lastCheckMs)
+        assertEquals(25L, healthy.latencyMs)
+        wall += 4_000
+        runtime.onBackendEvent(ExpertBackendEvent.Health(key, ExpertProbeResult(null)))
+        val pending = runtime.state.value.exits.single()
+        assertEquals(wall, pending.lastCheckMs)
+        assertNull(pending.latencyMs)
+        assertEquals(ExitPhase.READY, pending.phase)
     }
 
     @Test fun `confirmed simple VPN handover persists a profile route before any tunnel acquisition`() = runTest {
@@ -284,6 +483,114 @@ class ExpertRuntimeControllerTest {
         assertEquals(2, writes.size)
     }
 
+    @Test fun flowHistoryUsesOnlyAcknowledgedPoliciesAndFollowsTheLifetimeOfTheTunnel() = runTest {
+        val backend = FakeBackend()
+        val controller = controller(backend)
+        controller.handle(ExpertIntent.Start)
+        val tun = requireNotNull(controller.state.value.tun)
+        val recorded = ExpertConnectionObservation(
+            "old", destination = "example.test", protocol = "tcp",
+            decision = "open", active = true, startedAtMs = 10, policyRevision = 0, identity = tun
+        )
+        controller.onBackendEvent(ExpertBackendEvent.Observation(recorded, tun))
+        val blocked = NetworkPolicy(device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Block))
+        controller.handle(ExpertIntent.Edit(blocked))
+        controller.handle(ExpertIntent.SaveDraft)
+        val saved = controller.state.value.saved
+        assertEquals(1L, saved.revision)
+        assertNull(controller.state.value.policyHistory.policy(tun, saved.revision))
+        backend.applyFailure = "synthetic failure"
+        controller.handle(ExpertIntent.ApplySaved)
+        assertNull(controller.state.value.policyHistory.policy(tun, saved.revision))
+        backend.applyFailure = null
+        controller.handle(ExpertIntent.ApplySaved)
+        val after = controller.state.value
+        assertEquals(saved, after.policyHistory.policy(tun, saved.revision))
+        assertEquals(PolicyTarget.Direct, after.recordedPolicy(recorded)?.device?.defaultTarget)
+        assertNull(after.recordedPolicy(recorded.copy(identity = TunIdentity("foreign"), policyRevision = saved.revision)))
+        controller.handle(ExpertIntent.ClearConnectionHistory)
+        assertEquals(PolicyTarget.Direct, controller.state.value.recordedPolicy(recorded)?.device?.defaultTarget)
+        controller.onBackendEvent(ExpertBackendEvent.Observation(recorded.copy(active = false), tun))
+        controller.handle(ExpertIntent.ClearConnectionHistory)
+        assertNull(controller.state.value.recordedPolicy(recorded))
+        assertEquals(saved, controller.state.value.policyHistory.policy(tun, saved.revision))
+        controller.handle(ExpertIntent.Stop)
+        controller.handle(ExpertIntent.ClearConnectionHistory)
+        assertNull(controller.state.value.policyHistory.policy(tun, saved.revision))
+    }
+
+    @Test fun flowRevisionsAreBoundedAndAnUnknownPathCannotInheritProtection() {
+        val tun = TunIdentity("instance", "test")
+        val rule = PolicyNode("r", protected = true, target = PolicyTarget.Block)
+        val old = NetworkPolicy(device = PolicyTree(PolicyScope.Device, nodes = listOf(rule)))
+        var book = ExpertPolicyHistory.Empty.acknowledged(tun, old)
+        assertTrue(book.protected(tun, 0, listOf("r")))
+        assertFalse(book.protected(tun, 0, listOf("r", "unknown")))
+        assertFalse(book.protected(tun, 1, listOf("r")))
+        assertFalse(book.protected(tun.copy(interfaceId = "other"), 0, listOf("r")))
+        for (i in 1..ExpertPolicyHistory.MAX_REVISIONS) book = book.acknowledged(tun, NetworkPolicy(revision = i.toLong()))
+        assertNull(book.policy(tun, 0))
+        assertEquals(1L, book.policy(tun, 1)?.revision)
+        val heavy = old.copy(revision = 100, device = old.device.copy(nodes = List(8_100) { rule.copy(id = "r-$it") }))
+        book = book.acknowledged(tun, heavy)
+        assertNull(book.policy(tun, 1))
+        assertTrue(heavy === book.policy(tun, 100))
+    }
+
+    @Test fun delayedActionsCannotTouchANewerDraftSavedPolicyOrTunnel() = runTest {
+        val backend = FakeBackend()
+        val writes = mutableListOf<NetworkPolicy>()
+        val controller = controller(backend, persist = ExpertPolicyPersistence { _, draft -> writes += draft })
+        controller.handle(ExpertIntent.Start)
+        val old = controller.state.value.editorVersion
+        val blocked = NetworkPolicy(device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Block))
+        controller.handle(ExpertIntent.Edit(blocked))
+        val dirty = controller.state.value
+        for (intent in listOf(
+            ExpertIntent.DiscardDraft, ExpertIntent.SaveDraft, ExpertIntent.RestoreAppliedToDraft,
+            ExpertIntent.ApplySaved
+        )) {
+            val issue = runCatching { controller.handle(intent, old) }.exceptionOrNull()
+            assertTrue("Unexpected outcome for $intent", issue is IllegalArgumentException)
+            assertEquals(dirty.draft, controller.state.value.draft)
+            assertEquals(1, writes.size)
+        }
+        // A telemetry-only update does not invalidate a deliberate Save.
+        val seen = dirty.copy(networkReason = "Wi-Fi").editorVersion
+        controller.handle(ExpertIntent.SaveDraft, seen)
+        val saved = controller.state.value
+        assertEquals(1L, saved.saved.revision)
+        assertTrue(runCatching { controller.handle(ExpertIntent.ApplySaved, dirty.editorVersion) }.isFailure)
+        assertTrue(
+            runCatching {
+                controller.handle(ExpertIntent.ApplySaved, saved.copy(tun = TunIdentity("other")).editorVersion)
+            }.isFailure
+        )
+        assertEquals(0L, controller.state.value.appliedRevision)
+        controller.handle(ExpertIntent.ApplySaved, saved.editorVersion)
+        assertEquals(1L, controller.state.value.appliedRevision)
+        assertEquals(2, writes.size)
+    }
+
+    @Test fun diskFailureWhileReplacingTheDraftPreservesExactlyWhatWasOpen() = runTest {
+        var writable = true
+        val controller = controller(FakeBackend(), persist = ExpertPolicyPersistence { _, _ -> check(writable) })
+        controller.handle(ExpertIntent.Start)
+        controller.handle(ExpertIntent.Edit(NetworkPolicy(device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Block))))
+        val dirty = controller.state.value
+        writable = false
+        for (intent in listOf(ExpertIntent.DiscardDraft, ExpertIntent.RestoreAppliedToDraft)) {
+            controller.handle(intent, dirty.editorVersion)
+            assertTrue(controller.state.value.errors.isNotEmpty())
+            assertEquals(dirty.draft, controller.state.value.draft)
+            assertEquals(dirty.saved, controller.state.value.saved)
+        }
+        writable = true
+        controller.handle(ExpertIntent.RestoreAppliedToDraft, dirty.editorVersion)
+        assertEquals(dirty.appliedPolicy, controller.state.value.draft)
+        assertTrue(controller.state.value.errors.isEmpty())
+    }
+
     @Test fun `failed persistence cannot advance saved revision or discard draft`() = runTest {
         val controller = controller(FakeBackend(), persist = ExpertPolicyPersistence { _, _ -> error("disk full") })
         controller.handle(ExpertIntent.Edit(NetworkPolicy(device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Block))))
@@ -293,7 +600,7 @@ class ExpertRuntimeControllerTest {
         // Raw exception text goes to the journal; the screen gets a sentence of our own.
         val shown = controller.state.value.errors.single()
         assertFalse(shown.contains("disk full"))
-        assertTrue(app.lernet.engine.text.UserText.isOurs(shown))
+        assertTrue(UserText.isOurs(shown))
     }
 
     @Test fun `inventory refresh and native mode acknowledgements cannot confirm an unwritten draft`() = runTest {
@@ -304,7 +611,7 @@ class ExpertRuntimeControllerTest {
         controller.handle(ExpertIntent.Edit(edited))
         val sticky = checkNotNull(controller.state.value.draftPersistenceError)
         assertFalse(sticky.contains("disk full"))
-        assertTrue(app.lernet.engine.text.UserText.isOurs(sticky))
+        assertTrue(UserText.isOurs(sticky))
         controller.handle(ExpertIntent.InventoryChanged(inventory))
         controller.handle(ExpertIntent.WorkspaceChanged(NetworkPolicy(), edited, inventory))
         assertEquals(sticky, controller.state.value.draftPersistenceError)
@@ -503,6 +810,101 @@ class ExpertRuntimeControllerTest {
         assertEquals(listOf<TunIdentity?>(null), backend.stops)
     }
 
+    private class BusyEditor {
+        private val persisting = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+        val store = ExpertPolicyPersistence { _, _ ->
+            persisting.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+
+        suspend fun whileLocked(scope: TestScope, runtime: ExpertRuntimeController, action: () -> Unit) {
+            val editing = scope.async(Dispatchers.IO) {
+                val blocked = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Block)
+                runtime.handle(ExpertIntent.Edit(NetworkPolicy(device = blocked)))
+            }
+            try {
+                assertTrue(persisting.await(5, TimeUnit.SECONDS))
+                action()
+            } finally {
+                release.countDown()
+            }
+            editing.await()
+            assertEquals(PolicyTarget.Block, runtime.state.value.draft.device.defaultTarget)
+        }
+    }
+
+    @Test fun cancellationWhileWaitingForTheEditorAfterNegotiationDoesNotLeaveStartingOnScreen() = runTest {
+        val backend = FakeBackend().apply { negotiateGate = CompletableDeferred() }
+        val editor = BusyEditor()
+        val runtime = controller(backend, persist = editor.store)
+        val startup = async { runtime.handle(ExpertIntent.Start) }
+        runCurrent()
+        editor.whileLocked(this, runtime) {
+            backend.negotiateGate!!.complete(Unit)
+            runCurrent()
+            assertEquals(ExpertSessionPhase.STARTING, runtime.state.value.phase)
+            startup.cancel()
+            runCurrent()
+        }
+        startup.join()
+        assertEquals(0, backend.starts)
+        assertEquals(ExpertSessionPhase.STOPPED, runtime.state.value.phase)
+        assertEquals(listOf<TunIdentity?>(null), backend.stops)
+    }
+
+    @Test fun completedStopIsRecordedIfTheCallerLeavesWhileTheEditorIsWriting() = runTest {
+        for (error in listOf(null, "stop failed")) {
+            val backend = FakeBackend().apply {
+                stopGate = CompletableDeferred()
+                stopFailure = error
+            }
+            val editor = BusyEditor()
+            val runtime = controller(backend, persist = editor.store)
+            runtime.startWithLiveEvidence()
+            val task = async { runtime.handle(ExpertIntent.Stop) }
+            runCurrent()
+            editor.whileLocked(this, runtime) {
+                backend.stopGate!!.complete(Unit)
+                runCurrent()
+                task.cancel()
+                runCurrent()
+            }
+            task.join()
+            val stopped = runtime.state.value
+            assertEquals(if (error == null) ExpertSessionPhase.STOPPED else ExpertSessionPhase.FAILED, stopped.phase)
+            assertEquals(error == null, stopped.tun == null)
+            assertEquals(listOf(TunIdentity("tun")), backend.stops)
+        }
+    }
+
+    @Test fun completedApplyIsRecordedIfTheCallerLeavesWhileTheEditorIsWriting() = runTest {
+        val uncertain = ExpertStateUncertainException("lost ACK")
+        for (failure in listOf(null, IllegalStateException("before commit"), uncertain)) {
+            val backend = FakeBackend().apply {
+                applyGate = CompletableDeferred()
+                applyProblem = failure
+            }
+            val editor = BusyEditor()
+            val runtime = controller(backend, persist = editor.store)
+            runtime.startWithLiveEvidence()
+            val task = async { runtime.handle(ExpertIntent.ApplySaved) }
+            runCurrent()
+            editor.whileLocked(this, runtime) {
+                backend.applyGate!!.complete(Unit)
+                runCurrent()
+                task.cancel()
+                runCurrent()
+            }
+            task.join()
+            val outcome = runtime.state.value
+            assertFalse(outcome.applying)
+            assertEquals(if (failure === uncertain) ExpertSessionPhase.FAILED else ExpertSessionPhase.RUNNING, outcome.phase)
+            assertEquals(failure != null, outcome.errors.isNotEmpty())
+            assertEquals(if (failure === uncertain) null else 0L, outcome.appliedRevision)
+        }
+    }
+
     @Test fun `unconfirmed cancellation cleanup requires explicit stop before a new start`() = runTest {
         val backend = FakeBackend().apply {
             startGate = CompletableDeferred()
@@ -663,6 +1065,85 @@ class ExpertRuntimeControllerTest {
         assertEquals(ExitPhase.SLEEPING, controller.state.value.exits.single().phase)
     }
 
+    @Test fun stableChoiceUsesAllRecentSamplesWithinTheSameFolderAndNetwork() = runTest {
+        val policy = NetworkPolicy(folderPolicies = listOf(FolderPolicy("folder", FolderSelection.STABLE, autoSwap = true)))
+        val target = PolicyExit(PolicyTarget.Folder("folder", routeScope = null))
+        for (reset in listOf("recent", "expired", "handover")) {
+            val controller = controller(FakeBackend(), initial = policy)
+            controller.handle(ExpertIntent.Start)
+            val a = ExpertExitKey("a", folderId = "folder")
+            val b = ExpertExitKey("b", folderId = "folder")
+            suspend fun record(key: ExpertExitKey, ms: Long?) {
+                controller.onBackendEvent(ExpertBackendEvent.Health(key, ExpertProbeResult(ms)))
+            }
+            record(a, null)
+            repeat(3) { record(b, 55) }
+            when (reset) {
+                "expired" -> advanceTimeBy(StableRank.WINDOW_MS + 1)
+                "handover" -> controller.handle(ExpertIntent.NetworkChanged)
+            }
+            repeat(8) { record(ExpertExitKey("a"), 10) }
+            record(a, 10)
+            record(b, 55)
+            val picked = controller.requestExit(target, "open") as ExpertExitResolution.Ready
+            assertEquals(reset, if (reset == "recent") b else a, picked.key)
+        }
+    }
+
+    @Test fun folderRevalidatesItsWorkingMemberOnExpiryAndAfterHandoverEvenIfAnotherAnswersFaster() = runTest {
+        val target = PolicyExit(PolicyTarget.Folder("folder", routeScope = null))
+        val a = ExpertExitKey("a", folderId = "folder")
+        val b = ExpertExitKey("b", folderId = "folder")
+        for (autoSwap in listOf(true, false)) {
+            val backend = FakeBackend().apply {
+                probeResults[a] = ExpertProbeResult(12)
+                probeResults[b] = ExpertProbeResult(51)
+            }
+            val policy = FolderPolicy("folder", FolderSelection.LATENCY_AT_SELECTION, autoSwap = autoSwap, freshnessMs = 1_000)
+            val controller = controller(backend, initial = NetworkPolicy(folderPolicies = listOf(policy)))
+            controller.handle(ExpertIntent.Start)
+            controller.onBackendEvent(ExpertBackendEvent.Health(b, ExpertProbeResult(51)))
+            assertEquals(b, (controller.requestExit(target, "first") as ExpertExitResolution.Ready).key)
+            advanceTimeBy(1_001)
+            controller.onBackendEvent(ExpertBackendEvent.Health(a, ExpertProbeResult(12)))
+            assertEquals(b, (controller.requestExit(target, "expired") as ExpertExitResolution.Ready).key)
+            controller.handle(ExpertIntent.NetworkChanged)
+            assertEquals(b, (controller.requestExit(target, "handover") as ExpertExitResolution.Ready).key)
+            assertEquals(listOf(b, b), backend.probedExits)
+            assertEquals(1, backend.starts)
+        }
+    }
+
+    @Test fun failedRecheckDoesNotQuietlyEnableAutomaticFailover() = runTest {
+        val target = PolicyExit(PolicyTarget.Folder("folder", routeScope = null))
+        val current = ExpertExitKey("b", folderId = "folder")
+        val backup = ExpertExitKey("a", folderId = "folder")
+        for (allow in listOf(false, true)) {
+            val backend = FakeBackend().apply { probeResults[current] = ExpertProbeResult(null, "unavailable") }
+            val policy = FolderPolicy("folder", FolderSelection.STABLE, autoSwap = allow, freshnessMs = 1_000)
+            val controller = controller(backend, initial = NetworkPolicy(folderPolicies = listOf(policy)))
+            controller.handle(ExpertIntent.Start)
+            controller.onBackendEvent(ExpertBackendEvent.Health(current, ExpertProbeResult(15)))
+            assertEquals(current, (controller.requestExit(target, "open") as ExpertExitResolution.Ready).key)
+            advanceTimeBy(1_001)
+            controller.onBackendEvent(ExpertBackendEvent.Health(backup, ExpertProbeResult(25)))
+            assertTrue(controller.requestExit(target, "expired") is ExpertExitResolution.Blocked)
+            val confirmed = controller.requestExit(target, "confirmed")
+            if (allow) {
+                assertEquals(backup, (confirmed as ExpertExitResolution.Ready).key)
+            } else {
+                assertTrue(confirmed is ExpertExitResolution.Blocked)
+            }
+            if (!allow) {
+                repeat(25) {
+                    assertTrue(controller.requestExit(target, "cooldown-$it") is ExpertExitResolution.Blocked)
+                }
+            }
+            assertEquals(listOf(current), backend.recoveries)
+            assertEquals(listOf(current, current, current), backend.probedExits)
+        }
+    }
+
     @Test fun `folder keeps healthy HTTPS exit despite faster neighbor`() = runTest {
         val backend = FakeBackend().apply {
             probeResults[ExpertExitKey("a")] = ExpertProbeResult(100)
@@ -736,7 +1217,10 @@ class ExpertRuntimeControllerTest {
             policy, inventory, RoutePlatform.WINDOWS, backend, { _, _ -> }, backgroundScope,
             clockMs = { testScheduler.currentTime }, initialDraft = policy, maintenanceIntervalMs = null,
             nextProbeIntervalMs = { 3_000 },
-            nextRecheckMs = { cooldown -> asked += cooldown; 187_000 },
+            nextRecheckMs = { cooldown ->
+                asked += cooldown
+                187_000
+            },
         )
         controller.handle(ExpertIntent.Start)
         val target = PolicyExit(PolicyTarget.Folder("folder", routeScope = null))
@@ -801,6 +1285,199 @@ class ExpertRuntimeControllerTest {
         assertEquals(3L, controller.state.value.saved.revision)
     }
 
+    @Test fun repeatedNativeSleepAndWakeAlwaysPerformPhysicalCommandsInOrder() = runTest {
+        val backend = FakeBackend()
+        val controller = controller(backend)
+        val key = ExpertExitKey("a")
+        controller.handle(ExpertIntent.Start)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.SLEEPING)))
+        repeat(4) {
+            controller.handle(ExpertIntent.WakeExit(key))
+            assertEquals(ExitPhase.READY, controller.state.value.exits.single().phase)
+            controller.handle(ExpertIntent.SleepExit(key))
+            assertEquals(ExitPhase.SLEEPING, controller.state.value.exits.single().phase)
+        }
+        assertEquals(4, backend.wakes.size)
+        assertEquals(4, backend.sleeps.size)
+        assertTrue(backend.exitOrder.zipWithNext().all { (first, next) -> first < next })
+    }
+
+    @Test fun nativeIdleShutdownResetsAPreviouslyReadyManualWake() = runTest {
+        val backend = FakeBackend()
+        val controller = controller(backend)
+        val key = ExpertExitKey("a")
+        controller.handle(ExpertIntent.Start)
+        repeat(3) {
+            controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.SLEEPING)))
+            controller.handle(ExpertIntent.WakeExit(key))
+            assertEquals(it + 1, backend.wakes.size)
+            assertEquals(ExitPhase.READY, controller.state.value.exits.single().phase)
+        }
+    }
+
+    @Test fun completingAnOlderSleepCannotPutANewerActiveStreamToSleep() = runTest {
+        val key = ExpertExitKey("a")
+        val backend = FakeBackend().apply { sleepGate = CompletableDeferred() }
+        val controller = controller(backend)
+        controller.handle(ExpertIntent.Start)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY)))
+        val first = async { controller.handle(ExpertIntent.SleepExit(key)) }
+        runCurrent()
+        assertEquals(1, backend.sleeps.size)
+        val fresh = ExpertExitState(key, ExitPhase.READY, activeFlows = 1, latencyMs = 14)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(fresh))
+        backend.sleepGate!!.complete(Unit)
+        first.await()
+        assertEquals(fresh, controller.state.value.exits.single())
+        controller.handle(ExpertIntent.SleepExit(key))
+        assertEquals(1, backend.sleeps.size)
+    }
+
+    @Test fun aSleepCompletionFromThePreviousRulesCannotMarkTheNewProviderAsleep() = runTest {
+        val backend = FakeBackend().apply { sleepGate = CompletableDeferred() }
+        val controller = controller(backend)
+        val key = ExpertExitKey("a")
+        controller.handle(ExpertIntent.Start)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY)))
+        val old = async { controller.handle(ExpertIntent.SleepExit(key)) }
+        runCurrent()
+        assertEquals(1, backend.sleeps.size)
+        val policy = NetworkPolicy(
+            revision = 8,
+            device = PolicyTree(
+                PolicyScope.Device,
+                defaultTarget = PolicyTarget.Profile("a", routeScope = null)
+            )
+        )
+        controller.handle(ExpertIntent.WorkspaceChanged(policy, policy, inventory))
+        controller.handle(ExpertIntent.ApplySaved)
+        assertEquals(8L, controller.state.value.appliedRevision)
+        val fresh = ExpertExitState(key, ExitPhase.READY, latencyMs = 33)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(fresh))
+        backend.sleepGate!!.complete(Unit)
+        old.await()
+        assertEquals(fresh, controller.state.value.exits.single())
+    }
+
+    @Test fun staleWakeAndSleepGesturesNeverTouchAnExitWithTheSameKeyInANewTunnel() = runTest {
+        val backend = FakeBackend()
+        val controller = controller(backend)
+        val key = ExpertExitKey("a")
+        controller.handle(ExpertIntent.Start)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY)))
+        val captured = controller.state.value.editorVersion
+        controller.handle(ExpertIntent.Stop)
+        backend.startAck = ExpertTunnelAck(TunIdentity("replacement"), 0)
+        controller.handle(ExpertIntent.Start)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY)))
+        runCatching { controller.handle(ExpertIntent.SleepExit(key), captured) }
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.SLEEPING)))
+        runCatching { controller.handle(ExpertIntent.WakeExit(key), captured) }
+        assertTrue(backend.sleeps.isEmpty())
+        assertTrue(backend.wakes.isEmpty())
+    }
+
+    @Test fun aCancelledSleepDoesNotLeaveAnUncontrollableDrainingExit() = runTest {
+        val backend = FakeBackend().apply { sleepGate = CompletableDeferred() }
+        val controller = controller(backend)
+        val key = ExpertExitKey("a")
+        controller.handle(ExpertIntent.Start)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY)))
+        val pending = async { controller.handle(ExpertIntent.SleepExit(key)) }
+        runCurrent()
+        assertEquals(ExitPhase.DRAINING, controller.state.value.exits.single().phase)
+        pending.cancel()
+        runCurrent()
+        assertTrue(pending.isCancelled)
+        assertFalse(controller.state.value.exits.single().phase == ExitPhase.DRAINING)
+        assertEquals(ExpertSessionPhase.RUNNING, controller.state.value.phase)
+    }
+
+    @Test fun anInterruptedRecheckPreservesTheCurrentFolderChoiceForTheNextFlow() = runTest {
+        val current = ExpertExitKey("b", folderId = "folder")
+        val backup = ExpertExitKey("a", folderId = "folder")
+        val target = PolicyExit(PolicyTarget.Folder("folder", routeScope = null))
+        val policy = FolderPolicy("folder", FolderSelection.STABLE, autoSwap = true, freshnessMs = 1_000)
+        val backend = FakeBackend()
+        val runtime = controller(backend, initial = NetworkPolicy(folderPolicies = listOf(policy)))
+        runtime.handle(ExpertIntent.Start)
+        runtime.onBackendEvent(ExpertBackendEvent.Health(current, ExpertProbeResult(15)))
+        assertEquals(current, (runtime.requestExit(target, "open") as ExpertExitResolution.Ready).key)
+        advanceTimeBy(1_001)
+        runtime.onBackendEvent(ExpertBackendEvent.Health(backup, ExpertProbeResult(10)))
+
+        repeat(3) { pass ->
+            val gate = CompletableDeferred<Unit>()
+            backend.probeGates[current] = gate
+            val pending = async { runtime.requestExit(target, "cancelled-$pass") }
+            runCurrent()
+            assertEquals(pass + 1, backend.probedExits.size)
+            gate.cancel()
+            assertTrue(pending.await() is ExpertExitResolution.Blocked)
+        }
+        backend.probeGates.clear()
+        val confirmed = runtime.requestExit(target, "confirmed") as ExpertExitResolution.Ready
+        assertEquals(current, confirmed.key)
+        assertTrue(backend.recoveries.isEmpty())
+        assertEquals(List(4) { current }, backend.probedExits)
+    }
+
+    @Test fun anInterruptedBackendWakeReleasesTheTicketForTheNextFlowOnTheSameNetwork() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val backend = FakeBackend().apply { wakeGate = gate }
+        val controller = controller(backend, initial = coldPolicy())
+        controller.handle(ExpertIntent.Start)
+        val exit = PolicyExit(PolicyTarget.Profile("a", routeScope = null), "channel")
+        val callers = List(3) { async { controller.requestExit(exit, "first-$it") } }
+        runCurrent()
+        assertEquals(1, backend.wakes.size)
+        assertEquals(3, controller.state.value.exits.single().pendingFlows)
+        gate.cancel()
+        callers.forEach { assertTrue(it.await() is ExpertExitResolution.Blocked) }
+        val stopped = controller.state.value.exits.single()
+        assertEquals(0, stopped.pendingFlows)
+        assertEquals(0, stopped.activeFlows)
+        assertEquals(ExitPhase.FAILED, stopped.phase)
+
+        backend.wakeGate = null
+        assertTrue(controller.requestExit(exit, "next") is ExpertExitResolution.Ready)
+        assertEquals(1, controller.state.value.exits.single().activeFlows)
+        assertEquals(2, backend.wakes.size)
+        assertEquals(1, backend.starts)
+    }
+
+    @Test fun aCancelledBackendReadingDoesNotInventALossOrBlockTheNextProbe() = runTest {
+        val key = ExpertExitKey("a")
+        val gate = CompletableDeferred<Unit>()
+        val backend = FakeBackend().apply { probeGates[key] = gate }
+        val controller = controller(backend)
+        controller.handle(ExpertIntent.Start)
+        controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY)))
+        controller.onBackendEvent(ExpertBackendEvent.Health(key, ExpertProbeResult(12)))
+        val lastCheck = controller.state.value.exits.single().lastCheckMs
+        advanceTimeBy(20_001)
+        controller.handle(ExpertIntent.Tick)
+        runCurrent()
+        assertEquals(listOf(key), backend.probedExits)
+        gate.cancel()
+        runCurrent()
+        val previous = controller.state.value.exits.single()
+        assertEquals(ExitPhase.READY, previous.phase)
+        assertEquals(12L, previous.latencyMs)
+        assertEquals(lastCheck, previous.lastCheckMs)
+
+        backend.probeGates.clear()
+        controller.handle(ExpertIntent.Tick)
+        runCurrent()
+        assertEquals(listOf(key), backend.probedExits)
+        advanceTimeBy(20_001)
+        controller.handle(ExpertIntent.Tick)
+        runCurrent()
+        assertEquals(listOf(key, key), backend.probedExits)
+        assertEquals(20L, controller.state.value.exits.single().latencyMs)
+        assertTrue(backend.recoveries.isEmpty())
+    }
+
     @Test fun `native exit status uses actual queue counts and cannot manufacture user flows`() = runTest {
         val controller = controller(FakeBackend())
         controller.handle(ExpertIntent.Start)
@@ -822,6 +1499,105 @@ class ExpertRuntimeControllerTest {
         assertTrue(controller.state.value.capabilities.preservesTun)
     }
 
+    private suspend fun ExpertRuntimeController.startWithLiveEvidence() {
+        handle(ExpertIntent.Start)
+        val owner = requireNotNull(state.value.tun)
+        val exit = ExpertExitState(ExpertExitKey("a"), ExitPhase.READY, 20)
+        onBackendEvent(ExpertBackendEvent.ExitStatus(exit, owner, 0))
+        onBackendEvent(ExpertBackendEvent.FolderSelectionsSnapshot(mapOf("folder" to exit.key), owner))
+        val row = ExpertConnectionObservation(
+            "active", destination = "work.example", protocol = "tcp", decision = "В папку", active = true,
+            policyRevision = 0, downloadedBytes = 820,
+        )
+        onBackendEvent(ExpertBackendEvent.Observation(row, owner))
+        onBackendEvent(ExpertBackendEvent.Observation(row.copy(id = "done", active = false), owner))
+        onBackendEvent(ExpertBackendEvent.NetworkStatus(owner, 0, "Ожидаем сеть", recovering = true))
+        assertEquals(1, state.value.exits.size)
+        assertEquals(1, state.value.actualFolderSelections.size)
+        assertTrue(state.value.networkRecovering)
+        assertEquals(true, state.value.connections.single { it.id == "active" }.active)
+        assertTrue(state.value.runningSinceEpochMs != null)
+    }
+
+    private fun ExpertRuntimeController.assertLiveEvidenceWithdrawn() {
+        val lost = state.value
+        assertEquals(TunIdentity("tun"), lost.tun)
+        assertNull(lost.appliedRevision)
+        assertTrue(lost.exits.isEmpty())
+        assertNull(lost.runningSinceEpochMs)
+        assertTrue(lost.actualFolderSelections.isEmpty())
+        assertFalse(lost.networkRecovering)
+        assertNull(lost.networkReason)
+        assertNull(lost.connections.single { it.id == "active" }.active)
+        assertEquals(820L, lost.connections.single { it.id == "active" }.downloadedBytes)
+        assertEquals(false, lost.connections.single { it.id == "done" }.active)
+    }
+
+    @Test fun noUnconfirmedApplyCanKeepAnOldFlowExitUptimeOrRecoveryLightOn() = runTest {
+        val backends = listOf(
+            FakeBackend().apply { applyProblem = ExpertStateUncertainException("lost ACK") },
+            FakeBackend().apply { applyIdentity = TunIdentity("foreign") },
+            FakeBackend().apply { applyRevision = 22 },
+            FakeBackend().apply { applyGate = CompletableDeferred() }
+        )
+        for (backend in backends) {
+            val runtime = controller(backend)
+            runtime.startWithLiveEvidence()
+            if (backend.applyGate != null) {
+                val job = async { runtime.handle(ExpertIntent.ApplySaved) }
+                runCurrent()
+                assertTrue(runtime.state.value.applying)
+                job.cancel()
+                job.join()
+            } else {
+                runtime.handle(ExpertIntent.ApplySaved)
+            }
+            assertEquals(ExpertSessionPhase.FAILED, runtime.state.value.phase)
+            runtime.assertLiveEvidenceWithdrawn()
+            runtime.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(ExpertExitKey("a"), ExitPhase.READY)))
+            runtime.assertLiveEvidenceWithdrawn()
+            runtime.handle(ExpertIntent.Start)
+            assertEquals(1, backend.starts)
+            runtime.handle(ExpertIntent.Stop)
+            assertEquals(TunIdentity("tun"), backend.stops.single())
+        }
+    }
+
+    @Test fun aSlowOrFailedStopRetainsOwnershipAndHistoryWithoutShowingLiveExits() = runTest {
+        val backend = FakeBackend().apply { stopGate = CompletableDeferred() }
+        val runtime = controller(backend)
+        runtime.startWithLiveEvidence()
+        val stopping = async { runtime.handle(ExpertIntent.Stop) }
+        runCurrent()
+        assertEquals(ExpertSessionPhase.STOPPING, runtime.state.value.phase)
+        runtime.assertLiveEvidenceWithdrawn()
+        backend.stopFailure = "cannot confirm"
+        backend.stopGate!!.complete(Unit)
+        stopping.await()
+        assertEquals(ExpertSessionPhase.FAILED, runtime.state.value.phase)
+        runtime.assertLiveEvidenceWithdrawn()
+        backend.stopFailure = null
+        runtime.handle(ExpertIntent.Stop)
+        assertNull(runtime.state.value.tun)
+        assertEquals(2, runtime.state.value.connections.size)
+    }
+
+    @Test fun anAtomicRejectionKeepsThePreviousConfirmedReadings() = runTest {
+        val runtime = controller(FakeBackend().apply { applyFailure = "rejected before commit" })
+        runtime.startWithLiveEvidence()
+        val previous = runtime.state.value
+        runtime.handle(ExpertIntent.ApplySaved)
+        val current = runtime.state.value
+        assertEquals(ExpertSessionPhase.RUNNING, current.phase)
+        assertEquals(previous.tun, current.tun)
+        assertEquals(previous.appliedRevision, current.appliedRevision)
+        assertEquals(previous.connections, current.connections)
+        assertEquals(previous.exits, current.exits)
+        assertEquals(previous.runningSinceEpochMs, current.runningSinceEpochMs)
+        assertEquals(previous.actualFolderSelections, current.actualFolderSelections)
+        assertEquals(previous.networkRecovering, current.networkRecovering)
+    }
+
     @Test fun `uncertain apply cannot claim previous revision still active`() = runTest {
         val backend = FakeBackend().apply { applyProblem = ExpertStateUncertainException("commit response lost") }
         val controller = controller(backend)
@@ -830,6 +1606,30 @@ class ExpertRuntimeControllerTest {
         assertNull(controller.state.value.appliedRevision)
         assertEquals(ExpertSessionPhase.FAILED, controller.state.value.phase)
         assertEquals(TunIdentity("tun"), controller.state.value.tun)
+    }
+
+    @Test fun aCancelledWaitCannotCloseAReusedIdOnTheNextNetwork() = runTest {
+        for (cancelCaller in listOf(false, true)) {
+            val gate = CompletableDeferred<Unit>()
+            val backend = FakeBackend().apply { wakeGate = gate }
+            val controller = controller(backend, initial = coldPolicy())
+            controller.handle(ExpertIntent.Start)
+            val exit = PolicyExit(PolicyTarget.Profile("a", routeScope = null), "channel")
+            val old = async { controller.requestExit(exit, "reused") }
+            runCurrent()
+            assertEquals(1, controller.state.value.exits.single().pendingFlows)
+            if (cancelCaller) old.cancel()
+            controller.handle(ExpertIntent.NetworkChanged)
+            val next = async(start = CoroutineStart.UNDISPATCHED) { controller.requestExit(exit, "reused") }
+            assertEquals(1, controller.state.value.exits.single().pendingFlows)
+            runCurrent()
+            if (cancelCaller) assertTrue(old.isCancelled) else assertTrue(old.await() is ExpertExitResolution.Blocked)
+            assertEquals(1, controller.state.value.exits.single().pendingFlows)
+            gate.complete(Unit)
+            assertTrue(next.await() is ExpertExitResolution.Ready)
+            assertEquals(1, controller.state.value.exits.single().activeFlows)
+            controller.handle(ExpertIntent.Stop)
+        }
     }
 
     @Test fun `external first flow cancellation removes abandoned queue entry`() = runTest {
@@ -881,9 +1681,10 @@ class ExpertRuntimeControllerTest {
         val controller = controller(backend)
         controller.handle(ExpertIntent.Start)
         controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY)))
-        advanceTimeBy(3_001)
+        advanceTimeBy(20_001)
         controller.handle(ExpertIntent.Tick)
         runCurrent()
+        assertEquals(listOf(key), backend.probedExits)
         controller.handle(ExpertIntent.NetworkChanged)
         runCurrent()
         assertNull(controller.state.value.exits.single().lastCheckMs)
@@ -900,9 +1701,10 @@ class ExpertRuntimeControllerTest {
         controller.handle(ExpertIntent.Start)
         assertEquals(ExpertSessionPhase.RUNNING, controller.state.value.phase)
         controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY, 22, lastCheckMs = 100)))
-        advanceTimeBy(3_001)
+        advanceTimeBy(20_001)
         controller.handle(ExpertIntent.Tick)
         runCurrent()
+        assertEquals(listOf(key), backend.probedExits)
         controller.onBackendEvent(ExpertBackendEvent.NetworkChanged(TunIdentity("tun"), 0, 1))
         runCurrent()
         assertNull(controller.state.value.exits.single().lastCheckMs)
@@ -932,7 +1734,7 @@ class ExpertRuntimeControllerTest {
         }
         assertEquals(native, controller.state.value.exits.single())
         assertEquals(reasons, controller.state.value.reasons.size)
-        advanceTimeBy(7_001)
+        advanceTimeBy(60_001)
         controller.handle(ExpertIntent.Tick)
         runCurrent()
         assertTrue(backend.probeTimeouts.isEmpty())
@@ -995,9 +1797,10 @@ class ExpertRuntimeControllerTest {
         val controller = controller(backend)
         controller.handle(ExpertIntent.Start)
         controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.READY)))
-        advanceTimeBy(3_001)
+        advanceTimeBy(20_001)
         controller.handle(ExpertIntent.Tick)
         runCurrent()
+        assertEquals(listOf(key), backend.probedExits)
         controller.onBackendEvent(ExpertBackendEvent.ExitStatus(ExpertExitState(key, ExitPhase.SLEEPING)))
         runCurrent()
         assertEquals(ExitPhase.SLEEPING, controller.state.value.exits.single().phase)
@@ -1017,6 +1820,80 @@ class ExpertRuntimeControllerTest {
         controller.onBackendEvent(ExpertBackendEvent.FolderSelectionsSnapshot(emptyMap(), TunIdentity("tun")))
         assertTrue(controller.state.value.actualFolderSelections.isEmpty())
         assertTrue(lines.none { it.contains("folder_select") })
+    }
+
+    @Test fun `acknowledged folder selection and HTTPS sample belong to a physical context and a single revision`() = runTest {
+        val backend = FakeBackend().apply { actualCapabilities = actualCapabilities.copy(nativeHealthRecovery = true) }
+        val tunnel = TunIdentity("tun")
+        val initial = NetworkPolicy(
+            device = PolicyTree(PolicyScope.Device, defaultTarget = PolicyTarget.Channel("channel")),
+            channels = listOf(PolicyChannel("channel", "one", PolicyScope.Device, PolicyTarget.Folder("folder", routeScope = null))),
+        )
+        val controller = controller(backend, initial)
+        controller.handle(ExpertIntent.Start)
+        assertEquals(controller.state.value.errors.toString(), ExpertSessionPhase.RUNNING, controller.state.value.phase)
+        val current = ExpertExitState(ExpertExitKey("b", "channel", folderId = "folder"), ExitPhase.READY, latencyMs = 57)
+        val sibling = ExpertExitState(ExpertExitKey("a", "channel", folderId = "folder"), ExitPhase.FAILED)
+        val outside = ExpertExitState(ExpertExitKey("a", folderId = "folder"), ExitPhase.READY, latencyMs = 9)
+        val all = listOf(current, sibling, outside)
+        controller.onBackendEvent(ExpertBackendEvent.ExitsSnapshot(all, tunnel, 0))
+        assertNull(controller.state.value.evidence.defaultExit)
+        assertEquals(ExpertTunnelHealth.ERROR, controller.state.value.tunnelHealth)
+        val choices = mapOf("native-tag-17" to current.key, "native-tag-45" to outside.key)
+        controller.onBackendEvent(ExpertBackendEvent.ExitsSnapshot(all, tunnel, 0, selections = choices))
+        val running = controller.state.value
+        assertEquals(current, running.evidence.defaultExit)
+        assertEquals(outside.key, running.evidence.member("folder"))
+        assertEquals(current.key, running.evidence.member("folder", "channel"))
+        assertEquals(1, running.evidence.coveredFailures)
+        assertEquals(ExpertTunnelHealth.HEALTHY, running.tunnelHealth)
+        assertEquals(
+            ExpertTunnelHealth.ERROR,
+            running.copy(exits = listOf(current.copy(latencyMs = null), sibling, outside)).tunnelHealth
+        )
+        assertEquals(
+            ExpertTunnelHealth.ERROR,
+            running.copy(exits = all + sibling.copy(key = ExpertExitKey("a"))).tunnelHealth
+        )
+        val ambiguous = running.copy(actualFolderSelections = choices + ("another" to sibling.key))
+        assertNull(ambiguous.evidence.defaultKey)
+        assertEquals(ExpertTunnelHealth.ERROR, ambiguous.tunnelHealth)
+        controller.handle(ExpertIntent.Edit(initial.copy(device = initial.device.copy(defaultTarget = PolicyTarget.Block))))
+        controller.handle(ExpertIntent.SaveDraft)
+        backend.applyFailure = "unavailable"
+        controller.handle(ExpertIntent.ApplySaved)
+        assertEquals(current, controller.state.value.evidence.defaultExit)
+        assertEquals(0L, controller.state.value.appliedProgram?.revision)
+        backend.applyFailure = null
+        controller.handle(ExpertIntent.ApplySaved)
+        val changed = controller.state.value
+        assertEquals(1L, changed.appliedProgram?.revision)
+        assertEquals(PolicyTarget.Block, changed.evidence.defaultPath?.target)
+        assertNull(changed.evidence.defaultKey)
+        assertTrue(changed.actualFolderSelections.isEmpty())
+        assertTrue(changed.exits.isEmpty())
+        controller.onBackendEvent(ExpertBackendEvent.FolderSelectionsSnapshot(choices, tunnel, 0))
+        assertTrue(controller.state.value.actualFolderSelections.isEmpty())
+        controller.handle(ExpertIntent.Stop)
+        assertNull(controller.state.value.appliedProgram)
+    }
+
+    @Test fun `new protection cancels an earlier first flow without inheriting direct fallback`() = runTest {
+        val backend = FakeBackend().apply { wakeGate = CompletableDeferred() }
+        val target = PolicyTarget.Profile("a", fallback = UnavailableFallback.DIRECT)
+        val initial = NetworkPolicy(device = PolicyTree(PolicyScope.Device, defaultTarget = target))
+        val controller = controller(backend, initial)
+        controller.handle(ExpertIntent.Start)
+        val pending = async { controller.requestExit(PolicyExit(target), "pending", protected = false) }
+        runCurrent()
+        assertFalse(pending.isCompleted)
+        controller.handle(ExpertIntent.Edit(initial.copy(device = initial.device.copy(defaultTarget = PolicyTarget.Block))))
+        controller.handle(ExpertIntent.SaveDraft)
+        controller.handle(ExpertIntent.ApplySaved)
+        backend.wakeGate?.complete(Unit)
+        assertTrue(pending.await() is ExpertExitResolution.Blocked)
+        assertEquals(PolicyTarget.Block, controller.state.value.evidence.defaultPath?.target)
+        assertTrue(controller.state.value.exits.none { it.pendingFlows > 0 })
     }
 
     @Test fun `snapshot from previous revision cannot overwrite new exits with the same tunnel identity`() = runTest {
@@ -1244,6 +2121,20 @@ class ExpertRuntimeControllerTest {
         assertTrue(request.await() is ExpertExitResolution.Blocked)
     }
 
+    @Test fun anUnconfiguredFolderDoesNotBorrowTheStandaloneProfilesColdStartOrDeadlines() = runTest {
+        val own = ExitLifecyclePolicy(coldStart = true, idleTimeoutMs = 60_000, firstFlowTimeoutMs = 5_000)
+        val backend = FakeBackend()
+        val policy = NetworkPolicy(profilePolicies = listOf(ProfileExitPolicy("a", own)))
+        val runtime = controller(backend, initial = policy)
+        runtime.handle(ExpertIntent.Start)
+        val folder = runtime.requestExit(PolicyExit(PolicyTarget.Folder("folder", routeScope = null)), "via-folder")
+        val profile = runtime.requestExit(PolicyExit(PolicyTarget.Profile("a")), "via-profile")
+        assertEquals(ExpertExitKey("a", folderId = "folder"), (folder as ExpertExitResolution.Ready).key)
+        assertEquals(ExpertExitKey("a"), (profile as ExpertExitResolution.Ready).key)
+        assertEquals(own, backend.wakePolicies[profile.key])
+        assertEquals(FolderPolicy("folder").lifecycle, backend.wakePolicies[folder.key])
+    }
+
     @Test fun `same profile inside a folder and standalone use independent physical contexts`() = runTest {
         val backend = FakeBackend()
         val controller = controller(backend, initial = NetworkPolicy(folderPolicies = listOf(FolderPolicy("folder"))))
@@ -1254,6 +2145,67 @@ class ExpertRuntimeControllerTest {
         assertNull((standalone as ExpertExitResolution.Ready).key.folderId)
         assertTrue(backend.wakes.contains(ExpertExitKey("a", folderId = "folder")))
         assertTrue(backend.wakes.contains(ExpertExitKey("a")))
+    }
+
+    @Test fun `one poll retains draining versions rejects late data and never revives cleared flows`() = runTest {
+        val controller = controller(FakeBackend())
+        controller.handle(ExpertIntent.Start)
+        val tun = TunIdentity("tun")
+        val active = ExpertConnectionObservation(
+            "old", destination = "work.example", protocol = "tcp",
+            decision = "В папку", active = true, startedAtMs = 10, lastUpdateAtMs = 50, policyRevision = 0
+        )
+        val ended = active.copy(id = "done", active = false, downloadedBytes = 17)
+        fun read(vararg rows: ExpertConnectionObservation, revision: Long = 0L) =
+            ExpertBackendEvent.ObservationHistory(
+                0, limit = 3, identity = tun, visibleFlowIds = rows.map { it.id }.toSet(),
+                connections = rows.toList(), revision = revision
+            )
+        controller.onBackendEvent(read(active, ended))
+        assertEquals(2, controller.state.value.connections.size)
+        controller.onBackendEvent(read(active.copy(active = false), revision = 1))
+        assertEquals(true, controller.state.value.connections.first { it.id == "old" }.active)
+        controller.onBackendEvent(read(active.copy(lastUpdateAtMs = 20, downloadedBytes = 100), ended.copy(active = true)))
+        assertEquals(0L, controller.state.value.connections.first { it.id == "old" }.downloadedBytes)
+        assertEquals(false, controller.state.value.connections.first { it.id == "done" }.active)
+        controller.handle(ExpertIntent.ClearConnectionHistory)
+        controller.onBackendEvent(read(active, ended, ended.copy(id = "a"), ended.copy(id = "b")))
+        assertEquals(setOf("old", "a", "b"), controller.state.value.connections.map { it.id }.toSet())
+        controller.onBackendEvent(read(active, ended, ended.copy(id = "a"), ended.copy(id = "c")))
+        val retained = controller.state.value
+        assertEquals(3, retained.connections.size)
+        assertEquals(true, retained.connections.first { it.id == "old" }.active)
+        assertEquals(1L, retained.connectionDroppedCount)
+        controller.onBackendEvent(read(active, active))
+        assertNull(controller.state.value.connections.first { it.id == "old" }.active)
+    }
+
+    @Test fun `batch of five hundred matching ids is stable when the next snapshot reverses row order`() = runTest {
+        val controller = controller(FakeBackend())
+        controller.handle(ExpertIntent.Start)
+        val rows = (1..500).map { index ->
+            ExpertConnectionObservation(
+                "$index", destination = "row$index.example", protocol = "tcp",
+                decision = "Напрямую", active = index % 20 == 0, uploadedBytes = index.toLong(), policyRevision = 0
+            )
+        }
+        val poll = ExpertBackendEvent.ObservationHistory(
+            0, identity = TunIdentity("tun"),
+            visibleFlowIds = rows.map { it.id }.toSet(), connections = rows, revision = 0
+        )
+        controller.onBackendEvent(poll)
+        controller.onBackendEvent(
+            poll.copy(
+                connections = rows.asReversed().map {
+                    if (it.active == true) it.copy(downloadedBytes = 100) else it
+                }
+            )
+        )
+        val snapshot = controller.state.value
+        assertEquals(500, snapshot.connections.size)
+        assertEquals(2_500L, snapshot.connections.sumOf { it.downloadedBytes })
+        assertEquals(125_250L, snapshot.connections.sumOf { it.uploadedBytes })
+        assertFalse(snapshot.connectionHistoryTruncated)
     }
 
     @Test fun `connection history cap preserves quiet active connections before completed records`() = runTest {
@@ -1330,18 +2282,111 @@ class ExpertRuntimeControllerTest {
         assertEquals(listOf("active"), controller.state.value.connections.map { it.id })
     }
 
+    @Test fun clearNeedsProofBeforeForgettingAndLaterPollCannotReviveACompletedId() = runTest {
+        val backend = FakeBackend()
+        val runtime = controller(backend)
+        runtime.handle(ExpertIntent.Start)
+        val tun = requireNotNull(runtime.state.value.tun)
+        val done = ExpertConnectionObservation(
+            "7", destination = "example.invalid", protocol = "tcp",
+            decision = "Direct", active = false, inspection = FlowInspection(payloadAvailable = true)
+        )
+        val active = done.copy(id = "8", active = true)
+        fun read(vararg rows: ExpertConnectionObservation) = ExpertBackendEvent.ObservationHistory(
+            0, identity = tun, visibleFlowIds = rows.mapTo(hashSetOf()) { it.id }, connections = rows.toList(), revision = 0
+        )
+        runtime.onBackendEvent(read(done, active))
+        val visible = runtime.state.value.editorVersion
+        backend.clearAction = { owner, revision, ids ->
+            assertEquals(tun, owner)
+            assertEquals(0L, revision)
+            assertEquals(setOf("7"), ids)
+            error("private message")
+        }
+        runtime.handle(ExpertIntent.ClearConnectionHistory, visible)
+        val issue = requireNotNull(runtime.state.value.historyClearIssue)
+        assertFalse("private" in issue)
+        assertEquals(2, runtime.state.value.connections.size)
+        assertEquals(ExpertSessionPhase.RUNNING, runtime.state.value.phase)
+        val gate = CompletableDeferred<Unit>()
+        var attempts = 0
+        backend.clearAction = { _, _, ids ->
+            attempts++
+            assertEquals(setOf("7"), ids)
+            gate.await()
+        }
+        val clearing = async { runtime.handle(ExpertIntent.ClearConnectionHistory, visible) }
+        runCurrent()
+        assertTrue(runtime.state.value.historyClearing)
+        runtime.handle(ExpertIntent.ClearConnectionHistory, visible)
+        val finishedLater = active.copy(active = false)
+        val another = done.copy(id = "9")
+        runtime.onBackendEvent(read(done, finishedLater, another))
+        assertEquals(3, runtime.state.value.connections.size)
+        gate.complete(Unit)
+        clearing.await()
+        assertEquals(1, attempts)
+        assertNull(runtime.state.value.historyClearIssue)
+        assertFalse(runtime.state.value.historyClearing)
+        assertEquals(setOf("8", "9"), runtime.state.value.connections.map { it.id }.toSet())
+        runtime.onBackendEvent(read())
+        runtime.onBackendEvent(read(done, finishedLater))
+        assertEquals(setOf("8", "9"), runtime.state.value.connections.map { it.id }.toSet())
+        assertFalse(runtime.state.value.connectionHistoryTruncated)
+    }
+
+    @Test fun lateOrCancelledClearNeverErasesTheSameIdInANewSession() = runTest {
+        val backend = FakeBackend()
+        val runtime = controller(backend)
+        runtime.handle(ExpertIntent.Start)
+        val done = ExpertConnectionObservation(
+            "3", destination = "example.invalid", protocol = "tcp",
+            decision = "Direct", active = false
+        )
+        runtime.onBackendEvent(ExpertBackendEvent.Observation(done, runtime.state.value.tun))
+        val original = runtime.state.value.editorVersion
+        val gate = CompletableDeferred<Unit>()
+        backend.clearAction = { _, _, _ -> gate.await() }
+        val cancelled = async { runtime.handle(ExpertIntent.ClearConnectionHistory, original) }
+        runCurrent()
+        cancelled.cancel()
+        cancelled.join()
+        assertFalse(runtime.state.value.historyClearing)
+        assertEquals("3", runtime.state.value.connections.single().id)
+        val slow = async { runtime.handle(ExpertIntent.ClearConnectionHistory, original) }
+        runCurrent()
+        assertTrue(runtime.state.value.historyClearing)
+        runtime.handle(ExpertIntent.Stop)
+        val oldStopped = runtime.state.value.editorVersion
+        backend.startAck = ExpertTunnelAck(TunIdentity("other"), 0)
+        runtime.handle(ExpertIntent.Start)
+        runtime.onBackendEvent(ExpertBackendEvent.Observation(done, runtime.state.value.tun))
+        gate.complete(Unit)
+        slow.await()
+        assertEquals("3", runtime.state.value.connections.single().id)
+        assertTrue(runCatching { runtime.handle(ExpertIntent.ClearConnectionHistory, original) }.isFailure)
+        runtime.handle(ExpertIntent.Stop)
+        assertTrue(runCatching { runtime.handle(ExpertIntent.ClearConnectionHistory, oldStopped) }.isFailure)
+        assertEquals("3", runtime.state.value.connections.single().id)
+        backend.clearAction = { _, _, _ -> throw AssertionError("A stopped session requires no native call") }
+        runtime.handle(ExpertIntent.ClearConnectionHistory, runtime.state.value.editorVersion)
+        assertTrue(runtime.state.value.connections.isEmpty())
+    }
+
     private fun TestScope.controller(
         backend: FakeBackend,
         initial: NetworkPolicy = NetworkPolicy(),
         persist: ExpertPolicyPersistence = ExpertPolicyPersistence { _, _ -> },
         probeSchedule: ExpertProbeSchedule? = null,
         lines: MutableList<String> = mutableListOf(),
+        wallClock: () -> Long = System::currentTimeMillis,
     ): ExpertRuntimeController = ExpertRuntimeController(
         initial, inventory, RoutePlatform.WINDOWS, backend, persist, backgroundScope,
         clockMs = { testScheduler.currentTime }, initialDraft = initial, maintenanceIntervalMs = null,
         nextProbeIntervalMs = { 3_000 },
         probeSchedule = probeSchedule,
         onDiagnostic = lines::add,
+        wallClockMs = wallClock,
     )
 
     private fun coldPolicy(
@@ -1360,6 +2405,10 @@ class ExpertRuntimeControllerTest {
     )
 
     private class FakeBackend : ExpertRuntimeBackend {
+        var clearAction: suspend (TunIdentity, Long, Set<String>) -> Unit = { _, _, _ -> }
+        override suspend fun clearClosed(expected: TunIdentity, revision: Long, ids: Set<String>) =
+            clearAction(expected, revision, ids)
+
         var actualCapabilities = PolicyControlCapabilities(true, true, true)
         override val capabilities: PolicyControlCapabilities get() = actualCapabilities
         var negotiatedCapabilities: PolicyControlCapabilities? = null
@@ -1370,6 +2419,8 @@ class ExpertRuntimeControllerTest {
         var applyGate: CompletableDeferred<Unit>? = null
         var startGate: CompletableDeferred<Unit>? = null
         var wakeGate: CompletableDeferred<Unit>? = null
+        var sleepGate: CompletableDeferred<Unit>? = null
+        val exitOrder = mutableListOf<Long>()
         var applyFailure: String? = null
         var applyProblem: Exception? = null
         var starts = 0
@@ -1377,11 +2428,13 @@ class ExpertRuntimeControllerTest {
         var stopGate: CompletableDeferred<Unit>? = null
         val stops = mutableListOf<TunIdentity?>()
         val wakes = mutableListOf<ExpertExitKey>()
+        val wakePolicies = mutableMapOf<ExpertExitKey, ExitLifecyclePolicy>()
         val recoveries = mutableListOf<ExpertExitKey>()
         val sleeps = mutableListOf<ExpertExitKey>()
         val probeResults = mutableMapOf<ExpertExitKey, ExpertProbeResult>()
         val probeGates = mutableMapOf<ExpertExitKey, CompletableDeferred<Unit>>()
         val probeTimeouts = mutableListOf<Long>()
+        val probedExits = mutableListOf<ExpertExitKey>()
         var cancelledProbeResult: ExpertProbeResult? = null
 
         override suspend fun negotiateCapabilities(): PolicyControlCapabilities {
@@ -1407,19 +2460,24 @@ class ExpertRuntimeControllerTest {
             stopGate?.await()
             stopFailure?.let { error(it) }
         }
-        override suspend fun wakeExit(key: ExpertExitKey, generation: Long, lifecycle: ExitLifecyclePolicy) {
+        override suspend fun wakeExit(key: ExpertExitKey, command: ExpertExitCommand, lifecycle: ExitLifecyclePolicy) {
+            exitOrder += command.order
             wakes += key
+            wakePolicies[key] = lifecycle
             wakeGate?.await()
         }
-        override suspend fun recoverExit(key: ExpertExitKey, generation: Long, lifecycle: ExitLifecyclePolicy) {
+        override suspend fun recoverExit(key: ExpertExitKey, command: ExpertExitCommand, lifecycle: ExitLifecyclePolicy) {
             recoveries += key
             wakeGate?.await()
         }
-        override suspend fun sleepExit(key: ExpertExitKey, generation: Long) {
+        override suspend fun sleepExit(key: ExpertExitKey, command: ExpertExitCommand) {
+            exitOrder += command.order
             sleeps += key
+            sleepGate?.await()
         }
-        override suspend fun probeExit(key: ExpertExitKey, timeoutMs: Long): ExpertProbeResult {
+        override suspend fun probeExit(key: ExpertExitKey, timeoutMs: Long, expected: ExpertTunnelAck): ExpertProbeResult {
             probeTimeouts += timeoutMs
+            probedExits += key
             try {
                 (probeGates[key] ?: probeGates[key.copy(folderId = null)])?.await()
             } catch (cancelled: CancellationException) {

@@ -3,6 +3,7 @@ package app.lernet.settings
 import app.lernet.config.model.DnsPolicy
 import app.lernet.engine.RunMode
 import app.lernet.engine.compile.EngineDefaults
+import app.lernet.engine.policy.HealthEndpoint
 import app.lernet.engine.policy.ReconnectSettings
 
 data class AppSettings(
@@ -12,7 +13,6 @@ data class AppSettings(
     val failoverEnabled: Boolean = false,
     val failoverGroupId: String? = null,
     val logLevel: String = "warn",
-    val dismissedBannerKey: String? = null,
     val journalMaxMb: Int = 100,
     val engineDefaults: EngineDefaults = EngineDefaults(),
     val defaultDnsPolicy: DnsPolicy = DnsPolicy.DEFAULT,
@@ -27,4 +27,17 @@ data class AppSettings(
     val edgeAlert: Boolean = false,
     val interfaceScale: Int = 100,
     val reduceMotion: Boolean = false,
-)
+    val healthUrl: String = HealthEndpoint.DEFAULT,
+) {
+    /** Limits a pending permission to the parameters that the connection actually uses. */
+    internal fun sameLaunch(other: AppSettings): Boolean =
+        mode == other.mode &&
+            engineDefaults == other.engineDefaults &&
+            proxyUsername == other.proxyUsername &&
+            proxyPassword == other.proxyPassword &&
+            healthUrl == other.healthUrl &&
+            logLevel == other.logLevel
+
+    /** Contains local proxy credentials, app IDs and the private probe URL. */
+    override fun toString(): String = "AppSettings(mode=$mode)"
+}

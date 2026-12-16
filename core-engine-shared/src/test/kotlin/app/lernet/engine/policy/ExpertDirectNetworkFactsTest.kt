@@ -1,5 +1,6 @@
 package app.lernet.engine.policy
 
+import app.lernet.engine.text.ExpertWords
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -18,6 +19,26 @@ class ExpertDirectNetworkFactsTest {
         assertEquals(DirectFamilyAvailability.AVAILABLE, facts.ipv4)
         assertEquals(DirectFamilyAvailability.UNAVAILABLE, facts.ipv6)
         assertEquals("Ethernet", facts.interfaceName)
+    }
+
+    @Test fun addressesDoNotImplyRoutesAndUnknownIsNotAbsence() {
+        val raw = """{"network_epoch":2,"direct_families":{
+            "source":"platform_underlay_addresses","interface":"wlan0","ipv4":"unknown","ipv6":"unavailable",
+            "source_addresses":{"ipv4":true,"ipv6":false}}}"""
+        val facts = parse(raw)!!
+        assertEquals(true, facts.sourceIpv4)
+        assertEquals(false, facts.sourceIpv6)
+        assertEquals(DirectFamilyAvailability.UNKNOWN, facts.ipv4)
+        assertEquals("есть адрес", ExpertWords.directFamily(facts, false))
+        assertEquals("нет подходящего адреса", ExpertWords.directFamily(facts, true))
+        assertNull(parse(raw.replace("true", "\"true\""))!!.sourceIpv4)
+        assertNull(parse(raw.replace("false", "true"))!!.sourceIpv6)
+        val windows = parse(raw.replace("platform_underlay_addresses", "windows_routes"))!!
+        assertNull(windows.sourceIpv4)
+        assertEquals("недостаточно данных", ExpertWords.directFamily(windows, false))
+        val legacy = parse(raw.replace("source_addresses", "earlier_core"))!!
+        assertEquals("недостаточно данных", ExpertWords.directFamily(legacy, false))
+        assertNull(legacy.sourceIpv6)
     }
 
     @Test fun `missing or malformed route evidence never means no route`() {

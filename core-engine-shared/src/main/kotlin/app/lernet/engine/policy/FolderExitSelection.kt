@@ -28,7 +28,7 @@ object FolderExitSelection {
         nowMs: Long,
         currentProfileId: String? = null,
         recovering: Boolean = false,
-        lastSwitchAtMs: Long? = null,
+        history: ((String) -> List<ExitHealthSample>)? = null,
     ): FolderExitDecision {
         require(nowMs >= 0)
         val order = members.distinct()
@@ -42,14 +42,15 @@ object FolderExitSelection {
                 nowMs >= sample.failedUntilMs
         }
         fun retryable(id: String): Boolean = byId[id]?.let { nowMs >= it.failedUntilMs } ?: true
-        // Keep a healthy current exit until an actual failure. «Самый быстрый» is gone (ТСПУ / only-dead rule).
-        if (!recovering && currentProfileId in order && currentProfileId != null && fresh(currentProfileId)) {
-            return FolderExitDecision.Selected(currentProfileId)
-        }
+        val current = currentProfileId?.takeIf { it in order }
         val preferred = policy.preferredProfileId?.takeIf { it in order } ?: order.first()
-        if (!policy.autoSwap && recovering) {
-            val retry = currentProfileId?.takeIf { it in order } ?: preferred
-            return if (retryable(retry)) FolderExitDecision.CheckRequired(listOf(retry)) else FolderExitDecision.Unavailable
+        // Expiry, idle sleep and a handover remove proof. None of them proves the exit failed.
+        if (current != null) {
+            if (!recovering && fresh(current)) return FolderExitDecision.Selected(current)
+            if (!recovering || !policy.autoSwap) {
+                if (retryable(current)) return FolderExitDecision.CheckRequired(listOf(current))
+                if (!policy.autoSwap) return FolderExitDecision.Unavailable
+            }
         }
         if (!policy.autoSwap && policy.selection == FolderSelection.PREFERRED) {
             return if (fresh(preferred)) {
@@ -64,14 +65,19 @@ object FolderExitSelection {
         val candidates = order.filter { fresh(it) && (!recovering || it != currentProfileId) }
         // LOWEST_LATENCY is normalized to STABLE at load; treat any leftover the same (no speed chase).
         val selection = policy.selection.normalized()
+        fun ranked(ids: List<String>): List<String> = when {
+            ids.size < 2 -> ids
+            history == null -> StableRank.order(ids, samples, nowMs)
+            else -> StableRank.order(ids, nowMs, history)
+        }
         val selected = when (selection) {
             FolderSelection.PREFERRED -> candidates.firstOrNull { it == preferred } ?: candidates.firstOrNull()
             FolderSelection.LATENCY_AT_SELECTION -> candidates.minByOrNull { byId.getValue(it).httpsLatencyMs!! }
-            FolderSelection.STABLE, FolderSelection.LOWEST_LATENCY ->
-                StableRank.order(candidates, samples, nowMs).firstOrNull()
+            FolderSelection.STABLE, FolderSelection.LOWEST_LATENCY -> ranked(candidates).firstOrNull()
         }
         if (selected != null) return FolderExitDecision.Selected(selected)
         val checks = order.filter(::retryable)
-        return if (checks.isEmpty()) FolderExitDecision.Unavailable else FolderExitDecision.CheckRequired(checks)
+        if (checks.isEmpty()) return FolderExitDecision.Unavailable
+        return FolderExitDecision.CheckRequired(if (selection == FolderSelection.STABLE) ranked(checks) else checks)
     }
 }

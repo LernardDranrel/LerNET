@@ -44,9 +44,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 enum class NetworkLeverLamp { OFF, PENDING, HEALTHY, ERROR }
@@ -158,8 +158,10 @@ fun NetworkLever(
             val handleWidth = size.width * (.54f - .013f * depth)
             val handleHeight = size.height * .24f
             val top = size.height * (.68f - .53f * position.coerceIn(0f, 1f))
-            drawImage(handle, dstOffset = IntOffset((center.x - handleWidth / 2f).roundToInt(), top.roundToInt()),
-                dstSize = IntSize(handleWidth.roundToInt(), handleHeight.roundToInt()))
+            drawImage(
+                handle, dstOffset = IntOffset((center.x - handleWidth / 2f).roundToInt(), top.roundToInt()),
+                dstSize = IntSize(handleWidth.roundToInt(), handleHeight.roundToInt())
+            )
             val lampX = size.width * .8115f
             for ((on, y) in listOf(true to .236f, false to .578f)) {
                 val point = Offset(lampX, size.height * y)

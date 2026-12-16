@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
@@ -79,10 +78,24 @@ fun LightGuideKey(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            if (primary) Canvas(Modifier.size(13.dp)) {
-                val inkWidth = 1.55.dp.toPx()
-                drawLine(ink, Offset(size.width * .12f, size.height * .52f), Offset(size.width * .40f, size.height * .80f), inkWidth, StrokeCap.Round)
-                drawLine(ink, Offset(size.width * .40f, size.height * .80f), Offset(size.width * .90f, size.height * .20f), inkWidth, StrokeCap.Round)
+            if (primary) {
+                Canvas(Modifier.size(13.dp)) {
+                    val inkWidth = 1.55.dp.toPx()
+                    drawLine(
+                        ink,
+                        Offset(size.width * .12f, size.height * .52f),
+                        Offset(size.width * .40f, size.height * .80f),
+                        inkWidth,
+                        StrokeCap.Round
+                    )
+                    drawLine(
+                        ink,
+                        Offset(size.width * .40f, size.height * .80f),
+                        Offset(size.width * .90f, size.height * .20f),
+                        inkWidth,
+                        StrokeCap.Round
+                    )
+                }
             }
             Text(label, color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }

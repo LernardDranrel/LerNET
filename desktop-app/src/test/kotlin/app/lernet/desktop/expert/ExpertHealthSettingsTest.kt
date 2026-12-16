@@ -20,8 +20,17 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lernet.desktop.desktopColors
 import app.lernet.desktop.desktopTypography
+import app.lernet.engine.policy.ExpertReason
+import app.lernet.engine.policy.ExpertReasonLevel
+import app.lernet.review.recordFrame
+import app.lernet.routing.policy.DestinationRedirect
+import app.lernet.routing.policy.ExitLifecyclePolicy
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyHealthSettings
+import app.lernet.routing.policy.PolicyNode
+import app.lernet.routing.policy.PolicyScope
+import app.lernet.routing.policy.PolicyTree
+import app.lernet.routing.policy.ProfileExitPolicy
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import org.jetbrains.skia.EncodedImageFormat
@@ -71,17 +80,26 @@ class ExpertHealthSettingsTest {
                 it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Минимальный интервал, секунды") == true &&
                     it.config.getOrNull(SemanticsActions.SetText) != null
             }
-            field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("2,5"))
+            field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("2,1"))
+            render(scene)
+            val revised = nodes(scene).single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Минимальный интервал, секунды") == true &&
+                    it.config.getOrNull(SemanticsActions.SetText) != null
+            }
+            revised.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("2,5"))
             render(scene)
             click(scene, "Сохранить в черновик · Ctrl+Enter")
             val edited = (intents.single() as ExpertIntent.EditPolicy).policy
+            fun reply(error: String?) = ExpertEditReceipt(
+                requireNotNull((intents.last() as ExpertIntent.EditPolicy).requestId), error
+            )
             assertThat(edited.health.minimumIntervalMs).isEqualTo(2_500)
             assertThat(edited.revision).isEqualTo(policy.revision)
             assertThat(state.saved).isEqualTo(policy)
             assertThat(dismissed).isFalse()
             state = state.copy(
-                draft = edited, error = "Запись не подтверждена",
-                events = listOf(ExpertEvent("failed-1", "12:00", "Ошибка записи", "Запись не подтверждена", warning = true)),
+                draft = edited, error = "Запись не подтверждена", editReceipt = reply("Запись не подтверждена"),
+                events = listOf(ExpertReason(1, 1_755_000_000_000, ExpertReasonLevel.ERROR, "Запись не подтверждена")),
             )
             render(scene)
             assertThat(dismissed).isFalse()
@@ -91,15 +109,17 @@ class ExpertHealthSettingsTest {
             assertThat(intents).hasSize(2)
             assertThat((intents.last() as ExpertIntent.EditPolicy).policy).isEqualTo(edited)
             assertThat(dismissed).isFalse()
-            state = state.copy(
-                events = state.events + ExpertEvent("failed-2", "12:01", "Ошибка записи", "Запись не подтверждена", true),
-            )
+            // No new log row. The same text from a second failed write still ends this request.
+            state = state.copy(editReceipt = reply("Запись не подтверждена"))
             render(scene)
             assertThat(dismissed).isFalse()
             click(scene, "Сохранить в черновик · Ctrl+Enter")
             assertThat(intents).hasSize(3)
             assertThat((intents.last() as ExpertIntent.EditPolicy).policy).isEqualTo(edited)
             state = state.copy(error = null)
+            render(scene)
+            assertThat(dismissed).isFalse()
+            state = state.copy(editReceipt = reply(null))
             render(scene)
             assertThat(dismissed).isTrue()
             assertThat(intents.all { it is ExpertIntent.EditPolicy }).isTrue()
@@ -114,15 +134,21 @@ class ExpertHealthSettingsTest {
         val edited = original.copy(health = PolicyHealthSettings(minimumIntervalMs = 2_500))
         val failed = ExpertUiState(
             saved = original, draft = edited, error = "Не удалось записать",
-            events = listOf(ExpertEvent("error-1", "12:00", "Запись", "Ошибка", warning = true)),
+            events = listOf(ExpertReason(1, 1_755_000_000_000, ExpertReasonLevel.ERROR, "Ошибка")),
         )
         val retry = ExpertDraftSubmission.capture(edited, failed)
         assertThat(retry.response(failed)).isEqualTo(ExpertDraftResponse.WAITING)
         assertThat(retry.response(failed.copy(draft = original, error = null))).isEqualTo(ExpertDraftResponse.WAITING)
-        val failedAgain = failed.copy(events = failed.events + ExpertEvent("error-2", "12:01", "Запись", "Ошибка", true))
-        assertThat(retry.response(failedAgain)).isEqualTo(ExpertDraftResponse.FAILED)
-        assertThat(retry.response(failed.copy(error = "Другая ошибка"))).isEqualTo(ExpertDraftResponse.FAILED)
-        assertThat(retry.response(failed.copy(error = null))).isEqualTo(ExpertDraftResponse.CONFIRMED)
+        val failedAgain = failed.copy(events = failed.events + ExpertReason(2, 1_755_000_060_000, ExpertReasonLevel.ERROR, "Ошибка"))
+        // A log line, an unrelated error or a refresh cannot resolve a write.
+        assertThat(retry.response(failedAgain)).isEqualTo(ExpertDraftResponse.WAITING)
+        assertThat(retry.response(failed.copy(error = "Другая ошибка"))).isEqualTo(ExpertDraftResponse.WAITING)
+        assertThat(retry.response(failed.copy(error = null))).isEqualTo(ExpertDraftResponse.WAITING)
+        val ack = ExpertEditReceipt(retry.requestId, null)
+        assertThat(retry.response(failed.copy(editReceipt = ack.copy(failure = failed.error))))
+            .isEqualTo(ExpertDraftResponse.FAILED)
+        assertThat(retry.response(failed.copy(draft = original, editReceipt = ack))).isEqualTo(ExpertDraftResponse.WAITING)
+        assertThat(retry.response(failed.copy(error = null, editReceipt = ack))).isEqualTo(ExpertDraftResponse.CONFIRMED)
     }
 
     @Test
@@ -153,6 +179,92 @@ class ExpertHealthSettingsTest {
         }
     }
 
+    @Test fun exitLimitsAndTheDelayPrintedOnTheFaceRetainMilliseconds() {
+        val timing = ExitLifecyclePolicy(true, 1_234, 2_500, 35_000, 15)
+        val profile = ProfileExitPolicy("alpha", timing)
+        val state = ExpertUiState(NetworkPolicy(profilePolicies = listOf(profile)), administrator = true)
+        var saved: ProfileExitPolicy? = null
+        val scene = ImageComposeScene(690, 1040, Density(1f)) {
+            MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                CompositionLocalProvider(LocalInspectionMode provides true) {
+                    ExpertProfileLifecycleEditor("alpha", state, {}) { saved = it }
+                }
+            }
+        }
+        try {
+            render(scene)
+            assertThat(nodes(scene).any { texts(it).any { line -> "2,5 с" in line } }).isTrue()
+            click(scene, "2 ч")
+            screenshot(scene, "windows-exit-idle")
+            click(scene, "Ожидание запуска и очередь")
+            enter(scene, "Время на запуск, с", "1,125")
+            enter(scene, "Запросов в очереди", "1001")
+            assertThat(nodes(scene).any { texts(it).contains("Введите число от 1 до 1000") }).isTrue()
+            click(scene, "Скрыть ограничения")
+            assertThat(nodes(scene).any { texts(it).contains("Исправить ограничения") }).isTrue()
+            click(scene, "Исправить ограничения")
+            enter(scene, "Запросов в очереди", "1000")
+            screenshot(scene, "windows-exit-queue")
+            finishEditor(scene)
+            assertThat(saved).isEqualTo(
+                profile.copy(
+                    lifecycle = timing.copy(
+                        idleTimeoutMs = 7_200_000,
+                        startupTimeoutMs = 1_125, maxPendingFlows = 1_000
+                    )
+                )
+            )
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun redirectCanChangeOnlyThePortAndRetainsNoHiddenActionWhenSwitchedOff() {
+        val node = PolicyNode("tail", otherwise = true)
+        val tree = PolicyTree(PolicyScope.Device, listOf(node))
+        val state = ExpertUiState(NetworkPolicy(device = tree), administrator = true)
+        val results = mutableListOf<PolicyNode>()
+        val scene = ImageComposeScene(760, 1140, Density(1f)) {
+            MaterialTheme(colorScheme = desktopColors, typography = desktopTypography) {
+                CompositionLocalProvider(LocalInspectionMode provides true) {
+                    ExpertRuleEditor(node, tree, state, {}) { results += it }
+                }
+            }
+        }
+        try {
+            render(scene)
+            click(scene, "Перенаправить назначение")
+            enter(scene, "Новый порт", "8443")
+            screenshot(scene, "windows-expert-redirect-port")
+            finishEditor(scene)
+            assertThat(results.single().redirect).isEqualTo(DestinationRedirect(port = 8443))
+            click(scene, "Вернуть исходное назначение")
+            finishEditor(scene)
+            assertThat(results).hasSize(2)
+            assertThat(results.last().redirect).isNull()
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun enter(scene: ImageComposeScene, label: String, text: String) {
+        val field = nodes(scene).single {
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true &&
+                it.config.getOrNull(SemanticsActions.SetText) != null
+        }
+        field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(text))
+        render(scene)
+    }
+
+    private fun finishEditor(scene: ImageComposeScene) {
+        val key = nodes(scene).first { node ->
+            texts(node).any { it.startsWith("Готово") } && node.config.getOrNull(SemanticsActions.OnClick) != null
+        }
+        assertThat(key.config.contains(SemanticsProperties.Disabled)).isFalse()
+        key.config[SemanticsActions.OnClick].action!!.invoke()
+        render(scene)
+    }
+
     private fun render(scene: ImageComposeScene) {
         repeat(3) { scene.render(0).close() }
     }
@@ -170,6 +282,7 @@ class ExpertHealthSettingsTest {
         scene.render(0).use { image ->
             val bytes = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { it.bytes }
             File("build/expert-ui-review").apply { mkdirs() }.resolve("$name.png").writeBytes(bytes)
+            recordFrame("$name.png", scene)
         }
     }
 

@@ -62,9 +62,12 @@ finite reason code. Provider construction does not mean healthy HTTPS.
 
 `direct_families` optionally reports local `ipv4`/`ipv6` evidence using only
 `available`, `limited`, `unavailable`, `unknown`, plus `source` and optional
-underlay `interface`. Windows inspects routes outside the owned ingress;
-Android reports source-address evidence and never upgrades it into a routing
-or Internet reachability promise. The enclosing identity, revision and
+underlay `interface`. Windows inspects routes outside the owned ingress. A
+default route or two distinct eligible halves count as `available`. One
+half alone is `limited`. Android can also report `source_addresses` with
+boolean `ipv4` and `ipv6` flags for suitable source addresses on that
+interface. Missing flags mean unknown. These observations contain no address
+values and never imply a routing or Internet reachability result. The enclosing identity, revision and
 `network_epoch` fence these facts. A missing/unknown family never means absent.
 These facts do not describe remote proxy capability. AAAA may receive
 NOERROR/NODATA when IPv6 absence is known for any selected DNS resolver in

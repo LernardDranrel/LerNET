@@ -31,8 +31,12 @@ class LiveConnTracker(private val maxTracked: Int = MAX_TRACKED) {
     /** UPDATE without a row: the known row plus the deltas; null for a connection never seen in full. */
     fun onUpdate(id: String, uplinkDelta: Long, downlinkDelta: Long): LiveConn? {
         val known = rows[id] ?: return null
-        val uplink = known.uplink + uplinkDelta.coerceAtLeast(0L)
-        val downlink = known.downlink + downlinkDelta.coerceAtLeast(0L)
+        fun add(base: Long, delta: Long): Long {
+            val knownBytes = base.coerceAtLeast(0L)
+            return knownBytes + delta.coerceIn(0L, Long.MAX_VALUE - knownBytes)
+        }
+        val uplink = add(known.uplink, uplinkDelta)
+        val downlink = add(known.downlink, downlinkDelta)
         val next = known.copy(uplink = uplink, downlink = downlink)
         rows[id] = next
         return next
@@ -47,6 +51,5 @@ class LiveConnTracker(private val maxTracked: Int = MAX_TRACKED) {
 
     companion object {
         const val MAX_TRACKED = 2_048
-
     }
 }

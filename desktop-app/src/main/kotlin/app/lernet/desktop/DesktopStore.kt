@@ -1,14 +1,22 @@
 package app.lernet.desktop
 
+import app.lernet.config.model.FolderConnection
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.parse.ImportedProfileDraft
+import app.lernet.engine.compile.ConfigAssembler
+import app.lernet.engine.compile.EngineDefaults
+import app.lernet.engine.compile.RealityKeyShare
+import app.lernet.engine.compile.XhttpMode
+import app.lernet.engine.policy.HealthEndpoint
+import app.lernet.routing.BoardShift
+import java.io.IOException
+import java.lang.Boolean.getBoolean
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.UUID
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 @Serializable
 data class StoredOutbound(
@@ -17,6 +25,8 @@ data class StoredOutbound(
     val type: String,
     val singBoxJson: String,
 ) {
+    override fun toString(): String = "StoredOutbound(…)"
+
     fun model() = NormalizedOutbound(id, tag, type, singBoxJson)
 }
 
@@ -35,19 +45,25 @@ data class StoredProfile(
     val canvasLayout: String? = null,
     val extensionsJson: String? = null,
 ) {
+    override fun toString(): String = "StoredProfile(exits=${outbounds.size})"
+
     val selectedOutbound: NormalizedOutbound?
         get() = outbounds.firstOrNull { it.id == selectedOutboundId }?.model()
 
     companion object {
-        fun fromDraft(draft: ImportedProfileDraft) = StoredProfile(
-            id = UUID.randomUUID().toString(),
-            name = draft.name,
-            source = draft.source.name,
-            outbounds = draft.outbounds.map { StoredOutbound(it.id, it.tag, it.type, it.singBoxJson) },
-            selectedOutboundId = draft.selectedOutboundId,
-            dnsJson = draft.dnsJson, extensionsJson = draft.extensionsJson,
-            subscriptionUrl = draft.subscriptionUrl,
-        )
+        fun fromDraft(draft: ImportedProfileDraft): StoredProfile {
+            val ids = draft.outbounds.associate { it.id to UUID.randomUUID().toString() }
+            require(ids.size == draft.outbounds.size && draft.selectedOutboundId in ids) { "Не удалось определить выход конфига" }
+            return StoredProfile(
+                id = UUID.randomUUID().toString(),
+                name = draft.name,
+                source = draft.source.name,
+                outbounds = draft.outbounds.map { StoredOutbound(ids.getValue(it.id), it.tag, it.type, it.singBoxJson) },
+                selectedOutboundId = ids.getValue(draft.selectedOutboundId),
+                dnsJson = draft.dnsJson, extensionsJson = draft.extensionsJson,
+                subscriptionUrl = draft.subscriptionUrl,
+            )
+        }
     }
 }
 
@@ -59,8 +75,10 @@ data class StoredGroup(
     val canvasLayout: String? = null,
     /** Set when the folder is a live subscription. The remote list owns its configs. */
     val subscriptionUrl: String? = null,
-    val connection: app.lernet.config.model.FolderConnection = app.lernet.config.model.FolderConnection(),
-)
+    val connection: FolderConnection = FolderConnection(),
+) {
+    override fun toString(): String = "StoredGroup(…)"
+}
 
 @Serializable
 data class StoredRule(
@@ -83,7 +101,13 @@ data class StoredRule(
 )
 
 @Serializable
-data class RulePosition(val x: Float, val y: Float)
+data class RulePosition @JvmOverloads constructor(
+    val x: Float,
+    val y: Float,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val shift: BoardShift? = null,
+)
 
 @Serializable
 data class StoredState(
@@ -97,11 +121,11 @@ data class StoredState(
     /** Written by builds before the XHTTP channel setting; kept so old files load, not used. */
     val xmuxConcurrency: String = "",
     /** XHTTP connections per server when a config has no xmux of its own: 2, or 1 with «Один канал». */
-    val xmuxChannels: Int = app.lernet.engine.compile.XhttpMode.DEFAULT_CHANNELS,
+    val xmuxChannels: Int = XhttpMode.DEFAULT_CHANNELS,
     val directDnsServer: String = "1.1.1.1",
     /** Same defaults as Android: fewer details about your connections in the journal, the same check address. */
     val logLevel: String = "warn",
-    val healthUrl: String = app.lernet.engine.compile.ConfigAssembler.ANDROID_PROBE_URL,
+    val healthUrl: String = ConfigAssembler.ANDROID_PROBE_URL,
     val defaultDnsPolicy: String = "TUNNEL",
     val journalMaxMb: Int = 100,
     /** VPN mode: Windows keeps traffic closed outside LerNET while the core restarts. */
@@ -123,7 +147,11 @@ data class StoredState(
     val edgeAlert: Boolean = false,
     val interfaceScale: Int = 100,
     val reduceMotion: Boolean = false,
-)
+    val quickAttempts: Int = 5,
+    val backoffCapSeconds: Int = 30,
+) {
+    override fun toString(): String = "StoredState(profiles=${profiles.size}, groups=${groups.size}, rules=${rules.size})"
+}
 
 /** One place that turns stored preferences into assembler defaults (VPN, Expert and probes alike). */
 internal fun StoredState.withValidSource(): StoredState {
@@ -133,57 +161,69 @@ internal fun StoredState.withValidSource(): StoredState {
     return copy(selectedProfileId = profiles.firstOrNull { it.groupId == selected }?.id)
 }
 
-fun StoredState.engineDefaults(strict: Boolean = strictRoute) = app.lernet.engine.compile.EngineDefaults(
+fun StoredState.engineDefaults(strict: Boolean = strictRoute) = EngineDefaults(
     tunMtu = tunMtu, xmuxChannels = xmuxChannels.coerceIn(1, 2), directDnsServer = directDnsServer, strictRoute = strict,
     tlsRecordFragment = tlsRecordFragment,
-    realityKeyShare = app.lernet.engine.compile.RealityKeyShare.fromStorage(realityKeyShare).storage,
+    realityKeyShare = RealityKeyShare.fromStorage(realityKeyShare).storage,
     bypassApps = bypassApps,
 )
 
 class DesktopStore(private val directory: Path = defaultDirectory()) {
-    private val file = directory.resolve("state.json")
-    private val backup = directory.resolve("state.json.bak")
-    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
-    var recoveredFromBackup: Boolean = false
+    private val files = DesktopLibraryFiles(directory)
+    val recoveredFromBackup: Boolean get() = files.recovered
+
+    var recoveredHealthUrl: Boolean = false
         private set
 
-    fun load(): StoredState {
-        if (!Files.exists(file) && !Files.exists(backup)) return initialState()
-        return try {
-            json.decodeFromString(Files.readString(file))
-        } catch (primaryError: Exception) {
-            if (!Files.exists(backup)) throw primaryError
-            val recovered: StoredState = json.decodeFromString(Files.readString(backup))
-            if (Files.exists(file)) {
-                Files.move(file, directory.resolve("state.json.corrupt-${System.currentTimeMillis()}"))
-            }
-            Files.copy(backup, file, StandardCopyOption.REPLACE_EXISTING)
-            recoveredFromBackup = true
-            recovered
-        }
+    internal fun inspect(approval: LibraryAccess.Previous? = null): LibraryAccess {
+        val result = files.inspect(approval)
+        return if (result is LibraryAccess.Open) LibraryAccess.Open(normalize(result.saved)) else result
     }
 
-    fun save(state: StoredState) {
-        Files.createDirectories(directory)
-        val temp = directory.resolve("state.json.tmp")
-        Files.writeString(temp, json.encodeToString(state))
-        if (Files.exists(file)) {
-            val previous = directory.resolve("state.json.bak.tmp")
-            Files.copy(file, previous, StandardCopyOption.REPLACE_EXISTING)
-            app.lernet.config.store.replaceSyncedFile(previous, backup)
-        }
-        app.lernet.config.store.replaceSyncedFile(temp, file)
+    /** Non-interactive clients explicitly request recovery. Desktop startup reviews the offer first. */
+    fun load(): StoredState {
+        val first = inspect()
+        val result = if (first is LibraryAccess.Previous) inspect(first) else first
+        return (result as? LibraryAccess.Open)?.saved ?: throw IOException("Library unavailable")
     }
+
+    private fun normalize(state: StoredState): StoredState {
+        val endpoint = HealthEndpoint.saved(state.healthUrl)
+        recoveredHealthUrl = endpoint == null
+        return state.copy(
+            healthUrl = endpoint?.url ?: HealthEndpoint.DEFAULT,
+            quickAttempts = state.quickAttempts.coerceIn(1, 20),
+            backoffCapSeconds = state.backoffCapSeconds.coerceIn(5, 120),
+            journalMaxMb = state.journalMaxMb.coerceIn(1, 500),
+            interfaceScale = state.interfaceScale.coerceIn(85, 150),
+        )
+    }
+
+    fun save(state: StoredState) = files.save(state)
+
+    /** Recovery can inspect protection despite a directory it must not try to create. */
+    internal val recoveryDirectory: Path get() = directory
+
+    /** Reading the shelf must not create the data directory. SubscriptionBook creates it on first write. */
+    internal val subscriptionFile: Path get() = directory.resolve("subscriptions.json")
 
     fun workDirectory(): Path = directory.also(Files::createDirectories)
 
     companion object {
-        internal val cassettePreview: Boolean get() = java.lang.Boolean.getBoolean("lernet.preview") &&
+        internal val cassettePreview: Boolean get() = getBoolean("lernet.preview") &&
             System.getProperty("lernet.preview.channel") == "cassette"
-        internal val tapePreview: Boolean get() = java.lang.Boolean.getBoolean("lernet.preview") &&
+        internal val tapePreview: Boolean get() = getBoolean("lernet.preview") &&
             System.getProperty("lernet.preview.channel") == "tape"
-        internal val studioPreview: Boolean get() = java.lang.Boolean.getBoolean("lernet.preview") &&
+        internal val studioPreview: Boolean get() = getBoolean("lernet.preview") &&
             System.getProperty("lernet.preview.channel") == "studio"
+
+        internal val windowLabel: String get() = when {
+            studioPreview -> "LerNET Студия"
+            tapePreview -> "LerNET Лента"
+            cassettePreview -> "LerNET Кассеты"
+            getBoolean("lernet.preview") -> "LerNET Preview"
+            else -> "LerNET"
+        }
 
         internal fun initialState(): StoredState =
             if (cassettePreview || tapePreview || studioPreview) StoredState(mode = "PROXY", autostart = false) else StoredState()
@@ -195,7 +235,7 @@ class DesktopStore(private val directory: Path = defaultDirectory()) {
                 studioPreview -> "LerNET Studio Preview"
                 tapePreview -> "LerNET Tape Preview"
                 cassettePreview -> "LerNET Cassette Preview"
-                java.lang.Boolean.getBoolean("lernet.preview") -> "LerNET Preview"
+                getBoolean("lernet.preview") -> "LerNET Preview"
                 else -> "LerNET"
             },
         )

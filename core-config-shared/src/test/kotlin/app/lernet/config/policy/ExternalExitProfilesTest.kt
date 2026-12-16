@@ -3,6 +3,7 @@ package app.lernet.config.policy
 import app.lernet.config.transfer.TransferOutbound
 import app.lernet.routing.RoutePlatform
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -32,6 +33,20 @@ class ExternalExitProfilesTest {
         assertFalse(request.toString().contains("private-password"))
         assertFalse(request.toString().contains("account"))
         assertTrue(ExternalExitProfiles.validate(request).isEmpty())
+    }
+
+    @Test fun authenticationCannotSilentlyDisappearAndAnOwnedProfileCannotBeDetached() {
+        val request = ExternalExitRequest(ExternalExitKind.HTTP, "Офис", "2001:db8::7", 8080)
+        assertEquals("[2001:db8::7]:8080", request.serverAddress)
+        assertTrue(ExternalExitProfiles.validateEditor(request, false).isEmpty())
+        assertTrue(ExternalExitProfiles.validateEditor(request, true).single().contains("имя пользователя"))
+        val source = ExternalExitProfiles.build(socks(), "user", "out")
+        val owned = source.copy(subscriptionUrl = "https://sub.example.invalid/a")
+        assertThrows(IllegalArgumentException::class.java) {
+            ExternalExitProfiles.build(socks("Изменить"), owned.id, owned.selectedOutboundId, owned)
+        }
+        assertEquals("private-password", ExternalExitProfiles.describe(owned)?.password)
+        assertEquals("xn--e1afmkfd.xn--p1ai:1080", ExternalExitProfiles.describe(owned)?.serverAddress)
     }
 
     @Test
@@ -101,6 +116,10 @@ class ExternalExitProfilesTest {
             }
         )
         assertNull(ExternalExitProfiles.describe(quotedPort))
+        for (invalid in listOf("version" to JsonPrimitive(5), "tag" to JsonNull)) {
+            val row = before.outbounds.single().copy(singBoxJson = JsonObject(raw + invalid).toString())
+            assertNull(ExternalExitProfiles.describe(before.copy(outbounds = listOf(row))))
+        }
         val invalidId = "id\n"
         val error = assertThrows(IllegalArgumentException::class.java) { ExternalExitProfiles.build(socks(), invalidId, "outbound") }
         assertFalse(error.message.orEmpty().contains(invalidId))

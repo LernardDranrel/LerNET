@@ -9,6 +9,7 @@ import com.sun.jna.ptr.LongByReference
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
 import java.lang.ref.Reference
+import java.net.InetAddress
 import java.util.UUID
 
 /** WinSDK fwpmtypes.h x64 layout. No DLL is loaded and no filter is added by constructing a plan. */
@@ -126,17 +127,23 @@ internal object WfpAbi {
                     require(condition.prefix in 0..32)
                     key(CONDITION_REMOTE_ADDRESS, TYPE_V4_ADDR_MASK)
                     val mask = if (condition.prefix == 0) 0 else (-1 shl (32 - condition.prefix))
-                    value.setPointer(32, memory(8).also {
-                        it.setInt(0, ipv4(condition.address) and mask)
-                        it.setInt(4, mask)
-                    })
+                    value.setPointer(
+                        32,
+                        memory(8).also {
+                            it.setInt(0, ipv4(condition.address) and mask)
+                            it.setInt(4, mask)
+                        }
+                    )
                 } else {
                     require(condition.prefix in 0..128)
                     key(CONDITION_REMOTE_ADDRESS, TYPE_V6_ADDR_MASK)
-                    value.setPointer(32, memory(17).also {
-                        it.write(0, bytes, 0, 16)
-                        it.setByte(16, condition.prefix.toByte())
-                    })
+                    value.setPointer(
+                        32,
+                        memory(17).also {
+                            it.write(0, bytes, 0, 16)
+                            it.setByte(16, condition.prefix.toByte())
+                        }
+                    )
                 }
             }
         }
@@ -145,7 +152,7 @@ internal object WfpAbi {
     /** Numeric literals only: never resolves a name. */
     fun numericAddress(value: String): ByteArray {
         require(value.isNotBlank() && value.all { it.isDigit() || it in "abcdefABCDEF.:" }) { "Нужен числовой адрес: $value" }
-        return java.net.InetAddress.getByName(value).address
+        return InetAddress.getByName(value).address
     }
 
     /** IPv4 UINT32 and ports are host-order values, not byte-swapped network-order storage. */

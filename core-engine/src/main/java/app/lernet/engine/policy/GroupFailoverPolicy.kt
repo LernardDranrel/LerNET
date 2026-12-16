@@ -7,7 +7,7 @@ object GroupFailoverPolicy {
         currentOutboundId: String?,
     ): Boolean {
         if (!settings.enabled) return false
-        if (group == null) return false
+        if (group == null || currentOutboundId !in group.outboundIds) return false
         if (settings.groupId != null && settings.groupId != group.id) return false
         val others = candidates(group, currentOutboundId, emptySet())
         return others.isNotEmpty()

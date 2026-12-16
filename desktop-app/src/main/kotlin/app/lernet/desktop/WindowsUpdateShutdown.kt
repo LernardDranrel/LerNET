@@ -17,6 +17,13 @@ internal object WindowsUpdateShutdown {
         return "Local\\LerNET.Update.$hash"
     }
 
+    /** Closing the listener while Windows is waking it must cancel a queued shutdown. */
+    internal fun awaitSignal(stopped: AtomicBoolean, wait: () -> Int, onShutdown: () -> Unit) {
+        var result = WinError.WAIT_TIMEOUT
+        while (!stopped.get() && result == WinError.WAIT_TIMEOUT) result = wait()
+        if (result == WinBase.WAIT_OBJECT_0 && !stopped.get()) onShutdown()
+    }
+
     fun listen(onShutdown: () -> Unit): AutoCloseable? {
         if (!System.getProperty("os.name").startsWith("Windows")) return null
         val executable = ProcessHandle.current().info().command().orElse("")
@@ -27,16 +34,22 @@ internal object WindowsUpdateShutdown {
             val stopped = AtomicBoolean(false)
             val thread = Thread({
                 try {
-                    while (!stopped.get()) {
-                        when (kernel.WaitForSingleObject(handle, 500)) {
-                            WinBase.WAIT_OBJECT_0 -> { if (!stopped.get()) onShutdown(); break }
-                            WinError.WAIT_TIMEOUT -> Unit
-                            else -> break
-                        }
-                    }
-                } finally { kernel.CloseHandle(handle) }
-            }, "LerNET-update-shutdown").apply { isDaemon = true; start() }
-            AutoCloseable { stopped.set(true); if (Thread.currentThread() != thread) thread.join(1500) }
+                    awaitSignal(stopped, { kernel.WaitForSingleObject(handle, 500) }, onShutdown)
+                } finally {
+                    kernel.CloseHandle(handle)
+                }
+            }, "LerNET-update-shutdown")
+            try {
+                thread.isDaemon = true
+                thread.start()
+            } catch (failure: RuntimeException) {
+                kernel.CloseHandle(handle)
+                throw failure
+            }
+            AutoCloseable {
+                stopped.set(true)
+                if (Thread.currentThread() != thread) thread.join(1_500)
+            }
         }.getOrNull()
     }
 }

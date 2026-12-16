@@ -87,7 +87,8 @@ class WindowsWlanTextTest {
     @Test
     fun `disconnected adapter gives no row and hidden name says why`() {
         assertThat(WindowsWlanText.parse("    Name : Wi-Fi\n    State : disconnected\n")).isEmpty()
-        val hidden = "    Name : Wi-Fi\n    SSID :\n    Signal : 60%\n\nNetwork shell commands need location permission to access WLAN information."
+        val hidden =
+            "    Name : Wi-Fi\n    SSID :\n    Signal : 60%\n\nNetwork shell commands need location permission to access WLAN information."
         assertThat(WindowsWlanText.parse(hidden).single().fields["Имя сети"]).isEqualTo(WindowsWlanText.NAME_HIDDEN)
     }
 }

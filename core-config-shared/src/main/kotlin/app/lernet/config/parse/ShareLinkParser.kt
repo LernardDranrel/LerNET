@@ -2,6 +2,7 @@ package app.lernet.config.parse
 
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.model.ProfileSource
+import app.lernet.config.model.ServerCertificate
 import java.net.URLDecoder
 import java.util.Base64
 import kotlinx.serialization.json.Json
@@ -50,7 +51,10 @@ object ShareLinkParser {
             "ss" -> guarded { parseShadowsocks(link) }
             "hysteria2", "hy2" -> guarded { parseHysteria2(link) }
             "tuic" -> guarded { parseTuic(link) }
-            else -> fail("link", "Ссылка этого вида не поддерживается. Подходят vless://, vmess://, trojan://, ss://, hysteria2://, hy2:// и tuic://")
+            else -> fail(
+                "link",
+                "Ссылка этого вида не поддерживается. Подходят vless://, vmess://, trojan://, ss://, hysteria2://, hy2:// и tuic://"
+            )
         }
     }
 
@@ -92,12 +96,20 @@ object ShareLinkParser {
         if (uuid.isEmpty()) return fail("uuid", "В ссылке нет UUID")
         val port = parts.port ?: return fail("port", "В ссылке неверный порт")
         val name = parts.name.ifEmpty { parts.host }
-        return vmessDraft(name, parts.host, port, uuid, parts.query["alterid"]?.toIntOrNull() ?: 0,
-            parts.query["encryption"].orEmpty(), parts.query)
+        return vmessDraft(
+            name, parts.host, port, uuid, parts.query["alterid"]?.toIntOrNull() ?: 0,
+            parts.query["encryption"].orEmpty(), parts.query
+        )
     }
 
     private fun vmessDraft(
-        name: String, host: String, port: Int, uuid: String, alterId: Int, cipher: String, params: Map<String, String>,
+        name: String,
+        host: String,
+        port: Int,
+        uuid: String,
+        alterId: Int,
+        cipher: String,
+        params: Map<String, String>,
     ): ImportResult {
         val outbound = buildJsonObject {
             put("type", "vmess")
@@ -153,7 +165,9 @@ object ShareLinkParser {
             val decoded = decodeBase64(body.substringBefore('?').substringBefore('/'))
                 ?: return fail("link", "Ссылку ss:// не удалось прочитать")
             "ss://" + decoded + body.substringAfter('?', "").let { if (it.isEmpty()) "" else "?$it" }
-        } else withoutName
+        } else {
+            withoutName
+        }
         val parts = LinkParts.of(expanded) ?: return fail("link", "Ссылка не является допустимым адресом")
         val port = parts.port ?: return fail("port", "В ссылке неверный порт")
         // SIP002: the user part is base64url(method:password), or percent-encoded method:password (2022 methods).
@@ -199,7 +213,10 @@ object ShareLinkParser {
         if (parts.rawUser.isEmpty()) return fail("password", "В ссылке нет пароля")
         val port = parts.port ?: return fail("port", "В ссылке неверный порт")
         val q = parts.query
-        val unused = mutableListOf<String>()
+        val insecure = truthy(q["insecure"])
+        val certificate = q["pinsha256"]?.let {
+            ServerCertificate.fromLink(it, insecure) ?: return fail("pinSHA256", ServerCertificate.ERROR)
+        }
         val hopping = (parts.portRanges + q["mport"].orEmpty().split(',').mapNotNull(::range)).distinct()
         val outbound = buildJsonObject {
             put("type", "hysteria2")
@@ -210,7 +227,7 @@ object ShareLinkParser {
             // The whole user part is the password; "user:pass" stays as one string, as in the official client.
             put("password", decode(parts.rawUser))
             when (val obfs = q["obfs"].orEmpty().lowercase()) {
-                "" , "none" -> Unit
+                "", "none" -> Unit
                 "salamander" -> putJsonObject("obfs") {
                     put("type", "salamander")
                     put("password", q["obfs-password"].orEmpty())
@@ -220,15 +237,12 @@ object ShareLinkParser {
             putJsonObject("tls") {
                 put("enabled", true)
                 put("server_name", q["sni"].orEmpty().ifBlank { parts.host })
-                if (truthy(q["insecure"])) put("insecure", true)
+                if (insecure && certificate == null) put("insecure", true)
                 alpnOf(q["alpn"].orEmpty().ifBlank { "h3" })?.let { put("alpn", it) }
             }
+            if (certificate != null) put(ServerCertificate.FIELD, certificate.encode())
         }
-        if (!q["pinsha256"].isNullOrBlank()) {
-            unused += "закрепление сертификата (pinSHA256) — не поддерживается, сертификат проверяется обычным способом" +
-                if (truthy(q["insecure"])) "; проверка сертификата в ссылке выключена" else ""
-        }
-        return success(parts.name.ifEmpty { parts.host }, "hysteria2", outbound, unused)
+        return success(parts.name.ifEmpty { parts.host }, "hysteria2", outbound)
     }
 
     // ---- tuic ----
@@ -274,7 +288,10 @@ object ShareLinkParser {
         }
         builder.putJsonObject("tls") {
             put("enabled", true)
-            put("server_name", q["sni"].orEmpty().ifBlank { q["host"].orEmpty().takeIf { security == "tls" && it.isNotBlank() && ',' !in it } ?: host })
+            put(
+                "server_name",
+                q["sni"].orEmpty().ifBlank { q["host"].orEmpty().takeIf { security == "tls" && it.isNotBlank() && ',' !in it } ?: host }
+            )
             if (truthy(q["allowinsecure"]) || truthy(q["insecure"])) put("insecure", true)
             alpnOf(q["alpn"].orEmpty())?.let { put("alpn", it) }
             val fp = q["fp"]?.trim()?.lowercase().orEmpty()
@@ -341,7 +358,9 @@ object ShareLinkParser {
     }
 
     private fun alpnOf(raw: String): JsonArray? =
-        raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { list -> JsonArray(list.map(::JsonPrimitive)) }
+        raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { list ->
+            JsonArray(list.map(::JsonPrimitive))
+        }
 
     private fun truthy(value: String?): Boolean = value == "1" || value.equals("true", ignoreCase = true)
 
@@ -355,7 +374,7 @@ object ShareLinkParser {
 
     private fun portOf(raw: String): Int? = raw.trim().toIntOrNull()?.takeIf { it in 1..65535 }
 
-    private fun success(name: String, type: String, outbound: JsonObject, unused: List<String> = emptyList()): ImportResult {
+    private fun success(name: String, type: String, outbound: JsonObject): ImportResult {
         val id = newId()
         return ImportResult.Success(
             listOf(
@@ -366,7 +385,6 @@ object ShareLinkParser {
                     outbounds = listOf(NormalizedOutbound(id, "proxy", type, outbound.toString())),
                     selectedOutboundId = id,
                     subscriptionUrl = null,
-                    unusedParts = unused,
                 ),
             ),
         )
@@ -377,7 +395,9 @@ object ShareLinkParser {
     private inline fun guarded(block: () -> ImportResult): ImportResult =
         runCatching(block).getOrElse { fail("link", "Ссылку не удалось прочитать") }
 
-    internal fun decode(value: String): String = runCatching { URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8.name()) }.getOrDefault(value)
+    internal fun decode(value: String): String = runCatching {
+        URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8.name())
+    }.getOrDefault(value)
 
     internal fun decodeBase64(raw: String): String? {
         val compact = raw.trim().replace("\\s".toRegex(), "")
@@ -434,13 +454,17 @@ object ShareLinkParser {
                 return LinkParts(rawUser, host.trim(), single, ranges, parseQuery(rawQuery), name)
             }
 
-            private fun parseQuery(raw: String): Map<String, String> =
-                raw.split('&').mapNotNull { pair ->
-                    if (pair.isBlank()) return@mapNotNull null
+            private fun parseQuery(raw: String): Map<String, String> = buildMap {
+                var ambiguousPin = false
+                for (pair in raw.split('&')) {
                     val key = decode(pair.substringBefore('=')).trim().lowercase()
-                    val value = if ('=' in pair) decode(pair.substringAfter('=')) else ""
-                    if (key.isEmpty()) null else key to value
-                }.toMap()
+                    if (key.isEmpty()) continue
+                    if ((key == "pinsha256" || key == "insecure") && containsKey(key)) ambiguousPin = true
+                    put(key, if ('=' in pair) decode(pair.substringAfter('=')) else "")
+                }
+                // Do not turn two conflicting certificate requirements into a last-value-wins choice.
+                if (ambiguousPin && containsKey("pinsha256")) put("pinsha256", "")
+            }
         }
     }
 }

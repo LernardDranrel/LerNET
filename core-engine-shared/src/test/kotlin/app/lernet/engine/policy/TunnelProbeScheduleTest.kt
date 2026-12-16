@@ -1,8 +1,8 @@
 package app.lernet.engine.policy
 
-import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Test
 
 class TunnelProbeScheduleTest {
     private fun schedule() = TunnelProbeSchedule(firstMs = { 5_000L }, confirmMs = { 4_000L }, cooldownMs = { 60_000L })
@@ -17,7 +17,8 @@ class TunnelProbeScheduleTest {
         var up = 0L
         var replies = 0L
         for (t in 6_000L..600_000L step 1_000L) {
-            up += 2_000; replies += 1
+            up += 2_000
+            replies += 1
             s.onTraffic(t, up, replies)
             assertNull("no check at $t while replies keep coming", s.takeDue(t))
         }
@@ -27,7 +28,8 @@ class TunnelProbeScheduleTest {
     fun unansweredTrafficTriggersACheckAfterSilenceAndCooldown() {
         val s = schedule()
         s.onStart(0)
-        s.takeDue(5_000); s.onResult(5_000, ok = true)
+        s.takeDue(5_000)
+        s.onResult(5_000, ok = true)
         s.onTraffic(6_000, 10_000, 3)
         for (t in 7_000L..64_000L step 1_000L) {
             s.onTraffic(t, 10_000 + t, 3)
@@ -70,11 +72,27 @@ class TunnelProbeScheduleTest {
         }
     }
 
+    @Test fun anInterruptedFeedCannotAgeTheOldWaitOrAbandonAConfirmation() {
+        val s = schedule()
+        s.onTraffic(0, 0, 0)
+        s.onTraffic(1_000, 3_000, 0)
+        s.onFeedInterrupted()
+        s.onTraffic(61_000, 3_000, 0)
+        s.onTraffic(69_000, 3_000, 0)
+        assertNull(s.takeDue(70_000))
+        s.onHint(75_000)
+        s.takeDue(75_000)
+        s.onResult(75_000, false)
+        s.onFeedInterrupted()
+        assertEquals(TunnelProbeSchedule.Reason.CONFIRM, s.takeDue(79_000))
+    }
+
     @Test
     fun idleTunnelIsNeverChecked() {
         val s = schedule()
         s.onStart(0)
-        s.takeDue(5_000); s.onResult(5_000, ok = true)
+        s.takeDue(5_000)
+        s.onResult(5_000, ok = true)
         for (t in 6_000L..3_600_000L step 5_000L) {
             s.onTraffic(t, 1_000, 2)
             assertNull(s.takeDue(t))
@@ -93,11 +111,78 @@ class TunnelProbeScheduleTest {
         assertNull(s.takeDue(20_000))
     }
 
+    @Test fun aSecondSignalDoesNotCountAsIndependentConfirmation() {
+        val s = schedule()
+        s.onStart(0)
+        s.takeDue(5_000)
+        assertEquals(TunnelProbeSchedule.Verdict.CONFIRM, s.onResult(5_000, ok = false))
+        s.onHint(5_001)
+        s.onRequest(5_002)
+        assertNull(s.takeDue(8_999))
+        assertEquals(TunnelProbeSchedule.Reason.CONFIRM, s.takeDue(9_000))
+        s.defer(TunnelProbeSchedule.Reason.CONFIRM, 40_000)
+        s.onHint(9_010)
+        assertNull(s.takeDue(39_999))
+        assertEquals(TunnelProbeSchedule.Reason.CONFIRM, s.takeDue(40_000))
+    }
+
+    @Test fun anotherHintCannotStealAReservedHandshakeBeforeTheBudgetResets() {
+        val s = schedule()
+        s.onHint(1_000)
+        assertEquals(TunnelProbeSchedule.Reason.HINT, s.takeDue(1_000))
+        s.defer(TunnelProbeSchedule.Reason.HINT, 40_000)
+        s.onHint(2_000)
+        assertNull(s.takeDue(39_999))
+        assertEquals(TunnelProbeSchedule.Reason.HINT, s.takeDue(40_000))
+    }
+
+    @Test fun anExplicitRequestCanJoinADeferredCheckWithoutSkippingItsBudget() {
+        val s = schedule()
+        s.onTraffic(0, 0, 0)
+        s.onTraffic(1_000, 3_000, 0)
+        s.onTraffic(9_000, 3_000, 0)
+        val due = requireNotNull(s.takeDue(9_000))
+        s.defer(due, 40_000)
+        s.onRequest(12_000)
+        s.onTraffic(14_000, 3_000, 1)
+        assertNull(s.takeDue(39_999))
+        assertEquals(TunnelProbeSchedule.Reason.USER, s.takeDue(40_000))
+    }
+
+    @Test fun aUserReplyInterruptsTwoMissesButNeverFakesAnHttpsTime() {
+        val s = schedule()
+        s.onStart(0)
+        s.takeDue(5_000)
+        s.onResult(5_100, ok = false)
+        s.onPrimaryReply(6_000)
+        assertNull(s.takeDue(9_100))
+        assertEquals(0, s.failureCount)
+        s.onHint(75_000)
+        assertEquals(TunnelProbeSchedule.Reason.HINT, s.takeDue(75_000))
+        s.onPrimaryReply(75_150)
+        assertEquals(TunnelProbeSchedule.Verdict.TRAFFIC, s.onResult(79_000, ok = false))
+        assertEquals(0, s.failureCount)
+        assertNull(s.takeDue(83_000))
+    }
+
+    @Test fun passiveRecoveryStillCompletesAnExplicitReadingAtThePlannedTime() {
+        val s = schedule()
+        s.onStart(0)
+        s.takeDue(5_000)
+        s.onResult(5_100, ok = false)
+        s.onRequest(5_600)
+        s.onPrimaryReply(6_000)
+        assertNull(s.takeDue(9_099))
+        assertEquals(TunnelProbeSchedule.Reason.USER, s.takeDue(9_100))
+        assertEquals(TunnelProbeSchedule.Verdict.CONFIRM, s.onResult(11_000, ok = false))
+    }
+
     @Test
     fun networkChangeSkipsCooldown() {
         val s = schedule()
         s.onStart(0)
-        s.takeDue(5_000); s.onResult(5_000, ok = true)
+        s.takeDue(5_000)
+        s.onResult(5_000, ok = true)
         s.onNetworkChanged(10_000)
         assertEquals(TunnelProbeSchedule.Reason.NETWORK, s.takeDue(15_000))
     }

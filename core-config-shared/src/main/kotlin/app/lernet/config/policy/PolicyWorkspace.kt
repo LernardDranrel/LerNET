@@ -6,6 +6,7 @@ import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyValidator
 import app.lernet.routing.policy.normalizedFolderSelections
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -14,11 +15,33 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-data class PolicyTemplateChoice(val id: String, val name: String)
+/** An imported template can reuse both the label and ID of one that was on screen. */
+class PolicyTemplateVersion internal constructor()
+
+data class PolicyTemplateChoice(val id: String, val name: String, val version: PolicyTemplateVersion? = null)
+
+class PolicyTemplateEditor(
+    private val selected: String,
+    private val choices: List<PolicyTemplateChoice>,
+    private val saved: NetworkPolicy,
+    private val draft: NetworkPolicy,
+) {
+    internal fun check(workspace: PolicyWorkspace) {
+        require(
+            selected == workspace.selectedTemplateId && choices == workspace.templateChoices &&
+                saved == workspace.saved && draft == workspace.draft
+        ) {
+            "Шаблоны изменились. Проверьте текущий список и повторите действие."
+        }
+    }
+}
 
 /** The selected template uses the workspace's saved/draft pair. Each other template owns its pair here. */
 @Serializable
-data class StoredPolicyTemplate(val id: String, val name: String, val saved: NetworkPolicy, val draft: NetworkPolicy = saved)
+data class StoredPolicyTemplate(val id: String, val name: String, val saved: NetworkPolicy, val draft: NetworkPolicy = saved) {
+    /** A local version never becomes part of an archive, policy comparison or route program. */
+    @Transient internal val choiceVersion = PolicyTemplateVersion()
+}
 
 /** Applied revisions are runtime state. Importing a workspace never claims rules are active. */
 @Serializable
@@ -33,7 +56,10 @@ data class PolicyWorkspace(
     val otherTemplates: List<StoredPolicyTemplate> = emptyList(),
 ) {
     val templateChoices: List<PolicyTemplateChoice>
-        get() = (otherTemplates.map { PolicyTemplateChoice(it.id, it.name) } + PolicyTemplateChoice(selectedTemplateId, selectedTemplateName))
+        get() = (
+            otherTemplates.map { PolicyTemplateChoice(it.id, it.name, it.choiceVersion) } +
+                PolicyTemplateChoice(selectedTemplateId, selectedTemplateName)
+            )
             .sortedWith(compareBy({ it.id != DEFAULT_TEMPLATE_ID }, { it.name.lowercase() }))
 
     internal val usesNamedTemplates: Boolean
@@ -44,8 +70,11 @@ data class PolicyWorkspace(
     /** Rebuilds the inputs for the host to verify against the last acknowledged fingerprint. */
     fun restartCandidate(templateId: String, revision: Long): PolicyWorkspace? {
         if (revision !in 0..saved.revision) return null
-        val template = if (templateId == selectedTemplateId) currentTemplate()
-            else otherTemplates.firstOrNull { it.id == templateId } ?: return null
+        val template = if (templateId == selectedTemplateId) {
+            currentTemplate()
+        } else {
+            otherTemplates.firstOrNull { it.id == templateId } ?: return null
+        }
         return PolicyWorkspace(
             legacy = legacy,
             saved = template.saved.copy(revision = revision),

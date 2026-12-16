@@ -3,8 +3,9 @@
 package dialer
 
 import (
-	"github.com/sagernet/sing-box/adapter"
 	"net"
+
+	"github.com/sagernet/sing-box/adapter"
 )
 
 func LerNETDirectFamilySnapshot(manager adapter.NetworkManager) LerNETDirectFamilies {
@@ -17,6 +18,6 @@ func LerNETDirectFamilySnapshot(manager adapter.NetworkManager) LerNETDirectFami
 		return result
 	}
 	result.Interface = current.Name
-	result.IPv4, result.IPv6 = addressedFamily(current.Addresses, false), addressedFamily(current.Addresses, true)
+	result.recordAddresses(current.Addresses)
 	return result
 }

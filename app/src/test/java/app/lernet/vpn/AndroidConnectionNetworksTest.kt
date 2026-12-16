@@ -2,7 +2,10 @@ package app.lernet.vpn
 
 import app.lernet.routing.ConnectionNetworkFacts
 import kotlinx.serialization.json.Json
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AndroidConnectionNetworksTest {
@@ -35,8 +38,10 @@ class AndroidConnectionNetworksTest {
         assertEquals("{}", physicalNetworkWire(wifi, -1))
         assertEquals("{}", physicalNetworkWire(ConnectionNetworkFacts(), 7))
         val mobile = physicalNetworkWire(observedMobile(cards, "local", 10, null, true), 9)
-        assertEquals(Json.parseToJsonElement("""{"index":9,"transport":"cellular","sim_slot":2,"subscription":"local:10"}"""),
-            Json.parseToJsonElement(mobile))
+        assertEquals(
+            Json.parseToJsonElement("""{"index":9,"transport":"cellular","sim_slot":2,"subscription":"local:10"}"""),
+            Json.parseToJsonElement(mobile)
+        )
         assertFalse(mobile.contains("Рабочая"))
     }
 

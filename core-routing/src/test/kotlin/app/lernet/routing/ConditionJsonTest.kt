@@ -2,10 +2,29 @@ package app.lernet.routing
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
 
 class ConditionJsonTest {
+    @Test fun onlyPlainAndGroupsCanShareALevelWhenTwoPathsMeet() {
+        val x = JsonObject(mapOf("port" to JsonPrimitive(443)))
+        val y = JsonObject(mapOf("port_range" to JsonPrimitive("400:500")))
+        val z = JsonObject(mapOf("network" to JsonPrimitive("tcp")))
+        val pair = ConditionJson.andAll(listOf(x, y))
+        fun parts(group: JsonObject) = ConditionJson.andAll(listOf(group, z))["rules"] as JsonArray
+        assertThat(parts(pair)).containsExactly(x, y, z).inOrder()
+        val inverted = JsonObject(pair + ("invert" to JsonPrimitive(true)))
+        val opaque = JsonObject(pair + ("other" to JsonPrimitive("opaque")))
+        val alternatives = JsonObject(pair + ("mode" to JsonPrimitive("or")))
+        val empty = JsonObject(pair + ("rules" to JsonArray(emptyList())))
+        val malformed = JsonObject(pair + ("rules" to JsonArray(listOf(JsonPrimitive(7)))))
+        listOf(inverted, opaque, alternatives, empty, malformed).forEach {
+            assertThat(parts(it)).containsExactly(it, z).inOrder()
+        }
+    }
+
     @Test
     fun negatedDomainMaskSurvivesProjectionRoundTrip() {
         val patterns = listOf("!*.example.com", "plain.example.com")

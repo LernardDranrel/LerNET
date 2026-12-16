@@ -3,7 +3,11 @@ package app.lernet.desktop
 import app.lernet.config.model.NormalizedOutbound
 import app.lernet.config.model.ProfileSource
 import app.lernet.config.parse.ImportedProfileDraft
+import app.lernet.config.subscription.SubscriptionChanged
+import app.lernet.config.subscription.SubscriptionOrigin
 import app.lernet.config.subscription.SubscriptionRefresh
+import app.lernet.desktop.protection.SimpleTunnelGuard
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -14,22 +18,107 @@ class DesktopSubscriptionsTest {
     private fun out(id: String, server: String, uuid: String = "u1") =
         StoredOutbound(id, "proxy", "vless", """{"type":"vless","tag":"proxy","server":"$server","server_port":443,"uuid":"$uuid"}""")
     private fun profile(id: String, name: String, server: String, group: String? = "g") =
-        StoredProfile(id, name, "SUBSCRIPTION", listOf(out("o-$id", server)), "o-$id", groupId = group, subscriptionUrl = url, dnsPolicy = "TUNNEL")
+        StoredProfile(
+            id,
+            name,
+            "SUBSCRIPTION",
+            listOf(out("o-$id", server)),
+            "o-$id",
+            groupId = group,
+            subscriptionUrl = url,
+            dnsPolicy = "TUNNEL"
+        )
     private fun draft(name: String, server: String, uuid: String = "u1"): ImportedProfileDraft {
-        val o = NormalizedOutbound("n-$name", "proxy", "vless", """{"type":"vless","tag":"proxy","server":"$server","server_port":443,"uuid":"$uuid"}""")
+        val o = NormalizedOutbound(
+            "n-$name",
+            "proxy",
+            "vless",
+            """{"type":"vless","tag":"proxy","server":"$server","server_port":443,"uuid":"$uuid"}"""
+        )
         return ImportedProfileDraft(name, ProfileSource.SUBSCRIPTION, listOf(o), o.id, url)
+    }
+
+    @Test fun providerDnsIsRefreshedWithoutChangingLocalChoiceOrReusingAnIdOnSecondInsert() {
+        val remote = draft("DE", "de.example").copy(dnsJson = """{"final":"old"}""")
+        val first = DesktopSubscriptions.install(StoredState(defaultDnsPolicy = "PROFILE"), listOf(remote, remote), url, emptyMap())
+        assertEquals(2, first.state.profiles.map { it.selectedOutboundId }.distinct().size)
+        val newer = remote.copy(dnsJson = """{"final":"new"}""")
+        val changed = DesktopSubscriptions.install(first.state, listOf(newer, newer), url, emptyMap())
+        assertEquals(first.state.profiles.map { it.selectedOutboundId }, changed.state.profiles.map { it.selectedOutboundId })
+        assertTrue(changed.state.profiles.all { it.dnsPolicy == "PROFILE" && it.dnsJson == newer.dnsJson })
+        val removed = DesktopSubscriptions.install(
+            changed.state, listOf(draft("DE", "de.example"), draft("DE", "de.example")),
+            url, emptyMap()
+        )
+        assertTrue(removed.state.profiles.all { it.dnsJson == null })
+    }
+
+    @Test fun aDeletedSubscriptionCannotBeRecreatedByItsLateAnswer() {
+        val saved = StoredState(profiles = listOf(profile("a", "DE", "de.example")))
+        val plan = SubscriptionRefresh.plan(DesktopSubscriptions.configs(saved, url), listOf(draft("FI", "fi.example")), emptyMap())
+        val removed = saved.copy(profiles = emptyList())
+        val result = runCatching { DesktopSubscriptions.apply(removed, url, plan) }
+        assertTrue(result.exceptionOrNull() is SubscriptionChanged)
+        assertTrue(removed.profiles.isEmpty())
+    }
+
+    @Test fun anExplicitLocalChoiceSurvivesTheNextProviderReorder() {
+        val store = DesktopStore(Files.createTempDirectory("lernet-exit-choice"))
+        val a = StoredOutbound("A", "A", "socks", """{"type":"socks","tag":"A","server":"127.0.0.1","server_port":4441}""")
+        val b = StoredOutbound("B", "B", "socks", """{"type":"socks","tag":"B","server":"127.0.0.1","server_port":4442}""")
+        val row = StoredProfile(
+            "pool", "Мост", "SUBSCRIPTION", listOf(a, b), a.id,
+            subscriptionUrl = url, dnsPolicy = "TUNNEL"
+        )
+        store.save(StoredState(profiles = listOf(row), mode = "PROXY", crashGuard = false))
+        DesktopController(
+            store,
+            SimpleTunnelGuard(
+                { error("No firewall") }, { error("No adapters") }, { error("No DHCP") }
+            ),
+            readDiagnostics = { CoreDiagnostics() }, physicalConnected = { true },
+            networkSignature = { "fixture" }
+        ).use { controller ->
+            val baseline = controller.state.value.saved
+            val start = baseline.profiles.single()
+            val choice = start.copy(selectedOutboundId = "B")
+            assertEquals(ProfileWrite.SAVED, controller.saveEditedProfile(start, choice, controller.previewDraft(baseline, choice)))
+            assertEquals(ProfileWrite.PROFILE_CHANGED, controller.saveEditedProfile(start, start, controller.previewDraft(baseline, start)))
+            val current = store.load()
+            assertEquals("B", current.profiles.single().selectedOutboundId)
+            val updated = DesktopSubscriptions.install(
+                current,
+                listOf(
+                    ImportedProfileDraft(
+                        row.name, ProfileSource.SUBSCRIPTION, listOf(b.model(), a.model()), b.id, url
+                    )
+                ),
+                url, emptyMap()
+            )
+            val saved = updated.state.profiles.single()
+            assertEquals(listOf("B", "A"), saved.outbounds.map { it.id })
+            assertEquals("B", saved.selectedOutboundId)
+            assertTrue(controller.preview(saved.id).json.contains("4442"))
+            assertTrue(!controller.preview(saved.id).json.contains("4441"))
+        }
     }
 
     @Test
     fun refreshKeepsSelectionAndFolderAndAddsIntoTheSameFolder() {
         val saved = StoredState(
-            profiles = listOf(profile("a", "DE", "de.example"), profile("b", "NL", "nl.example"), profile("mine", "Мой", "my.example", group = null).copy(subscriptionUrl = null)),
+            profiles = listOf(
+                profile("a", "DE", "de.example"),
+                profile("b", "NL", "nl.example"),
+                profile("mine", "Мой", "my.example", group = null).copy(subscriptionUrl = null)
+            ),
             groups = listOf(StoredGroup("g", "Подписка")),
             selectedProfileId = "a",
             defaultDnsPolicy = "UNDERLAY",
         )
         val configs = DesktopSubscriptions.configs(saved, url)
-        val origins = configs.associate { it.id to app.lernet.config.subscription.SubscriptionOrigin(it.name, SubscriptionRefresh.hashOf(it.outbounds)) }
+        val origins = configs.associate {
+            it.id to SubscriptionOrigin(it.name, SubscriptionRefresh.hashOf(it.outbounds))
+        }
         val plan = SubscriptionRefresh.plan(configs, listOf(draft("DE", "de.example", "u2"), draft("FI", "fi.example")), origins)
         val (next, added) = DesktopSubscriptions.apply(saved, url, plan)
         assertEquals("a", next.selectedProfileId)
@@ -70,7 +159,7 @@ class DesktopSubscriptionsTest {
 
     @Test
     fun duplicateIsTheUsersOwnConfig() {
-        val dir = java.nio.file.Files.createTempDirectory("lernet-dup")
+        val dir = Files.createTempDirectory("lernet-dup")
         val store = DesktopStore(dir)
         store.save(StoredState(profiles = listOf(profile("a", "DE", "de.example", group = null))))
         DesktopController(store).use { controller ->
