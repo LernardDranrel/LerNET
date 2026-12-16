@@ -67,7 +67,8 @@ fun SubscriptionDetails(
     val state = remember(url) { SubscriptionScheduleState() }
     val host = remember(url) { runCatching { URI(url).host }.getOrNull() }
     LaunchedEffect(url, notices) { state.load { actions.read(url) } }
-    val entry = state.record
+    val reading = state.reading
+    val entry = reading.record
     val date = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.ROOT) }
     fun time(value: Long) = if (value > 0) date.format(Date(value)) else "Нет данных"
     val back = { if (!state.saving) close() }
@@ -76,9 +77,9 @@ fun SubscriptionDetails(
         back, title = { Text("Подписка") }, scroll = rememberScrollState(), text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(folder, style = MaterialTheme.typography.titleMedium)
-                state.Readings(host, count, ::time)
+                reading.Summary(host, count, ::time)
                 entry?.let { it.Schedule(::time) }
-                if (schedule != null) state.ScheduleKey()
+                if (schedule != null) state.ScheduleKey(ready = reading is SubscriptionReading.Ready)
                 if (!entry?.history.isNullOrEmpty()) key(url) { SubscriptionHistory(entry.history, ::time) }
                 PrintedDivider()
                 Text(SUBSCRIPTION_CHANGES_HINT, style = MaterialTheme.typography.bodyMedium)
@@ -103,10 +104,10 @@ fun SubscriptionDetails(
 }
 
 @Composable
-private fun SubscriptionScheduleState.ScheduleKey() {
+private fun SubscriptionScheduleState.ScheduleKey(ready: Boolean) {
     InstrumentAuxKey(
         ::edit,
-        Modifier.fillMaxWidth().testTag("subscription_schedule"), enabled = !loading && !failed && !saving
+        Modifier.fillMaxWidth().testTag("subscription_schedule"), enabled = ready && !saving
     ) {
         Text(if (saving) "Сохраняем…" else "Изменить расписание")
     }
@@ -114,7 +115,7 @@ private fun SubscriptionScheduleState.ScheduleKey() {
 }
 
 @Composable
-private fun SubscriptionScheduleState.Readings(host: String?, count: Int, time: (Long) -> String) {
+private fun SubscriptionReading.Summary(host: String?, count: Int, time: (Long) -> String) {
     val entry = record
     Column(
         Modifier.fillMaxWidth().phosphorDisplay().padding(11.dp).testTag("subscription_readings"),
@@ -123,7 +124,7 @@ private fun SubscriptionScheduleState.Readings(host: String?, count: Int, time: 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             InstrumentLamp(
                 when {
-                    failed ||
+                    this@Summary is SubscriptionReading.Failed ||
                         entry?.waitingForIdle == true ||
                         entry?.failedSinceSuccess == true ||
                         entry?.needsReview == true -> LightGuide.warning
@@ -135,8 +136,8 @@ private fun SubscriptionScheduleState.Readings(host: String?, count: Int, time: 
         }
         Text("Кассет в папке · " + count, color = LightGuide.muted, style = MaterialTheme.typography.bodyMedium)
         when {
-            loading -> Text("Читаем расписание…")
-            failed -> Text("Не удалось прочитать расписание", color = LightGuide.warning)
+            this@Summary is SubscriptionReading.Loading -> Text("Читаем расписание…")
+            this@Summary is SubscriptionReading.Failed -> Text("Не удалось прочитать расписание", color = LightGuide.warning)
             entry == null -> Text("Время обновления пока неизвестно")
             else -> entry.LastRefresh(time)
         }

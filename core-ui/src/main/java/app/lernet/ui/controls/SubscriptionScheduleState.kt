@@ -10,12 +10,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** The schedule, its history and the protection notice must all describe the same completed read. */
+internal sealed class SubscriptionReading(val record: SubscriptionEntry?) {
+    object Loading : SubscriptionReading(null)
+    object Failed : SubscriptionReading(null)
+    class Ready(record: SubscriptionEntry?) : SubscriptionReading(record)
+}
+
 internal class SubscriptionScheduleState {
-    var loading by mutableStateOf(true)
-        private set
-    var record by mutableStateOf<SubscriptionEntry?>(null)
-        private set
-    var failed by mutableStateOf(false)
+    var reading by mutableStateOf<SubscriptionReading>(SubscriptionReading.Loading)
         private set
     var saving by mutableStateOf(false)
         private set
@@ -26,22 +29,14 @@ internal class SubscriptionScheduleState {
 
     suspend fun load(read: () -> SubscriptionEntry?) {
         val token = ++revision
-        try {
-            val result = withContext(Dispatchers.IO) { read() }
-            if (token == revision) {
-                record = result
-                failed = false
-            }
+        val result = try {
+            SubscriptionReading.Ready(withContext(Dispatchers.IO) { read() })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (token == revision) {
-                record = null
-                failed = true
-            }
-        } finally {
-            if (token == revision) loading = false
+            SubscriptionReading.Failed
         }
+        if (token == revision) reading = result
     }
 
     fun edit() {
@@ -58,9 +53,7 @@ internal class SubscriptionScheduleState {
                 val result = withContext(Dispatchers.IO) { change() }
                 // A read started before this write completed cannot roll back the displayed schedule.
                 revision++
-                loading = false
-                record = result
-                failed = false
+                reading = SubscriptionReading.Ready(result)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

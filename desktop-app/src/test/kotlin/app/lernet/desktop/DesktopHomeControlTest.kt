@@ -397,6 +397,8 @@ internal class DesktopHomeControlTest : HomeRenderFixture() {
             }
             clickTag(scene, "subscription_notice_sub")
             awaitCaption("отключится TLS")
+            assertThat(texts(scene)).doesNotContain("Читаем расписание…")
+            assertThat(texts(scene)).contains("История обновлений · 1")
             shot(scene, "windows-subscription-review-pending")
             assertThat(texts(scene).joinToString()).doesNotContain("example.com/sub")
             clickTag(scene, "subscription_close")

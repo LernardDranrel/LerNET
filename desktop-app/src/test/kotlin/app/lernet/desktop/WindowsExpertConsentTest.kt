@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import app.lernet.config.net.AppTraffic
 import app.lernet.config.policy.PolicyMigration
 import app.lernet.config.transfer.TransferCodec
 import app.lernet.desktop.expert.ExpertUiState
@@ -13,6 +14,7 @@ import app.lernet.engine.RunMode
 import app.lernet.routing.policy.NetworkPolicy
 import app.lernet.routing.policy.PolicyTarget
 import app.lernet.routing.policy.UnavailableFallback
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
@@ -27,6 +29,31 @@ import org.junit.Test
 
 @OptIn(ExperimentalComposeUiApi::class)
 internal class WindowsExpertConsentTest : WindowsConsentFixture() {
+    @Test fun closingTheProxyRetiresItsListenerBeforeAnExpertSessionStarts() {
+        lateinit var previous: AppTraffic.Binding
+        lateinit var closed: DesktopController
+        useSession {
+            withTimeout(10_000) {
+                while (AppTraffic.route !is AppTraffic.Route.Through) delay(10)
+            }
+            previous = AppTraffic.bind()
+            closed = controller
+        }
+        assertFalse(previous.current)
+        assertSame(AppTraffic.Route.Direct, AppTraffic.route)
+        val next = AppTraffic.Handover()
+        try {
+            next.begin()
+            next.ready()
+            val active = AppTraffic.bind()
+            assertTrue(active.route is AppTraffic.Route.Policy)
+            closed.close()
+            assertTrue(active.current)
+        } finally {
+            next.finish()
+        }
+    }
+
     @Test fun delayedExpertStartCannotStopEvenTheSameVpnAfterAReconnect() = useSession {
         controller.state.value.saved.let { saved ->
             controller.library.delete(DesktopProfileRemoval(saved.profiles.single { it.id == "bad" }, saved))

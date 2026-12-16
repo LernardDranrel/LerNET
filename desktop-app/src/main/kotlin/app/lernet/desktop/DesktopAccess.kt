@@ -33,6 +33,8 @@ internal class DesktopAccess(
 
     /** LerNET's own requests use the active listener while connected and stay closed through restarts. */
     fun updateAppTraffic(linkAvailable: Boolean? = null) = synchronized(liveSession.lock) {
+        // A monitor poll can complete after close and even after another controller has started.
+        if (!liveSession.open) return@synchronized
         val access = activeAppProxy
         val available = linkAvailable ?: !liveSession.state.value.waitingForNetwork
         AppTraffic.set(

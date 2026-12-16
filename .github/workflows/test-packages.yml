@@ -126,6 +126,31 @@ jobs:
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           compression-level: 0
           if-no-files-found: error
+      - name: Verify Robolectric runtimes before starting the test suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          fetch_runtime() {
+            local version="$1" ext="$2" digest="$3"
+            local base="org/robolectric/android-all-instrumented/$version"
+            local file="android-all-instrumented-$version.$ext"
+            local dest="$HOME/.m2/repository/$base"
+            mkdir -p "$dest"
+            if echo "$digest  $dest/$file" | sha256sum --status -c - 2>/dev/null; then return; fi
+            for repo in https://repo.maven.apache.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+              if curl --fail --silent --show-error --location --retry 2 --max-time 120 "$repo/$base/$file" -o "$RUNNER_TEMP/$file" &&
+                echo "$digest  $RUNNER_TEMP/$file" | sha256sum --strict -c -; then
+                install -m 0644 "$RUNNER_TEMP/$file" "$dest/$file"
+                return
+              fi
+            done
+            echo "Could not verify $file"
+            return 1
+          }
+          fetch_runtime 13-robolectric-9030017-i7 pom cc3ee7cd344a048a93ca0e288a64933453fd17e0b4af157bc547b06d5878e7e0
+          fetch_runtime 13-robolectric-9030017-i7 jar 1c3fd182c03d47626686ca3b39c4ec5bdb0898b1056f4eb8f96f32c6209a5c04
+          fetch_runtime 15-robolectric-12650502-i7 pom 240192e23c3804d261947eca9cc7de028fcd6955d7f97ab1a7cd3d1315019e71
+          fetch_runtime 15-robolectric-12650502-i7 jar 33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f
       - name: Run Android Lint and the Android tests
         run: >-
           bash gradlew :lint :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin

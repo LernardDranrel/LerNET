@@ -530,11 +530,14 @@ class DesktopController internal constructor(
     override fun close() {
         subscriptions.stop()
         val stopped = synchronized(connectLock) {
+            if (!liveSession.open) return
             liveSession.active?.let(signIn::rememberRunning)
             liveSession.desired = false
             advanceIntent()
             val confirmed = tunnel.stop(waitForExit = true)
-            access.releaseGuard()
+            // Retire the internal proxy while we still own the session. A pending stop keeps the route closed.
+            if (confirmed) access.clear() else access.updateAppTraffic()
+            liveSession.open = false
             confirmed
         }
         if (stopped) {
@@ -543,7 +546,6 @@ class DesktopController internal constructor(
         } else {
             tunnel.logDiagnostic("Остановка ядра при выходе не подтверждена")
         }
-        liveSession.open = false
         boostScope.cancel()
         monitorThread.interrupt()
         paths.close()
