@@ -309,8 +309,14 @@ elif sys.argv[1] == "trace":
     find(map_omits_timeout, "three located points, skipping the unanswered hop")
     trace_frame("android-trace-route.png")
     tap(trace_key("Воспроизвести"))
-    trace_frame("android-trace-replay.png")
+    # A capture in the same vsync as input may still be the unpressed first frame.
+    started = time.monotonic()
+    for seq, target in enumerate((0.24, 0.62, 0.99), 1):
+        time.sleep(max(0, target - (time.monotonic() - started)))
+        print("Capture", seq, "at", round(time.monotonic() - started, 3), "s")
+        trace_frame("android-trace-playing-%d.png" % seq)
     find(named("03 / 03"), "replay reaches the final located hop")
+    trace_frame("android-trace-end.png")
     disclosure = find(named("Все переходы измерения"), "raw measurement disclosure", scroll=True)
     tap(disclosure)
     timeout = find(named("Узел 2. Без ответа"), "original timeout in raw observations", scroll=True)

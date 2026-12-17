@@ -1,0 +1,28 @@
+name: Observe the signed Android route replay
+on:
+  push:
+    branches: [codex/device-1.7.0-r5]
+permissions:
+  contents: read
+jobs:
+  android-arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check signed input against the local receipt
+        run: |
+          set -euo pipefail
+          mkdir packages
+          cp release-1.7.0/LerNET-1.7.0-android.apk packages/
+          test "$(sha256sum packages/LerNET-1.7.0-android.apk | cut -d' ' -f1)" = "$(jq -er .apk_sha256 release-1.7.0/build.json)"
+      - name: Open the exact signed APK on ARM64 and check the saved configuration
+        run: bash release-1.7.0/arm-upgrade.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: signed-android-arm64-screens
+          path: ${{ runner.temp }}/installed-screens/
+          if-no-files-found: ignore
