@@ -1,0 +1,24 @@
+{
+  "source": "88fea85a176d190b42578fae4b78dd734f36b48f",
+  "run_id": 49936413972,
+  "certificate": "c88f64c062fe213f6350743aecde9e8fdad255789c9c08a1edc7468537dbc8cd",
+  "apk_sha256": "b49651c78f056daf101e39d5f8f7806f0126dca8528eb16d1736da375abaeb8a",
+  "previous_assets": {
+    "LerNET-1.6.0-android.apk": {
+      "id": 874081210,
+      "digest": "sha256:99fa87e36dd0201f4c3331d00635de028631fb3e890b60f2565e045417389f0f"
+    },
+    "LerNET-1.6.0-install.exe": {
+      "id": 874081206,
+      "digest": "sha256:ef74fac5da34bc88f2681c8f7fbad6e6fd2d752dde1987b5536abc14aa09540a"
+    },
+    "LerNET-1.6.0-windows-portable.zip": {
+      "id": 874081214,
+      "digest": "sha256:848e0a2bf1dfe6f58f8d7312f76e468caddd66660406613bd08063845450ec12"
+    },
+    "SHA256SUMS-1.6.0.txt": {
+      "id": 874081216,
+      "digest": "sha256:bcadf6302c3707813abdac1bc5df73269de1c956f3bba503d5f367b4357750ce"
+    }
+  }
+}
